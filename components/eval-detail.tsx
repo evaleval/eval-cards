@@ -1,5 +1,6 @@
 "use client"
 
+import { LabLogo } from "@/components/lab-logo"
 import { useAudienceMode } from "@/components/audience-mode-provider"
 import { SplitBreakdown } from "@/components/split-breakdown"
 import { AutoBenchmarkCardsInfo } from "@/components/auto-benchmarkcards-info"
@@ -12,6 +13,7 @@ import { getCompletenessPopulatedCount } from "@/components/signals/signal-utils
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { ScoreDistribution } from "@/components/score-distribution"
 import { ParamRangePicker } from "@/components/param-range-picker"
+import { isOfficialDeveloper } from "@/lib/known-developers"
 import { EmbedButton } from "@/components/embed-button"
 import { SCALE_HARMONIZED_MARK, scaleHarmonizedTitle } from "@/lib/merged-adapter"
 import {
@@ -70,6 +72,14 @@ import {
   summariseScoreSpread,
 } from "@/lib/eval-processing"
 import type { BenchmarkEvalSummary, ModelResultForBenchmark } from "@/lib/eval-processing"
+import { BenchmarkGlanceBand, useBenchmarkDisplayName } from "@/components/glance"
+import {
+  combineLabel,
+  combineScores,
+  effectiveCombine,
+  SOURCE_COMBINE_OPTIONS,
+  type SourceCombine,
+} from "@/lib/source-combine"
 import {
   chooseProtocolColumns,
   compareProtocolRows,
@@ -188,6 +198,10 @@ interface EvalDetailProps {
   /** Merged benchmark pages pass their server-side metric options here so they
    *  share the exact same Leaderboard MetricFilterBar slot as per-source pages. */
   metricBarOverride?: MetricFilterBarProps
+  /** Merged pages only: every source pooled on this page, for the source
+   *  selector above the leaderboard. Its presence is what offers the
+   *  selector and the combine control. */
+  mergedSources?: Array<{ slug: string; name: string; models: number }>
 }
 
 /** One model's folded leaderboard row: the run it reports, and every
@@ -211,6 +225,9 @@ interface LeaderboardFold {
   minScore: number
   maxScore: number
   assistedCount: number
+  /** Set on a merged page's combined row: the row's score is a statistic
+   *  over this many sources' readings, not one source's number. */
+  combined?: { mode: SourceCombine; sources: number }
 }
 
 interface LeaderboardRow {
@@ -894,6 +911,12 @@ function formatAggregateComponentLabel(
   )
 }
 
+/** The leaderboard's own distribution / frontier panel. Off on the page,
+ *  where the at-a-glance band carries both charts; kept for reference and
+ *  because the /embed/eval/distribution and /frontier routes render the
+ *  same chart component directly. */
+const SHOW_LEADERBOARD_DISTRIBUTION: boolean = false
+
 export function EvalDetail({
   summary,
   hierarchyLocation,
@@ -905,6 +928,7 @@ export function EvalDetail({
   studySourceHref,
   protocolPointsHref,
   leaderboardNotes,
+  mergedSources,
   crossSourceContextLoader,
   selectedMetricId,
   onSelectMetric,
@@ -916,6 +940,10 @@ export function EvalDetail({
   // selected, else the page-level summary). Hero / cards / signals continue to
   // read from `summary` so the rich info above the leaderboard stays stable.
   const lb = activeSummary ?? summary
+  // The index's tidied name ("HealthBench Professional"), falling back to
+  // the raw one until it loads or when the index does not list this page.
+  const indexName = useBenchmarkDisplayName(summary.is_slice ? null : summary.benchmark_id)
+  const displayName = indexName ?? lb.evaluation_name
 
   /**
    * Does the comparability data carry per-model attribution we can actually
@@ -1113,6 +1141,9 @@ export function EvalDetail({
   const [leaderboardPage, setLeaderboardPage] = useState(1)
   const [minParamStep, setMinParamStep] = useState(0)
   const [maxParamStep, setMaxParamStep] = useState(PARAM_RANGE_MAX_INDEX)
+  // Rows from developers outside the known-lab list are hidden until asked
+  // for; see `otherDeveloperCount` for when that default applies.
+  const [showOtherDevelopers, setShowOtherDevelopers] = useState(false)
 
   const maxScore = lb.metric_config.max_score ?? 1
   const minScore = lb.metric_config.min_score ?? 0
@@ -1303,6 +1334,28 @@ export function EvalDetail({
 
   const [showUnknownSize, setShowUnknownSize] = useState(true)
 
+  // Merged pages pool several sources. Two controls decide what the table
+  // makes of that: WHICH sources contribute (the selection; empty means
+  // all of them) and HOW a model's readings from those sources become its
+  // one row (the combine rule). Both are stated above the table, so a
+  // reader never has to guess whether a number is one source's or a
+  // statistic across several.
+  const canCombineSources = Boolean(summary.merged_view && mergedSources && mergedSources.length > 1)
+  const [sourceCombine, setSourceCombine] = useState<SourceCombine>("mean")
+  const [sourceSelection, setSourceSelection] = useState<string[]>([])
+  const appliedCombine = effectiveCombine(sourceCombine, lb.metric_config.lower_is_better)
+  const selectedSourceSet = useMemo(() => new Set(sourceSelection), [sourceSelection])
+  const mergedSourceNames = useMemo(
+    () => new Map((mergedSources ?? []).map((source) => [source.slug, source.name])),
+    [mergedSources],
+  )
+  const toggleSource = (slug: string) =>
+    setSourceSelection((current) => {
+      const next = current.includes(slug) ? current.filter((s) => s !== slug) : [...current, slug]
+      // Every source ticked is the same thing as none ticked: all of them.
+      return mergedSources && next.length >= mergedSources.length ? [] : next
+    })
+
   // Protocol-varied collections (e.g. the AISI inference-scaling study):
   // rows may carry a protocol_condition. Assisted (answer-feedback) runs
   // are shown but UNRANKED by default — mirroring the backend, which never
@@ -1364,8 +1417,27 @@ export function EvalDetail({
     [sortedResults]
   )
 
+  // How many rows come from a developer that is not on the known-lab list.
+  // The default only hides them when known labs are on the board too: a
+  // leaderboard made up entirely of community models stays whole.
+  const otherDeveloperCount = useMemo(() => {
+    const other = sortedResults.filter(
+      (result) => !isOfficialDeveloper(result.model_info.developer ?? ""),
+    ).length
+    return other < sortedResults.length ? other : 0
+  }, [sortedResults])
+  const hideOtherDevelopers = otherDeveloperCount > 0 && !showOtherDevelopers
+
   const filteredResults = useMemo(() => {
     return sortedResults.filter((modelResult) => {
+      if (hideOtherDevelopers && !isOfficialDeveloper(modelResult.model_info.developer ?? "")) return false
+      if (
+        canCombineSources &&
+        selectedSourceSet.size > 0 &&
+        !selectedSourceSet.has(modelResult.merged_source_slug ?? "")
+      ) {
+        return false
+      }
       if (
         assistedRowsAreNonHeadline &&
         !showAssistedRows &&
@@ -1383,8 +1455,11 @@ export function EvalDetail({
     })
   }, [
     assistedRowsAreNonHeadline,
+    canCombineSources,
+    hideOtherDevelopers,
     numericMaxParams,
     numericMinParams,
+    selectedSourceSet,
     showAssistedRows,
     showUnknownSize,
     sortedResults,
@@ -1602,8 +1677,13 @@ export function EvalDetail({
   // runs, which a row standing for all of them cannot answer, so either
   // switches the table to the flat all-runs view. Ranks live on the
   // readings, so neither view renumbers anything.
-  const flatRunView =
-    !canFoldRows || !foldRows || sortedProtocolColumn != null || protocolFilterCount > 0
+  //
+  // A merged page folds on a different rule (combineSourceFolds below):
+  // its repeated rows are sources, and the reader picks how they combine.
+  const combineSources = canCombineSources && appliedCombine !== "separate"
+  const flatRunView = combineSources
+    ? sortedProtocolColumn != null || protocolFilterCount > 0
+    : !canFoldRows || !foldRows || sortedProtocolColumn != null || protocolFilterCount > 0
 
   /** A reading shown on its own: the flat view's rows, and the judge
    *  readings a fold does not absorb. */
@@ -1685,8 +1765,88 @@ export function EvalDetail({
     return { headlineRow, runs, judgeReadings }
   }
 
+  /**
+   * A merged page's rows, one per model: the selected sources' readings of
+   * that model combined by the rule the reader chose.
+   *
+   * Unlike a study's protocol arms, these ARE repeated measurements of one
+   * quantity (the same model on the same benchmark and metric, each
+   * already on the page's common scale), so a statistic across them is
+   * meaningful, and the row says which statistic it is. Standings are
+   * recomputed over the combined numbers, because a rank assigned to one
+   * source's reading does not describe the mean of three.
+   *
+   * Only headline, unassisted readings are combined; a model's other
+   * readings stay listed behind its expander.
+   */
+  const combineSourceFolds = (rows: LeaderboardRow[]): LeaderboardFold[] => {
+    const lowerIsBetter = lb.metric_config.lower_is_better
+    const mode = appliedCombine === "best" ? "best" : "mean"
+    const byModel = new Map<string, LeaderboardRow[]>()
+    for (const row of rows) {
+      const key = modelGroupKey(row.modelResult)
+      const list = byModel.get(key)
+      if (list) list.push(row)
+      else byModel.set(key, [row])
+    }
+    const folds: LeaderboardFold[] = []
+    for (const [modelKey, members] of byModel) {
+      const counted = members.filter(
+        (row) =>
+          isHeadlineResult(row.modelResult) &&
+          !isAssistedResult(row.modelResult.protocol_condition),
+      )
+      const combined = combineScores(
+        counted.map((row) => row.modelResult.score),
+        mode,
+        lowerIsBetter,
+      )
+      if (!combined) {
+        for (const row of members) folds.push({ ...soloFold(row), rank: 0 })
+        continue
+      }
+      // The reading closest to the reported number stands for the model's
+      // metadata (name, developer, release date). The score is the fold's.
+      const representative = [...counted].sort(
+        (a, b) =>
+          Math.abs(a.modelResult.score - combined.score) -
+          Math.abs(b.modelResult.score - combined.score),
+      )[0]
+      folds.push({
+        key: `combined|${modelKey}`,
+        rank: 0,
+        headlineRow: representative,
+        members,
+        score: combined.score,
+        normalizedScore: normalizeScore(combined.score),
+        runCount: combined.n,
+        minScore: combined.min,
+        maxScore: combined.max,
+        assistedCount: members.length - counted.length,
+        combined: { mode, sources: combined.n },
+      })
+    }
+    const direction = lowerIsBetter ? 1 : -1
+    folds.sort(
+      (a, b) =>
+        Number(b.combined != null) - Number(a.combined != null) ||
+        (a.score - b.score) * direction ||
+        (a.headlineRow.modelResult.model_info.name ?? "").localeCompare(
+          b.headlineRow.modelResult.model_info.name ?? "",
+        ),
+    )
+    // No stated direction (sources disagree): nothing takes a standing.
+    const ranks = scoreStandings(
+      folds,
+      (fold) => fold.score,
+      (fold) => lowerIsBetter != null && fold.combined != null,
+    )
+    return folds.map((fold, index) => ({ ...fold, rank: ranks[index] }))
+  }
+
   const foldedLeaderboardGroups = useMemo<LeaderboardFold[]>(() => {
     if (flatRunView) return visibleRows.map(soloFold)
+    if (combineSources) return combineSourceFolds(visibleRows)
     const folds: LeaderboardFold[] = []
     for (const members of leaderboardGroups) {
       const split = splitFoldMembers(members)
@@ -1699,7 +1859,7 @@ export function EvalDetail({
     }
     return folds
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [flatRunView, leaderboardGroups, visibleRows, normalizeScore])
+  }, [flatRunView, combineSources, appliedCombine, leaderboardGroups, visibleRows, normalizeScore])
 
   const orderedLeaderboardRows = useMemo(() => {
     // A protocol axis is the one sort that reads a run rather than a
@@ -1826,6 +1986,15 @@ export function EvalDetail({
    *  than repeated samples of one quantity. */
   const foldRangeLabel = (fold: LeaderboardFold): string | null => {
     const parts: string[] = []
+    if (fold.combined) {
+      // A combined row's number is a statistic, so the label names the
+      // statistic and the spread it summarises.
+      const label = combineLabel(fold.combined.mode, fold.combined.sources)
+      if (!label) return null
+      return fold.maxScore - fold.minScore > 1e-9
+        ? `${label} · ${formatRawScore(fold.minScore)}–${formatRawScore(fold.maxScore)}`
+        : label
+    }
     if (fold.runCount > 1) {
       parts.push(
         fold.maxScore - fold.minScore > 1e-9
@@ -1874,7 +2043,7 @@ export function EvalDetail({
   useEffect(() => {
     setLeaderboardPage(1)
     setExpandedRows({})
-  }, [protocolFilterKey, flatRunView, activeMetricResetKey])
+  }, [protocolFilterKey, flatRunView, activeMetricResetKey, appliedCombine, sourceSelection])
 
   // First click on a column picks a sensible initial direction (alpha
   // for text, "best/most-recent first" for numeric/date). Second click
@@ -2122,7 +2291,7 @@ export function EvalDetail({
   ) : null
 
   return (
-    <div className="space-y-12">
+    <div className="space-y-8">
       {/* HERO ------------------------------------------------ */}
       <header className="motion-academic-enter">
         {evaluatorList.length > 0 && (
@@ -2157,7 +2326,7 @@ export function EvalDetail({
           className="font-bold tracking-[-0.025em]"
           style={{ fontSize: "clamp(40px, 5vw, 60px)", lineHeight: 1.04, margin: "0 0 12px" }}
         >
-          {lb.evaluation_name}
+          {displayName}
         </h1>
         <div
           className="mb-6 flex flex-wrap items-center gap-3 font-mono text-[11px] uppercase tracking-[0.12em]"
@@ -2169,8 +2338,12 @@ export function EvalDetail({
               <span style={{ color: "var(--fg-subtle)" }}>·</span>
             </>
           )}
-          <span>{effectiveHeroScoreType}</span>
-          <span style={{ color: "var(--fg-subtle)" }}>·</span>
+          {effectiveHeroScoreType && (
+            <>
+              <span>{effectiveHeroScoreType}</span>
+              <span style={{ color: "var(--fg-subtle)" }}>·</span>
+            </>
+          )}
           <span>
             {primaryMetricPrefix}
             {effectiveHeroLowerIsBetter == null
@@ -2181,10 +2354,12 @@ export function EvalDetail({
                 ? "Lower is better ↓"
                 : "Higher is better ↑"}
           </span>
-          {lb.derived_tags && lb.derived_tags.length > 0 && (
+          {/* "general" is the taxonomy's catch-all, not a category; the
+              glance band below carries the benchmark's filed category. */}
+          {lb.derived_tags && lb.derived_tags.some((t) => t !== "general") && (
             <>
               <span style={{ color: "var(--fg-subtle)" }}>·</span>
-              <span>{lb.derived_tags.map(tagLabel).join(", ")}</span>
+              <span>{lb.derived_tags.filter((t) => t !== "general").map(tagLabel).join(", ")}</span>
             </>
           )}
           {lb.tags?.languages && lb.tags.languages.length > 0 && (
@@ -2266,6 +2441,10 @@ export function EvalDetail({
         />
       )}
 
+      {/* AT A GLANCE — what the record says about this benchmark, before
+          the card and the leaderboard. */}
+      <BenchmarkGlanceBand benchmarkId={summary.is_slice ? null : summary.benchmark_id} />
+
       {/* BENCHMARK CARD — top-level collapsible. In Researcher view it
           defaults open (methodology is the headline). In Summary view
           it defaults collapsed so non-technical readers aren't drowned
@@ -2276,7 +2455,9 @@ export function EvalDetail({
           card={summary.benchmark_card}
           sourcePath={summary.benchmark_card_source_path}
           isResearchView={isResearchView}
-          defaultOpen={isResearchView}
+          // Collapsed by default: the at-a-glance band above carries the
+          // summary, and the signals below should not sit a screen away.
+          defaultOpen={false}
           defaultRisksOpen={false}
           evaluationName={summary.evaluation_name}
           sourceDataFallback={
@@ -2355,7 +2536,7 @@ export function EvalDetail({
               <div className="kicker mb-3">
                 {isResearchView ? "Metric specification" : "Reading context"}
               </div>
-              <dl className="ec-datalist">
+              <dl className="ec-datalist compact">
                 <dt>Composite</dt>
                 <dd>{summary.composite_benchmark_name}</dd>
                 <dt>{isResearchView ? "Benchmark ID" : "What this covers"}</dt>
@@ -2591,6 +2772,100 @@ export function EvalDetail({
             </div>
           )}
 
+          {/* SOURCES — merged pages only. Which sources feed the table,
+              and how a model that several of them measured becomes one
+              row. The sentence underneath always states the rule in
+              force, so the reader never has to infer it from the rows. */}
+          {canCombineSources && mergedSources && (
+            <div
+              className="mb-4 border border-[color:var(--border-soft)] bg-[color:var(--bg-warm)] px-4 py-3"
+              data-testid="source-controls"
+            >
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                <span className="kicker kicker-fg">Sources</span>
+                <div className="flex flex-wrap gap-1.5" role="group" aria-label="Sources included">
+                  <button
+                    type="button"
+                    className={`ec-pill ${sourceSelection.length === 0 ? "on" : ""}`}
+                    aria-pressed={sourceSelection.length === 0}
+                    onClick={() => setSourceSelection([])}
+                  >
+                    All {mergedSources.length}
+                  </button>
+                  {mergedSources.map((source) => {
+                    const on = selectedSourceSet.has(source.slug)
+                    return (
+                      <button
+                        key={source.slug}
+                        type="button"
+                        className={`ec-pill ${on ? "on" : ""}`}
+                        aria-pressed={on}
+                        onClick={() => toggleSource(source.slug)}
+                        title={`${source.models.toLocaleString()} ${source.models === 1 ? "model" : "models"} reported by ${source.name}`}
+                        style={{ textTransform: "none", letterSpacing: "0.02em" }}
+                      >
+                        {source.name}
+                        <span className="ml-1.5 tabular-nums" style={{ opacity: 0.6 }}>
+                          {source.models.toLocaleString()}
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+              <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+                <span className="kicker kicker-fg">Combine</span>
+                <div className="ec-mode-toggle" role="group" aria-label="How sources are combined">
+                  {SOURCE_COMBINE_OPTIONS.map((option) => (
+                    <button
+                      key={option.id}
+                      type="button"
+                      className={sourceCombine === option.id ? "on" : ""}
+                      aria-pressed={sourceCombine === option.id}
+                      onClick={() => setSourceCombine(option.id)}
+                      title={option.hint}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <p className="mt-2.5 text-[12px] leading-[1.6]" style={{ color: "var(--fg-muted)" }}>
+                {(() => {
+                  const scope =
+                    sourceSelection.length === 0
+                      ? `all ${mergedSources.length} sources`
+                      : sourceSelection.length === 1
+                        ? (mergedSources.find((s) => s.slug === sourceSelection[0])?.name ?? "1 source")
+                        : `${sourceSelection.length} selected sources`
+                  if (flatRunView && combineSources) {
+                    return `Sorting or filtering by a protocol setting asks about individual readings, so every reading from ${scope} is listed on its own row.`
+                  }
+                  if (appliedCombine === "separate") {
+                    return `One row per model and source, from ${scope}. Nothing is averaged; a model appears once for each source that reports it.`
+                  }
+                  const rule =
+                    appliedCombine === "best"
+                      ? "the best score any of them reports"
+                      : "the mean of their scores"
+                  return (
+                    <>
+                      One row per model, from {scope}. Where more than one source reports a model,
+                      its score is <strong style={{ color: "var(--fg)" }}>{rule}</strong>, labelled
+                      on the row with the range; a model only one source reports shows that
+                      source&apos;s score unchanged. Ranks follow the combined scores. Expand a row
+                      for each source&apos;s own number.
+                      {sourceCombine === "best" && appliedCombine !== "best" && (
+                        <> The sources disagree on this metric&apos;s direction, so there is no
+                        &ldquo;best&rdquo; to pick and the mean is shown instead.</>
+                      )}
+                    </>
+                  )
+                })()}
+              </p>
+            </div>
+          )}
+
           {/* Folded rows versus every run. A folded row reports the
               producer's headline run, so the switch changes what is
               listed, never a score or a standing. */}
@@ -2728,7 +3003,9 @@ export function EvalDetail({
               : ""
             return (
               <>
-          {unassistedLeaderboardRows.length >= 3 && (
+          {/* The distribution / frontier panel moved to the at-a-glance band
+              at the top of the page; the embeds render it on their own. */}
+          {SHOW_LEADERBOARD_DISTRIBUTION && unassistedLeaderboardRows.length >= 3 && (
             <div className="mb-4">
               <div className="flex justify-end mb-2">
                 <EmbedButton
@@ -2817,8 +3094,21 @@ export function EvalDetail({
           )}
 
           <div className="flex items-end justify-end gap-4 mb-2">
+            {otherDeveloperCount > 0 && (
+              <label className="claims-check mr-auto" title="Known labs are shown by default. Tick to add models from every other developer.">
+                <input
+                  type="checkbox"
+                  checked={showOtherDevelopers}
+                  onChange={(e) => {
+                    setShowOtherDevelopers(e.target.checked)
+                    setLeaderboardPage(1)
+                  }}
+                />
+                Show other developers ({otherDeveloperCount})
+              </label>
+            )}
             {leaderboardNotes && leaderboardNotes.length > 0 && (
-              <div className="mr-auto space-y-1" style={{ maxWidth: 720 }}>
+              <div className={otherDeveloperCount > 0 ? "space-y-1" : "mr-auto space-y-1"} style={{ maxWidth: 720 }}>
                 {leaderboardNotes.map((note) => (
                   <p key={note} className="text-[12px] leading-[1.6]" style={{ color: "var(--fg-muted)" }}>
                     {SCALE_HARMONIZED_MARK} {note}
@@ -3002,7 +3292,7 @@ export function EvalDetail({
             {/* Desktop (≥ lg): full rich table with sortable columns,
                 row expansion, score bar, evaluator/source/release/updated. */}
             <div className="overflow-x-auto hidden lg:block">
-            <table className="ec-htable" style={{ minWidth: 980 }}>
+            <table className="ec-htable ec-htable-tight" style={{ minWidth: 980 }}>
               <thead>
                 <tr>
                   <th
@@ -3112,6 +3402,7 @@ export function EvalDetail({
                   // telling them apart — without it the run list is a column of
                   // unexplained numbers.
                   const foldSourceOf = (row: LeaderboardRow) =>
+                    mergedSourceNames.get(row.modelResult.merged_source_slug ?? "") ||
                     row.modelResult.evaluator_display_name?.trim() ||
                     row.modelResult.source_metadata.source_name?.trim() ||
                     row.modelResult.source_metadata.source_organization_name?.trim() ||
@@ -3120,6 +3411,30 @@ export function EvalDetail({
                   const foldHasSources =
                     new Set(fold.members.map((member) => foldSourceOf(member) ?? "")).size > 1
                   const foldHasAssisted = fold.assistedCount > 0
+                  // A combined row stands for several sources' readings, so
+                  // its Evaluator and Source cells describe all of them
+                  // rather than borrowing one member's.
+                  const combinedSources = fold.combined
+                    ? Array.from(
+                        new Set(
+                          fold.members
+                            .filter(
+                              (member) =>
+                                isHeadlineResult(member.modelResult) &&
+                                !isAssistedResult(member.modelResult.protocol_condition),
+                            )
+                            .map((member) => foldSourceOf(member) ?? "source"),
+                        ),
+                      )
+                    : []
+                  const isCombinedRow = combinedSources.length > 1
+                  const combinedRelationships = isCombinedRow
+                    ? new Set(
+                        fold.members.map(
+                          (member) => member.modelResult.source_metadata.evaluator_relationship,
+                        ),
+                      )
+                    : null
                   const isExpanded = expandedRows[key] ?? false
                   const slices = modelResult.score_details.details
                     ? Object.entries(modelResult.score_details.details).filter(([, value]) => typeof value === "number")
@@ -3181,6 +3496,11 @@ export function EvalDetail({
                   const isTopRank = rank === 1
                   const rankColor = rank === 1 ? "var(--accent)" : "var(--fg-muted)"
                   const isAssisted = isAssistedResult(modelResult.protocol_condition)
+                  // The metric's name under every model says nothing when
+                  // every row on the page reports the same metric.
+                  const metricLabelVaries =
+                    new Set(pagedLeaderboardRows.map((f) => f.headlineRow.modelResult.metric_source_label ?? "")).size > 1
+                  const metricSourceLabel = metricLabelVaries ? modelResult.metric_source_label : null
                   // Assisted first: an assisted row is also a non-headline
                   // row in the current contract, and "the model was told the
                   // answer" is the reason a reader needs.
@@ -3252,27 +3572,27 @@ export function EvalDetail({
                                   assisted
                                 </span>
                               )}
-                              {(judgeLabel || modelResult.metric_source_label) && (
+                              {familyLabel && (
+                                <span
+                                  className="ml-2 font-mono uppercase"
+                                  style={{ fontSize: 10, letterSpacing: "0.08em", color: "var(--fg-subtle)" }}
+                                >
+                                  {familyLabel}
+                                </span>
+                              )}
+                              {(judgeLabel || metricSourceLabel) && (
                                 <div
                                   className="mt-0.5 truncate"
                                   style={{ fontSize: 11, color: "var(--fg-muted)" }}
                                   title={judgeTooltip}
                                 >
                                   {judgeLabel}
-                                  {judgeLabel && modelResult.metric_source_label ? " · " : null}
-                                  {modelResult.metric_source_label && (
+                                  {judgeLabel && metricSourceLabel ? " · " : null}
+                                  {metricSourceLabel && (
                                     <span className="font-mono" style={{ fontSize: 10 }}>
-                                      {modelResult.metric_source_label}
+                                      {metricSourceLabel}
                                     </span>
                                   )}
-                                </div>
-                              )}
-                              {familyLabel && (
-                                <div
-                                  className="mt-0.5 font-mono uppercase truncate"
-                                  style={{ fontSize: 10, letterSpacing: "0.08em", color: "var(--fg-subtle)" }}
-                                >
-                                  {familyLabel}
                                 </div>
                               )}
                               {/* Mobile-only developer line. On desktop the
@@ -3301,8 +3621,9 @@ export function EvalDetail({
                         </td>
 
                         <td className="hidden lg:table-cell align-top">
-                          <div className="text-[13px] truncate" style={{ color: "var(--fg-muted)" }}>
-                            {modelResult.model_info.developer ?? "Unknown developer"}
+                          <div className="flex items-center gap-2 text-[13px]" style={{ color: "var(--fg-muted)" }}>
+                            <LabLogo developer={modelResult.model_info.developer} />
+                            <span className="truncate">{modelResult.model_info.developer ?? "Unknown developer"}</span>
                           </div>
                         </td>
 
@@ -3342,9 +3663,31 @@ export function EvalDetail({
                               this same number. Caption shows shot/CoT
                               setup or a differing dataset name when
                               available; otherwise it's omitted. */}
-                          <div className="flex items-baseline justify-end gap-2 tabular-nums" style={{ fontSize: 15, fontWeight: 600 }}>
+                          <div className="flex items-center justify-end gap-3 tabular-nums" style={{ fontSize: 15, fontWeight: 600 }}>
+                            {/* The bar sits beside the number, so a row is
+                                one line tall. A combined row carries one
+                                dot per source on the same track. */}
+                            <span className="ec-scorebar hidden md:block" aria-hidden>
+                              <span
+                                className="fill"
+                                style={{
+                                  width: `${Math.max(2, normalizedScore * 100)}%`,
+                                  opacity: isTopRank ? 1 : 0.35 + 0.45 * normalizedScore,
+                                }}
+                              />
+                              {isCombinedRow &&
+                                fold.maxScore - fold.minScore > 1e-9 &&
+                                foldUnassistedRows(fold).map((member) => (
+                                  <span
+                                    key={`tick-${member.key}`}
+                                    className="tick"
+                                    title={`${foldSourceOf(member) ?? "source"}: ${formatRawScore(member.modelResult.score)}`}
+                                    style={{ left: `${Math.min(100, Math.max(0, member.normalizedScore * 100))}%` }}
+                                  />
+                                ))}
+                            </span>
                             <RescaledMark modelResult={modelResult} />
-                            <span>{formatRawScore(fold.score, undefined)}</span>
+                            <span style={{ minWidth: 52 }}>{formatRawScore(fold.score, undefined)}</span>
                           </div>
                           {isFolded && foldRangeLabel(fold) && (
                             // The row reports ONE run's score, so it has to
@@ -3354,31 +3697,16 @@ export function EvalDetail({
                             // is not evidence about the rest.
                             <div
                               className="mt-0.5 text-right"
-                              style={{ fontSize: 10, color: "var(--fg-subtle)" }}
-                              title={`This row reports the run the producer picked as ${modelResult.model_info.name}'s headline report on this page. Expand it to see every run the study reported.`}
+                              style={{ fontSize: 10, color: fold.combined ? "var(--fg-muted)" : "var(--fg-subtle)" }}
+                              title={
+                                fold.combined
+                                  ? `${combinedSources.join(", ")} each report ${modelResult.model_info.name}. This row shows the ${fold.combined.mode === "best" ? "best" : "mean"} of their scores; expand it for each source's own number.`
+                                  : `This row reports the run the producer picked as ${modelResult.model_info.name}'s headline report on this page. Expand it to see every run the study reported.`
+                              }
                             >
                               {foldRangeLabel(fold)}
                             </div>
                           )}
-                          <div
-                            className="mt-1 hidden md:block"
-                            style={{
-                              position: "relative",
-                              height: 4,
-                              background: "var(--bg-surface)",
-                              overflow: "hidden",
-                            }}
-                          >
-                            <div
-                              style={{
-                                position: "absolute",
-                                inset: 0,
-                                width: `${Math.max(2, normalizedScore * 100)}%`,
-                                background: isTopRank ? "var(--accent)" : "var(--fg-muted)",
-                                opacity: isTopRank ? 1 : 0.55,
-                              }}
-                            />
-                          </div>
                           {setupLabel && (
                             <div
                               className="mt-1 font-mono uppercase truncate text-right"
@@ -3417,17 +3745,48 @@ export function EvalDetail({
                               padding: "2px 6px",
                               letterSpacing: "0.08em",
                               whiteSpace: "nowrap",
-                              background: isThirdParty ? "var(--accent)" : "var(--bg-surface)",
-                              color: isThirdParty ? "var(--accent-fg)" : "var(--fg-muted)",
-                              border: isThirdParty ? "none" : "1px solid var(--border-soft)",
+                              background:
+                                isThirdParty && !(combinedRelationships && combinedRelationships.size > 1)
+                                  ? "var(--accent)"
+                                  : "var(--bg-surface)",
+                              color:
+                                isThirdParty && !(combinedRelationships && combinedRelationships.size > 1)
+                                  ? "var(--accent-fg)"
+                                  : "var(--fg-muted)",
+                              border:
+                                isThirdParty && !(combinedRelationships && combinedRelationships.size > 1)
+                                  ? "none"
+                                  : "1px solid var(--border-soft)",
                             }}
+                            title={
+                              combinedRelationships && combinedRelationships.size > 1
+                                ? "This row combines self-reported and third-party readings."
+                                : undefined
+                            }
                           >
-                            {evaluatorTag}
+                            {combinedRelationships && combinedRelationships.size > 1 ? "MIXED" : evaluatorTag}
                           </span>
                         </td>
 
-                        <td className="num hidden lg:table-cell align-top">
-                          {sourceTypeLabel ? (
+                        <td className="num hidden lg:table-cell align-top whitespace-nowrap">
+                          {isCombinedRow ? (
+                            <span
+                              className="inline-flex flex-col items-end"
+                              style={{ fontSize: 11, color: "var(--fg-muted)", lineHeight: 1.45 }}
+                              title={combinedSources.join(", ")}
+                            >
+                              {combinedSources.slice(0, 2).map((name) => (
+                                <span key={name} className="font-mono" style={{ maxWidth: 150, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                                  {name}
+                                </span>
+                              ))}
+                              {combinedSources.length > 2 && (
+                                <span className="font-mono" style={{ color: "var(--fg-subtle)" }}>
+                                  +{combinedSources.length - 2} more
+                                </span>
+                              )}
+                            </span>
+                          ) : sourceTypeLabel ? (
                             <span className="inline-flex items-center justify-end gap-1">
                               {sourceEvaluatorName ? (
                                 <EvaluatorName
@@ -3470,7 +3829,7 @@ export function EvalDetail({
                         </td>
 
                         <td
-                          className="num hidden xl:table-cell align-top font-mono tabular-nums"
+                          className="num hidden xl:table-cell align-top font-mono tabular-nums whitespace-nowrap"
                           style={{ fontSize: 11, color: "var(--fg-muted)" }}
                         >
                           {modelResult.model_info.release_date
@@ -4611,7 +4970,7 @@ function MultiMetricLeaderboard({
           )
         }
 
-        if (distSeries.length === 0) return null
+        if (distSeries.length === 0 || !SHOW_LEADERBOARD_DISTRIBUTION) return null
         const targetDistKey = activeRootMetric?.column_key ?? primaryMetricKey
         return (
           <div className="mb-4">

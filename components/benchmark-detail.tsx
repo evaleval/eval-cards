@@ -1,6 +1,11 @@
 "use client"
 
 // Force recompile
+import type { ModelGlance } from "@/lib/glance"
+import { LabLogo } from "@/components/lab-logo"
+import { areaColor, areaOf } from "@/lib/benchmark-areas"
+import { InlineField, ModelGlanceBand } from "@/components/glance"
+import { categoryLabel } from "@/lib/benchmark-tags"
 import Link from "next/link"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { useAudienceMode } from "@/components/audience-mode-provider"
@@ -2389,6 +2394,9 @@ export function buildBenchmarkHistograms({
   return result
 }
 
+/** The family / category plot controls belong to the retired plot grids. */
+const LEGACY_PLOT_CONTROLS: boolean = false
+
 export function BenchmarkDetail({
   summary,
   benchmarkCards,
@@ -2404,6 +2412,54 @@ export function BenchmarkDetail({
   const isResearchView = mode === "research"
   const router = useRouter()
   const pathname = usePathname()
+  // Where this model stands on each benchmark (rank among all models with
+  // a comparable score), for the Rank column of the list below.
+  const [standings, setStandings] = useState<Map<string, { rank: number; total: number }>>(new Map())
+  const [benchmarkOrder, setBenchmarkOrder] = useState<Map<string, number>>(new Map())
+  const [benchmarkInfo, setBenchmarkInfo] = useState<Map<string, ModelGlance["benchmarks"][number]>>(new Map())
+  const [fieldModelKey, setFieldModelKey] = useState("")
+  // Until the standings arrive a row cannot know whether it has a plot, so
+  // it says it is loading rather than that it has none.
+  const [standingsLoaded, setStandingsLoaded] = useState(false)
+  // Category for every benchmark, plottable or not.
+  const [benchmarkCategories, setBenchmarkCategories] = useState<Map<string, string>>(new Map())
+  const [relatedGroupById, setRelatedGroupById] = useState<Map<string, string>>(new Map())
+  useEffect(() => {
+    const controller = new AbortController()
+    fetch("/api/benchmark-categories", { signal: controller.signal })
+      .then((r) => (r.ok ? r.json() : {}))
+      .then((map: Record<string, [string, string | null]>) => {
+        const entries = Object.entries(map)
+        setBenchmarkCategories(new Map(entries.map(([id, [category]]) => [id, category])))
+        setRelatedGroupById(new Map(entries.filter(([, [, g]]) => g).map(([id, [, g]]) => [id, g as string])))
+      })
+      .catch(() => {})
+    return () => controller.abort()
+  }, [])
+  const standingsRouteId = comparisonRouteIdOf(summary)
+  useEffect(() => {
+    if (!standingsRouteId) return
+    const controller = new AbortController()
+    fetch(`/api/model-glance?id=${encodeURIComponent(standingsRouteId)}`, { signal: controller.signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((g: ModelGlance | null) => {
+        const map = new Map<string, { rank: number; total: number }>()
+        const order = new Map<string, number>()
+        ;(g?.benchmarks ?? []).forEach((b, i) => {
+          order.set(b.id, i)
+          // A rank needs a field: fewer than five models is not a standing.
+          if (b.total >= 5) map.set(b.id, { rank: b.rank, total: b.total })
+        })
+        setStandings(map)
+        setBenchmarkOrder(order)
+        setBenchmarkInfo(new Map((g?.benchmarks ?? []).map((b) => [b.id, b])))
+        // Older cached payloads carry no modelKey; the route id is the same key.
+        setFieldModelKey(g?.modelKey || standingsRouteId)
+        setStandingsLoaded(true)
+      })
+      .catch(() => {})
+    return () => controller.abort()
+  }, [standingsRouteId])
   const searchParams = useSearchParams()
   const [benchmarkSearch, setBenchmarkSearch] = useState("")
   // Sort dropdown was removed — ordering is driven by the source/category
@@ -2635,6 +2691,19 @@ export function BenchmarkDetail({
     () => Object.values(summary.evaluations_by_tag).flat(),
     [summary.evaluations_by_tag]
   )
+  // Who reported each of this model's evaluations, by evaluation id: the
+  // list's source chips colour the lab's own reports apart from third
+  // parties'. Both id spellings are keyed (eval_summary_id is the raw
+  // warehouse id the comparison index uses).
+  const relationshipByEvalId = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const evaluation of allEvaluations) {
+      const rel = evaluation.source_metadata?.evaluator_relationship
+      if (!rel) continue
+      for (const id of [evaluation.eval_summary_id, evaluation.evaluation_id]) if (id) map.set(id, rel)
+    }
+    return map
+  }, [allEvaluations])
   
   const reportingStats = useMemo(() => {
     const organizations = new Set<string>()
@@ -3460,7 +3529,9 @@ export function BenchmarkDetail({
   // overlaps (cross-suite comparison) when this model has any, falling back to
   // source when it has none so the section never opens empty. Source remains
   // one click away for the full result set.
-  const groupingMode = pickedGroupingMode ?? (overlapsRows.length > 0 ? "overlaps" : "source")
+  // One view: a list with a row per benchmark. The source / category plot
+  // grids it used to alternate with are retired.
+  const groupingMode: "source" | "category" | "overlaps" = pickedGroupingMode ?? "overlaps"
 
   // Overlaps rows after the Show toggle + search box — shared by the §4
   // header count and the overlaps table so the two never disagree.
@@ -5217,7 +5288,7 @@ export function BenchmarkDetail({
   }
 
   return (
-    <div className="space-y-12">
+    <div className="space-y-9">
       {!embedReportedMetricsOnly && (
       <>
       {/* ============================================================
@@ -5228,43 +5299,71 @@ export function BenchmarkDetail({
         <div className="mt-3 flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">
           <div className="min-w-0">
             <h1 className="ec-page-h1">{getModelDisplayName(summary.model_info.name)}</h1>
-            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-[color:var(--fg-muted)]">
-              <span>{getOrganizationDisplayName(summary.model_info.developer)}</span>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <span className="model-chip lead">
+                <LabLogo developer={getOrganizationDisplayName(summary.model_info.developer)} size={20} />
+                {getOrganizationDisplayName(summary.model_info.developer)}
+              </span>
               {summary.model_info.release_date && (
-                <>
-                  <span className="text-[color:var(--fg-subtle)]">·</span>
-                  <span>Released {formatDate(summary.model_info.release_date).split(",")[0]}</span>
-                </>
+                <span className="model-chip">
+                  <i>Released</i>
+                  {formatDate(summary.model_info.release_date).split(",")[0]}
+                </span>
               )}
-              {summary.model_info.additional_details?.deployment_context && (
-                <>
-                  <span className="text-[color:var(--fg-subtle)]">·</span>
-                  <span>{summary.model_info.additional_details.deployment_context}</span>
-                </>
+              {((summary.model_info.modalities?.input?.length ?? 0) > 0 ||
+                (summary.model_info.modalities?.output?.length ?? 0) > 0) && (
+                <span className="model-chip">
+                  <i>Modalities</i>
+                  {summary.model_info.modalities?.input?.join(", ") || "text"} →{" "}
+                  {summary.model_info.modalities?.output?.join(", ") || "text"}
+                </span>
               )}
               {formatParamsBillions(summary.model_info.additional_details?.params_billions) && (
-                <>
-                  <span className="text-[color:var(--fg-subtle)]">·</span>
-                  <span>{formatParamsBillions(summary.model_info.additional_details?.params_billions)}</span>
-                </>
+                <span className="model-chip">
+                  <i>Size</i>
+                  {formatParamsBillions(summary.model_info.additional_details?.params_billions)}
+                </span>
               )}
-              {/* model-resolution-rework: served-by inference platform (nullable). */}
+              {summary.model_info.additional_details?.deployment_context && (
+                <span className="model-chip">
+                  <i>Access</i>
+                  {summary.model_info.additional_details.deployment_context}
+                </span>
+              )}
               {summary.model_info.inference_platform && (
-                <>
-                  <span className="text-[color:var(--fg-subtle)]">·</span>
-                  <span>Served by {summary.model_info.inference_platform}</span>
-                </>
+                <span className="model-chip">
+                  <i>Served by</i>
+                  {summary.model_info.inference_platform}
+                </span>
               )}
+              <span className="model-chip id" title="System id">
+                {summary.model_info.id}
+              </span>
             </div>
           </div>
 
-          <div className="lg:w-[280px]">
-            <div className="kicker mb-2">Identifier</div>
-            <div className="font-mono text-[12px] text-[color:var(--fg)] break-all">
-              ec/models/{summary.model_info.id}
-            </div>
-            <div className="mt-4 flex items-center gap-2">
-              <span className="kicker shrink-0">Documented</span>
+          <div className="lg:w-[340px]">
+            {evaluatorMix.grand > 0 && (
+              <div className="model-who">
+                <div className="kicker mb-2">Who reported its {evaluatorMix.grand} results</div>
+                <div className="who-bar" role="img" aria-label={`${evaluatorMix.firstTotal} from the lab, ${evaluatorMix.thirdTotal} from third parties`}>
+                  {evaluatorMix.firstTotal > 0 && <span style={{ flexGrow: evaluatorMix.firstTotal, background: "var(--fg)" }} />}
+                  {evaluatorMix.thirdTotal > 0 && <span style={{ flexGrow: evaluatorMix.thirdTotal, background: "var(--accent)" }} />}
+                  {evaluatorMix.collabTotal + evaluatorMix.otherTotal > 0 && (
+                    <span style={{ flexGrow: evaluatorMix.collabTotal + evaluatorMix.otherTotal, background: "var(--fg-subtle)" }} />
+                  )}
+                </div>
+                <div className="model-who-legend">
+                  <span><i style={{ background: "var(--fg)" }} /><b>{evaluatorMix.firstTotal}</b> lab&apos;s own</span>
+                  <span><i style={{ background: "var(--accent)" }} /><b>{evaluatorMix.thirdTotal}</b> third party</span>
+                  {evaluatorMix.collabTotal + evaluatorMix.otherTotal > 0 && (
+                    <span><i style={{ background: "var(--fg-subtle)" }} /><b>{evaluatorMix.collabTotal + evaluatorMix.otherTotal}</b> other</span>
+                  )}
+                </div>
+              </div>
+            )}
+            <div className="mt-3 flex items-center gap-2">
+              <span className="kicker shrink-0" title="Share of results that disclose every setup item that applies">Documented</span>
               <div className="relative h-[3px] flex-1 bg-[color:var(--bg-surface)]">
                 <div
                   className="absolute inset-y-0 left-0 bg-[color:var(--accent)]"
@@ -5274,9 +5373,6 @@ export function BenchmarkDetail({
               <span className="font-mono text-[11px] tabular-nums text-[color:var(--fg)]">
                 {documentedPct}%
               </span>
-            </div>
-            <div className="mt-1 text-right font-mono text-[10px] uppercase tracking-[0.15em] text-[color:var(--fg-subtle)]">
-              {Math.max(0, reproducibilityResultsTotal - reproducibilityGapCount)} / {reproducibilityResultsTotal} reported
             </div>
 
             {/* model-resolution-rework: lineage + resolution provenance.
@@ -5317,303 +5413,12 @@ export function BenchmarkDetail({
         </div>
       </header>
 
-      {/* ============================================================
-         Lede — paper-style abstract
-         ============================================================ */}
-      <section>
-        {isResearchView ? (
-          <div className="space-y-3 max-w-[64rem]">
-            {activeMetricOption ? (
-              <p className="text-[16px] leading-[1.7] text-[color:var(--fg)]">
-                <strong>{getModelDisplayName(summary.model_info.name)}</strong> reports{" "}
-                <strong>{activeMetricOption.label}</strong> across{" "}
-                <strong>{benchmarkGroups.length}</strong> of{" "}
-                <strong>{baselineBenchmarkGroups.length}</strong> benchmark{baselineBenchmarkGroups.length === 1 ? "" : "s"} ({scopedReportingStats.resultCount} report{scopedReportingStats.resultCount === 1 ? "" : "s"}), sourced from{" "}
-                <strong>{scopedReportingStats.organizationCount}</strong> reporting organization{scopedReportingStats.organizationCount === 1 ? "" : "s"} ({scopedReportingStats.sourceTypeCount} source type{scopedReportingStats.sourceTypeCount === 1 ? "" : "s"}).{" "}
-                {scopedReportingStats.missingGenerationConfigs > 0
-                  ? `${scopedReportingStats.missingGenerationConfigs} ${scopedReportingStats.missingGenerationConfigs === 1 ? "entry is" : "entries are"} missing generation config, limiting cross-slice comparability.`
-                  : "Generation configuration is present across the filtered result set."}
-              </p>
-            ) : (
-              <p className="text-[16px] leading-[1.7] text-[color:var(--fg)]">
-                <strong>{getModelDisplayName(summary.model_info.name)}</strong> reports{" "}
-                <strong>{summary.total_evaluations}</strong> result{summary.total_evaluations === 1 ? "" : "s"} across{" "}
-                <strong>{baselineBenchmarkGroups.length}</strong> benchmark{baselineBenchmarkGroups.length === 1 ? "" : "s"}, sourced from{" "}
-                <strong>{reportingStats.organizationCount}</strong> reporting organization{reportingStats.organizationCount === 1 ? "" : "s"} ({reportingStats.sourceTypeCount} source type{reportingStats.sourceTypeCount === 1 ? "" : "s"}).{" "}
-                {reportingStats.missingGenerationConfigs > 0
-                  ? `${reportingStats.missingGenerationConfigs} entries are missing generation config, limiting cross-slice comparability.`
-                  : "Generation configuration is present across the result set."}
-              </p>
-            )}
-            {(setupDrivenBenchmarkCount > 0 || sliceDrivenBenchmarkCount > 0) && (
-              <p className="text-[13px] leading-[1.7] text-[color:var(--fg-muted)]">
-                Of the {activeMetricOption ? "matching" : "reported"} benchmarks,{" "}
-                <span
-                  className="text-[color:var(--fg)]"
-                  title="The reporter recorded distinct setup variants (e.g. with vs. without chain-of-thought) for this benchmark"
-                >
-                  {setupDrivenBenchmarkCount}
-                </span>{" "}
-                break out by setup variant and{" "}
-                <span
-                  className="text-[color:var(--fg)]"
-                  title="The reporter recorded distinct slices (e.g. subject-level or difficulty-level sub-scores)"
-                >
-                  {sliceDrivenBenchmarkCount}
-                </span>{" "}
-                break out by slice.
-                {scopedReportingStats.libraryList.length > 0 && (
-                  <>
-                    {" "}Scores come from these evaluation harnesses:{" "}
-                    <span className="text-[color:var(--fg)]">{scopedReportingStats.libraryList.join(", ")}</span>.
-                  </>
-                )}
-              </p>
-            )}
-          </div>
-        ) : (
-          <div className="max-w-[64rem]">
-            <ModelPolicyOverview
-              modelName={getModelDisplayName(summary.model_info.name)}
-              policySummary={modelPolicySummary}
-              scaleNote={modelSizeCaveat}
-            />
-          </div>
-        )}
-      </section>
+      {/* AT A GLANCE — where this model stands across the corpus. */}
+      <ModelGlanceBand
+        routeId={comparisonRouteIdOf(summary)}
+        modelName={getModelDisplayName(summary.model_info.name)}
+      />
 
-      {/* ============================================================
-         §1 Identification — hairline data list
-         ============================================================ */}
-      <section>
-        <div className="section-head">
-          <h2>
-            <span className="font-mono text-[12px] tracking-[0.1em] text-[color:var(--accent)] mr-3">§1</span>
-            Identification
-          </h2>
-          <span className="micro-meta-link font-mono text-[11px] tracking-[0.1em]">Model record</span>
-        </div>
-        <dl className="ec-datalist max-w-[64rem]">
-          <dt>Model name</dt>
-          <dd>{getModelDisplayName(summary.model_info.name)}</dd>
-
-          <dt>Developer</dt>
-          <dd>{getOrganizationDisplayName(summary.model_info.developer)}</dd>
-
-          {summary.model_info.model_version && (
-            <>
-              <dt>Version</dt>
-              <dd>{summary.model_info.model_version}</dd>
-            </>
-          )}
-
-          {summary.model_info.release_date && (
-            <>
-              <dt>Released</dt>
-              <dd>{formatDate(summary.model_info.release_date).split(",")[0]}</dd>
-            </>
-          )}
-
-          {formatParamsBillions(summary.model_info.additional_details?.params_billions) && (
-            <>
-              <dt>Parameters</dt>
-              <dd>{formatParamsBillions(summary.model_info.additional_details?.params_billions)}</dd>
-            </>
-          )}
-
-          {(summary.model_info.architecture || summary.model_info.inference_engine) && (
-            <>
-              <dt>Architecture</dt>
-              <dd>{summary.model_info.architecture || summary.model_info.inference_engine}</dd>
-            </>
-          )}
-
-          {((summary.model_info.modalities?.input?.length ?? 0) > 0 || (summary.model_info.modalities?.output?.length ?? 0) > 0) && (
-            <>
-              <dt>Modalities</dt>
-              <dd>
-                {(summary.model_info.modalities?.input?.join(", ") || "Text")} → {(summary.model_info.modalities?.output?.join(", ") || "Text")}
-              </dd>
-            </>
-          )}
-
-          {summary.model_info.additional_details?.deployment_context && (
-            <>
-              <dt>Access</dt>
-              <dd>{summary.model_info.additional_details.deployment_context}</dd>
-            </>
-          )}
-
-          <dt>System ID</dt>
-          <dd className="font-mono text-[13px]">{summary.model_info.id}</dd>
-
-          {summary.model_info.model_url && (
-            <>
-              <dt>Reference</dt>
-              <dd>
-                <a
-                  href={summary.model_info.model_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-[color:var(--accent)] hover:text-[color:var(--accent-hover)]"
-                >
-                  {summary.model_info.model_url.replace(/^https?:\/\//, "").replace(/\/$/, "")}
-                  <ExternalLink className="h-3 w-3" />
-                </a>
-              </dd>
-            </>
-          )}
-
-          <dt>Updated</dt>
-          <dd>{formatDate(summary.last_updated).split(",")[0]}</dd>
-        </dl>
-      </section>
-
-      {/* ============================================================
-         §2 Benchmark coverage
-         ============================================================ */}
-      <section>
-        <div className="section-head">
-          <h2>
-            <span className="font-mono text-[12px] tracking-[0.1em] text-[color:var(--accent)] mr-3">§2</span>
-            Benchmark coverage
-            {activeMetricOption && (
-              <span className="ml-2 font-mono text-[12px] font-normal text-[color:var(--accent)]">
-                · {activeMetricOption.label}
-              </span>
-            )}
-          </h2>
-          <span className="font-mono text-[10px] uppercase tracking-[0.15em] text-[color:var(--fg-subtle)]">
-            {activeMetricOption
-              ? `${benchmarkGroups.length} of ${baselineBenchmarkGroups.length} ${baselineBenchmarkGroups.length === 1 ? "benchmark" : "benchmarks"} · ${activeMetricOption.label}`
-              : `${filteredBenchmarkGroups.length} shown · ${baselineBenchmarkGroups.length} reported`}
-          </span>
-        </div>
-
-        <p className="text-[14px] leading-[1.7] text-[color:var(--fg-muted)] max-w-[64rem] mb-6">
-          {isResearchView
-            ? "Benchmark-first view of this model's reported results, grouped by category."
-            : "The public evidence behind this model, grouped by category. The strongest and most variable signals are listed first."}
-          {policyHighlights.length > 0 && !isResearchView && (
-            <>
-              {" "}
-              <span className="text-[color:var(--fg)]">{policyHighlights.length} headline finding{policyHighlights.length === 1 ? "" : "s"}.</span>
-            </>
-          )}
-        </p>
-
-        {/* Strong / Weak / Spread — hairline rows */}
-        {(strongRankedBenchmarks.length > 0 || weakRankedBenchmarks.length > 0 || repeatedBenchmarkCount > 0) && (
-          <dl className="ec-datalist max-w-[64rem] mb-8">
-            {strongRankedBenchmarks.length > 0 && (
-              <>
-                <dt>Ranks high in</dt>
-                <dd>
-                  <div className="flex flex-wrap gap-1.5">
-                    {strongRankedBenchmarks.map((group) => {
-                      const rank = getGroupPeerRank(group)
-                      return (
-                        <button
-                          key={`strong-${group.key}`}
-                          type="button"
-                          onClick={() => jumpToDeepDive(group.key)}
-                          className="ec-tag outline hover:border-[color:var(--accent)] hover:text-[color:var(--accent)] transition-colors"
-                          title={group.title}
-                        >
-                          <span className="truncate max-w-[14rem] normal-case tracking-normal text-[12px] font-medium text-[color:var(--fg)]">
-                            {group.title}
-                          </span>
-                          {rank && rank.total > 0 && (
-                            <span className="font-mono tabular-nums text-[color:var(--fg-muted)]">
-                              #{rank.position}/{rank.total}
-                            </span>
-                          )}
-                        </button>
-                      )
-                    })}
-                  </div>
-                </dd>
-              </>
-            )}
-            {weakRankedBenchmarks.length > 0 && (
-              <>
-                <dt>Ranks low in</dt>
-                <dd>
-                  <div className="flex flex-wrap gap-1.5">
-                    {weakRankedBenchmarks.map((group) => {
-                      const rank = getGroupPeerRank(group)
-                      return (
-                        <button
-                          key={`weak-${group.key}`}
-                          type="button"
-                          onClick={() => jumpToDeepDive(group.key)}
-                          className="ec-tag outline hover:border-[color:var(--accent)] hover:text-[color:var(--accent)] transition-colors"
-                          title={group.title}
-                        >
-                          <span className="truncate max-w-[14rem] normal-case tracking-normal text-[12px] font-medium text-[color:var(--fg)]">
-                            {group.title}
-                          </span>
-                          {rank && rank.total > 0 && (
-                            <span className="font-mono tabular-nums text-[color:var(--fg-muted)]">
-                              #{rank.position}/{rank.total}
-                            </span>
-                          )}
-                        </button>
-                      )
-                    })}
-                  </div>
-                </dd>
-              </>
-            )}
-            {repeatedBenchmarkCount > 0 && (
-              <>
-                <dt>Slice spread</dt>
-                <dd>
-                  {repeatedBenchmarkCount} benchmark{repeatedBenchmarkCount === 1 ? "" : "s"} include multiple slices or setups.
-                </dd>
-              </>
-            )}
-            {benchmarkGroups.some((g) => (g as { __scaleWarning?: boolean }).__scaleWarning) && (
-              <>
-                <dt>Scale notes</dt>
-                <dd className="text-[color:var(--fg-muted)]">
-                  Some scores were auto-renormalized due to mixed scales (e.g., 0–1 vs 0–100).
-                </dd>
-              </>
-            )}
-          </dl>
-        )}
-      </section>
-
-      {/* ============================================================
-         §3 Who reports what — Researcher view gets the donut + per-
-         category bars; Summary view gets a single plain-language
-         sentence so the section exists in both views without burying
-         non-technical readers in provenance breakdowns.
-         ============================================================ */}
-      {evaluatorMix.grand > 0 && (
-        <section>
-          <div className="section-head">
-            <h2>
-              <span className="font-mono text-[12px] tracking-[0.1em] text-[color:var(--accent)] mr-3">§3</span>
-              Who reports what
-              {activeMetricOption && (
-                <span className="ml-2 font-mono text-[12px] font-normal text-[color:var(--accent)]">
-                  · {activeMetricOption.label}
-                </span>
-              )}
-            </h2>
-            <span className="font-mono text-[10px] uppercase tracking-[0.15em] text-[color:var(--fg-subtle)]">
-              {isResearchView ? "First-party · third-party · per category" : "Source of these scores"}
-            </span>
-          </div>
-          {isResearchView ? (
-            <EvaluatorMix mix={evaluatorMix} />
-          ) : (
-            <EvaluatorMixSummary mix={evaluatorMix} />
-          )}
-        </section>
-      )}
       </>
       )}
 
@@ -5636,7 +5441,6 @@ export function BenchmarkDetail({
             </div>
           ) : (
             <h2>
-              <span className="font-mono text-[12px] tracking-[0.1em] text-[color:var(--accent)] mr-3">§4</span>
               Reported metrics
               {activeMetricOption && (
                 <span className="ml-2 font-mono text-[12px] font-normal text-[color:var(--accent)]">
@@ -5659,79 +5463,17 @@ export function BenchmarkDetail({
                 size="sm"
               />
             )}
-            {isResearchView && (
-              <div
-                className="ec-mode-toggle"
-                title={
-                  groupingMode === "source"
-                    ? "View by source: family-rooted plotboxes / accordions, no cross-family collapse."
-                    : groupingMode === "category"
-                      ? "View by category: same composite/standalone units, grouped by curated tag."
-                      : "Scores: one row per benchmark, merged across sources, with mean and 95% CI."
-                }
-              >
-                <button
-                  type="button"
-                  className={groupingMode === "overlaps" ? "on" : ""}
-                  onClick={() => setGroupingMode("overlaps")}
-                  aria-label="Scores"
-                  title="Score table, one row per benchmark, merged across sources"
-                >
-                  Scores
-                </button>
-                <button
-                  type="button"
-                  className={groupingMode === "source" ? "on" : ""}
-                  onClick={() => setGroupingMode("source")}
-                  aria-label="Plots by source"
-                  title="Plots grouped by source"
-                >
-                  Plots by source
-                </button>
-                <button
-                  type="button"
-                  className={groupingMode === "category" ? "on" : ""}
-                  onClick={() => setGroupingMode("category")}
-                  aria-label="Plots by category"
-                  title="Plots grouped by category"
-                >
-                  Plots by category
-                </button>
-              </div>
-            )}
           </div>
         </div>
 
         {isResearchView && !embedReportedMetricsOnly && (
           <p className="text-[14px] leading-[1.7] text-[color:var(--fg-muted)] max-w-[64rem] mb-6">
             {groupingMode === "overlaps"
-              ? "One row per benchmark, with the mean and 95% CI across this model's appearances when more than one source reports it. Expand a row for per-source scores, generation settings, and flags. Filter to Overlaps only for cross-suite duplicates."
-              : groupingMode === "category"
-                ? "This model's results in the context of other reported evaluations. Plots are grouped by benchmark categories."
-                : "This model's results in the context of other reported evaluations. Plots are grouped by benchmark family."}
+              ? "One row per benchmark, grouped by category. Every dot is a model, placed left to right by score; dots stack only where models share a score. Hover one to see which model it is. This model is ringed."
+              : ""}
           </p>
         )}
 
-        <MetricFilterBar
-          className="mb-5"
-          label="Metric"
-          items={metricFilterItems}
-          value={effectiveMetricKey}
-          onChange={handleSelectModelMetric}
-          defaultItem={{
-            label: "Main metric",
-            chipLabel: "Main",
-            sublabel: "default · 1 per benchmark",
-            count: baselineBenchmarkGroups.length,
-          }}
-          countNoun={{ singular: "benchmark", plural: "benchmarks" }}
-          searchPlaceholder="Search reported metrics…"
-          statusText={
-            activeMetricOption
-              ? `${benchmarkGroups.length} of ${baselineBenchmarkGroups.length} ${baselineBenchmarkGroups.length === 1 ? "benchmark" : "benchmarks"} report ${activeMetricOption.label}`
-              : `All ${baselineBenchmarkGroups.length} ${baselineBenchmarkGroups.length === 1 ? "benchmark" : "benchmarks"} · primary metric per benchmark`
-          }
-        />
 
         {/* SUMMARY VIEW — text-only list grouped by family, ranked
             best→worst, with the category pill bar so non-technical
@@ -5801,7 +5543,7 @@ export function BenchmarkDetail({
 
           {/* Grid/list toggle lives here so it can be hidden in Overlaps
               mode without yanking layout in the section header above. */}
-          {groupingMode !== "overlaps" && (
+          {LEGACY_PLOT_CONTROLS && groupingMode !== "overlaps" && (
             <div className="ec-mode-toggle">
               <button
                 type="button"
@@ -5859,7 +5601,7 @@ export function BenchmarkDetail({
           </div>
         )}
 
-        {groupingMode === "category" && availableCategories.length > 0 && (
+        {LEGACY_PLOT_CONTROLS && groupingMode === "category" && availableCategories.length > 0 && (
           <div className="mb-5 flex flex-wrap items-center gap-2">
             <span className="kicker mr-2">Category</span>
             <button
@@ -5891,29 +5633,75 @@ export function BenchmarkDetail({
           </div>
         )}
 
-        {groupingMode === "overlaps" && overlapsRows.length > 0 && (
-          <div className="mb-5 flex flex-wrap items-center gap-2">
-            <span className="kicker mr-2">Show</span>
-            <button
-              type="button"
-              onClick={() => setOverlapsFilter("all")}
-              className={`ec-pill ${overlapsFilter === "all" ? "on" : ""}`}
-            >
-              All ({overlapsRows.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setOverlapsFilter("multi")}
-              className={`ec-pill ${overlapsFilter === "multi" ? "on" : ""}`}
-            >
-              Overlaps only ({countMultiSourceRows(overlapsRows)})
-            </button>
-          </div>
-        )}
 
         {groupingMode === "overlaps" ? (() => {
           const query = benchmarkSearch.trim().toLowerCase()
-          const visibleOverlaps = visibleOverlapsRows
+          // Same order as the benchmark index: most recently used, then
+          // most models. Rows the index cannot place keep their order, last.
+          // A row's key is not always the benchmark's id, but each of its
+          // appearances names its evaluation ("source%2Fbenchmark-id"), whose
+          // last segment is. Exact ids only, no name matching.
+          const idsOf = (r: (typeof visibleOverlapsRows)[number]): string[] => {
+            // A row made of parts has no evaluation id of its own; its key
+            // ("arc-agi/arc-agi-2") still ends in the benchmark's id.
+            const keyTail = r.canonicalKey.split(/\/|%2F/).pop() ?? r.canonicalKey
+            const ids = [r.canonicalKey, r.canonicalKey.toLowerCase(), keyTail, keyTail.toLowerCase()]
+            for (const a of r.appearances) {
+              const last = a.evalSummaryId.split("%2F").pop()
+              if (!last) continue
+              try {
+                ids.push(decodeURIComponent(last))
+              } catch {
+                ids.push(last)
+              }
+            }
+            return ids
+          }
+          const lookup = <T,>(map: Map<string, T>, r: (typeof visibleOverlapsRows)[number]): T | null => {
+            for (const id of idsOf(r)) {
+              const hit = map.get(id)
+              if (hit !== undefined) return hit
+            }
+            return null
+          }
+          const orderOf = (r: (typeof visibleOverlapsRows)[number]) => lookup(benchmarkOrder, r) ?? Number.MAX_SAFE_INTEGER
+          const infoOf = (r: (typeof visibleOverlapsRows)[number]) => lookup(benchmarkInfo, r)
+          const categoryOf = (r: (typeof visibleOverlapsRows)[number]) =>
+            infoOf(r)?.category ?? lookup(benchmarkCategories, r) ?? "general"
+          // Categories in order of how many of this model's benchmarks they
+          // hold, uncategorised last; rows keep the index order within one.
+          const categoryCounts = new Map<string, number>()
+          for (const r of visibleOverlapsRows) categoryCounts.set(categoryOf(r), (categoryCounts.get(categoryOf(r)) ?? 0) + 1)
+          const categoryRank = (c: string) => (c === "general" ? Number.MAX_SAFE_INTEGER : -(categoryCounts.get(c) ?? 0))
+          // Related benchmarks (ARC-AGI, ARC-AGI 2, ARC-AGI 3) sit together, in
+          // version order, where the group's most recent member would be.
+          const groupOf = (r: (typeof visibleOverlapsRows)[number]) =>
+            infoOf(r)?.groupKey ?? lookup(relatedGroupById, r) ?? null
+          const groupOrder = new Map<string, number>()
+          for (const r of visibleOverlapsRows) {
+            const g = groupOf(r)
+            if (g) groupOrder.set(g, Math.min(groupOrder.get(g) ?? Number.MAX_SAFE_INTEGER, orderOf(r)))
+          }
+          const placeOf = (r: (typeof visibleOverlapsRows)[number]) => {
+            const g = groupOf(r)
+            return g ? (groupOrder.get(g) ?? orderOf(r)) : orderOf(r)
+          }
+          const nameOf = (r: (typeof visibleOverlapsRows)[number]) => infoOf(r)?.name ?? r.canonicalDisplayName
+          // An embed is often a narrow iframe: there the strips would be
+          // squeezed to nothing, so it drops them for a plain table. Each
+          // strip can be embedded on its own instead (/embed/eval/strip).
+          const listGrid = embedReportedMetricsOnly
+            ? "grid-cols-[minmax(0,1.6fr)_120px_minmax(120px,1fr)]"
+            : "grid-cols-[minmax(0,1.4fr)_130px_minmax(0,2.4fr)_minmax(150px,1fr)]"
+          const visibleOverlaps = [...visibleOverlapsRows].sort(
+            (a, b) =>
+              categoryRank(categoryOf(a)) - categoryRank(categoryOf(b)) ||
+              categoryOf(a).localeCompare(categoryOf(b)) ||
+              placeOf(a) - placeOf(b) ||
+              (groupOf(a) && groupOf(a) === groupOf(b)
+                ? nameOf(a).localeCompare(nameOf(b), undefined, { numeric: true, sensitivity: "base" })
+                : orderOf(a) - orderOf(b)),
+          )
           return visibleOverlaps.length === 0 ? (
             <div className="border border-dashed border-[color:var(--border-soft)] bg-[color:var(--bg-warm)] py-12 px-6 text-center font-mono text-[11px] uppercase tracking-[0.2em] text-[color:var(--fg-subtle)]">
               <div>
@@ -5937,12 +5725,21 @@ export function BenchmarkDetail({
             </div>
           ) : (
             <div className="overflow-hidden border border-[color:var(--border-soft)]">
-              <div className="grid grid-cols-[minmax(0,2.2fr)_56px_minmax(0,1.6fr)_minmax(0,1.4fr)_minmax(0,1.6fr)] items-baseline gap-3 border-b border-[color:var(--border-strong)] bg-[color:var(--bg-warm)] px-3 py-2 font-mono text-[10px] uppercase tracking-[0.15em] text-[color:var(--fg-subtle)]">
+              <div className={`grid ${listGrid} items-baseline gap-3 border-b border-[color:var(--border-strong)] bg-[color:var(--bg-warm)] px-3 py-2 font-mono text-[10px] uppercase tracking-[0.15em] text-[color:var(--fg-subtle)]`}>
                 <div>Benchmark</div>
-                <div className="text-center">N</div>
-                <div>Mean (95% CI)</div>
-                <div>Range</div>
-                <div>Sources</div>
+                <div>Score</div>
+                {!embedReportedMetricsOnly && (
+                  <div className="flex justify-between">
+                    <span>0%</span>
+                    <span>Among all models</span>
+                    <span>100%</span>
+                  </div>
+                )}
+                <div className="flex flex-wrap items-center gap-x-3">
+                  Sources
+                  <span className="model-src-key lab">Lab&apos;s own</span>
+                  <span className="model-src-key third">Third party</span>
+                </div>
               </div>
               {visibleOverlaps.map((row, idx) => {
                 const fmtNum = (v: number) =>
@@ -5965,6 +5762,7 @@ export function BenchmarkDetail({
                 const parts = row.appearances[0]?.parts ?? null
                 const hasNumber = Number.isFinite(row.mean)
                 const isOpen = expandedOverlapRows.has(row.rowKey)
+                const standing = lookup(standings, row)
                 const isLast = idx === visibleOverlaps.length - 1
                 const ciLabel = row.ci95
                   ? row.appearances.length === 2
@@ -5979,13 +5777,33 @@ export function BenchmarkDetail({
                 const strongText = isSingle
                   ? "text-[color:var(--fg-muted)]"
                   : "text-[color:var(--fg)]"
+                const info = infoOf(row)
+                const category = categoryOf(row)
+                const startsGroup = idx === 0 || categoryOf(visibleOverlaps[idx - 1]) !== category
                 return (
                   <Fragment key={`overlap-${row.rowKey}`}>
-                    <button
-                      type="button"
+                    {startsGroup && (
+                      <div className="model-group-head">
+                        {category !== "general" && (
+                          <span className="area-dot" style={{ background: areaColor(areaOf(category)) }} />
+                        )}
+                        {categoryLabel(category)}
+                        <span>{categoryCounts.get(category)}</span>
+                      </div>
+                    )}
+                    <div
+                      role="button"
+                      tabIndex={0}
                       onClick={() => toggleOverlapRow(row.rowKey)}
+                      onKeyDown={(e) => {
+                        if (e.target !== e.currentTarget) return
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault()
+                          toggleOverlapRow(row.rowKey)
+                        }
+                      }}
                       aria-expanded={isOpen}
-                      className="grid w-full grid-cols-[minmax(0,2.2fr)_56px_minmax(0,1.6fr)_minmax(0,1.4fr)_minmax(0,1.6fr)] items-baseline gap-3 px-3 py-3 text-left transition-colors hover:bg-[color:var(--bg-warm)]"
+                      className={`grid w-full ${listGrid} items-baseline gap-3 px-3 py-3 text-left transition-colors hover:bg-[color:var(--bg-warm)]`}
                       style={{
                         borderBottom:
                           isLast && !isOpen ? "none" : "1px solid var(--border-soft)",
@@ -5993,43 +5811,96 @@ export function BenchmarkDetail({
                     >
                       <div className="min-w-0">
                         <div className={`truncate text-[13px] font-semibold ${strongText}`}>
-                          {row.canonicalDisplayName}
+                          {(() => {
+                            // The name opens the benchmark's own page; the rest
+                            // of the row expands it in place.
+                            const href = info?.href ?? `/evals/${routeIdToPath(row.appearances[0]?.evalSummaryId ?? row.canonicalKey)}`
+                            const link = (
+                              <Link
+                                href={href}
+                                className="model-bench-name"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                {info?.name ?? row.canonicalDisplayName}
+                              </Link>
+                            )
+                            return info ? (
+                              <SignalTooltip content={<BenchmarkHoverCard info={info} />} contentClassName="max-w-[26rem]">
+                                {link}
+                              </SignalTooltip>
+                            ) : (
+                              link
+                            )
+                          })()}
                         </div>
                         <div className="mt-0.5 font-mono text-[10px] uppercase tracking-[0.12em] text-[color:var(--fg-subtle)]">
                           {humanizeEvaluationId(row.canonicalKey)}
                         </div>
                       </div>
-                      <div className={`text-center font-mono text-[12px] tabular-nums ${strongText}`}>
-                        {row.appearances.length}
-                      </div>
                       <div className={`font-mono text-[12px] tabular-nums ${strongText}`}>
-                        {hasNumber ? fmt(row.mean) : partsCountLabel(parts?.length ?? 0)}
-                        {hasNumber && (
-                          <div className="mt-0.5 font-mono text-[10px] tabular-nums text-[color:var(--fg-subtle)]">
-                            {parts ? partsMeanLabel(parts.length) : ciLabel}
-                          </div>
+                        <span className="text-[13px] font-semibold text-[color:var(--fg)]">
+                          {hasNumber ? fmt(row.mean) : partsCountLabel(parts?.length ?? 0)}
+                        </span>
+                        {hasNumber && !isSingle && (
+                          <span className="ml-2 text-[10px] text-[color:var(--fg-subtle)]">
+                            {fmt(row.min)}–{fmt(row.max)} across {row.appearances.length} sources
+                          </span>
+                        )}
+                        {hasNumber && parts && (
+                          <span className="ml-2 text-[10px] text-[color:var(--fg-subtle)]">{partsMeanLabel(parts.length)}</span>
+                        )}
+                        {info?.metric && (
+                          <span className="mt-0.5 block truncate text-[10px] text-[color:var(--fg-subtle)]" title="The metric this row's score, rank and dots are read on">
+                            {info.metric}
+                          </span>
+                        )}
+                        {standing && (
+                          <span className={`mt-0.5 block text-[11px] ${standing.rank <= 3 ? "model-rank top" : "model-rank"}`}>
+                            #{standing.rank}
+                            <span> of {standing.total}</span>
+                          </span>
                         )}
                       </div>
-                      <div className={`font-mono text-[11px] tabular-nums ${isSingle ? "text-[color:var(--fg-subtle)]" : "text-[color:var(--fg-muted)]"}`}>
-                        {!hasNumber
-                          ? null
-                          : isSingle
-                          ? `${fmtNum(row.min)} to ${fmt(row.max)}`
-                          : `${fmt(row.min)} – ${fmt(row.max)}`}
-                        {!isSingle && (
-                          <div className="mt-0.5 font-mono text-[10px] tabular-nums text-[color:var(--fg-subtle)]">
-                            Δ {fmt(row.max - row.min)}
-                          </div>
+                      {!embedReportedMetricsOnly && (
+                      <div className="self-center">
+                        {info && fieldModelKey ? (
+                          <InlineField benchmark={info} modelKey={fieldModelKey} />
+                        ) : !standingsLoaded ? (
+                          <span className="mchart-plot inline loading" aria-label="Loading" />
+                        ) : (
+                          <span
+                            className="font-mono text-[10px] text-[color:var(--fg-subtle)]"
+                            title="This score is on a different metric from the benchmark's main leaderboard, or not on a 0–100% scale, so it cannot be placed among the other models."
+                          >
+                            not comparable on the main metric
+                          </span>
                         )}
                       </div>
-                      <div className={`flex items-center gap-1.5 font-mono text-[11px] tabular-nums ${isSingle ? "text-[color:var(--fg-subtle)]" : "text-[color:var(--fg-muted)]"}`}>
-                        {row.appearances.length} source{row.appearances.length === 1 ? "" : "s"}
+                      )}
+                      <div className="flex min-w-0 items-start gap-1.5">
+                        <span className="model-sources">
+                          {row.appearances.map((a, i) => {
+                            const rel = relationshipByEvalId.get(a.evalSummaryId)
+                            const kind = rel === "first_party" ? "lab" : rel === "third_party" ? "third" : "other"
+                            return (
+                              <span
+                                key={`${a.familyKey}-${i}`}
+                                className={`model-src ${kind}`}
+                                title={`${a.familyName}: ${a.displayScore || "—"} · ${
+                                  kind === "lab" ? "the lab's own report" : kind === "third" ? "third party" : "relationship not stated"
+                                }`}
+                              >
+                                {a.familyName}
+                              </span>
+                            )
+                          })}
+                        </span>
                         <ChevronDown
                           className="h-3.5 w-3.5 shrink-0 self-center text-[color:var(--fg-muted)] transition-transform"
                           style={{ transform: isOpen ? "rotate(0deg)" : "rotate(-90deg)" }}
                         />
                       </div>
-                    </button>
+                    </div>
                     {isOpen && (
                       <div
                         className="bg-[color:var(--bg-warm)] px-3 py-2"
@@ -6037,6 +5908,16 @@ export function BenchmarkDetail({
                           borderBottom: isLast ? "none" : "1px solid var(--border-soft)",
                         }}
                       >
+                        {info && !embedReportedMetricsOnly && (
+                          <div className="mb-1 flex justify-end">
+                            <EmbedButton
+                              embedPath={`/embed/eval/strip/${encodeURIComponent(info.id)}?model=${encodeURIComponent(routeIdToPath(standingsRouteId))}`}
+                              label={`${info.name} strip`}
+                              defaultHeight={190}
+                              size="sm"
+                            />
+                          </div>
+                        )}
                         <div className="hidden grid-cols-[minmax(0,1.8fr)_minmax(0,0.9fr)_minmax(0,0.9fr)_minmax(0,0.9fr)_minmax(0,1.6fr)] items-center gap-3 px-1 py-1.5 font-mono text-[10px] uppercase tracking-[0.15em] text-[color:var(--fg-subtle)] sm:grid">
                           <div>Source</div>
                           <div>Score</div>
@@ -9140,145 +9021,66 @@ function LegendDot({ color, label, pct }: { color: string; label: string; pct: n
 
 function EvaluatorMix({ mix }: { mix: EvaluatorMixData }) {
   const { rows, firstTotal, thirdTotal, collabTotal, otherTotal, grand } = mix
-  const R = 64
-  const sw = 18
-  const C = 2 * Math.PI * R
-  const fFirst = firstTotal / grand
-  const fThird = thirdTotal / grand
-  const fCollab = collabTotal / grand
-  const fOther = otherTotal / grand
-  const lFirst = C * fFirst
-  const lThird = C * fThird
-  const lCollab = C * fCollab
-  const lOther = C * fOther
+  // One part-to-whole bar says who reported this model's results. The
+  // per-category rows repeat it only when there is more than one category
+  // to compare; with a single category they would just redraw the total.
+  const kinds = [
+    { key: "first", label: "Lab's own", n: firstTotal, color: "var(--fg)" },
+    { key: "third", label: "Third party", n: thirdTotal, color: "var(--accent)" },
+    { key: "collab", label: "Collaborative", n: collabTotal, color: "var(--area-agents)" },
+    { key: "other", label: "Unspecified", n: otherTotal, color: "var(--fg-subtle)" },
+  ].filter((kind) => kind.n > 0)
+  const pct = (n: number, of: number) => Math.round((n / Math.max(1, of)) * 100)
 
   return (
-    <div className="grid grid-cols-1 gap-10 lg:grid-cols-[220px_1fr] lg:items-start">
-      {/* Donut */}
-      <div className="relative mx-auto h-[200px] w-[200px] lg:mx-0">
-        <svg width="200" height="200" viewBox="-100 -100 200 200" style={{ transform: "rotate(-90deg)" }}>
-          <circle r={R} cx="0" cy="0" fill="none" stroke="var(--bg-surface)" strokeWidth={sw} />
-          <circle
-            r={R} cx="0" cy="0" fill="none"
-            stroke="var(--fg)" strokeWidth={sw}
-            strokeDasharray={`${lFirst} ${C - lFirst}`}
-            strokeDashoffset="0"
-          />
-          <circle
-            r={R} cx="0" cy="0" fill="none"
-            stroke="var(--accent)" strokeWidth={sw}
-            strokeDasharray={`${lThird} ${C - lThird}`}
-            strokeDashoffset={`${-lFirst}`}
-          />
-          <circle
-            r={R} cx="0" cy="0" fill="none"
-            stroke="var(--accent-hover)" strokeWidth={sw}
-            strokeDasharray={`${lCollab} ${C - lCollab}`}
-            strokeDashoffset={`${-(lFirst + lThird)}`}
-          />
-          <circle
-            r={R} cx="0" cy="0" fill="none"
-            stroke="var(--fg-subtle)" strokeWidth={sw}
-            strokeDasharray={`${lOther} ${C - lOther}`}
-            strokeDashoffset={`${-(lFirst + lThird + lCollab)}`}
-          />
-        </svg>
-        <div className="absolute inset-0 flex flex-col items-center justify-center">
-          <div
-            className="font-mono text-[9.5px] uppercase tracking-[0.16em] text-[color:var(--fg-subtle)] text-center max-w-[80%]"
-            title="One row per (model, benchmark, metric-path) reported result"
-          >
-            Reported results
+    <div className="who-mix">
+      <div className="who-legend">
+        {kinds.map((kind) => (
+          <div key={kind.key} className="who-stat">
+            <div className="v">
+              {kind.n}
+              <span>{pct(kind.n, grand)}%</span>
+            </div>
+            <div className="l">
+              <i style={{ background: kind.color }} />
+              {kind.label}
+            </div>
           </div>
-          <div className="text-[36px] font-bold leading-[1.05] tracking-[-0.02em] text-[color:var(--fg)] tabular-nums">
-            {grand}
-          </div>
+        ))}
+        <div className="who-stat total">
+          <div className="v">{grand}</div>
+          <div className="l" title="One per (model, benchmark, metric) reported result">Reported results</div>
         </div>
       </div>
 
-      {/* Legend + per-category bars */}
-      <div>
-        <div className="flex flex-wrap items-baseline gap-x-6 gap-y-2 mb-4">
-          <div className="flex items-center gap-2">
-            <span className="inline-block h-3.5 w-3.5" style={{ background: "var(--fg)" }} />
-            <span className="text-[13px]">
-              <strong className="font-semibold tabular-nums">{firstTotal}</strong>
-              <span className="text-[color:var(--fg-muted)]"> first-party</span>
-              <span className="ml-1.5 font-mono text-[11px] text-[color:var(--fg-subtle)] tabular-nums">
-                {Math.round(fFirst * 100)}%
-              </span>
-            </span>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="inline-block h-3.5 w-3.5" style={{ background: "var(--accent)" }} />
-            <span className="text-[13px]">
-              <strong className="font-semibold tabular-nums">{thirdTotal}</strong>
-              <span className="text-[color:var(--fg-muted)]"> third-party · independent</span>
-              <span className="ml-1.5 font-mono text-[11px] text-[color:var(--fg-subtle)] tabular-nums">
-                {Math.round(fThird * 100)}%
-              </span>
-            </span>
-          </div>
-          {collabTotal > 0 && (
-            <div className="flex items-center gap-2">
-              <span className="inline-block h-3.5 w-3.5" style={{ background: "var(--accent-hover)" }} />
-              <span className="text-[13px]">
-                <strong className="font-semibold tabular-nums">{collabTotal}</strong>
-                <span className="text-[color:var(--fg-muted)]"> collaborative</span>
-              </span>
-            </div>
-          )}
-          {otherTotal > 0 && (
-            <div className="flex items-center gap-2">
-              <span className="inline-block h-3.5 w-3.5" style={{ background: "var(--fg-subtle)" }} />
-              <span className="text-[13px]">
-                <strong className="font-semibold tabular-nums">{otherTotal}</strong>
-                <span className="text-[color:var(--fg-muted)]"> unspecified</span>
-              </span>
-            </div>
-          )}
-        </div>
-
-        <div className="border-t border-[color:var(--border-soft)]">
-          {rows.map((row, i) => {
-            const f = row.first / row.total
-            const t = row.third / row.total
-            const c = row.collab / row.total
-            const o = row.other / row.total
-            return (
-              <div
-                key={row.label}
-                className="grid items-center gap-4 py-3 sm:grid-cols-[180px_1fr_140px]"
-                style={{ borderBottom: i < rows.length - 1 ? "1px solid var(--border-soft)" : "none" }}
-              >
-                <div>
-                  <div className="text-[13px] font-medium capitalize">{row.label}</div>
-                  <div className="font-mono text-[10px] uppercase tracking-[0.1em] text-[color:var(--fg-subtle)] mt-0.5">
-                    {row.total} result{row.total === 1 ? "" : "s"}
-                  </div>
-                </div>
-                <div className="flex h-3 overflow-hidden bg-[color:var(--bg-surface)]">
-                  {f > 0 && <div style={{ width: `${f * 100}%`, background: "var(--fg)" }} title={`${row.first} first-party`} />}
-                  {t > 0 && <div style={{ width: `${t * 100}%`, background: "var(--accent)" }} title={`${row.third} third-party`} />}
-                  {c > 0 && <div style={{ width: `${c * 100}%`, background: "var(--accent-hover)" }} title={`${row.collab} collaborative`} />}
-                  {o > 0 && <div style={{ width: `${o * 100}%`, background: "var(--fg-subtle)" }} title={`${row.other} unspecified`} />}
-                </div>
-                <div className="text-right font-mono text-[11px] tabular-nums text-[color:var(--fg-muted)]">
-                  <span className="text-[color:var(--fg)]">{row.first}</span>
-                  <span className="text-[color:var(--fg-subtle)]"> · </span>
-                  <span style={{ color: "var(--accent)" }}>{row.third}</span>
-                  {(row.collab > 0 || row.other > 0) && (
-                    <>
-                      <span className="text-[color:var(--fg-subtle)]"> · </span>
-                      <span className="text-[color:var(--fg-subtle)]">{row.collab + row.other}</span>
-                    </>
-                  )}
-                </div>
-              </div>
-            )
-          })}
-        </div>
+      <div className="who-bar" role="img" aria-label={kinds.map((k) => `${k.n} ${k.label}`).join(", ")}>
+        {kinds.map((kind) => (
+          <span key={kind.key} style={{ flexGrow: kind.n, background: kind.color }} title={`${kind.n} ${kind.label}`} />
+        ))}
       </div>
+
+      {rows.length > 1 && (
+        <div className="who-rows">
+          {rows.map((row) => (
+            <div key={row.label} className="who-row">
+              <span className="name">
+                <span className="area-dot" style={{ background: areaColor(areaOf(row.category)) }} />
+                {row.label}
+              </span>
+              <span className="who-bar thin">
+                {row.first > 0 && <span style={{ flexGrow: row.first, background: "var(--fg)" }} title={`${row.first} lab's own`} />}
+                {row.third > 0 && <span style={{ flexGrow: row.third, background: "var(--accent)" }} title={`${row.third} third party`} />}
+                {row.collab > 0 && <span style={{ flexGrow: row.collab, background: "var(--area-agents)" }} title={`${row.collab} collaborative`} />}
+                {row.other > 0 && <span style={{ flexGrow: row.other, background: "var(--fg-subtle)" }} title={`${row.other} unspecified`} />}
+              </span>
+              <span className="n">
+                {row.first} · {row.third}
+                {row.collab + row.other > 0 ? ` · ${row.collab + row.other}` : ""}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   )
 }
@@ -9376,5 +9178,85 @@ function CategoryStatsView({
         )
       })}
     </div>
+  )
+}
+
+/** Benchmark-card briefs already fetched this session, by benchmark id. */
+const briefCache = new Map<string, Promise<BenchmarkBriefPayload | null>>()
+type BenchmarkBriefPayload = {
+  overview: string | null
+  goal: string | null
+  tasks: string[]
+  size: string | null
+  format: string | null
+  methods: string[]
+  limitations: string | null
+}
+function loadBrief(id: string): Promise<BenchmarkBriefPayload | null> {
+  let pending = briefCache.get(id)
+  if (!pending) {
+    pending = fetch(`/api/benchmark-brief?id=${encodeURIComponent(id)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null)
+    briefCache.set(id, pending)
+  }
+  return pending
+}
+
+/** What a benchmark is, shown when its name is hovered in the model list:
+ *  the corpus facts at once, and the benchmark card's own account of the
+ *  eval as soon as it loads (only mounted while the card is open). */
+function BenchmarkHoverCard({ info }: { info: ModelGlance["benchmarks"][number] }) {
+  const [brief, setBrief] = useState<BenchmarkBriefPayload | null | undefined>(undefined)
+  useEffect(() => {
+    let live = true
+    loadBrief(info.id).then((b) => {
+      if (live) setBrief(b)
+    })
+    return () => {
+      live = false
+    }
+  }, [info.id])
+  const newest = info.newestModelDate
+    ? new Date(`${info.newestModelDate.slice(0, 10)}T00:00:00Z`).toLocaleDateString("en-US", {
+        month: "short",
+        year: "numeric",
+        timeZone: "UTC",
+      })
+    : null
+  const clip = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1).trimEnd()}…` : t)
+  const what = brief?.overview ?? info.description
+  return (
+    <span className="bench-hover">
+      <strong>
+        <span className="area-dot" style={{ background: areaColor(info.area) }} />
+        {info.name}
+      </strong>
+      {what && <span className="desc">{clip(what, 320)}</span>}
+      {brief === undefined && !what && <span className="desc muted">Loading the benchmark card…</span>}
+      {brief && (brief.goal || brief.tasks.length > 0 || brief.size || brief.methods.length > 0) && (
+        <span className="facts card">
+          {brief.goal && <span><i>Goal</i>{clip(brief.goal, 200)}</span>}
+          {brief.tasks.length > 0 && <span><i>Tasks</i>{brief.tasks.join("; ")}</span>}
+          {(brief.size || brief.format) && (
+            <span><i>Data</i>{[brief.size, brief.format].filter(Boolean).join(" · ")}</span>
+          )}
+          {brief.methods.length > 0 && <span><i>Scored by</i>{clip(brief.methods.join("; "), 160)}</span>}
+          {brief.limitations && <span className="warn"><i>Limitation</i>{clip(brief.limitations, 200)}</span>}
+        </span>
+      )}
+      {brief === null && <span className="desc muted">No benchmark card yet.</span>}
+      <span className="facts">
+        <span><i>Category</i>{categoryLabel(info.category)}</span>
+        <span><i>Models</i>{info.modelsCount.toLocaleString()}</span>
+        <span><i>Sources</i>{info.sources.join(", ")}</span>
+        {newest && <span><i>Newest model</i>{info.newestModelName ? `${info.newestModelName}, ` : ""}{newest}</span>}
+        <span>
+          <i>Status</i>
+          {info.activity === "active" ? "In use" : info.activity === "dormant" ? "Dormant" : "Not dated"}
+          {info.saturationIndex != null && ` · saturation ${Math.round(info.saturationIndex * 100)}%`}
+        </span>
+      </span>
+    </span>
   )
 }

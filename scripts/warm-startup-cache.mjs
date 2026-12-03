@@ -7,9 +7,16 @@ const MAX_READY_ATTEMPTS = 60
 const ENDPOINTS = [
   "/api/model-cards-lite",
   "/api/eval-list-lite",
+  "/api/benchmark-index",
   "/api/benchmark-metadata",
   "/api/corpus-aggregates",
   "/api/eval-hierarchy",
+  // Builds the standings, fields and spreads every model page reads, and
+  // the Insights readings; slow once per process, instant after.
+  "/api/insights",
+  "/api/benchmark-categories",
+  "/api/benchmark-field?id=hle",
+  "/api/model-glance?id=openai%252Fgpt-6.2-astra",
 ]
 
 function withBaseUrl(path) {

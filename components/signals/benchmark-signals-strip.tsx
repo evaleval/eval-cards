@@ -30,6 +30,7 @@ import {
   heuristicToScale,
 } from "@/lib/score-scale"
 import { computeSaturationMetrics, type SaturationCategory } from "@/lib/saturation"
+import { testSetSizeFromCard } from "@/lib/test-set-size"
 import {
   formatNotAssessableReason,
   summarizeNotAssessable,
@@ -1565,12 +1566,19 @@ function resolveTestSetSize(results: ModelResultForBenchmark[]): number | null {
   }
   let best: number | null = null
   let bestCount = 0
+  let recorded = 0
   for (const [n, count] of counts) {
+    recorded += count
     if (count > bestCount) {
       best = n
       bestCount = count
     }
   }
+  // Only a size the results agree on is the test set. A study that logs
+  // each run's own subsample size records many different numbers; the
+  // most common of those is not the benchmark's size. Same rule as the
+  // benchmark index (lib/view-data getBenchmarkIndex).
+  if (bestCount < 3 || bestCount * 2 < recorded) return null
   return best
 }
 
@@ -1666,7 +1674,12 @@ export function deriveSaturation(
   }
   const topScores = topRaw.map((x) => Math.min(1, Math.max(0, x)))
 
-  const testSetSize = resolveTestSetSize(triples)
+  // Same fallback the benchmark index uses (lib/test-set-size), so the
+  // page and the index never disagree about whether saturation exists.
+  const resultsTestSetSize = resolveTestSetSize(triples)
+  const cardTestSetSize =
+    resultsTestSetSize == null ? testSetSizeFromCard(summary.benchmark_card?.data?.size) : null
+  const testSetSize = resultsTestSetSize ?? cardTestSetSize
   if (testSetSize == null) {
     if (hasSampleSizeField(triples)) {
       return notComputed(
@@ -1705,7 +1718,7 @@ export function deriveSaturation(
     statValue: pctNum(metrics.sIndex),
     statUnit: "%",
     headline: `${SATURATION_CATEGORY_LABEL[metrics.category]}: ${SATURATION_CATEGORY_DESCRIPTION[metrics.category]}.`,
-    detail: `higher = more saturated · n = ${testSetSize}`,
+    detail: `higher = more saturated · n = ${testSetSize}${cardTestSetSize != null ? " (benchmark card)" : ""}`,
     breakdown: {
       formula,
       inputs: [

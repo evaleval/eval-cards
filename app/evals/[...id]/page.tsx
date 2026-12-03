@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useState } from "react"
 import { useParams, useRouter, useSearchParams } from "next/navigation"
 import { ArrowLeft } from "lucide-react"
 import { Navigation } from "@/components/navigation"
-import { ReaderModeBar } from "@/components/reader-mode-bar"
 import { EvalDetail } from "@/components/eval-detail"
 import { MergedBenchmarkView } from "@/components/merged-benchmark-view"
 import type { BenchmarkEvalSummary } from "@/lib/eval-processing"
@@ -242,7 +241,6 @@ export default function EvalDetailPage() {
     return (
       <div className="min-h-screen bg-background">
         <Navigation />
-        <ReaderModeBar />
         <main className="ec-page">
           <button
             type="button"
@@ -250,7 +248,7 @@ export default function EvalDetailPage() {
             className="ec-crumb mb-6 inline-flex items-center gap-1.5"
           >
             <ArrowLeft className="h-3 w-3" />
-            Evaluations
+            Benchmarks
           </button>
           <MergedBenchmarkView
             benchmarkId={routeEvalId}
@@ -265,7 +263,6 @@ export default function EvalDetailPage() {
     return (
       <div className="min-h-screen bg-background">
         <Navigation />
-        <ReaderModeBar />
         <main className="ec-page">
           <div className="flex items-center justify-center h-96">
             <div className="kicker">Loading evaluation record…</div>
@@ -279,13 +276,12 @@ export default function EvalDetailPage() {
     return (
       <div className="min-h-screen bg-background">
         <Navigation />
-        <ReaderModeBar />
         <main className="ec-page">
           <div className="flex flex-col items-center justify-center h-96 space-y-4">
             <div className="kicker">{error ?? "Evaluation not found"}</div>
             <button type="button" onClick={handleBack} className="btn-ec outline">
               <ArrowLeft className="mr-2 h-4 w-4" />
-              Evaluations
+              Benchmarks
             </button>
           </div>
         </main>
@@ -296,7 +292,6 @@ export default function EvalDetailPage() {
   return (
     <div className="min-h-screen bg-background">
       <Navigation />
-      <ReaderModeBar />
       <main className="ec-page">
         <button
           type="button"
@@ -304,7 +299,7 @@ export default function EvalDetailPage() {
           className="ec-crumb mb-6 inline-flex items-center gap-1.5"
         >
           <ArrowLeft className="h-3 w-3" />
-          Evaluations
+          Benchmarks
         </button>
         <PerSourceScopeBar summary={summary} />
         <EvalDetail

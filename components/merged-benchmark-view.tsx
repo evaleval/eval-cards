@@ -413,6 +413,21 @@ export function MergedBenchmarkView({
         })()
       : undefined
 
+  // The sources that actually have a row at the selected metric, with the
+  // model count each contributes there: the leaderboard's source selector.
+  const mergedSources = summary.aggregate_sources
+    .map((source) => ({
+      slug: source.composite_slug,
+      name: source.composite_display_name || source.composite_slug,
+      models: new Set(
+        visibleRows
+          .filter((row) => row.merged_source_slug === source.composite_slug)
+          .map((row) => row.model_route_id ?? row.model_info.id),
+      ).size,
+    }))
+    .filter((source) => source.models > 0)
+    .sort((a, b) => b.models - a.models)
+
   const rowHighlight = preselectedSource
     ? (row: ModelResultForBenchmark) => row.merged_source_slug === preselectedSource
     : undefined
@@ -440,7 +455,7 @@ export function MergedBenchmarkView({
             className="font-mono text-[10px] uppercase tracking-[0.16em]"
             style={{ color: "var(--fg-subtle)" }}
           >
-            Merged benchmark · all sources
+            All sources combined
           </div>
           <div
             className="mt-1 font-mono text-[11px] uppercase tracking-[0.12em]"
@@ -458,15 +473,16 @@ export function MergedBenchmarkView({
               className="font-mono text-[10px] uppercase tracking-[0.14em]"
               style={{ color: "var(--fg-subtle)" }}
             >
-              Source
+              Source pages
             </span>
             <select
               className="ec-select"
-              // ALWAYS displays "All sources (merged)" here: this page IS
-              // the merged view, and the select is a navigator, not state.
-              // The ?source= came-from param must never render as the
-              // select's value — that read as "you are viewing one source"
-              // on a merged page. It only drives the row highlight.
+              // A navigator, not state: narrowing THIS page to a source is
+              // the leaderboard's own source selector. This opens a
+              // source's separate page, with its full methodology detail.
+              // The ?source= came-from param never renders as its value —
+              // that read as "you are viewing one source".
+              aria-label="Open a single source's own page"
               value=""
               onChange={(e) => {
                 const slug = e.target.value
@@ -478,7 +494,7 @@ export function MergedBenchmarkView({
                 }
               }}
             >
-              <option value="">All sources (merged)</option>
+              <option value="">Open one source&apos;s page…</option>
               {summary.aggregate_sources.map((source) => (
                 <option
                   key={source.composite_slug}
@@ -533,6 +549,7 @@ export function MergedBenchmarkView({
         studySourceHref={studySourceHref}
         protocolPointsHref={protocolPointsHref}
         leaderboardNotes={harmonizedNotes}
+        mergedSources={mergedSources}
       />
 
       {/* DISCLOSURE NOTES -------------------------------------------------- */}

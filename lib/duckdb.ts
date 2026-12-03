@@ -1,3 +1,4 @@
+import { EXCLUDED_SOURCES } from "@/lib/excluded-sources"
 import "server-only"
 
 import { DuckDBConnection } from "@duckdb/node-api"
@@ -154,6 +155,41 @@ async function loadComparisonTables(connection: DuckDBConnection): Promise<boole
   }
 }
 
+/**
+ * Remove every row belonging to a withheld source (lib/excluded-sources)
+ * from the loaded tables, so no query can return one.
+ *
+ * The two core tables key rows by `composite_slug`. The comparison tables
+ * key them by evaluation id, whose first segment is that slug. A merged
+ * benchmark that no remaining source reports goes too; one that other
+ * sources still report keeps its row, and its per-source list and counts
+ * are corrected where they are read (lib/view-data).
+ */
+async function dropExcludedSources(connection: DuckDBConnection): Promise<void> {
+  if (EXCLUDED_SOURCES.length === 0) return
+  const slugs = EXCLUDED_SOURCES.map(sqlString).join(", ")
+  await connection.run(`DELETE FROM evals_view WHERE composite_slug IN (${slugs})`)
+  await connection.run(`DELETE FROM eval_results_view WHERE composite_slug IN (${slugs})`)
+
+  const optional: string[] = [
+    // Only a merged benchmark every one of whose sources is withheld.
+    `DELETE FROM merged_evals_view
+     WHERE len(aggregate_sources) > 0
+       AND len(list_filter(aggregate_sources, s -> s.composite_slug NOT IN (${slugs}))) = 0`,
+    ...Object.keys(COMPARISON_TABLES).flatMap((tableName) =>
+      EXCLUDED_SOURCES.map(
+        (slug) =>
+          `DELETE FROM ${tableName} WHERE starts_with(evaluation_id, ${sqlString(`${slug}%2F`)})`,
+      ),
+    ),
+  ]
+  for (const statement of optional) {
+    // These tables are optional artifacts; one being absent, or keyed
+    // differently on an older snapshot, is not a reason to fail startup.
+    await connection.run(statement).catch(() => {})
+  }
+}
+
 export async function getConnection(): Promise<DuckDBConnection> {
   if (!connectionPromise) {
     const pending = (async () => {
@@ -205,6 +241,7 @@ export async function getConnection(): Promise<DuckDBConnection> {
       if (await loadComparisonTables(connection)) {
         optionalLoaded += Object.keys(COMPARISON_TABLES).length
       }
+      await dropExcludedSources(connection)
       console.warn(
         `[duckdb] loaded ${Object.keys(VIEW_FILES).length + optionalLoaded} snapshot tables in ${Date.now() - t0}ms`,
       )

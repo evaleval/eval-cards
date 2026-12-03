@@ -92,7 +92,7 @@ This is where you read off the actual numbers. In Researcher View the section ha
 
 ## Comparing models and benchmarks
 
-- **Models index** (`/models`): filter by parameter range (`< 1B` … `> 500B`, presets at 8B/12B/32B/128B, plus an *Unknown size* option), and toggle **Models ↔ Developers**.
+- **Models index** (`/models`): filter by parameter range (`< 1B` … `> 1T`, labelled stops at 8B/32B/128B/500B, plus an *Unknown size* option), and toggle **Models ↔ Developers**.
 
   > 🖼️ **Screenshot — `10-models-controls.png`**
   > *What to capture:* The Models index controls (parameter slider, Models/Developers toggle, "selected to compare" counter).

@@ -17,11 +17,11 @@ export function SiteFooter() {
           <Link href="/about" className="transition-colors hover:text-[color:var(--fg)]">
             About
           </Link>
-          <Link href="/help" className="transition-colors hover:text-[color:var(--fg)]">
+          <Link href="/about#guides" className="transition-colors hover:text-[color:var(--fg)]">
             Help
           </Link>
           <Link
-            href="/help#how-to-contribute"
+            href="/about#how-to-contribute"
             className="transition-colors hover:text-[color:var(--fg)]"
           >
             How to contribute

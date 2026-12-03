@@ -18,6 +18,7 @@ import type {
 } from "@/lib/eval-processing"
 import { isMergedBenchmarkSummary, mergedSummaryToEvalSummary } from "@/lib/merged-adapter"
 import { parseJsonWithBounds } from "@/lib/json-bounds"
+import type { BenchmarkIndexPayload } from "@/lib/benchmark-index"
 
 export interface EvalListResponse {
   evals: BenchmarkEvalListItem[]
@@ -63,6 +64,10 @@ async function fetchJson<T>(input: string, init?: RequestInit): Promise<T> {
 
 export function fetchModelCards() {
   return fetchJson<BenchmarkEvaluationCardData[]>("/api/model-cards-lite")
+}
+
+export function fetchBenchmarkIndex() {
+  return fetchJson<BenchmarkIndexPayload>("/api/benchmark-index")
 }
 
 export function fetchEvalList() {

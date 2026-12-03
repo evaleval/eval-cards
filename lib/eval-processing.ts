@@ -686,6 +686,9 @@ export interface MergedObservationRow {
   composite_slug: string
   composite_display_name?: string
   score: number
+  /** The test-set size this source recorded for the score, when it did.
+   *  Carried so the saturation signal can be computed on a merged page. */
+  sample_size?: number
   /** Score on the metric's registry canonical scale; null for flagged rows. */
   score_canonical: number | null
   scale_conversion: MergedScaleConversion | null

@@ -1,5 +1,6 @@
 "use client"
 
+import { LabLogo } from "@/components/lab-logo"
 import Link from "next/link"
 import { ArrowUpRight, ChevronDown, ChevronUp, ChevronsUpDown } from "lucide-react"
 
@@ -170,7 +171,10 @@ export function ModelTable({
                   </div>
                 </td>
                 <td className="text-[13px] text-[color:var(--fg-muted)]">
-                  {row.developer}
+                  <span className="inline-flex items-center gap-2">
+                    <LabLogo developer={row.developer} />
+                    {row.developer}
+                  </span>
                 </td>
                 <td className="font-mono text-[12px] text-[color:var(--fg-muted)] num">
                   {formatDateShort(row.release_date)}

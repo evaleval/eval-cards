@@ -28,18 +28,18 @@ export function Navigation() {
     },
     {
       href: "/evals",
-      label: "Evaluations",
+      label: "Benchmarks",
       isActive: pathname === "/evals" || pathname?.startsWith("/evals/"),
     },
     {
-      href: "/help",
-      label: "Help",
-      isActive: pathname === "/help" || pathname?.startsWith("/help/"),
+      href: "/insights",
+      label: "Insights",
+      isActive: pathname === "/insights",
     },
     {
       href: "/about",
       label: "About",
-      isActive: pathname === "/about",
+      isActive: pathname === "/about" || pathname?.startsWith("/help/"),
     },
     {
       href: "/feedback",

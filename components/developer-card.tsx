@@ -1,5 +1,6 @@
 "use client"
 
+import { LabLogo } from "@/components/lab-logo"
 import type { ComponentType, CSSProperties } from "react"
 import { useRouter } from "next/navigation"
 import { BarChart3, Boxes, ChevronRight, Sparkles } from "lucide-react"
@@ -31,7 +32,10 @@ export function DeveloperCard({ developer, delayMs = 0 }: DeveloperCardProps) {
 
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <div className="truncate text-xl font-bold">{developer.developer}</div>
+            <div className="flex items-center gap-2.5 truncate text-xl font-bold">
+              <LabLogo developer={developer.developer} size={26} />
+              {developer.developer}
+            </div>
             <div className="mt-1 text-sm text-muted-foreground">
               Aggregated reporting across published model variants and their most common single benchmarks
             </div>

@@ -312,3 +312,9 @@ export function formatTagLabel(tag: string): string {
     )
     .join(" ")
 }
+
+/** Label for a category heading or chip. "general" is the taxonomy's
+ *  catch-all, which reads to a visitor as "nobody has categorised this". */
+export function categoryLabel(tag: string): string {
+  return tag === "general" ? "Uncategorised" : formatTagLabel(tag)
+}

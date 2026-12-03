@@ -1,5 +1,6 @@
 "use client"
 
+import { LabLogo } from "@/components/lab-logo"
 import Link from "next/link"
 import { ArrowUpRight, ChevronDown, ChevronUp, ChevronsUpDown } from "lucide-react"
 
@@ -79,7 +80,8 @@ export function DeveloperTable({ rows, sortCol, sortDir, onSort }: DeveloperTabl
                     href={`/developers/${routeIdToPath(dev.route_id)}`}
                     className="block min-w-0 group"
                   >
-                    <div className="font-semibold text-[14px] text-[color:var(--fg)] group-hover:text-[color:var(--accent)] transition-colors">
+                    <div className="flex items-center gap-2 font-semibold text-[14px] text-[color:var(--fg)] group-hover:text-[color:var(--accent)] transition-colors">
+                      <LabLogo developer={dev.developer} size={20} />
                       {dev.developer}
                     </div>
                   </Link>

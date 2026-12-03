@@ -378,7 +378,7 @@ export function mergedSummaryToEvalSummary(merged: MergedBenchmarkSummary): Benc
       model_info: row.model_info,
       model_route_id: row.model_route_id,
       score,
-      score_details: { score },
+      score_details: row.sample_size != null ? { score, sample_size: row.sample_size } : { score },
       evaluation_timestamp: row.evaluation_timestamp,
       source_metadata: row.source_metadata,
       source_data: sourceData,
@@ -402,7 +402,7 @@ export function mergedSummaryToEvalSummary(merged: MergedBenchmarkSummary): Benc
         evaluation_timestamp: row.evaluation_timestamp,
         source_data: sourceData,
         metric_config: metricConfig,
-        score_details: { score },
+        score_details: row.sample_size != null ? { score, sample_size: row.sample_size } : { score },
         generation_config: row.generation_config,
         is_verified_evaluator: row.is_verified_evaluator,
         evalcards: row.item_states
