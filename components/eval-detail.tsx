@@ -2018,6 +2018,17 @@ export function EvalDetail({
     [leaderboardRows]
   )
 
+  // The score bars assume scores sit inside the metric's declared range.
+  // Some sources declare 0–1 and report 0–100 (or declare nothing), which
+  // would put every bar far past its track. When any row falls outside
+  // the declared range, the bars are drawn against the highest score on
+  // the board instead, so they still compare rows.
+  const barFraction = useMemo(() => {
+    const top = Math.max(0, ...orderedLeaderboardRows.map((fold) => fold.normalizedScore).filter(Number.isFinite))
+    const scale = top > 1 ? top : 1
+    return (normalized: number) => Math.min(1, Math.max(0, normalized / scale))
+  }, [orderedLeaderboardRows])
+
   const LEADERBOARD_PAGE_SIZE = 50
   const pagedLeaderboardRows = useMemo(
     () => orderedLeaderboardRows.slice(0, leaderboardPage * LEADERBOARD_PAGE_SIZE),
@@ -3671,8 +3682,8 @@ export function EvalDetail({
                               <span
                                 className="fill"
                                 style={{
-                                  width: `${Math.max(2, normalizedScore * 100)}%`,
-                                  opacity: isTopRank ? 1 : 0.35 + 0.45 * normalizedScore,
+                                  width: `${Math.max(2, barFraction(normalizedScore) * 100)}%`,
+                                  opacity: isTopRank ? 1 : 0.35 + 0.45 * barFraction(normalizedScore),
                                 }}
                               />
                               {isCombinedRow &&
@@ -3682,7 +3693,7 @@ export function EvalDetail({
                                     key={`tick-${member.key}`}
                                     className="tick"
                                     title={`${foldSourceOf(member) ?? "source"}: ${formatRawScore(member.modelResult.score)}`}
-                                    style={{ left: `${Math.min(100, Math.max(0, member.normalizedScore * 100))}%` }}
+                                    style={{ left: `${barFraction(member.normalizedScore) * 100}%` }}
                                   />
                                 ))}
                             </span>

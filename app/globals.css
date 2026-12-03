@@ -3074,7 +3074,7 @@
 /* Leaderboard rows: one line each where the data allows. */
 .ec-htable.ec-htable-tight td { padding: 8px 14px; }
 .ec-htable.ec-htable-tight th { padding: 8px 14px; }
-.ec-scorebar { position: relative; flex: 0 1 150px; min-width: 60px; height: 6px; border-radius: 3px; background: var(--bg-surface); }
+.ec-scorebar { position: relative; flex: 0 0 150px; height: 6px; border-radius: 3px; background: var(--bg-surface); }
 .ec-scorebar .fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px; background: var(--accent); }
 .ec-scorebar .tick { position: absolute; top: -1px; width: 8px; height: 8px; margin-left: -4px; border-radius: 50%; background: var(--fg); box-shadow: 0 0 0 1.5px var(--bg); }
 .glance-frontier .pt, .glance-dist .pt { z-index: 3; }
