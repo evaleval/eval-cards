@@ -154,17 +154,15 @@ function formatValue(v: number, unit?: string) {
   return unit ? `${formatted} ${unit}` : formatted
 }
 
-function resolveInitialStyle(defaultStyle?: DistributionPlotStyle): DistributionPlotStyle {
-  if (defaultStyle) return defaultStyle
-  if (typeof window !== "undefined") {
-    try {
-      const param = new URLSearchParams(window.location.search).get("style")?.toLowerCase()
-      if (param === "beeswarm" || param === "histogram") return param
-    } catch {
-      // Opaque-origin sandboxed iframe safety — fall back cleanly.
-    }
+function readStyleQueryParam(): DistributionPlotStyle | null {
+  if (typeof window === "undefined") return null
+  try {
+    const param = new URLSearchParams(window.location.search).get("style")?.toLowerCase()
+    if (param === "beeswarm" || param === "histogram") return param
+  } catch {
+    // Opaque-origin sandboxed iframe safety — fall back cleanly.
   }
-  return "histogram"
+  return null
 }
 
 /** Force-pack non-overlapping vertical offsets for a 1D beeswarm strip. */
@@ -233,9 +231,14 @@ export function ScoreDistribution({
   contextLoader,
   contextApplies = true,
 }: ScoreDistributionProps) {
-  const [plotStyle, setPlotStyle] = useState<DistributionPlotStyle>(() =>
-    resolveInitialStyle(defaultStyle),
-  )
+  // Initialize deterministically for SSR; sync `?style=` inside useEffect so direct
+  // SSR hits to `?style=beeswarm` never trigger a React hydration mismatch.
+  const [plotStyle, setPlotStyle] = useState<DistributionPlotStyle>(defaultStyle ?? "histogram")
+  useEffect(() => {
+    if (defaultStyle) return
+    const fromUrl = readStyleQueryParam()
+    if (fromUrl) setPlotStyle(fromUrl)
+  }, [defaultStyle])
   const [hoveredDot, setHoveredDot] = useState<number | null>(null)
   const [hoveredBin, setHoveredBin] = useState<number | null>(null)
   const [swarmNode, setSwarmNode] = useState<HTMLDivElement | null>(null)

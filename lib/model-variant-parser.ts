@@ -483,43 +483,58 @@ export function parseModelVariant(
   // Step 2: Handle parenthesized modifier blocks first, e.g.:
   //   `(16K thinking)`, `(24K thinking)`, `(Reasoning)`, `(Non-Reasoning)`,
   //   `(2025-04-16)`, `(high)`, `(high effort)`, `(with tools)`
+  // Compute candidate modifiers into a local buffer and ONLY commit them to
+  // `modifiers` when the entire parenthesized block is consumed (`remaining === ""`),
+  // so non-modifier parens like `(32K context)` never leak partial modifiers.
   work = work.replace(/\(([^()]+)\)/g, (full, inner: string) => {
     const trimmed = inner.trim()
     let remaining = trimmed
+    const pending: Partial<ModelVariantModifiers> = {}
+
+    const commitPending = () => {
+      if (pending.snapshot) modifiers.snapshot = appendField(modifiers.snapshot, pending.snapshot, ", ")
+      if (pending.budget) modifiers.budget = pending.budget
+      if (pending.thinking) modifiers.thinking = pending.thinking
+      if (pending.effort) modifiers.effort = pending.effort
+      if (pending.scaffold) modifiers.scaffold = appendField(modifiers.scaffold, pending.scaffold)
+      if (pending.precision) modifiers.precision = pending.precision
+    }
 
     // ISO date in parens: `(2025-04-16)`
     if (/^202[0-9]-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])$/.test(remaining)) {
-      modifiers.snapshot = appendField(modifiers.snapshot, remaining, ", ")
+      pending.snapshot = remaining
+      commitPending()
       return " "
     }
     // Compact date in parens: `(20250929)`
     if (isPlausibleCompactYyyymmdd(remaining)) {
-      modifiers.snapshot = appendField(modifiers.snapshot, remaining, ", ")
+      pending.snapshot = remaining
+      commitPending()
       return " "
     }
 
     // Token budget + thinking in parens: `(16K thinking)`, `(24K thinking)`, `(32K)`
     const budgetMatch = remaining.match(/\b(\d+\s*[kK])\b/)
     if (budgetMatch) {
-      modifiers.budget = budgetMatch[1].replace(/\s+/g, "").toUpperCase()
+      pending.budget = budgetMatch[1].replace(/\s+/g, "").toUpperCase()
       remaining = remaining.replace(budgetMatch[0], " ").trim()
     }
 
     // Non-thinking / non-reasoning / thinking / reasoning in parens
     if (!preserveThinking) {
       if (/\b(?:non[\s_-]*thinking|no[\s_-]*thinking)\b/i.test(remaining)) {
-        modifiers.thinking = "non-thinking"
+        pending.thinking = "non-thinking"
         remaining = remaining.replace(/\b(?:non[\s_-]*thinking|no[\s_-]*thinking)\b/gi, " ").trim()
       } else if (/\b(?:non[\s_-]*reasoning|no[\s_-]*reasoning|hide[\s_-]*reasoning)\b/i.test(remaining)) {
-        modifiers.thinking = "non-reasoning"
+        pending.thinking = "non-reasoning"
         remaining = remaining
           .replace(/\b(?:non[\s_-]*reasoning|no[\s_-]*reasoning|hide[\s_-]*reasoning)\b/gi, " ")
           .trim()
       } else if (/\bthinking\b/i.test(remaining)) {
-        modifiers.thinking = "thinking"
+        pending.thinking = "thinking"
         remaining = remaining.replace(/\bthinking\b/gi, " ").trim()
       } else if (/\breasoning\b/i.test(remaining)) {
-        modifiers.thinking = "reasoning"
+        pending.thinking = "reasoning"
         remaining = remaining.replace(/\breasoning\b/gi, " ").trim()
       }
     }
@@ -529,28 +544,31 @@ export function parseModelVariant(
       /^(none|minimal|low|medium|high|xhigh|max)(?:[\s_-]+effort)?$/i,
     )
     if (effortParenMatch) {
-      modifiers.effort = normalizeEffort(effortParenMatch[1])
-      return " "
+      pending.effort = normalizeEffort(effortParenMatch[1])
+      remaining = ""
     }
 
     // Tools/scaffold in parens: `(with tools)`, `(no tools)`
     if (/^(?:with|w)[\s_-]+tools$/i.test(remaining)) {
-      modifiers.scaffold = appendField(modifiers.scaffold, "with tools")
-      return " "
-    }
-    if (/^no[\s_-]+tools$/i.test(remaining)) {
-      modifiers.scaffold = appendField(modifiers.scaffold, "no tools")
-      return " "
+      pending.scaffold = appendField(pending.scaffold, "with tools")
+      remaining = ""
+    } else if (/^no[\s_-]+tools$/i.test(remaining)) {
+      pending.scaffold = appendField(pending.scaffold, "no tools")
+      remaining = ""
     }
 
     // Precision in parens: `(FP8)`, `(BF16)`
     if (/^(?:fp4|fp8|fp16|bf16|int4|int8|nvfp4|gguf|awq|gptq)$/i.test(remaining)) {
-      modifiers.precision = remaining.toUpperCase()
-      return " "
+      pending.precision = remaining.toUpperCase()
+      remaining = ""
     }
 
-    // If everything inside parens was consumed, drop the parens; else keep untouched
-    return remaining === "" ? " " : full
+    // Only commit buffered modifiers when everything inside parens was consumed
+    if (remaining === "") {
+      commitPending()
+      return " "
+    }
+    return full
   })
   work = cleanupSeparators(work)
 

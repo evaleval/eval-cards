@@ -2558,14 +2558,13 @@ export function BenchmarkDetail({
     },
     [embedSurface, pathname, searchParams],
   )
-  const toggleOverlapRow = (key: string) =>
-    setExpandedOverlapRows((prev) => {
-      const next = new Set(prev)
-      if (next.has(key)) next.delete(key)
-      else next.add(key)
-      syncOpenUrl(next)
-      return next
-    })
+  const toggleOverlapRow = (key: string) => {
+    const next = new Set(expandedOverlapRows)
+    if (next.has(key)) next.delete(key)
+    else next.add(key)
+    setExpandedOverlapRows(next)
+    syncOpenUrl(next)
+  }
   const [expandedFamilies, setExpandedFamilies] = useState<Set<string>>(new Set())
   const toggleFamily = (key: string) =>
     setExpandedFamilies((prev) => {
@@ -5723,34 +5722,138 @@ export function BenchmarkDetail({
 
         {groupingMode === "overlaps" ? (() => {
           const query = benchmarkSearch.trim().toLowerCase()
+          const normalizeLookupKey = (raw: string) =>
+            raw
+              .toLowerCase()
+              .replace(/[_-]+/g, " ")
+              .replace(/\s+/g, " ")
+              .trim()
+
+          // Build normalized lookup indexes once per render so case/slug/hyphen
+          // differences never cause avoidable misses against `model-glance`.
+          const buildNormalizedMap = <T,>(src: Map<string, T>) => {
+            const norm = new Map<string, T>()
+            for (const [k, v] of src.entries()) {
+              const lower = k.toLowerCase()
+              if (!norm.has(lower)) norm.set(lower, v)
+              const spaced = normalizeLookupKey(k)
+              if (spaced && !norm.has(spaced)) norm.set(spaced, v)
+            }
+            return norm
+          }
+          const benchmarkInfoNorm = buildNormalizedMap(benchmarkInfo)
+          const standingsNorm = buildNormalizedMap(standings)
+          const benchmarkOrderNorm = buildNormalizedMap(benchmarkOrder)
+          const benchmarkCategoriesNorm = buildNormalizedMap(benchmarkCategories)
+          const relatedGroupNorm = buildNormalizedMap(relatedGroupById)
+
           const idsOf = (r: (typeof visibleOverlapsRows)[number]): string[] => {
             const keyTail = r.canonicalKey.split(/\/|%2F/).pop() ?? r.canonicalKey
-            const ids = [r.canonicalKey, r.canonicalKey.toLowerCase(), keyTail, keyTail.toLowerCase()]
+            const ids = [
+              r.canonicalKey,
+              r.canonicalKey.toLowerCase(),
+              keyTail,
+              keyTail.toLowerCase(),
+              normalizeLookupKey(keyTail),
+              normalizeLookupKey(r.canonicalDisplayName),
+            ]
             for (const a of r.appearances) {
-              const last = a.evalSummaryId.split("%2F").pop()
-              if (!last) continue
-              try {
-                ids.push(decodeURIComponent(last))
-              } catch {
-                ids.push(last)
+              const evalObj = a.evalSummaryId ? evaluationById.get(a.evalSummaryId) : undefined
+              if (evalObj?.benchmark) {
+                ids.push(evalObj.benchmark, evalObj.benchmark.toLowerCase(), normalizeLookupKey(evalObj.benchmark))
               }
+              let decodedFull = a.evalSummaryId
+              try {
+                decodedFull = decodeURIComponent(a.evalSummaryId)
+              } catch {
+                // keep raw
+              }
+              const last = decodedFull.split("/").pop() ?? a.evalSummaryId.split("%2F").pop()
+              if (!last) continue
+              let decodedLast = last
+              try {
+                decodedLast = decodeURIComponent(last)
+              } catch {
+                // keep raw
+              }
+              ids.push(decodedLast, decodedLast.toLowerCase(), normalizeLookupKey(decodedLast))
             }
             return ids
           }
-          const lookup = <T,>(map: Map<string, T>, r: (typeof visibleOverlapsRows)[number]): T | null => {
+          const lookupWithNorm = <T,>(
+            map: Map<string, T>,
+            normMap: Map<string, T>,
+            r: (typeof visibleOverlapsRows)[number],
+          ): T | null => {
             for (const id of idsOf(r)) {
+              if (!id) continue
               const hit = map.get(id)
               if (hit !== undefined) return hit
             }
+            for (const id of idsOf(r)) {
+              if (!id) continue
+              const normHit = normMap.get(id.toLowerCase()) ?? normMap.get(normalizeLookupKey(id))
+              if (normHit !== undefined) return normHit
+            }
             return null
           }
-          const orderOf = (r: (typeof visibleOverlapsRows)[number]) => lookup(benchmarkOrder, r) ?? Number.MAX_SAFE_INTEGER
-          const infoOf = (r: (typeof visibleOverlapsRows)[number]) => lookup(benchmarkInfo, r)
+          const orderOf = (r: (typeof visibleOverlapsRows)[number]) =>
+            lookupWithNorm(benchmarkOrder, benchmarkOrderNorm, r) ?? Number.MAX_SAFE_INTEGER
+          const infoOf = (r: (typeof visibleOverlapsRows)[number]) =>
+            lookupWithNorm(benchmarkInfo, benchmarkInfoNorm, r)
           const categoryOf = (r: (typeof visibleOverlapsRows)[number]) =>
-            infoOf(r)?.category ?? lookup(benchmarkCategories, r) ?? "general"
+            infoOf(r)?.category ??
+            lookupWithNorm(benchmarkCategories, benchmarkCategoriesNorm, r) ??
+            "general"
           const groupOf = (r: (typeof visibleOverlapsRows)[number]) =>
-            infoOf(r)?.groupKey ?? lookup(relatedGroupById, r) ?? null
+            infoOf(r)?.groupKey ?? lookupWithNorm(relatedGroupById, relatedGroupNorm, r) ?? null
           const nameOf = (r: (typeof visibleOverlapsRows)[number]) => infoOf(r)?.name ?? r.canonicalDisplayName
+
+          const describeMissingPeerStrip = (opts: {
+            row?: OverlapRow | null
+            reading?: MetricReading | null
+            isSecondaryPivot?: boolean
+            peerCount?: number | null
+          }): { label: string; title: string } => {
+            if (opts.isSecondaryPivot) {
+              return {
+                label: "Secondary metric",
+                title: "Peer strip tracks the benchmark's primary metric rather than this secondary measure.",
+              }
+            }
+            if (opts.peerCount != null && opts.peerCount > 0 && opts.peerCount < 5) {
+              return {
+                label: "Too few peers",
+                title: `Only ${opts.peerCount} model${opts.peerCount === 1 ? "" : "s"} scored — at least 5 peers are needed to plot a peer strip.`,
+              }
+            }
+            const plainUnit = opts.row?.plainUnit ?? opts.reading?.plainUnit ?? null
+            const statedUnitless = Boolean(opts.row?.statedUnitless ?? opts.reading?.statedUnitless)
+            const role = opts.reading?.role
+            if (plainUnit || statedUnitless || role === "operational") {
+              const unitDesc = plainUnit ? `${plainUnit} units` : "a non-percentage scale"
+              return {
+                label: "Non-% scale",
+                title: `Reported in ${unitDesc}; inline peer strips are plotted for 0–100% normalized benchmarks.`,
+              }
+            }
+            if (opts.row && !Number.isFinite(opts.row.mean)) {
+              return {
+                label: "Sub-parts only",
+                title: "This source reports separate sub-parts without a single headline score.",
+              }
+            }
+            if (opts.row?.isPercentScale && opts.row.mean > 1.5) {
+              return {
+                label: "No peer strip",
+                title: "This source reports scores on a 0–100% scale not yet indexed in the 0–1 peer standings.",
+              }
+            }
+            return {
+              label: "No peer strip",
+              title: "No peer distribution is indexed for this benchmark (fewer than 5 comparable models or a non-primary metric).",
+            }
+          }
 
           const fmtRowScore = (r: OverlapRow, v: number) => {
             if (!Number.isFinite(v)) return "—"
@@ -5771,13 +5874,13 @@ export function BenchmarkDetail({
           const rowInputs: ModelMetricRowInput<OverlapRow>[] = visibleOverlapsRows.map((row) => {
             const info = infoOf(row)
             const cat = categoryOf(row)
-            const standing = lookup(standings, row)
+            const standing = lookupWithNorm(standings, standingsNorm, row)
             const leadApp = row.appearances[0]
             const evalId = leadApp?.evalSummaryId ?? ""
             const evalObj = evalId ? evaluationById.get(evalId) : undefined
             const evalHref = info?.href ?? `/evals/${routeIdToPath(evalId || row.canonicalKey)}`
             const prov = toProvenance(evalId ? relationshipByEvalId.get(evalId) : undefined)
-            const primaryLabel = info?.metric ?? leadApp?.metricName ?? "Score"
+            const primaryLabel = leadApp?.metricName || info?.metric || "Score"
             const primaryRole = classifyMetricRole({
               metricId: leadApp?.metricKey ?? leadApp?.metricSummaryId ?? primaryLabel,
               label: primaryLabel,
@@ -6349,11 +6452,21 @@ export function BenchmarkDetail({
                                       <div>
                                         {subInfo && fieldModelKey ? (
                                           <InlineField benchmark={subInfo} modelKey={fieldModelKey} />
-                                        ) : (
-                                          <span className="font-mono text-[10px] text-[color:var(--fg-subtle)]">
-                                            not on 0–100% scale
-                                          </span>
-                                        )}
+                                        ) : (() => {
+                                          const missing = describeMissingPeerStrip({
+                                            row: sub.raw ?? null,
+                                            reading: sub.primary,
+                                            peerCount: sub.primary.rank?.total ?? null,
+                                          })
+                                          return (
+                                            <span
+                                              className="font-mono text-[10px] text-[color:var(--fg-subtle)]"
+                                              title={missing.title}
+                                            >
+                                              {missing.label}
+                                            </span>
+                                          )
+                                        })()}
                                       </div>
                                       <span
                                         className={`text-right font-mono text-[11px] tabular-nums ${
@@ -6521,7 +6634,7 @@ export function BenchmarkDetail({
                   const isSingle = row.appearances.length < 2
                   const parts = row.appearances[0]?.parts ?? null
                   const hasNumber = Number.isFinite(row.mean)
-                  const standing = lookup(standings, row)
+                  const standing = lookupWithNorm(standings, standingsNorm, row)
                   const strongText = isSingle
                     ? "text-[color:var(--fg-muted)]"
                     : "text-[color:var(--fg)]"
@@ -6577,7 +6690,7 @@ export function BenchmarkDetail({
                                   className="model-bench-name"
                                   onClick={(e) => e.stopPropagation()}
                                 >
-                                  {info?.name ?? row.canonicalDisplayName}
+                                  {info?.name ?? suite.displayName}
                                 </Link>
                               )
                               return info ? (
@@ -6601,35 +6714,48 @@ export function BenchmarkDetail({
                               ))}
                             </div>
                           )}
-                          {suite.secondaryMetrics.length > 0 && (
-                            <div className="suite-pivot-chips" onClick={(e) => e.stopPropagation()}>
-                              <button
-                                type="button"
-                                className={`suite-pivot-chip${activePivotId === null ? " on" : ""}`}
-                                onClick={() =>
-                                  setActivePivotBySuite((prev) => ({ ...prev, [suite.suiteKey]: null }))
-                                }
-                              >
-                                {info?.metric ?? row.appearances[0]?.metricName ?? "Primary"}
-                              </button>
-                              {suite.secondaryMetrics.slice(0, 3).map((sec) => (
+                          {(() => {
+                            const primaryChipLabel =
+                              suite.officialAggregate?.label ||
+                              info?.metric ||
+                              row.appearances[0]?.metricName ||
+                              "Primary"
+                            const primaryNorm = primaryChipLabel.toLowerCase().replace(/[^a-z0-9@^+]+/g, " ").trim()
+                            const distinctSecondary = suite.secondaryMetrics.filter((sec) => {
+                              const secNorm = sec.label.toLowerCase().replace(/[^a-z0-9@^+]+/g, " ").trim()
+                              return Boolean(secNorm) && secNorm !== primaryNorm
+                            })
+                            if (distinctSecondary.length === 0) return null
+                            return (
+                              <div className="suite-pivot-chips" onClick={(e) => e.stopPropagation()}>
                                 <button
-                                  key={sec.metricId}
                                   type="button"
-                                  className={`suite-pivot-chip${activePivotId === sec.metricId ? " on" : ""}`}
+                                  className={`suite-pivot-chip${activePivotId === null ? " on" : ""}`}
                                   onClick={() =>
-                                    setActivePivotBySuite((prev) => ({
-                                      ...prev,
-                                      [suite.suiteKey]: prev[suite.suiteKey] === sec.metricId ? null : sec.metricId,
-                                    }))
+                                    setActivePivotBySuite((prev) => ({ ...prev, [suite.suiteKey]: null }))
                                   }
-                                  title={`Pivot score cell to ${sec.label}`}
                                 >
-                                  {sec.label} {sec.displayValue}
+                                  {primaryChipLabel}
                                 </button>
-                              ))}
-                            </div>
-                          )}
+                                {distinctSecondary.slice(0, 3).map((sec) => (
+                                  <button
+                                    key={sec.metricId}
+                                    type="button"
+                                    className={`suite-pivot-chip${activePivotId === sec.metricId ? " on" : ""}`}
+                                    onClick={() =>
+                                      setActivePivotBySuite((prev) => ({
+                                        ...prev,
+                                        [suite.suiteKey]: prev[suite.suiteKey] === sec.metricId ? null : sec.metricId,
+                                      }))
+                                    }
+                                    title={`Pivot score cell to ${sec.label}`}
+                                  >
+                                    {sec.label} {sec.displayValue}
+                                  </button>
+                                ))}
+                              </div>
+                            )
+                          })()}
                         </div>
                         <div className={`min-w-0 font-mono text-[12px] tabular-nums ${strongText}`}>
                           <div className="suite-score-head">
@@ -6664,37 +6790,65 @@ export function BenchmarkDetail({
                         </div>
                         {!embedReportedMetricsOnly && (
                           <div className="self-center">
-                            {info && fieldModelKey ? (
+                            {info && fieldModelKey && !activePivotReading ? (
                               <InlineField benchmark={info} modelKey={fieldModelKey} />
                             ) : !standingsLoaded ? (
                               <span className="mchart-plot inline loading" aria-label="Loading" />
-                            ) : (
-                              <span
-                                className="font-mono text-[10px] text-[color:var(--fg-subtle)]"
-                                title="This score is on a different metric from the benchmark's main leaderboard, or not on a 0–100% scale, so it cannot be placed among the other models."
-                              >
-                                not comparable on the main metric
-                              </span>
-                            )}
+                            ) : (() => {
+                              const missing = describeMissingPeerStrip({
+                                row,
+                                reading: activePivotReading ?? suite.officialAggregate,
+                                isSecondaryPivot: Boolean(activePivotReading),
+                                peerCount: info?.total ?? standing?.total ?? null,
+                              })
+                              return (
+                                <span
+                                  className="font-mono text-[10px] text-[color:var(--fg-subtle)]"
+                                  title={missing.title}
+                                >
+                                  {missing.label}
+                                </span>
+                              )
+                            })()}
                           </div>
                         )}
                         <div className="flex min-w-0 items-center justify-between gap-1.5">
                           <span className="model-sources">
-                            {row.appearances.map((a, i) => {
-                              const rel = relationshipByEvalId.get(a.evalSummaryId)
-                              const kind = rel === "first_party" ? "lab" : rel === "third_party" ? "third" : "other"
-                              return (
-                                <span
-                                  key={`${a.familyKey}-${i}`}
-                                  className={`model-src ${kind}`}
-                                  title={`${a.familyName}: ${a.displayScore || "—"} · ${
-                                    kind === "lab" ? "the lab's own report" : kind === "third" ? "third party" : "relationship not stated"
-                                  }`}
-                                >
-                                  {a.familyName}
-                                </span>
-                              )
-                            })}
+                            {suite.rawRowCount > 1 && suite.sources.length > row.appearances.length
+                              ? suite.sources.map((src, i) => {
+                                  const kind =
+                                    src.provenance === "first_party"
+                                      ? "lab"
+                                      : src.provenance === "third_party"
+                                        ? "third"
+                                        : "other"
+                                  return (
+                                    <span
+                                      key={`${src.key}-${i}`}
+                                      className={`model-src ${kind}`}
+                                      title={`${src.name}${src.displayScore ? `: ${src.displayScore}` : ""} · ${
+                                        kind === "lab" ? "the lab's own report" : kind === "third" ? "third party" : "relationship not stated"
+                                      }`}
+                                    >
+                                      {src.name}
+                                    </span>
+                                  )
+                                })
+                              : row.appearances.map((a, i) => {
+                                  const rel = relationshipByEvalId.get(a.evalSummaryId)
+                                  const kind = rel === "first_party" ? "lab" : rel === "third_party" ? "third" : "other"
+                                  return (
+                                    <span
+                                      key={`${a.familyKey}-${i}`}
+                                      className={`model-src ${kind}`}
+                                      title={`${a.familyName}: ${a.displayScore || "—"} · ${
+                                        kind === "lab" ? "the lab's own report" : kind === "third" ? "third party" : "relationship not stated"
+                                      }`}
+                                    >
+                                      {a.familyName}
+                                    </span>
+                                  )
+                                })}
                           </span>
                           <ChevronDown
                             className="h-3.5 w-3.5 shrink-0 text-[color:var(--fg-muted)] transition-transform"

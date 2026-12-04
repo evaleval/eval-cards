@@ -483,4 +483,17 @@ describe("groupModelVariants", () => {
     expect(mistralGroup.hasVariants).toBe(false)
     expect(mistralGroup.variants).toHaveLength(0)
   })
+
+  it("does not leak modifiers from partially-matched non-modifier parenthesized blocks like (32K context)", () => {
+    const ctx = parseModelVariant("Llama 3.1 8B (32K context)")
+    expect(ctx.modifiers.budget).toBeUndefined()
+    expect(ctx.isVariant).toBe(false)
+    expect(ctx.baseDisplayName).toContain("32K")
+
+    // Pure modifier parens like (16K thinking) still commit cleanly
+    const thinking = parseModelVariant("Claude 3.7 Sonnet (16K thinking)")
+    expect(thinking.modifiers).toEqual({ budget: "16K", thinking: "thinking" })
+    expect(thinking.isVariant).toBe(true)
+    expect(thinking.baseModelKey).toBe("claude-sonnet-3.7")
+  })
 })

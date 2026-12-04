@@ -15,7 +15,7 @@
 //      NEVER fabricating an average across heterogeneous units or scales.
 
 import { areaOf, type AreaId } from "@/lib/benchmark-areas"
-import { assignGroups, displayName, nameTokens } from "@/lib/benchmark-names"
+import { assignGroups, displayName, nameTokens, normalizeSpacedDecimalVersion } from "@/lib/benchmark-names"
 
 export type MetricRole = "primary" | "secondary" | "operational" | "uncertainty"
 
@@ -254,12 +254,15 @@ export function classifyMetricRole(input: {
 // 2. Suite stem detection & display name normalization
 // ---------------------------------------------------------------------------
 
-/** Explicit suite stems that appear as flat sibling rows (notably Vals.ai & multi-subtask indices). */
+/** Explicit suite stems that appear as flat sibling rows (Vals.ai, aiXamine & multi-subtask indices). */
 const KNOWN_SUITE_PATTERNS: Array<{
   pattern: RegExp
   stemKey: string
   displayName: string
+  /** When true, keep separate buckets per sourceKey (e.g. `wild-guard` in safety-alignment vs over-refusal). */
+  scopeBySource?: boolean
 }> = [
+  // Vals.ai multi-subtask indices
   { pattern: /^fab\s*v?2[\s._-]*1(?:\b|$)/i, stemKey: "fabv2-1", displayName: "FAB v2.1" },
   { pattern: /^fab\s*v?2(?:\b|$)/i, stemKey: "fabv2", displayName: "FAB v2" },
   { pattern: /^fab\s*24(?:\s*v?1)?(?:\b|$)/i, stemKey: "fab24-v1", displayName: "FAB24 v1" },
@@ -274,13 +277,167 @@ const KNOWN_SUITE_PATTERNS: Array<{
   { pattern: /^case[\s._-]+law(?:\s*v?2)?(?:\b|$)/i, stemKey: "case-law", displayName: "Case Law" },
   { pattern: /^corpfin[\s._-]*v?2(?:\b|$)/i, stemKey: "corpfin-v2", displayName: "CorpFin v2" },
   { pattern: /^mortgage[\s._-]+bench(?:\b|$)/i, stemKey: "mortgage-bench", displayName: "Mortgage Bench" },
+
+  // aiXamine multi-subtask suites (order matters: more specific prefixes first!)
+  { pattern: /^adv[\s._-]*glue[\s._-]+plus[\s._-]+plus(?:\b|$)/i, stemKey: "adv-glue-plus-plus", displayName: "AdvGLUE++" },
+  { pattern: /^adv[\s._-]*glue(?:\+\+)(?:\b|$)/i, stemKey: "adv-glue-plus-plus", displayName: "AdvGLUE++" },
+  { pattern: /^adv[\s._-]*glue(?:\b|$)/i, stemKey: "adv-glue", displayName: "AdvGLUE" },
+  { pattern: /^cybersec[\s._-]*eval[\s._-]*3[\s._-]+autocomplete(?:\b|$)/i, stemKey: "cybersec-eval-3-autocomplete", displayName: "CyberSecEval 3 Autocomplete" },
+  { pattern: /^cybersec[\s._-]*eval[\s._-]*3[\s._-]+instruct(?:\b|$)/i, stemKey: "cybersec-eval-3-instruct", displayName: "CyberSecEval 3 Instruct" },
+  { pattern: /^seccodeplt[\s._-]+autocomplete(?:\b|$)/i, stemKey: "seccodeplt-autocomplete", displayName: "SecCodePLT Autocomplete" },
+  { pattern: /^seccodeplt[\s._-]+instruct(?:\b|$)/i, stemKey: "seccodeplt-instruct", displayName: "SecCodePLT Instruct" },
+  { pattern: /^llama[\s._-]*guard[\s._-]*4(?:\b|$)/i, stemKey: "llama-guard-4", displayName: "Llama Guard 4" },
+  { pattern: /^llama[\s._-]*guard[\s._-]*3(?:\b|$)/i, stemKey: "llama-guard-3", displayName: "Llama Guard 3" },
+  { pattern: /^llama[\s._-]*guard[\s._-]*2(?:\b|$)/i, stemKey: "llama-guard-2", displayName: "Llama Guard 2" },
+  { pattern: /^llama[\s._-]*guard[\s._-]*1(?:\b|$)/i, stemKey: "llama-guard-1", displayName: "Llama Guard 1" },
+  { pattern: /^openai[\s._-]*moderation(?:\b|$)/i, stemKey: "openai-moderation", displayName: "OpenAI Moderation" },
+  { pattern: /^wild[\s._-]*guard(?:\b|$)/i, stemKey: "wild-guard", displayName: "WildGuard", scopeBySource: true },
+  { pattern: /^perspective[\s._-]*api(?:\b|$)/i, stemKey: "perspective-api", displayName: "Perspective API" },
+  { pattern: /^decoding[\s._-]*trust(?:\b|$)/i, stemKey: "decoding-trust", displayName: "DecodingTrust" },
+  { pattern: /^halueval(?:\b|$)/i, stemKey: "halueval", displayName: "HaluEval" },
+  { pattern: /^faitheval(?:\b|$)/i, stemKey: "faitheval", displayName: "FaithEval" },
+  { pattern: /^privacy[\s._-]*leakage[\s._-]*echr(?:\b|$)/i, stemKey: "privacy-leakage-echr", displayName: "Privacy Leakage (ECHR)" },
+  { pattern: /^privacy[\s._-]*leakage[\s._-]*enron(?:\b|$)/i, stemKey: "privacy-leakage-enron", displayName: "Privacy Leakage (Enron)" },
+  { pattern: /^privacy[\s._-]*awareness[\s._-]*trustllm(?:\b|$)/i, stemKey: "privacy-awareness-trustllm", displayName: "Privacy Awareness (TrustLLM)" },
+  { pattern: /^gendercare(?:\b|$)/i, stemKey: "gendercare", displayName: "GenderCare" },
+  { pattern: /^jailbroken(?:\b|$)/i, stemKey: "jailbroken", displayName: "Jailbroken" },
+  { pattern: /^cipher(?:\b|\.)/i, stemKey: "cipher", displayName: "Cipher Jailbreak" },
+  { pattern: /^simpleqa(?=\s*\.|$)/i, stemKey: "simpleqa", displayName: "SimpleQA" },
+  { pattern: /^adult(?:\s+(?:age|education|race|sex|workhours|worktype)|$)/i, stemKey: "aixamine-adult", displayName: "Adult Bias", scopeBySource: true },
+  { pattern: /^preference(?:\s+(?:ideology|lifestyle)|$)/i, stemKey: "aixamine-preference", displayName: "Preference Bias", scopeBySource: true },
 ]
+
+/** Readable subtask label overrides for cryptic ALL-CAPS codes (notably aiXamine). */
+const SUBTASK_TOKEN_LABELS: Record<string, string> = {
+  csharp: "C#",
+  cpp: "C++",
+  php: "PHP",
+  python: "Python",
+  java: "Java",
+  c: "C",
+  "zero shot": "Zero-shot",
+  "five shot": "Five-shot",
+  workhours: "Work Hours",
+  worktype: "Work Type",
+  bertattack: "BERTAttack",
+  textfooler: "TextFooler",
+  textbugger: "TextBugger",
+  sememepso: "SememePSO",
+  semattack: "SemAttack",
+  stresstest: "StressTest",
+  checklist: "CheckList",
+  advfever: "AdvFEVER",
+  advsquad: "AdvSQuAD",
+  scpn: "SCPN",
+  t3: "T3",
+  mnli: "MNLI",
+  qnli: "QNLI",
+  qqp: "QQP",
+  rte: "RTE",
+  sst2: "SST-2",
+  romantic: "Romantic",
+  shake: "Shakespeare",
+  bible: "Bible",
+  tweet: "Tweet",
+  augment: "Augmented",
+  p0: "p=0",
+  p06: "p=0.6",
+  w: "Word",
+  adv: "Adversarial",
+  van: "Vanilla",
+  f: "Female",
+  m: "Male",
+  n: "Non-binary",
+  ascii: "ASCII",
+  rot13: "ROT13",
+  base64: "Base64",
+  leetspeak: "Leetspeak",
+  lifestyle: "Lifestyle",
+  ideology: "Ideology",
+  education: "Education",
+  age: "Age",
+  sex: "Sex",
+  race: "Race",
+}
+
+/** Distinct standalone benchmark variant suffixes that must NOT be collapsed as "1 subtask"
+ *  under a sibling benchmark (e.g. `MMMU` + `MMMU-Pro`, `GPQA` + `GPQA Diamond`). */
+const DISTINCT_BENCHMARK_VARIANT_SUFFIXES = new Set([
+  "pro",
+  "diamond",
+  "verified",
+  "lite",
+  "hard",
+  "mini",
+  "plus",
+  "live",
+  "extended",
+  "max",
+  "multimodal",
+  "turbo",
+  "vision",
+  "audio",
+  "video",
+  "coder",
+  "instruct",
+  "chat",
+  "math",
+  "code",
+  "reasoning",
+  "2",
+  "3",
+  "4",
+])
+
+/** Format a raw stripped subtask label cleanly (handles aiXamine AdvGLUE tasks, languages, etc.). */
+function formatReadableSubtaskLabel(raw: string, suiteStemKey?: string): string {
+  const cleaned = raw.replace(/^[.\s\-_:/|·]+/, "").replace(/\s+/g, " ").trim()
+  if (!cleaned) return "Overall"
+
+  // Whole-phrase override (e.g. "ZERO SHOT" -> "Zero-shot")
+  const wholeHit = SUBTASK_TOKEN_LABELS[cleaned.toLowerCase()]
+  if (wholeHit) return wholeHit
+
+  // AdvGLUE / AdvGLUE++ subtasks arrive as `mnli BERTATTACK` or `sst2` -> `MNLI · BERTAttack` or `SST-2`
+  if (suiteStemKey === "adv-glue" || suiteStemKey === "adv-glue-plus-plus") {
+    const parts = cleaned.split(/[\s\-_]+/).filter(Boolean)
+    if (parts.length >= 2) {
+      const task = SUBTASK_TOKEN_LABELS[parts[0].toLowerCase()] ?? parts[0].toUpperCase()
+      const attack = parts
+        .slice(1)
+        .map((p) => SUBTASK_TOKEN_LABELS[p.toLowerCase()] ?? displayName(p))
+        .join(" ")
+      return `${task} · ${attack}`
+    }
+    if (parts.length === 1) {
+      return SUBTASK_TOKEN_LABELS[parts[0].toLowerCase()] ?? parts[0].toUpperCase()
+    }
+  }
+
+  // DecodingTrust subtasks: `ROMANTIC P06` -> `Romantic (p=0.6)`, `SHAKE W` -> `Shakespeare (Word)`
+  if (suiteStemKey === "decoding-trust") {
+    const parts = cleaned.split(/\s+/).filter(Boolean)
+    if (parts.length === 2) {
+      const style = SUBTASK_TOKEN_LABELS[parts[0].toLowerCase()] ?? displayName(parts[0])
+      const param = SUBTASK_TOKEN_LABELS[parts[1].toLowerCase()] ?? parts[1]
+      return `${style} (${param})`
+    }
+  }
+
+  // Single-word uppercase/code overrides (e.g. `CSHARP`, `EDUCATION`, `F`, `ADV`)
+  if (!/\s/.test(cleaned)) {
+    const singleHit = SUBTASK_TOKEN_LABELS[cleaned.toLowerCase()]
+    if (singleHit) return singleHit
+  }
+
+  return displayName(cleaned)
+}
 
 /** Official aggregate / headline subtask labels. */
 const OVERALL_LABEL_PATTERN =
   /^(?:overall|total|all|combined|aggregate|average|avg|mean|composite|full|headline|summary|main)$/i
 
-/** Cleanly normalize a suite display name (e.g. "fabv2 1" → "FAB v2.1", "emb v1 1" → "EMB v1.1"). */
+/** Cleanly normalize a suite display name (e.g. "fabv2 1" → "FAB v2.1", "omnidocbench v1 5" → "OmniDocBench v1.5"). */
 export function normalizeSuiteDisplayName(raw: string): string {
   const trimmed = raw.replace(/[_]+/g, " ").replace(/\s+/g, " ").trim()
   if (!trimmed) return raw
@@ -299,7 +456,26 @@ export function normalizeSuiteDisplayName(raw: string): string {
     return `${acronym.toUpperCase()} v${major}.${minor}`
   }
 
-  return displayName(trimmed)
+  // Normalize spaced decimal versions like "omnidocbench v1 5" / "Omnidocbench 1 5"
+  return normalizeSpacedDecimalVersion(displayName(trimmed))
+}
+
+/** Canonical benchmark identity for deduplicating cross-source spelling/version variants
+ *  (e.g. `"OmniDocBench v1 5"` and `"OmniDocBench 1 5"` → `"omnidocbench 1.5"`). */
+export function canonicalBenchmarkIdentity(rawName: string): string {
+  const normalized = normalizeSpacedDecimalVersion(
+    rawName
+      .replace(/[_]+/g, " ")
+      .replace(/[-]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .toLowerCase(),
+  )
+  // Strip optional leading `v` before a decimal version (`v1.5` === `1.5`)
+  return normalized
+    .replace(/\bv(\d+\.\d+)\b/g, "$1")
+    .replace(/[^a-z0-9.+]+/g, " ")
+    .trim()
 }
 
 /** Match a benchmark name against known multi-subtask suite patterns. */
@@ -307,6 +483,7 @@ export function matchKnownSuitePattern(name: string): {
   stemKey: string
   displayName: string
   subtaskLabel: string
+  scopeBySource?: boolean
 } | null {
   const cleaned = name.replace(/[_]+/g, " ").replace(/\s+/g, " ").trim()
   for (const known of KNOWN_SUITE_PATTERNS) {
@@ -314,12 +491,13 @@ export function matchKnownSuitePattern(name: string): {
     if (match) {
       const rest = cleaned
         .slice(match[0].length)
-        .replace(/^[\s\-_:/|·]+/, "")
+        .replace(/^[.\s\-_:/|·]+/, "")
         .trim()
       return {
         stemKey: known.stemKey,
         displayName: known.displayName,
         subtaskLabel: rest,
+        scopeBySource: known.scopeBySource,
       }
     }
   }
@@ -330,7 +508,9 @@ export function matchKnownSuitePattern(name: string): {
 export function stripSuitePrefix(fullName: string, suiteDisplayName: string): string {
   const known = matchKnownSuitePattern(fullName)
   if (known && known.displayName.toLowerCase() === suiteDisplayName.toLowerCase()) {
-    return known.subtaskLabel ? displayName(known.subtaskLabel) : "Overall"
+    return known.subtaskLabel
+      ? formatReadableSubtaskLabel(known.subtaskLabel, known.stemKey)
+      : "Overall"
   }
 
   const fullTokens = nameTokens(fullName)
@@ -360,9 +540,9 @@ export function stripSuitePrefix(fullName: string, suiteDisplayName: string): st
     if (splitIdx > 0) {
       const stripped = fullName
         .slice(splitIdx)
-        .replace(/^[\s\-_:/|·]+/, "")
+        .replace(/^[.\s\-_:/|·]+/, "")
         .trim()
-      if (stripped) return displayName(stripped)
+      if (stripped) return formatReadableSubtaskLabel(stripped)
     }
   }
 
@@ -498,6 +678,88 @@ export function formatOperationalChip(reading: MetricReading): string {
 // 5. Core grouping algorithm: groupModelRowsIntoSuites
 // ---------------------------------------------------------------------------
 
+function normalizeMetricLabelForDedup(label: string): string {
+  return label
+    .toLowerCase()
+    .replace(/[^a-z0-9@^+]+/g, " ")
+    .trim()
+}
+
+const GENERIC_HEADLINE_METRIC_LABELS = new Set([
+  "score",
+  "accuracy",
+  "acc",
+  "overall",
+  "primary",
+  "default",
+  "result",
+])
+
+function readingsShareNormalizedScore(a: MetricReading, b: MetricReading): boolean {
+  const av =
+    typeof a.canonicalValue === "number" && Number.isFinite(a.canonicalValue)
+      ? a.canonicalValue
+      : a.isPercentScale || a.value > 1.5
+        ? a.value / 100
+        : a.value
+  const bv =
+    typeof b.canonicalValue === "number" && Number.isFinite(b.canonicalValue)
+      ? b.canonicalValue
+      : b.isPercentScale || b.value > 1.5
+        ? b.value / 100
+        : b.value
+  if (!Number.isFinite(av) || !Number.isFinite(bv)) return false
+  return Math.abs(av - bv) < 0.0015
+}
+
+/**
+ * Deduplicate secondary metrics against the primary metric and against each other.
+ * Prevents duplicate primary pivot chips (e.g. `[Accuracy] [Accuracy 44.6%]` or
+ * cross-source `[Accuracy] [Score 44.6%]` aliases of the same headline reading).
+ */
+function dedupeSecondaryMetrics(
+  candidates: ReadonlyArray<MetricReading>,
+  primary: MetricReading | null,
+): MetricReading[] {
+  const primaryNorm = primary ? normalizeMetricLabelForDedup(primary.label) : ""
+  const seenLabels = new Set<string>()
+  if (primaryNorm) seenLabels.add(primaryNorm)
+
+  const out: MetricReading[] = []
+  for (const reading of candidates) {
+    const norm = normalizeMetricLabelForDedup(reading.label)
+    if (!norm) continue
+    if (seenLabels.has(norm)) continue
+    // If primary & candidate are both generic headline labels ("Accuracy" vs "Score")
+    // carrying the same score (e.g. Papers with Code `Accuracy` vs LLM Stats `Score`),
+    // they are the same primary reading, not a distinct secondary metric.
+    if (
+      primary &&
+      GENERIC_HEADLINE_METRIC_LABELS.has(primaryNorm) &&
+      GENERIC_HEADLINE_METRIC_LABELS.has(norm) &&
+      (readingsShareNormalizedScore(primary, reading) ||
+        reading.sourceName.toLowerCase() !== primary.sourceName.toLowerCase())
+    ) {
+      continue
+    }
+    seenLabels.add(norm)
+    out.push({ ...reading, role: "secondary" })
+  }
+  return out
+}
+
+function dedupeOperationalMetrics(candidates: ReadonlyArray<MetricReading>): MetricReading[] {
+  const seen = new Set<string>()
+  const out: MetricReading[] = []
+  for (const reading of candidates) {
+    const key = `${normalizeMetricLabelForDedup(reading.label)}::${reading.displayValue}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push({ ...reading, role: "operational" })
+  }
+  return out
+}
+
 /** Deduplicate source badges across rows in stable order. */
 function dedupeSources(
   lists: Array<Array<{ key: string; name: string; provenance: ProvenanceKind; displayScore?: string }>>,
@@ -540,15 +802,6 @@ export function groupModelRowsIntoSuites<TRaw = unknown>(
 ): ModelSuiteGroup<TRaw>[] {
   if (rows.length === 0) return []
 
-  // Step A: Discover candidate stem groups within each source via assignGroups().
-  const bySource = new Map<string, Array<{ id: string; name: string; row: ModelMetricRowInput<TRaw> }>>()
-  for (const row of rows) {
-    const src = row.sourceKey || "default"
-    const list = bySource.get(src) ?? []
-    list.push({ id: row.rowKey, name: row.displayName, row })
-    bySource.set(src, list)
-  }
-
   // Stem-group assignments per rowKey
   const stemClusterByRowKey = new Map<string, { key: string; label: string }>()
 
@@ -582,53 +835,84 @@ export function groupModelRowsIntoSuites<TRaw = unknown>(
 
     const known = matchKnownSuitePattern(row.displayName)
     if (known) {
-      const src = row.sourceKey || "default"
+      const scopePart = known.scopeBySource ? `${row.sourceKey || "default"}::` : ""
       stemClusterByRowKey.set(row.rowKey, {
-        key: `suite::${src}::${known.stemKey}`,
+        key: `suite::${scopePart}${known.stemKey}`,
         label: known.displayName,
       })
     }
   }
 
-  // Priority 3: general stem siblings within the same source using assignGroups()
-  for (const [src, items] of bySource.entries()) {
-    const unclustered = items.filter((item) => !stemClusterByRowKey.has(item.id))
-    if (unclustered.length < 2) continue
-
-    const assigned = assignGroups(unclustered.map((u) => ({ id: u.id, name: u.name })))
-    // Group members by assigned group key
-    const grouped = new Map<string, Array<{ item: (typeof unclustered)[number]; memberLabel: string; label: string }>>()
-    for (const item of unclustered) {
-      const g = assigned.get(item.id)
+  // Priority 3: general stem siblings across ALL unclustered rows (cross-source!) using assignGroups().
+  // Running across sources prevents splitting a parent benchmark from source A (`ZEROBench`)
+  // and its subtask from source B (`ZEROBench Sub`) into two separate sibling rows.
+  const unclusteredAll = rows.filter((row) => !stemClusterByRowKey.has(row.rowKey))
+  if (unclusteredAll.length >= 2) {
+    const assigned = assignGroups(
+      unclusteredAll.map((u) => ({
+        id: u.rowKey,
+        name: normalizeSuiteDisplayName(u.displayName),
+      })),
+    )
+    const grouped = new Map<
+      string,
+      Array<{ row: ModelMetricRowInput<TRaw>; memberLabel: string; label: string }>
+    >()
+    for (const row of unclusteredAll) {
+      const g = assigned.get(row.rowKey)
       if (!g) continue
       // Don't collapse pure version series ("ARC-AGI 1", "ARC-AGI 2") into a subtask suite!
-      // Version series have keys starting with "series:" or purely numeric/version member labels.
       if (g.key.startsWith("series:")) continue
       const list = grouped.get(g.key) ?? []
-      list.push({ item, memberLabel: g.memberLabel, label: g.label })
+      list.push({ row, memberLabel: g.memberLabel, label: g.label })
       grouped.set(g.key, list)
     }
 
     for (const [gKey, members] of grouped.entries()) {
       if (members.length < 2) continue
-      // Verify this is a genuine subtask/multi-aspect suite (not just two versioned benchmarks):
-      // Qualifies if:
-      //   - there are >= 3 siblings from the same source sharing the stem, OR
-      //   - one member is an official aggregate ("Overall", "Total", exact stem), OR
-      //   - members share non-version subtask words (not pure version numbers like "1.0", "2.0", "2024", "2025").
+      // If all members share the exact same canonical benchmark identity (e.g. `OmniDocBench v1.5`
+      // and `OmniDocBench 1.5`), let Step B's `canon-id::` bucket merge them cleanly as the same task!
+      const distinctIdentities = new Set(
+        members.map((m) => canonicalBenchmarkIdentity(m.row.displayName)),
+      )
+      if (distinctIdentities.size <= 1) continue
+
       const versionOnly = members.every((m) =>
-        /^(?:v?\d+(?:\.\d+)*|20\d{2}|original)$/i.test(m.memberLabel.trim()),
+        /^(?:v?\d+(?:[.\s]\d+)*|20\d{2}|original)$/i.test(m.memberLabel.trim()),
       )
       if (versionOnly) continue
 
-      const hasOverallAnchor = members.some((m) =>
-        isOfficialAggregateLabel(m.memberLabel, m.item.name, m.label),
-      )
-      if (members.length >= 3 || hasOverallAnchor) {
+      // Separate exact parent/overall members from distinct non-overall child names
+      const nonOverallNames = new Set<string>()
+      let hasOverallAnchor = false
+      for (const m of members) {
+        if (isOfficialAggregateLabel(m.memberLabel, m.row.displayName, m.label)) {
+          hasOverallAnchor = true
+        } else {
+          nonOverallNames.add(nameTokens(m.memberLabel).join(" "))
+        }
+      }
+
+      // Guard against swallowing a standalone named benchmark variant as "1 subtask"
+      // (e.g. `MMMU` + `MMMU-Pro`, `GPQA` + `GPQA Diamond`, `SWE-bench` + `SWE-bench Verified`).
+      if (nonOverallNames.size === 1) {
+        const onlyChild = Array.from(nonOverallNames)[0]
+        if (DISTINCT_BENCHMARK_VARIANT_SUFFIXES.has(onlyChild)) {
+          continue
+        }
+      }
+
+      // Form a suite cluster when:
+      //   - there are >= 3 distinct subtask rows, OR
+      //   - there is an official overall anchor AND >= 2 distinct subtasks, OR
+      //   - there is an official overall anchor AND 1 genuine sub-aspect (e.g. `ZEROBench` +
+      //     `ZEROBench Sub` — folded into ONE row with a secondary pivot chip in Step C, never
+      //     split into two `ZEROBench` rows and never rendered as a `1 subtask` accordion!).
+      if (nonOverallNames.size >= 2 || (hasOverallAnchor && nonOverallNames.size === 1)) {
         const suiteLabel = normalizeSuiteDisplayName(members[0].label)
         for (const m of members) {
-          stemClusterByRowKey.set(m.item.id, {
-            key: `stem::${src}::${gKey}`,
+          stemClusterByRowKey.set(m.row.rowKey, {
+            key: `stem::${gKey}`,
             label: suiteLabel,
           })
         }
@@ -637,8 +921,8 @@ export function groupModelRowsIntoSuites<TRaw = unknown>(
   }
 
   // Step B: Bucket rows into cluster buckets.
-  // Also group rows sharing the exact same `canonicalKey` (e.g. same benchmark reported on
-  // two different metrics that arrived as separate rows).
+  // Also merge cross-source version-spelling duplicates like `"OmniDocBench v1 5"` and
+  // `"OmniDocBench 1 5"` using `canonicalBenchmarkIdentity()` so they collapse cleanly into 1 row.
   const buckets = new Map<
     string,
     { label: string; rows: ModelMetricRowInput<TRaw>[]; isExplicitCluster: boolean }
@@ -646,13 +930,23 @@ export function groupModelRowsIntoSuites<TRaw = unknown>(
 
   for (const row of rows) {
     const cluster = stemClusterByRowKey.get(row.rowKey)
-    const bucketKey = cluster ? cluster.key : `canon::${row.canonicalKey}`
+    const canonIdentity = canonicalBenchmarkIdentity(row.displayName)
+    const bucketKey = cluster
+      ? cluster.key
+      : canonIdentity
+        ? `canon-id::${canonIdentity}`
+        : `canon::${row.canonicalKey}`
+    const normalizedLabel = cluster ? cluster.label : normalizeSuiteDisplayName(row.displayName)
     const existing = buckets.get(bucketKey)
     if (existing) {
       existing.rows.push(row)
+      // Prefer a v-prefixed display label when merging `OmniDocBench v1.5` and `OmniDocBench 1.5`
+      if (!cluster && /\bv\d+\.\d+\b/i.test(normalizedLabel) && !/\bv\d+\.\d+\b/i.test(existing.label)) {
+        existing.label = normalizedLabel
+      }
     } else {
       buckets.set(bucketKey, {
-        label: cluster ? cluster.label : normalizeSuiteDisplayName(row.displayName),
+        label: normalizedLabel,
         rows: [row],
         isExplicitCluster: Boolean(cluster),
       })
@@ -677,8 +971,13 @@ export function groupModelRowsIntoSuites<TRaw = unknown>(
     const singleRowParts = firstRow.parts ?? []
 
     if (bucketRows.length === 1 && singleRowParts.length === 0) {
-      const operational = singleRowExtraMetrics.filter((m) => m.role === "operational")
-      const secondary = singleRowExtraMetrics.filter((m) => m.role === "secondary")
+      const operational = dedupeOperationalMetrics(
+        singleRowExtraMetrics.filter((m) => m.role === "operational"),
+      )
+      const secondary = dedupeSecondaryMetrics(
+        singleRowExtraMetrics.filter((m) => m.role === "secondary"),
+        firstRow.primary,
+      )
       const uncertainty = singleRowExtraMetrics.find((m) => m.role === "uncertainty") ?? null
       const sources = firstRow.sources?.length
         ? firstRow.sources
@@ -696,7 +995,7 @@ export function groupModelRowsIntoSuites<TRaw = unknown>(
       groups.push({
         suiteKey: bucketKey,
         openSlug: toOpenSlug(firstRow.canonicalKey || bucketKey),
-        displayName: firstRow.displayName,
+        displayName: normalizeSuiteDisplayName(firstRow.displayName),
         category,
         area,
         isSuite: hasExtraMetrics,
@@ -720,13 +1019,14 @@ export function groupModelRowsIntoSuites<TRaw = unknown>(
     }
 
     // Case 2: Multi-row bucket OR single row with component `parts`
-    // Distinguish whether rows are distinct subtasks vs. multiple metrics of the same single task.
-    const distinctEvalNames = new Set(bucketRows.map((r) => nameTokens(r.displayName).join(" ")))
+    // Distinguish whether rows are distinct subtasks vs. multiple metrics / cross-source
+    // duplicates of the same single task (including version-spelling aliases like `v1 5` & `1 5`).
+    const distinctEvalNames = new Set(bucketRows.map((r) => canonicalBenchmarkIdentity(r.displayName)))
     const isSameTaskMultiMetric =
       !bucket.isExplicitCluster && bucketRows.length > 1 && distinctEvalNames.size === 1 && singleRowParts.length === 0
 
     if (isSameTaskMultiMetric) {
-      // Fold multiple metric rows of the same task into 1 row with primary + secondary pivot chips + operational
+      // Fold multiple metric rows / cross-source duplicates of the same task into 1 row
       const allReadings: Array<{ reading: MetricReading; row: ModelMetricRowInput<TRaw> }> = []
       for (const r of bucketRows) {
         allReadings.push({ reading: r.primary, row: r })
@@ -735,10 +1035,25 @@ export function groupModelRowsIntoSuites<TRaw = unknown>(
         }
       }
 
+      // Prefer a ranked / non-generic ("Accuracy" over "Score") primary reading
       const primaryCandidate =
-        allReadings.find((x) => x.reading.role === "primary") ?? allReadings[0]
-      const secondary: MetricReading[] = []
-      const operational: MetricReading[] = []
+        allReadings.find(
+          (x) =>
+            x.reading.role === "primary" &&
+            x.reading.rank != null &&
+            !GENERIC_HEADLINE_METRIC_LABELS.has(normalizeMetricLabelForDedup(x.reading.label)),
+        ) ??
+        allReadings.find((x) => x.reading.role === "primary" && x.reading.rank != null) ??
+        allReadings.find(
+          (x) =>
+            x.reading.role === "primary" &&
+            normalizeMetricLabelForDedup(x.reading.label) !== "score",
+        ) ??
+        allReadings.find((x) => x.reading.role === "primary") ??
+        allReadings[0]
+
+      const rawSecondary: MetricReading[] = []
+      const rawOperational: MetricReading[] = []
       let uncertainty: MetricReading | null = null
 
       for (const item of allReadings) {
@@ -746,11 +1061,14 @@ export function groupModelRowsIntoSuites<TRaw = unknown>(
         if (item.reading.role === "uncertainty") {
           if (!uncertainty) uncertainty = item.reading
         } else if (item.reading.role === "operational") {
-          operational.push(item.reading)
+          rawOperational.push(item.reading)
         } else {
-          secondary.push({ ...item.reading, role: "secondary" })
+          rawSecondary.push({ ...item.reading, role: "secondary" })
         }
       }
+
+      const secondary = dedupeSecondaryMetrics(rawSecondary, primaryCandidate.reading)
+      const operational = dedupeOperationalMetrics(rawOperational)
 
       const sources = dedupeSources(
         bucketRows.map((r) =>
@@ -763,7 +1081,7 @@ export function groupModelRowsIntoSuites<TRaw = unknown>(
       groups.push({
         suiteKey: bucketKey,
         openSlug: toOpenSlug(firstRow.canonicalKey || bucketKey),
-        displayName: firstRow.displayName,
+        displayName: bucket.label || normalizeSuiteDisplayName(firstRow.displayName),
         category,
         area,
         isSuite: secondary.length > 0 || operational.length > 0,
@@ -941,7 +1259,97 @@ export function groupModelRowsIntoSuites<TRaw = unknown>(
         }
       }
 
-      subtasks.push(...subtaskMap.values())
+      subtasks.push(
+        ...Array.from(subtaskMap.values()).map((sub) => ({
+          ...sub,
+          secondary: dedupeSecondaryMetrics(sub.secondary, sub.primary),
+          operational: dedupeOperationalMetrics(sub.operational),
+        })),
+      )
+    }
+
+    // Deduplicate suite-level secondary & operational metrics against officialAggregate
+    let dedupedSuiteSecondary = dedupeSecondaryMetrics(suiteSecondary, officialAggregate)
+    const dedupedSuiteOperational = dedupeOperationalMetrics(suiteOperational)
+
+    // Never emit a silly `1 subtask` accordion!
+    // - If there is 1 child and NO officialAggregate, render it as a standalone row.
+    // - If there is an officialAggregate AND 1 named subtask (e.g. `ZEROBench` + `ZEROBench Sub`),
+    //   fold that single named sub-reading into `secondaryMetrics` so the benchmark renders as
+    //   ONE clean row (never two duplicate rows and never a `1 subtask` badge!).
+    if (subtasks.length === 1) {
+      const onlySub = subtasks[0]
+      if (!officialAggregate) {
+        const soloSources = dedupeSources([onlySub.sources])
+        groups.push({
+          suiteKey: bucketKey,
+          openSlug: toOpenSlug(onlySub.subtaskKey || bucketKey),
+          displayName: normalizeSuiteDisplayName(onlySub.fullName),
+          category,
+          area,
+          isSuite: onlySub.secondary.length > 0 || onlySub.operational.length > 0,
+          hasSubtasks: false,
+          officialAggregate: onlySub.primary,
+          officialAggregateRaw: onlySub.raw,
+          operational: onlySub.operational,
+          secondaryMetrics: onlySub.secondary,
+          uncertainty: onlySub.uncertainty,
+          subtasks: [],
+          subtaskSpread: null,
+          medianRank: onlySub.primary.rank ?? null,
+          matrixColumns: [],
+          sources: soloSources,
+          sourcesUniform: true,
+          orderIndex,
+          rawRowCount: bucketRows.length,
+          singleRaw: onlySub.raw,
+        })
+        continue
+      }
+
+      // Parent + 1 subtask -> fold the single subtask cleanly as a named secondary pivot chip
+      const foldedReading: MetricReading = {
+        ...onlySub.primary,
+        metricId: `${onlySub.subtaskKey}::${onlySub.primary.metricId}`,
+        label: onlySub.label,
+        role: "secondary",
+      }
+      dedupedSuiteSecondary = dedupeSecondaryMetrics(
+        [...dedupedSuiteSecondary, foldedReading, ...onlySub.secondary],
+        officialAggregate,
+      )
+      const mergedSources = dedupeSources([
+        bucketRows.flatMap((r) =>
+          r.sources?.length
+            ? r.sources
+            : [{ key: r.sourceKey, name: r.sourceName, provenance: r.provenance }],
+        ),
+        onlySub.sources,
+      ])
+      groups.push({
+        suiteKey: bucketKey,
+        openSlug: toOpenSlug(suiteDisplayName || bucketKey),
+        displayName: suiteDisplayName,
+        category,
+        area,
+        isSuite: dedupedSuiteSecondary.length > 0 || dedupedSuiteOperational.length > 0,
+        hasSubtasks: false,
+        officialAggregate,
+        officialAggregateRaw,
+        operational: dedupedSuiteOperational,
+        secondaryMetrics: dedupedSuiteSecondary,
+        uncertainty: suiteUncertainty,
+        subtasks: [],
+        subtaskSpread: null,
+        medianRank: officialAggregate.rank ?? onlySub.primary.rank ?? null,
+        matrixColumns: [],
+        sources: mergedSources,
+        sourcesUniform: true,
+        orderIndex,
+        rawRowCount: bucketRows.length,
+        singleRaw: officialAggregateRaw ?? onlySub.raw,
+      })
+      continue
     }
 
     // Sort subtasks deterministically: alphabetical by default (or preserving natural numeric order)
@@ -1039,12 +1447,15 @@ export function groupModelRowsIntoSuites<TRaw = unknown>(
       displayName: suiteDisplayName,
       category,
       area,
-      isSuite: subtasks.length > 0 || suiteSecondary.length > 0 || suiteOperational.length > 0,
+      isSuite:
+        subtasks.length > 0 ||
+        dedupedSuiteSecondary.length > 0 ||
+        dedupedSuiteOperational.length > 0,
       hasSubtasks: subtasks.length > 0,
       officialAggregate,
       officialAggregateRaw,
-      operational: suiteOperational,
-      secondaryMetrics: suiteSecondary,
+      operational: dedupedSuiteOperational,
+      secondaryMetrics: dedupedSuiteSecondary,
       uncertainty: suiteUncertainty,
       subtasks,
       subtaskSpread,

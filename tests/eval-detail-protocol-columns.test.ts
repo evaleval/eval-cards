@@ -543,6 +543,9 @@ describe("EvalDetail leaderboard — folded model rows", () => {
     const html = render(mixed)
     expect(html).toContain("Token budget")
     expect(html).toContain("10M tokens")
-    expect(html).toContain("Not applicable")
+    expect(html).toContain('title="Token budget not reported by this source"')
+    expect(html).toContain(">—</span>")
+    // Desktop protocol table cells never print verbose "Not applicable"
+    expect(html).not.toMatch(/<td[^>]*ec-axis[^>]*>[^<]*<span[^>]*>Not applicable<\/span>/)
   })
 })

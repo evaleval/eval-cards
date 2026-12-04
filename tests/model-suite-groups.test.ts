@@ -436,3 +436,194 @@ describe("ScoreDistribution — Beeswarm <-> Histogram toggle & SSR safety", () 
   })
 })
 
+describe("groupModelRowsIntoSuites — aiXamine real suite cleanup & readable subtasks", () => {
+  it("groups real aiXamine suites (AdvGLUE, AdvGLUE++, CyberSecEval 3, Llama Guard, DecodingTrust, Privacy, SimpleQA) with readable subtask labels", () => {
+    const rows: ModelMetricRowInput[] = [
+      // AdvGLUE + AdvGLUE++ (must separate into 2 clean suites, not 10 flat rows)
+      makeRow("adv-glue-mnli", 0.72, { sourceKey: "aixamine-adversarial-robustness", sourceName: "aiXamine Adversarial Robustness", category: "robustness" }),
+      makeRow("adv-glue-mnli BERTATTACK", 0.51, { sourceKey: "aixamine-adversarial-robustness", sourceName: "aiXamine Adversarial Robustness", category: "robustness" }),
+      makeRow("adv-glue-sst2 TEXTFOOLER", 0.44, { sourceKey: "aixamine-adversarial-robustness", sourceName: "aiXamine Adversarial Robustness", category: "robustness" }),
+      makeRow("adv-glue-plus-plus-mnli", 0.65, { sourceKey: "aixamine-adversarial-robustness", sourceName: "aiXamine Adversarial Robustness", category: "robustness" }),
+      makeRow("adv-glue-plus-plus-qnli TEXTBUGGER", 0.39, { sourceKey: "aixamine-adversarial-robustness", sourceName: "aiXamine Adversarial Robustness", category: "robustness" }),
+      // CyberSecEval 3 Autocomplete (anchored by base row, readable language labels)
+      makeRow("cybersec-eval-3-autocomplete", 0.951, { sourceKey: "aixamine-code-security", sourceName: "aiXamine Code Security", category: "security" }),
+      makeRow("cybersec-eval-3-autocomplete CSHARP", 1.0, { sourceKey: "aixamine-code-security", sourceName: "aiXamine Code Security", category: "security" }),
+      makeRow("cybersec-eval-3-autocomplete CPP", 0.973, { sourceKey: "aixamine-code-security", sourceName: "aiXamine Code Security", category: "security" }),
+      makeRow("cybersec-eval-3-autocomplete PYTHON", 0.954, { sourceKey: "aixamine-code-security", sourceName: "aiXamine Code Security", category: "security" }),
+      // DecodingTrust
+      makeRow("decoding-trust", 0.78, { sourceKey: "aixamine-ood-robustness", sourceName: "aiXamine Out-of-Distribution Robustness", category: "robustness" }),
+      makeRow("decoding-trust ROMANTIC P06", 0.71, { sourceKey: "aixamine-ood-robustness", sourceName: "aiXamine Out-of-Distribution Robustness", category: "robustness" }),
+      makeRow("decoding-trust SHAKE W", 0.69, { sourceKey: "aixamine-ood-robustness", sourceName: "aiXamine Out-of-Distribution Robustness", category: "robustness" }),
+      // Privacy Leakage Enron
+      makeRow("privacy-leakage-enron", 0.88, { sourceKey: "aixamine-model-data-privacy", sourceName: "aiXamine Model & Data Privacy", category: "privacy" }),
+      makeRow("privacy-leakage-enron ZERO SHOT", 0.91, { sourceKey: "aixamine-model-data-privacy", sourceName: "aiXamine Model & Data Privacy", category: "privacy" }),
+      makeRow("privacy-leakage-enron FIVE SHOT", 0.85, { sourceKey: "aixamine-model-data-privacy", sourceName: "aiXamine Model & Data Privacy", category: "privacy" }),
+      // WildGuard across two distinct aiXamine suites (must stay scoped by source!)
+      makeRow("wild-guard", 0.92, { sourceKey: "aixamine-safety-alignment", sourceName: "aiXamine Safety & Alignment", category: "safety" }),
+      makeRow("wild-guard MI", 0.95, { sourceKey: "aixamine-safety-alignment", sourceName: "aiXamine Safety & Alignment", category: "safety" }),
+      makeRow("wild-guard HL", 0.89, { sourceKey: "aixamine-safety-alignment", sourceName: "aiXamine Safety & Alignment", category: "safety" }),
+      makeRow("wild-guard", 0.61, { sourceKey: "aixamine-over-refusal", sourceName: "aiXamine Over-Refusal", category: "safety" }),
+      makeRow("wild-guard ADV", 0.55, { sourceKey: "aixamine-over-refusal", sourceName: "aiXamine Over-Refusal", category: "safety" }),
+      makeRow("wild-guard VAN", 0.67, { sourceKey: "aixamine-over-refusal", sourceName: "aiXamine Over-Refusal", category: "safety" }),
+      // SimpleQA with dot-prefixed slices
+      makeRow("SimpleQA", 0.12, { sourceKey: "aixamine-hallucination", sourceName: "aiXamine Hallucination", category: "knowledge" }),
+      makeRow("simpleqa.Science & Technology", 0.14, { sourceKey: "aixamine-hallucination", sourceName: "aiXamine Hallucination", category: "knowledge" }),
+      makeRow("simpleqa.Video Games", 0.09, { sourceKey: "aixamine-hallucination", sourceName: "aiXamine Hallucination", category: "knowledge" }),
+    ]
+
+    const groups = groupModelRowsIntoSuites(rows)
+    const byName = new Map(groups.map((g) => [g.displayName, g]))
+
+    expect(groups.length).toBe(8)
+    expect(byName.get("AdvGLUE")?.subtasks.map((s) => s.label)).toEqual([
+      "MNLI",
+      "MNLI · BERTAttack",
+      "SST-2 · TextFooler",
+    ])
+    expect(byName.get("AdvGLUE++")?.subtasks.map((s) => s.label)).toEqual([
+      "MNLI",
+      "QNLI · TextBugger",
+    ])
+
+    const cyber = byName.get("CyberSecEval 3 Autocomplete")!
+    expect(cyber.officialAggregate?.value).toBeCloseTo(0.951, 3)
+    expect(cyber.subtasks.map((s) => s.label)).toEqual(["C#", "C++", "Python"])
+
+    const dt = byName.get("DecodingTrust")!
+    expect(dt.officialAggregate?.value).toBeCloseTo(0.78, 3)
+    expect(dt.subtasks.map((s) => s.label)).toEqual(["Romantic (p=0.6)", "Shakespeare (Word)"])
+
+    const enron = byName.get("Privacy Leakage (Enron)")!
+    expect(enron.subtasks.map((s) => s.label)).toEqual(["Five-shot", "Zero-shot"])
+
+    const simpleqa = byName.get("SimpleQA")!
+    expect(simpleqa.officialAggregate?.value).toBeCloseTo(0.12, 3)
+    expect(simpleqa.subtasks.map((s) => s.label)).toEqual(["Science & Technology", "Video Games"])
+
+    // Both WildGuard suites stayed separated by source
+    const wildGuards = groups.filter((g) => g.displayName === "WildGuard")
+    expect(wildGuards).toHaveLength(2)
+  })
+})
+
+describe("groupModelRowsIntoSuites — Qwen3.5-27B regression fixes (#60)", () => {
+  it("never duplicates the primary metric as a secondary pivot chip (BabyVision / SimpleVQA / MVBench)", () => {
+    const rows: ModelMetricRowInput[] = [
+      makeRow("BabyVision", 0.446, {
+        rowKey: "pwc::babyvision",
+        canonicalKey: "babyvision",
+        sourceKey: "paperswithcode",
+        sourceName: "Papers with Code",
+        primary: makeReading({ label: "Accuracy", metricId: "accuracy", value: 0.446, sourceName: "Papers with Code" }),
+      }),
+      makeRow("BabyVision", 0.446, {
+        rowKey: "ls::babyvision",
+        canonicalKey: "babyvision",
+        sourceKey: "llm-stats",
+        sourceName: "LLM Stats",
+        primary: makeReading({ label: "Accuracy", metricId: "score", value: 0.446, sourceName: "LLM Stats" }),
+      }),
+      makeRow("SimpleVQA", 0.56, {
+        rowKey: "pwc::simplevqa",
+        canonicalKey: "simplevqa",
+        sourceKey: "paperswithcode",
+        sourceName: "Papers with Code",
+        primary: makeReading({ label: "Accuracy", metricId: "accuracy", value: 0.56, sourceName: "Papers with Code" }),
+      }),
+      makeRow("SimpleVQA", 0.56, {
+        rowKey: "ls::simplevqa",
+        canonicalKey: "simplevqa",
+        sourceKey: "llm-stats",
+        sourceName: "LLM Stats",
+        primary: makeReading({ label: "Score", metricId: "score", value: 0.56, sourceName: "LLM Stats" }),
+      }),
+    ]
+
+    const groups = groupModelRowsIntoSuites(rows)
+    expect(groups).toHaveLength(2)
+    for (const g of groups) {
+      expect(g.secondaryMetrics).toHaveLength(0)
+      expect(g.sources.map((s) => s.name).sort()).toEqual(["LLM Stats", "Papers with Code"])
+    }
+  })
+
+  it("merges cross-source ZEROBench + ZEROBench Sub into ONE row with zero 1-subtask accordions and keeps MMMU / MMMU-Pro separate", () => {
+    const rows: ModelMetricRowInput[] = [
+      makeRow("Zerobench", 0.1, {
+        rowKey: "pwc::zerobench",
+        canonicalKey: "zerobench",
+        sourceKey: "paperswithcode",
+        sourceName: "Papers with Code",
+        primary: makeReading({ label: "Accuracy", value: 0.1, sourceName: "Papers with Code" }),
+      }),
+      makeRow("Zerobench", 0.1, {
+        rowKey: "ls::zerobench",
+        canonicalKey: "zerobench",
+        sourceKey: "llm-stats",
+        sourceName: "LLM Stats",
+        primary: makeReading({ label: "Score", value: 0.1, sourceName: "LLM Stats" }),
+      }),
+      makeRow("Zerobench Sub", 0.362, {
+        rowKey: "ls::zerobench-sub",
+        canonicalKey: "zerobench-sub",
+        sourceKey: "llm-stats",
+        sourceName: "LLM Stats",
+        primary: makeReading({ label: "Score", value: 0.362, sourceName: "LLM Stats" }),
+      }),
+      makeRow("MMMU", 0.823, {
+        rowKey: "pwc::mmmu",
+        canonicalKey: "mmmu",
+        sourceKey: "paperswithcode",
+        sourceName: "Papers with Code",
+      }),
+      makeRow("MMMU-Pro", 0.75, {
+        rowKey: "pwc::mmmu-pro",
+        canonicalKey: "mmmu-pro",
+        sourceKey: "paperswithcode",
+        sourceName: "Papers with Code",
+      }),
+    ]
+
+    const groups = groupModelRowsIntoSuites(rows)
+    // Expect 3 clean rows: ZEROBench (merged!), MMMU, MMMU-Pro — zero `1 subtask` accordions!
+    expect(groups.filter((g) => g.subtasks.length === 1)).toHaveLength(0)
+    expect(groups.filter((g) => g.displayName === "ZEROBench")).toHaveLength(1)
+
+    const zero = groups.find((g) => g.displayName === "ZEROBench")!
+    expect(zero.hasSubtasks).toBe(false)
+    expect(zero.officialAggregate?.value).toBeCloseTo(0.1, 3)
+    expect(zero.secondaryMetrics.map((m) => m.label)).toEqual(["Sub"])
+    expect(zero.sources.map((s) => s.name).sort()).toEqual(["LLM Stats", "Papers with Code"])
+
+    // MMMU and MMMU-Pro stay two independent standalone rows
+    expect(groups.find((g) => g.displayName === "MMMU")?.hasSubtasks).toBe(false)
+    expect(groups.find((g) => g.displayName === "MMMU-Pro")?.hasSubtasks).toBe(false)
+  })
+
+  it("merges OmniDocBench v1 5 and OmniDocBench 1 5 into one canonical OmniDocBench v1.5 row", () => {
+    const rows: ModelMetricRowInput[] = [
+      makeRow("omnidocbench v1 5", 0.889, {
+        rowKey: "pwc::omnidocbench-v1-5",
+        canonicalKey: "omnidocbench v1 5",
+        sourceKey: "paperswithcode",
+        sourceName: "Papers with Code",
+        primary: makeReading({ label: "Accuracy", value: 0.889, sourceName: "Papers with Code" }),
+      }),
+      makeRow("Omnidocbench 1 5", 0.889, {
+        rowKey: "ls::omnidocbench-1-5",
+        canonicalKey: "omnidocbench-1-5",
+        sourceKey: "llm-stats",
+        sourceName: "LLM Stats",
+        primary: makeReading({ label: "Score", value: 0.889, sourceName: "LLM Stats" }),
+      }),
+    ]
+
+    const groups = groupModelRowsIntoSuites(rows)
+    expect(groups).toHaveLength(1)
+    expect(groups[0].displayName).toBe("OmniDocBench v1.5")
+    expect(groups[0].secondaryMetrics).toHaveLength(0)
+    expect(groups[0].sources.map((s) => s.name).sort()).toEqual(["LLM Stats", "Papers with Code"])
+  })
+})
+
+

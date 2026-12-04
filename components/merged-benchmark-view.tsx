@@ -21,7 +21,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
-import { usePathname, useRouter, useSearchParams } from "next/navigation"
+import { usePathname, useSearchParams } from "next/navigation"
+import { ArrowLeft } from "lucide-react"
 
 import { EvalDetail } from "@/components/eval-detail"
 import type { MetricFilterBarProps, MetricFilterItem } from "@/components/metric-filter-control"
@@ -56,13 +57,14 @@ function mergedCacheKey(
 export function MergedBenchmarkView({
   benchmarkId,
   evalHierarchy,
+  onBack,
 }: {
   benchmarkId: string
   /** Cross-suite comparability input, lazily loaded by the route page —
    *  same wiring the per-source path gives EvalDetail. */
   evalHierarchy?: EvalHierarchy | null
+  onBack?: () => void
 }) {
-  const router = useRouter()
   const pathname = usePathname()
   const searchParams = useSearchParams()
   const sourceParam = searchParams.get("source")
@@ -349,16 +351,44 @@ export function MergedBenchmarkView({
 
   if (loading && summary?.benchmark_id !== benchmarkId) {
     return (
-      <div className="flex items-center justify-center h-96">
-        <div className="kicker">Loading merged benchmark…</div>
+      <div>
+        {onBack && (
+          <div className="py-2 mb-3">
+            <button
+              type="button"
+              onClick={onBack}
+              className="ec-crumb inline-flex items-center gap-1.5"
+            >
+              <ArrowLeft className="h-3 w-3" />
+              Benchmarks
+            </button>
+          </div>
+        )}
+        <div className="flex items-center justify-center h-96">
+          <div className="kicker">Loading merged benchmark…</div>
+        </div>
       </div>
     )
   }
 
   if ((error && summary?.benchmark_id !== benchmarkId) || !summary || !adapted) {
     return (
-      <div className="flex flex-col items-center justify-center h-96 space-y-4">
-        <div className="kicker">{error ?? "Benchmark not found"}</div>
+      <div>
+        {onBack && (
+          <div className="py-2 mb-3">
+            <button
+              type="button"
+              onClick={onBack}
+              className="ec-crumb inline-flex items-center gap-1.5"
+            >
+              <ArrowLeft className="h-3 w-3" />
+              Benchmarks
+            </button>
+          </div>
+        )}
+        <div className="flex flex-col items-center justify-center h-96 space-y-4">
+          <div className="kicker">{error ?? "Benchmark not found"}</div>
+        </div>
       </div>
     )
   }
@@ -414,7 +444,7 @@ export function MergedBenchmarkView({
       : undefined
 
   // The sources that actually have a row at the selected metric, with the
-  // model count each contributes there: the leaderboard's source selector.
+  // model count each contributes there and direct link to its per-source page.
   const mergedSources = summary.aggregate_sources
     .map((source) => ({
       slug: source.composite_slug,
@@ -424,6 +454,7 @@ export function MergedBenchmarkView({
           .filter((row) => row.merged_source_slug === source.composite_slug)
           .map((row) => row.model_route_id ?? row.model_info.id),
       ).size,
+      href: source.evaluation_id ? `/evals/${routeIdToPath(source.evaluation_id)}` : undefined,
     }))
     .filter((source) => source.models > 0)
     .sort((a, b) => b.models - a.models)
@@ -446,71 +477,36 @@ export function MergedBenchmarkView({
     : undefined
 
   return (
-    <div className="space-y-8">
-      {/* MERGED SCOPE BAR — merged-specific controls above the shared
-          EvalDetail chrome. ------------------------------------------- */}
-      <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
-        <div>
-          <div
-            className="font-mono text-[10px] uppercase tracking-[0.16em]"
-            style={{ color: "var(--fg-subtle)" }}
+    <div className="space-y-4">
+      {/* SINGLE TOP UTILITY LINE — Back crumb on left, concise inline count
+          summary on right (no redundant stacked scope bar or duplicate source
+          dropdown; the unified Source control lives in the EvalDetail masthead). */}
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2">
+        {onBack ? (
+          <button
+            type="button"
+            onClick={onBack}
+            className="ec-crumb inline-flex items-center gap-1.5"
           >
-            All sources combined
-          </div>
-          <div
-            className="mt-1 font-mono text-[11px] uppercase tracking-[0.12em]"
+            <ArrowLeft className="h-3 w-3" />
+            Benchmarks
+          </button>
+        ) : (
+          <span />
+        )}
+
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <span
+            className="font-mono text-[11px] tabular-nums"
             style={{ color: "var(--fg-muted)" }}
           >
-            {resultsCount.toLocaleString()} {resultsCount === 1 ? "result" : "results"} from{" "}
-            {sourcesCount.toLocaleString()} {sourcesCount === 1 ? "source" : "sources"} ·{" "}
-            {modelsCount.toLocaleString()} {modelsCount === 1 ? "model" : "models"}
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
-          <label className="flex flex-col gap-1">
-            <span
-              className="font-mono text-[10px] uppercase tracking-[0.14em]"
-              style={{ color: "var(--fg-subtle)" }}
-            >
-              Source pages
-            </span>
-            <select
-              className="ec-select"
-              // A navigator, not state: narrowing THIS page to a source is
-              // the leaderboard's own source selector. This opens a
-              // source's separate page, with its full methodology detail.
-              // The ?source= came-from param never renders as its value —
-              // that read as "you are viewing one source".
-              aria-label="Open a single source's own page"
-              value=""
-              onChange={(e) => {
-                const slug = e.target.value
-                if (!slug) return
-                const source = summary.aggregate_sources.find((s) => s.composite_slug === slug)
-                if (source?.evaluation_id) {
-                  // Navigate-on-select to the per-source page (spec Q5).
-                  router.push(`/evals/${routeIdToPath(source.evaluation_id)}`)
-                }
-              }}
-            >
-              <option value="">Open one source&apos;s page…</option>
-              {summary.aggregate_sources.map((source) => (
-                <option
-                  key={source.composite_slug}
-                  value={source.composite_slug}
-                  disabled={!source.evaluation_id}
-                >
-                  {source.composite_display_name || source.composite_slug} ({source.models_count}{" "}
-                  {source.models_count === 1 ? "model" : "models"})
-                  {source.slice_only ? " — slice-level only" : ""}
-                </option>
-              ))}
-            </select>
-          </label>
+            {modelsCount.toLocaleString()} {modelsCount === 1 ? "model" : "models"} ·{" "}
+            {resultsCount.toLocaleString()} {resultsCount === 1 ? "result" : "results"} ·{" "}
+            {sourcesCount.toLocaleString()} {sourcesCount === 1 ? "source" : "sources"}
+          </span>
 
           {summary.grain === "slice" && (summary.slices?.length ?? 0) > 0 && (
-            <label className="flex flex-col gap-1">
+            <label className="inline-flex items-center gap-2">
               <span
                 className="font-mono text-[10px] uppercase tracking-[0.14em]"
                 style={{ color: "var(--fg-subtle)" }}
@@ -519,6 +515,7 @@ export function MergedBenchmarkView({
               </span>
               <select
                 className="ec-select"
+                style={{ fontSize: 11, height: 28, padding: "2px 24px 2px 8px" }}
                 value={summary.selected_slice_id ?? ""}
                 onChange={(e) => setQueryParam("slice", e.target.value || null)}
               >

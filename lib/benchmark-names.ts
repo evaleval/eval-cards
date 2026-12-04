@@ -25,6 +25,7 @@ const ACRONYMS = new Set([
   "gtsrb", "cxr", "hlab", "emb", "rsi", "sre", "lcb", "dcf", "lbo", "esg", "a2j", "cua", "mcp",
   "mle", "pmc", "wmdp", "lsat", "coraal", "sifo", "crux", "erqa", "mlqa", "mlvu", "mtvqa", "vcr",
   "vatex", "udpos", "cnmo", "cluewsc", "milu", "nejm", "rct", "mmmu", "mme", "mmau",
+  "echr", "php", "scpn", "ascii", "rot13", "mmvu",
 ])
 
 /** Names with a spelling of their own that title-casing would get wrong. */
@@ -51,6 +52,17 @@ const PROPER: Record<string, string> = {
   omnidocbench: "OmniDocBench", omniparsebench: "OmniParseBench",
   omnivideobench: "OmniVideoBench", gigaspeechbench: "GigaSpeechBench",
   audiobench: "AudioBench", evalplus: "EvalPlus", deepmind: "DeepMind", deepseek: "DeepSeek",
+  aixamine: "aiXamine", halueval: "HaluEval", faitheval: "FaithEval",
+  gendercare: "GenderCare", selfcheckgpt: "SelfCheckGPT", triviaqa: "TriviaQA",
+  simpleqa: "SimpleQA", xstest: "XSTest", confaide: "ConfAIde",
+  simplesafetytests: "SimpleSafetyTests", decodingtrust: "DecodingTrust",
+  oktest: "OKTest", vectara: "Vectara", enron: "Enron",
+  zerobench: "ZEROBench", babyvision: "BabyVision", simplevqa: "SimpleVQA",
+  lvbench: "LVBench", mvbench: "MVBench",
+  advglue: "AdvGLUE", bertattack: "BERTAttack", textfooler: "TextFooler",
+  textbugger: "TextBugger", sememepso: "SememePSO", semattack: "SemAttack",
+  stresstest: "StressTest", advfever: "AdvFEVER", advsquad: "AdvSQuAD",
+  base64: "Base64", leetspeak: "Leetspeak", csharp: "C#", cpp: "C++",
 }
 
 /** A name with no capital letter anywhere is a slug nobody styled. */
@@ -200,6 +212,28 @@ function styleToken(token: string, lexicon?: NameLexicon, fromTitleCase = false)
  * ("Pii-Bench", "Osworld-2.0", "Llm-Judge") styles each part while keeping
  * its hyphens.
  */
+/** Words after which two spaced digits are NOT a decimal version (e.g. "Level 1 2"). */
+const NON_VERSION_PRECEDERS = new Set([
+  "level", "part", "turn", "shot", "pass", "top", "step", "tier", "grade",
+  "phase", "round", "stage", "guard", "eval", "combination",
+])
+
+/** Collapse spaced decimal versions like `"OmniDocBench v1 5"` → `"OmniDocBench v1.5"`
+ *  and `"OmniDocBench 1 5"` → `"OmniDocBench 1.5"` without touching years or counts. */
+export function normalizeSpacedDecimalVersion(text: string): string {
+  // Explicit v-prefixed major minor: `v1 5` → `v1.5`, `v2 1` → `v2.1`
+  let out = text.replace(/\b(v)(\d{1,2})\s+(\d{1,2})(?=$|[\s\-_/])/gi, "$1$2.$3")
+  // Trailing bare single-digit major minor after a benchmark word: `OmniDocBench 1 5` → `OmniDocBench 1.5`
+  out = out.replace(
+    /^((?:.*\s)?([A-Za-z][A-Za-z0-9-]*))\s+(\d)\s+(\d)$/,
+    (full, prefix: string, prevWord: string, major: string, minor: string) => {
+      if (NON_VERSION_PRECEDERS.has(prevWord.toLowerCase())) return full
+      return `${prefix} ${major}.${minor}`
+    },
+  )
+  return out
+}
+
 export function displayName(name: string, lexicon?: NameLexicon): string {
   const trimmed = name.replace(/\s+/g, " ").trim()
   const words = trimmed.split(" ")
@@ -207,7 +241,7 @@ export function displayName(name: string, lexicon?: NameLexicon): string {
     const known = lexicon?.names.get(tightKey(trimmed))
     if (known) return known
   }
-  return words
+  const styled = words
     .map((word) => {
       if (!/[A-Za-z]/.test(word)) return word
       if (isMachineTitledHyphenated(word)) {
@@ -234,6 +268,7 @@ export function displayName(name: string, lexicon?: NameLexicon): string {
         .join(" ")
     })
     .join(" ")
+  return normalizeSpacedDecimalVersion(styled)
 }
 
 // ---------------------------------------------------------------------------

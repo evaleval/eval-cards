@@ -51,6 +51,16 @@ describe("displayName", () => {
     expect(displayName("Swebench-Multimodal Prism")).toBe("SWE-bench-Multimodal Prism")
     expect(displayName("Terminal-Bench")).toBe("Terminal-Bench")
   })
+
+  it("normalizes spaced decimal versions and aiXamine benchmark names cleanly", () => {
+    expect(displayName("omnidocbench v1 5")).toBe("OmniDocBench v1.5")
+    expect(displayName("Omnidocbench 1 5")).toBe("OmniDocBench 1.5")
+    expect(displayName("halueval")).toBe("HaluEval")
+    expect(displayName("faitheval")).toBe("FaithEval")
+    expect(displayName("xstest")).toBe("XSTest")
+    expect(displayName("zerobench")).toBe("ZEROBench")
+    expect(displayName("babyvision")).toBe("BabyVision")
+  })
 })
 
 describe("parseVersion", () => {

@@ -149,9 +149,11 @@ export function BenchmarkGlanceBand({
   const field = useGlance<BenchmarkField>(
     benchmarkId ? `/api/benchmark-field?id=${encodeURIComponent(benchmarkId)}` : null,
   )
-  const [distStyle, setDistStyle] = useState<"beeswarm" | "histogram">(() =>
-    readStyleFromUrl(defaultDistributionStyle),
-  )
+  const [distStyle, setDistStyle] = useState<"beeswarm" | "histogram">(defaultDistributionStyle)
+  useEffect(() => {
+    const fromUrl = readStyleFromUrl(defaultDistributionStyle)
+    if (fromUrl !== defaultDistributionStyle) setDistStyle(fromUrl)
+  }, [defaultDistributionStyle])
 
   if (!benchmarkId) return null
   // A placeholder holds the band's place while it loads, so a slow first
