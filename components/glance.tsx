@@ -350,7 +350,7 @@ export function BenchmarkGlanceBand({
                   aria-pressed={distStyle === "histogram"}
                   onClick={() => setDistStyle("histogram")}
                 >
-                  Histogram
+                  Density
                 </button>
               </span>
               <a
@@ -543,7 +543,6 @@ export function DistributionChart({
   onSelectModel?: (modelKey: string) => void
 }) {
   const [hover, setHover] = useState<number | null>(null)
-  const [hoveredBin, setHoveredBin] = useState<number | null>(null)
   const [plotNode, setPlotNode] = useState<HTMLDivElement | null>(null)
   const [plotSize, setPlotSize] = useState({ w: 420, h: 170 })
 
@@ -587,19 +586,6 @@ export function DistributionChart({
 
   const points = useMemo(() => [...(field?.points ?? [])].sort((a, b) => a.score - b.score), [field])
 
-  const histogramBins = useMemo(() => {
-    if (!density || !shape || points.length === 0) return []
-    const binCount = Math.min(24, Math.max(10, Math.round(Math.sqrt(points.length))))
-    return buildHistogramBins(
-      points.map((p) => p.score),
-      density.lo,
-      density.hi,
-      binCount,
-      88,
-      4,
-    )
-  }, [density, shape, points])
-
   const beeswarmOffsets = useMemo(() => {
     if (styleMode !== "beeswarm" || !density || !shape || points.length === 0) return []
     const dotSize = points.length > 220 ? 5.5 : points.length > 100 ? 6.5 : 8
@@ -611,7 +597,6 @@ export function DistributionChart({
   if (!density || !shape) return <p className="glance-note">Too few models with a 0–100% score to chart.</p>
 
   const active = hover != null ? points[hover] : null
-  const activeBin = hoveredBin != null ? histogramBins[hoveredBin] ?? null : null
   const gid = `gd-${color.replace(/[^a-z0-9]/gi, "")}`
   const dotSize = points.length > 220 ? 5.5 : points.length > 100 ? 6.5 : 8
 
@@ -624,7 +609,6 @@ export function DistributionChart({
           style={{ height: 170 }}
           onMouseLeave={() => {
             setHover(null)
-            setHoveredBin(null)
           }}
           onMouseMove={(e) => {
             if (points.length === 0) return
@@ -693,23 +677,15 @@ export function DistributionChart({
       ) : (
         <div
           ref={setPlotNode}
-          className="plot histogram-plot"
+          className="plot density-plot"
           style={{ height: 170 }}
           onMouseLeave={() => {
             setHover(null)
-            setHoveredBin(null)
           }}
           onMouseMove={(e) => {
             if (points.length === 0) return
             const rect = e.currentTarget.getBoundingClientRect()
             const x = Math.max(0, Math.min(100, ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100))
-            if (histogramBins.length > 0) {
-              const binIdx = Math.max(
-                0,
-                Math.min(histogramBins.length - 1, Math.floor((x / 100) * histogramBins.length)),
-              )
-              setHoveredBin(binIdx)
-            }
             let nearest = 0
             points.forEach((p, i) => {
               if (Math.abs(shape.xOf(p.score) - x) < Math.abs(shape.xOf(points[nearest].score) - x)) nearest = i
@@ -728,34 +704,16 @@ export function DistributionChart({
           <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden>
             <defs>
               <linearGradient id={gid} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor={color} stopOpacity="0.18" />
-                <stop offset="100%" stopColor={color} stopOpacity="0.02" />
+                <stop offset="0%" stopColor={color} stopOpacity="0.26" />
+                <stop offset="100%" stopColor={color} stopOpacity="0.03" />
               </linearGradient>
             </defs>
-            {histogramBins.map((bin) =>
-              bin.count > 0 ? (
-                <rect
-                  key={bin.idx}
-                  x={bin.x + 0.4}
-                  y={bin.y}
-                  width={Math.max(0.5, bin.w - 0.8)}
-                  height={bin.h}
-                  fill={color}
-                  fillOpacity={hoveredBin === bin.idx ? 0.82 : 0.48}
-                  stroke={color}
-                  strokeOpacity={hoveredBin === bin.idx ? 0.95 : 0.58}
-                  strokeWidth={0.85}
-                  vectorEffect="non-scaling-stroke"
-                  className={`hist-bar-rect${hoveredBin === bin.idx ? " on" : ""}`}
-                />
-              ) : null,
-            )}
             <path d={shape.area} fill={`url(#${gid})`} style={{ pointerEvents: "none" }} />
             <path
               d={shape.line}
               fill="none"
               stroke={color}
-              strokeWidth="1.8"
+              strokeWidth="2"
               vectorEffect="non-scaling-stroke"
               style={{ pointerEvents: "none" }}
             />
@@ -790,7 +748,7 @@ export function DistributionChart({
                 </strong>
                 <span>
                   {pct(active.score)} · #{active.rank} of {field.total.toLocaleString()}
-                  {activeBin ? ` · ${activeBin.count} in ${pct(activeBin.lo)}–${pct(activeBin.hi)}` : ""}
+                  {active.developer ? ` · ${active.developer}` : ""}
                 </span>
               </span>
             </>
@@ -806,9 +764,6 @@ export function DistributionChart({
           <>
             <strong>{active.model}</strong>: {pct(active.score)} · #{active.rank} of {field.total.toLocaleString()}
             {active.developer ? ` · ${active.developer}` : ""}
-            {styleMode === "histogram" && activeBin && (
-              <> · {activeBin.count} {activeBin.count === 1 ? "model" : "models"} in {pct(activeBin.lo)}–{pct(activeBin.hi)}</>
-            )}
           </>
         ) : (
           <>
@@ -827,144 +782,116 @@ export function DistributionChart({
 
 type RolledAreaBenchmark = ReturnType<typeof collapseGlanceBenchmarksBySuite>[number]
 
-const AREA_HIST_BINS = 12
 const INLINE_HIST_BINS = 20
 
-function AreaRankTrack({
-  area,
-  benchmarks,
-  styleMode,
-}: {
+interface CapabilityAreaSummary {
   area: AreaId
+  rawCount: number
   benchmarks: RolledAreaBenchmark[]
-  styleMode: "beeswarm" | "histogram"
-}) {
-  const color = areaColor(area)
-  const [hoveredBin, setHoveredBin] = useState<number | null>(null)
+  standings: Array<{ benchmark: RolledAreaBenchmark; pos: number; topPct: number }>
+  minPos: number
+  maxPos: number
+  medianPos: number
+  medianTopPct: number
+  firstCount: number
+}
 
-  const standings = useMemo(
-    () =>
-      benchmarks.map((b) => ({
-        benchmark: b,
-        pos: Math.max(0, Math.min(1, 1 - (b.rank - 1) / Math.max(1, b.total - 1))),
-      })),
-    [benchmarks],
-  )
+function medianOfSorted(sorted: readonly number[]): number {
+  if (sorted.length === 0) return 0.5
+  const mid = Math.floor(sorted.length / 2)
+  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
+}
 
-  const medianPos = useMemo(() => {
-    if (standings.length === 0) return 0.5
-    const sorted = standings.map((s) => s.pos).sort((a, b) => a - b)
-    const mid = Math.floor(sorted.length / 2)
-    return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
-  }, [standings])
-
-  const bins = useMemo(() => {
-    if (styleMode !== "histogram") return []
-    const base = buildHistogramBins(
-      standings.map((s) => s.pos),
-      0,
-      1,
-      AREA_HIST_BINS,
-      86,
-      14,
-    )
-    const members: RolledAreaBenchmark[][] = Array.from({ length: AREA_HIST_BINS }, () => [])
-    for (const item of standings) {
-      const idx = Math.max(0, Math.min(AREA_HIST_BINS - 1, Math.floor(Math.min(0.999999, item.pos) * AREA_HIST_BINS)))
-      members[idx].push(item.benchmark)
-    }
-    return base.map((bin, i) => ({ ...bin, members: members[i] }))
-  }, [styleMode, standings])
-
-  if (styleMode === "beeswarm") {
-    return (
-      <div className="track" data-rank-style="beeswarm">
-        {standings.map(({ benchmark: b, pos }, i) => (
-          <Link
-            key={b.id}
-            href={b.href}
-            prefetch={false}
-            className={`dot${b.rank === 1 ? " first" : ""}`}
-            style={{
-              left: `${pos * 100}%`,
-              top: `${22 + ((i * 41) % 56)}%`,
-              background: color,
-            }}
-            title={`${b.name}${b.isSuiteRollup && b.subtaskCount > 0 ? ` (${b.subtaskCount} subtasks)` : ""}: #${b.rank} of ${b.total} (${pct(b.score)})`}
-            aria-label={`${b.name}: rank ${b.rank} of ${b.total}`}
-          />
-        ))}
-      </div>
-    )
-  }
-
-  const activeBin = hoveredBin != null ? bins[hoveredBin] ?? null : null
-  const medianTopPct = Math.max(1, Math.round((1 - medianPos) * 100))
+function CapabilityAreaRow({ summary }: { summary: CapabilityAreaSummary }) {
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null)
+  const color = areaColor(summary.area)
+  const hovered = hoveredIdx != null ? summary.standings[hoveredIdx] ?? null : null
+  const rangeLeft = summary.minPos * 100
+  const rangeWidth = Math.max(0, (summary.maxPos - summary.minPos) * 100)
+  const medianLeft = summary.medianPos * 100
 
   return (
     <div
-      className="track is-histogram"
-      data-rank-style="histogram"
-      onMouseLeave={() => setHoveredBin(null)}
-      onMouseMove={(e) => {
-        const rect = e.currentTarget.getBoundingClientRect()
-        const ratio = Math.max(0, Math.min(0.999999, (e.clientX - rect.left) / Math.max(1, rect.width)))
-        setHoveredBin(Math.floor(ratio * AREA_HIST_BINS))
-      }}
+      className="cap-row"
+      data-capability-area={summary.area}
+      style={{ ["--row-area" as string]: color } as React.CSSProperties}
     >
-      <svg className="glance-area-hist-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden>
-        {bins.map((bin) =>
-          bin.count > 0 ? (
-            <rect
-              key={bin.idx}
-              x={bin.x + 0.55}
-              y={bin.y}
-              width={Math.max(0.6, bin.w - 1.1)}
-              height={bin.h}
-              fill={color}
-              fillOpacity={hoveredBin === bin.idx ? 0.85 : 0.42}
-              stroke={color}
-              strokeOpacity={hoveredBin === bin.idx ? 0.95 : 0.58}
-              strokeWidth={0.8}
-              vectorEffect="non-scaling-stroke"
-              className={`hist-bar-rect${hoveredBin === bin.idx ? " on" : ""}`}
-            />
-          ) : null,
+      <span className="cap-label">
+        <span className="area-dot" style={{ background: color }} aria-hidden />
+        <span className="cap-label-text">{areaLabel(summary.area)}</span>
+        <span className="cap-cnt">{summary.benchmarks.length}</span>
+      </span>
+
+      <div
+        className="cap-track"
+        onMouseLeave={() => setHoveredIdx(null)}
+      >
+        <span className="cap-top-zone" aria-hidden />
+        <span className="cap-mid-tick" aria-hidden />
+        {summary.standings.length > 1 && rangeWidth > 0.5 && (
+          <span
+            className="cap-range"
+            style={{
+              left: `${rangeLeft}%`,
+              width: `${rangeWidth}%`,
+            }}
+            aria-hidden
+          />
         )}
-      </svg>
-      <span
-        className="mchart-hist-pin"
-        style={{ left: `${medianPos * 100}%` }}
-        title={`Area median standing: Top ${medianTopPct}%`}
-        aria-hidden
-      />
-      <span
-        className="mchart-hist-dot"
-        style={{ left: `${medianPos * 100}%`, background: color }}
-        aria-hidden
-      />
-      {activeBin && (
+        {summary.standings.map(({ benchmark: b, pos }, i) => {
+          const scoreTitle = `${b.name}${
+            b.isSuiteRollup && b.subtaskCount > 0 ? ` (${b.subtaskCount} subtasks)` : ""
+          }: ${pct(b.score)} · #${b.rank} of ${b.total}`
+          return (
+            <Link
+              key={b.id}
+              href={b.href}
+              prefetch={false}
+              className={`cap-dot${hoveredIdx === i ? " on" : ""}${b.rank === 1 ? " lead" : ""}`}
+              style={{
+                left: `${pos * 100}%`,
+                background: color,
+              }}
+              title={scoreTitle}
+              aria-label={scoreTitle}
+              onMouseEnter={() => setHoveredIdx(i)}
+              onFocus={() => setHoveredIdx(i)}
+              onBlur={() => setHoveredIdx((curr) => (curr === i ? null : curr))}
+            />
+          )
+        })}
         <span
-          className="mchart-tip"
-          style={{
-            left: `${activeBin.x + activeBin.w / 2}%`,
-            transform: `translate(${activeBin.x + activeBin.w / 2 > 70 ? "-100%" : activeBin.x + activeBin.w / 2 < 30 ? "0" : "-50%"}, -100%)`,
-          }}
-        >
-          <strong>
-            {Math.round(activeBin.lo * 100)}–{Math.round(activeBin.hi * 100)}th pct · {activeBin.count}{" "}
-            {activeBin.count === 1 ? "benchmark" : "benchmarks"}
-          </strong>
-          <span>
-            {activeBin.members.length > 0
-              ? activeBin.members
-                  .slice(0, 3)
-                  .map((m) => `${m.name} (#${m.rank}/${m.total}, ${pct(m.score)})`)
-                  .join(" · ") + (activeBin.members.length > 3 ? ` +${activeBin.members.length - 3} more` : "")
-              : `Area median: Top ${medianTopPct}%`}
+          className="cap-median-dot"
+          style={{ left: `${medianLeft}%`, background: color }}
+          title={`${areaLabel(summary.area)} median: Top ${summary.medianTopPct}%`}
+          aria-hidden
+        />
+        {hovered && (
+          <span
+            className="cap-tip"
+            style={{
+              left: `${hovered.pos * 100}%`,
+              transform: `translate(${
+                hovered.pos > 0.72 ? "-100%" : hovered.pos < 0.28 ? "0" : "-50%"
+              }, -100%)`,
+            }}
+          >
+            <strong>{hovered.benchmark.name}</strong>
+            <span>
+              {pct(hovered.benchmark.score)} · #{hovered.benchmark.rank} of{" "}
+              {hovered.benchmark.total.toLocaleString()}
+            </span>
           </span>
-        </span>
-      )}
+        )}
+      </div>
+
+      <span className="cap-meta">
+        {summary.firstCount > 0 ? (
+          <span className="cap-badge-lead">#1 on {summary.firstCount}</span>
+        ) : (
+          <span className="cap-pct">Top {summary.medianTopPct}%</span>
+        )}
+      </span>
     </div>
   )
 }
@@ -972,8 +899,6 @@ function AreaRankTrack({
 export function ModelGlanceBand({
   routeId,
   modelName,
-  styleMode,
-  onStyleModeChange,
   initialGlance,
 }: {
   routeId: string | null | undefined
@@ -987,37 +912,49 @@ export function ModelGlanceBand({
   )
   const g = initialGlance ?? fetched
   const [includeSubtasks, setIncludeSubtasks] = useState(false)
-  const [internalStyle, setInternalStyle] = useState<"beeswarm" | "histogram">("beeswarm")
 
-  useEffect(() => {
-    if (styleMode !== undefined) return
-    const fromUrl = readStyleFromUrl("beeswarm")
-    if (fromUrl !== "beeswarm") setInternalStyle(fromUrl)
-  }, [styleMode])
-
-  const activeStyle = styleMode ?? internalStyle
-  const handleStyleChange = (next: "beeswarm" | "histogram") => {
-    setInternalStyle(next)
-    onStyleModeChange?.(next)
-  }
-
-  const rolledAreas = useMemo(() => {
+  const profileAreas = useMemo<CapabilityAreaSummary[]>(() => {
     if (!g) return []
-    return [...AREAS.map((a) => a.id as AreaId), "other" as AreaId]
+    const areas = [...AREAS.map((a) => a.id as AreaId), "other" as AreaId]
       .map((id) => g.byArea.find((a) => a.area === id))
       .filter((a): a is ModelGlance["byArea"][number] => Boolean(a))
-      .map((a) => ({
-        area: a.area,
-        rawCount: a.benchmarks.length,
-        benchmarks: includeSubtasks
+      .map((a) => {
+        const benchmarks: RolledAreaBenchmark[] = includeSubtasks
           ? a.benchmarks.map((b) => ({
               ...b,
               subtaskCount: 0,
               subtaskFirstCount: 0,
               isSuiteRollup: false,
             }))
-          : collapseGlanceBenchmarksBySuite(a.benchmarks),
-      }))
+          : collapseGlanceBenchmarksBySuite(a.benchmarks)
+        const standings = benchmarks.map((b) => {
+          const pos = Math.max(0, Math.min(1, 1 - (b.rank - 1) / Math.max(1, b.total - 1)))
+          const topPct = Math.max(1, Math.round((1 - pos) * 100))
+          return { benchmark: b, pos, topPct }
+        })
+        const sortedPos = standings.map((s) => s.pos).sort((x, y) => x - y)
+        const medianPos = medianOfSorted(sortedPos)
+        return {
+          area: a.area,
+          rawCount: a.benchmarks.length,
+          benchmarks,
+          standings,
+          minPos: sortedPos[0] ?? 0,
+          maxPos: sortedPos[sortedPos.length - 1] ?? 1,
+          medianPos,
+          medianTopPct: Math.max(1, Math.round((1 - medianPos) * 100)),
+          firstCount: benchmarks.filter((b) => b.rank === 1).length,
+        }
+      })
+      .filter((a) => a.benchmarks.length > 0)
+
+    // Sort strongest -> weakest by median standing (higher medianPos = stronger)
+    return areas.sort(
+      (a, b) =>
+        b.medianPos - a.medianPos ||
+        b.firstCount - a.firstCount ||
+        b.benchmarks.length - a.benchmarks.length,
+    )
   }, [g, includeSubtasks])
 
   const rolledLeads = useMemo(() => {
@@ -1031,11 +968,11 @@ export function ModelGlanceBand({
         isSuiteRollup: false,
       }))
     }
-    const allRolled = rolledAreas.flatMap((a) => a.benchmarks)
-    return allRolled
+    return profileAreas
+      .flatMap((a) => a.benchmarks)
       .filter((b) => b.rank === 1)
       .sort((a, b) => b.total - a.total)
-  }, [g, includeSubtasks, rolledAreas])
+  }, [g, includeSubtasks, profileAreas])
 
   const hasCollapsedSubtasks = useMemo(() => {
     if (!g) return false
@@ -1049,30 +986,99 @@ export function ModelGlanceBand({
 
   if (!g || g.scored === 0) return null
 
-  const measured = g.measuredBy.labOnly + g.measuredBy.thirdPartyOnly + g.measuredBy.both
+  const measuredTotal = g.measuredBy.labOnly + g.measuredBy.thirdPartyOnly + g.measuredBy.both
+  const thirdPartyCount = g.measuredBy.thirdPartyOnly + g.measuredBy.both
+  const labCount = g.measuredBy.labOnly + g.measuredBy.both
+  const thirdPartyPct =
+    measuredTotal > 0 ? Math.round((thirdPartyCount / measuredTotal) * 100) : null
+
   const displayedRanked = includeSubtasks
     ? g.ranked
-    : rolledAreas.reduce((acc, a) => acc + a.benchmarks.length, 0)
+    : profileAreas.reduce((acc, a) => acc + a.benchmarks.length, 0)
   const displayedFirst = includeSubtasks
     ? g.first
-    : rolledAreas.reduce((acc, a) => acc + a.benchmarks.filter((b) => b.rank === 1).length, 0)
+    : profileAreas.reduce((acc, a) => acc + a.firstCount, 0)
   const displayedTopThree = includeSubtasks
     ? g.topThree
-    : rolledAreas.reduce((acc, a) => acc + a.benchmarks.filter((b) => b.rank <= 3).length, 0)
+    : profileAreas.reduce((acc, a) => acc + a.benchmarks.filter((b) => b.rank <= 3).length, 0)
+  const allStandings = profileAreas.flatMap((a) => a.standings)
+  const topQuartileCount = allStandings.filter((s) => s.pos >= 0.75).length
+
+  const overallMedianTopPct =
+    allStandings.length > 0
+      ? Math.max(
+          1,
+          Math.round(
+            (1 - medianOfSorted(allStandings.map((s) => s.pos).sort((x, y) => x - y))) * 100,
+          ),
+        )
+      : g.medianStanding != null
+        ? Math.max(1, Math.round(g.medianStanding * 100))
+        : null
+
+  const strongestArea = profileAreas[0] ?? null
+  const weakestArea =
+    profileAreas.length > 1 &&
+    profileAreas[profileAreas.length - 1].area !== strongestArea?.area
+      ? profileAreas[profileAreas.length - 1]
+      : null
+
+  const unitLabel =
+    !includeSubtasks && hasCollapsedSubtasks
+      ? displayedRanked === 1
+        ? "suite"
+        : "suites & benchmarks"
+      : displayedRanked === 1
+        ? "benchmark"
+        : "benchmarks"
 
   return (
-    <section className="glance" aria-label="At a glance">
+    <section
+      className="glance"
+      aria-label={`Capability profile for ${modelName}`}
+      data-capability-profile="true"
+    >
       <div className="glance-head">
         <div>
           <div className="kicker mb-2">At a glance</div>
           {displayedRanked > 0 ? (
             <h2 className="glance-finding">
-              <strong>#1 on {displayedFirst}</strong> of {displayedRanked}{" "}
-              {!includeSubtasks && hasCollapsedSubtasks ? "suites & benchmarks" : "benchmarks"}.
+              {displayedFirst > 0 ? (
+                <>
+                  Leads on <strong>{displayedFirst}</strong> of {displayedRanked} {unitLabel}
+                  {strongestArea ? (
+                    <>
+                      {" "}— strongest in <strong>{areaLabel(strongestArea.area)}</strong> (top{" "}
+                      {strongestArea.medianTopPct}%)
+                    </>
+                  ) : null}
+                  .
+                </>
+              ) : overallMedianTopPct != null ? (
+                <>
+                  <strong>Top {overallMedianTopPct}%</strong> median standing across{" "}
+                  {displayedRanked} {unitLabel}
+                  {strongestArea ? (
+                    <>
+                      {" "}— strongest in <strong>{areaLabel(strongestArea.area)}</strong> (top{" "}
+                      {strongestArea.medianTopPct}%)
+                      {weakestArea
+                        ? `, weakest in ${areaLabel(weakestArea.area)} (top ${weakestArea.medianTopPct}%)`
+                        : ""}
+                    </>
+                  ) : null}
+                  .
+                </>
+              ) : (
+                <>
+                  Ranked across <strong>{displayedRanked}</strong> {unitLabel}.
+                </>
+              )}
             </h2>
           ) : (
             <h2 className="glance-finding">
-              Scored on <strong>{g.scored}</strong> {g.scored === 1 ? "benchmark" : "benchmarks"}; too few models to rank.
+              Scored on <strong>{g.scored}</strong>{" "}
+              {g.scored === 1 ? "benchmark" : "benchmarks"}; too few models to rank.
             </h2>
           )}
         </div>
@@ -1098,73 +1104,64 @@ export function ModelGlanceBand({
           detail={!includeSubtasks && hasCollapsedSubtasks ? `${g.scored} incl. subtasks` : undefined}
         />
         <Tile
-          value={String(displayedFirst)}
-          label="Ranked first"
-          detail={!includeSubtasks && hasCollapsedSubtasks && g.first !== displayedFirst ? `${g.first} incl. subtasks` : undefined}
-        />
-        <Tile value={String(displayedTopThree)} label="Top three" />
-        <Tile
-          value={g.medianStanding != null ? `Top ${Math.max(1, Math.round(g.medianStanding * 100))}%` : "—"}
+          value={overallMedianTopPct != null ? `Top ${overallMedianTopPct}%` : "—"}
           label="Median standing"
+          detail={
+            displayedTopThree > 0
+              ? `${displayedTopThree} in top 3`
+              : `${topQuartileCount} in top 25%`
+          }
+        />
+        <div className="glance-tile">
+          <div className="v cap-tile-domain">
+            {strongestArea ? (
+              <>
+                <span
+                  className="area-dot"
+                  style={{ background: areaColor(strongestArea.area), width: 9, height: 9 }}
+                  aria-hidden
+                />
+                <span>{areaLabel(strongestArea.area)}</span>
+              </>
+            ) : (
+              "—"
+            )}
+          </div>
+          <div className="l">Strongest domain</div>
+          {strongestArea && <div className="d">Top {strongestArea.medianTopPct}%</div>}
+        </div>
+        <Tile
+          value={thirdPartyPct != null ? `${thirdPartyPct}%` : "—"}
+          label="Third-party verified"
+          detail={
+            measuredTotal > 0 ? `${thirdPartyCount} 3rd-party · ${labCount} lab` : undefined
+          }
         />
       </div>
 
-      {rolledAreas.length > 0 && (
-        <div>
+      {profileAreas.length > 0 && (
+        <div className="cap-profile">
           <h3 className="glance-h3">
-            <span>Where it ranks</span>
-            <span className="inline-flex flex-wrap items-center gap-2.5">
-              {hasCollapsedSubtasks && !includeSubtasks && (
-                <span className="font-mono text-[10px] font-normal text-[color:var(--fg-subtle)]">
-                  subtasks rolled into parent suites
-                </span>
-              )}
-              <span className="dist-style-toggle" role="group" aria-label="Where it ranks plot style">
-                <button
-                  type="button"
-                  className={activeStyle === "beeswarm" ? "on" : ""}
-                  aria-pressed={activeStyle === "beeswarm"}
-                  onClick={() => handleStyleChange("beeswarm")}
-                >
-                  Beeswarm
-                </button>
-                <button
-                  type="button"
-                  className={activeStyle === "histogram" ? "on" : ""}
-                  aria-pressed={activeStyle === "histogram"}
-                  onClick={() => handleStyleChange("histogram")}
-                >
-                  Histogram
-                </button>
+            <span>Capability profile</span>
+            {hasCollapsedSubtasks && !includeSubtasks && (
+              <span className="font-mono text-[10px] font-normal text-[color:var(--fg-subtle)]">
+                subtasks rolled into parent suites
               </span>
-            </span>
+            )}
           </h3>
-          <p className="glance-note mb-2">
-            {activeStyle === "histogram"
-              ? `Binned percentile standings per ${!includeSubtasks && hasCollapsedSubtasks ? "suite or benchmark" : "benchmark"}; vertical pin marks area median. Right edge = first place.`
-              : `One dot per ${!includeSubtasks && hasCollapsedSubtasks ? "suite or benchmark" : "benchmark"}. Right edge = first place.`}
-          </p>
-          <div className="glance-areas">
-            <div className="glance-area axis">
+          <div className="cap-rows">
+            <div className="cap-axis" aria-hidden>
               <span />
-              <div>
-                <span>last</span>
-                <span>middle</span>
-                <span>first</span>
+              <div className="cap-axis-scale">
+                <span style={{ left: "0%" }}>Bottom</span>
+                <span style={{ left: "50%", transform: "translateX(-50%)" }}>Median (50%)</span>
+                <span style={{ left: "75%", transform: "translateX(-50%)" }}>Top 25%</span>
+                <span style={{ right: "0%" }}>#1</span>
               </div>
               <span />
             </div>
-            {rolledAreas.map((a) => (
-              <div key={a.area} className="glance-area">
-                <span className="label">
-                  <span className="area-dot" style={{ background: areaColor(a.area) }} />
-                  {areaLabel(a.area)}
-                </span>
-                <AreaRankTrack area={a.area} benchmarks={a.benchmarks} styleMode={activeStyle} />
-                <span className="meta">
-                  {a.benchmarks.filter((b) => b.rank === 1).length}/{a.benchmarks.length} first
-                </span>
-              </div>
+            {profileAreas.map((summary) => (
+              <CapabilityAreaRow key={summary.area} summary={summary} />
             ))}
           </div>
         </div>
@@ -1191,13 +1188,10 @@ export function ModelGlanceBand({
         </div>
       )}
 
-      {measured > 0 && (
+      {g.claims && g.claims.differ > 0 && (
         <p className="glance-claims">
-          <strong>Measured by:</strong> lab only {g.measuredBy.labOnly} · third party only{" "}
-          {g.measuredBy.thirdPartyOnly} · both {g.measuredBy.both}
-          {g.claims && g.claims.differ > 0 && (
-            <> · lab higher in {g.claims.labHigher} of {g.claims.differ} that differ</>
-          )}
+          <strong>Lab vs third party:</strong> lab higher in {g.claims.labHigher} of{" "}
+          {g.claims.differ} overlapping benchmarks that differ.
         </p>
       )}
     </section>

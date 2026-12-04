@@ -14,7 +14,9 @@ import { VerifiedBadge } from "@/components/signals/verified-badge"
 import { getCompletenessPopulatedCount } from "@/components/signals/signal-utils"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { ParamRangePicker } from "@/components/param-range-picker"
-import { isOfficialDeveloper } from "@/lib/known-developers"
+import { isOfficialDeveloper, normalizeDeveloperName } from "@/lib/known-developers"
+import { resolveOrgLogoSrc } from "@/lib/evaluator-logo"
+import { stripDeveloperPrefix } from "@/lib/model-variant-parser"
 import {
   EmbedButton,
   buildEvalChartEmbedVariants,
@@ -106,8 +108,8 @@ import {
   ProtocolValueText,
   protocolHeaderTitle,
 } from "@/components/protocol-axis-fields"
-import { isRecognizedEvaluator } from "@/lib/evaluators"
-import { EvaluatorName, useKnownEvaluator } from "@/components/org-metadata-provider"
+import { isRecognizedEvaluator, type OrgMetaMap } from "@/lib/evaluators"
+import { EvaluatorName, useKnownEvaluator, useOrgMetadata } from "@/components/org-metadata-provider"
 import type { ComparisonIndex, EvalHierarchy } from "@/lib/backend-artifacts"
 import type { HierarchyEvalLocation } from "@/lib/hierarchy-lookup"
 import { PolicyOverview } from "@/components/policy-overview"
@@ -130,6 +132,67 @@ import {
   modelOpenness,
   type ModelOpenness,
 } from "@/lib/model-openness"
+
+const EVAL_SOURCE_LOGO_ALIASES: Readonly<Record<string, string>> = {
+  "open llm leaderboard": "Hugging Face",
+  "open llm leaderboard v2": "Hugging Face",
+  "hfopenllm-v2": "Hugging Face",
+  helm: "Stanford CRFM",
+  "helm capabilities": "Stanford CRFM",
+  "helm lite": "Stanford CRFM",
+  seal: "Scale",
+  "seal leaderboards": "Scale",
+  "chatbot arena": "LMSYS",
+  "berkeley function calling leaderboard": "UC Berkeley",
+  bfcl: "UC Berkeley",
+}
+
+function resolveEvalSourceLogoSrc(
+  name: string | null | undefined,
+  orgMeta?: OrgMetaMap,
+  fallback?: string | null,
+): string | null {
+  const tryOne = (raw: string | null | undefined): string | null => {
+    const cleaned = raw?.trim()
+    if (!cleaned) return null
+    const direct = resolveOrgLogoSrc(cleaned, orgMeta)
+    if (direct) return direct
+    const norm = normalizeDeveloperName(cleaned)
+    if (norm && norm !== cleaned) {
+      const fromNorm = resolveOrgLogoSrc(norm, orgMeta)
+      if (fromNorm) return fromNorm
+    }
+    const alias = EVAL_SOURCE_LOGO_ALIASES[cleaned.toLowerCase().replace(/\s+/g, " ")]
+    if (alias) return resolveOrgLogoSrc(alias, orgMeta)
+    return null
+  }
+  return tryOne(name) ?? tryOne(fallback)
+}
+
+function EvalSourceLogo({ src, size = 14 }: { src: string | null | undefined; size?: number }) {
+  if (!src) return null
+  if (src.endsWith("/huggingface.svg")) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={src}
+        alt=""
+        width={size}
+        height={size}
+        className="src-logo-raw"
+        loading="lazy"
+        aria-hidden
+      />
+    )
+  }
+  const inner = Math.max(9, Math.round(size * 0.78))
+  return (
+    <span className="src-logo-plate" style={{ width: size, height: size }} aria-hidden>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={src} alt="" width={inner} height={inner} loading="lazy" />
+    </span>
+  )
+}
 
 function DeferredPanelSkeleton({ label }: { label: string }) {
   return (
@@ -1079,6 +1142,7 @@ export function EvalDetail({
   metricBarOverride,
 }: EvalDetailProps) {
   const { mode } = useAudienceMode()
+  const orgMeta = useOrgMetadata()
   const isResearchView = mode === "research"
   // The leaderboard section reads from `lb` (the active split when one is
   // selected, else the page-level summary). Hero / cards / signals continue to
@@ -2629,21 +2693,25 @@ export function EvalDetail({
           {evaluatorList.length > 0 && (
             <div className="eval-masthead-kicker">
               <span style={{ color: "var(--fg-muted)" }}>Reported by</span>
-              <span>
-                {evaluatorList.slice(0, 2).map((name, i) => (
-                  <span key={name} style={{ color: "var(--fg)" }}>
-                    {i > 0 ? ", " : null}
-                    <EvaluatorName display={name} linkName={resolveEvaluatorName(name)} />
-                    <VerifiedBadge
-                      verified={verifiedEvaluators.has(name)}
-                      recognized={isRecognizedEvaluator(name)}
-                      size="sm"
-                      className="ml-1 align-middle"
-                    />
-                  </span>
-                ))}
+              <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                {evaluatorList.slice(0, 2).map((name, i) => {
+                  const logoSrc = resolveEvalSourceLogoSrc(name, orgMeta)
+                  return (
+                    <span key={name} className="eval-reported-org" style={{ color: "var(--fg)" }}>
+                      {i > 0 ? <span style={{ color: "var(--fg-subtle)" }}>,</span> : null}
+                      <EvalSourceLogo src={logoSrc} size={14} />
+                      <EvaluatorName display={name} linkName={resolveEvaluatorName(name)} />
+                      <VerifiedBadge
+                        verified={verifiedEvaluators.has(name)}
+                        recognized={isRecognizedEvaluator(name)}
+                        size="sm"
+                        className="align-middle"
+                      />
+                    </span>
+                  )
+                })}
                 {evaluatorList.length > 2 ? (
-                  <span style={{ color: "var(--fg)" }}> +{evaluatorList.length - 2} more</span>
+                  <span style={{ color: "var(--fg)" }}>+{evaluatorList.length - 2} more</span>
                 ) : null}
               </span>
             </div>
@@ -3254,6 +3322,7 @@ export function EvalDetail({
                   </button>
                   {mergedSources.map((source) => {
                     const on = selectedSourceSet.has(source.slug)
+                    const logoSrc = resolveEvalSourceLogoSrc(source.name, orgMeta)
                     return (
                       <button
                         key={source.slug}
@@ -3264,9 +3333,12 @@ export function EvalDetail({
                         title={`${source.models.toLocaleString()} ${source.models === 1 ? "model" : "models"} reported by ${source.name}`}
                         style={{ textTransform: "none", letterSpacing: "0.02em" }}
                       >
-                        {source.name}
-                        <span className="ml-1.5 tabular-nums" style={{ opacity: 0.6 }}>
-                          {source.models.toLocaleString()}
+                        <span className="eval-source-pill-inner">
+                          <EvalSourceLogo src={logoSrc} size={14} />
+                          <span>{source.name}</span>
+                          <span className="tabular-nums" style={{ opacity: 0.6 }}>
+                            {source.models.toLocaleString()}
+                          </span>
                         </span>
                       </button>
                     )
@@ -3646,7 +3718,10 @@ export function EvalDetail({
                           className="hover:text-[color:var(--accent)] transition-colors"
                           style={{ color: "var(--fg)", fontWeight: 500, fontSize: 14 }}
                         >
-                          {modelResult.model_info.name}
+                          {stripDeveloperPrefix(
+                            modelResult.model_info.name,
+                            modelResult.model_info.developer,
+                          )}
                         </Link>
                         {modelResult.model_info.developer && (
                           <span
@@ -3995,7 +4070,10 @@ export function EvalDetail({
                                 className="font-semibold text-[14px] hover:text-[color:var(--accent)] transition-colors"
                                 style={{ color: "var(--fg)" }}
                               >
-                                {modelResult.model_info.name}
+                                {stripDeveloperPrefix(
+                                  modelResult.model_info.name,
+                                  modelResult.model_info.developer,
+                                )}
                               </Link>
                               {isAssisted && (
                                 <span
@@ -4216,11 +4294,19 @@ export function EvalDetail({
                               style={{ fontSize: 11, color: "var(--fg-muted)", lineHeight: 1.45 }}
                               title={combinedSources.join(", ")}
                             >
-                              {combinedSources.slice(0, 2).map((name) => (
-                                <span key={name} className="font-mono" style={{ maxWidth: 150, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                                  {name}
-                                </span>
-                              ))}
+                              {combinedSources.slice(0, 2).map((name) => {
+                                const logoSrc = resolveEvalSourceLogoSrc(name, orgMeta)
+                                return (
+                                  <span
+                                    key={name}
+                                    className="inline-flex items-center gap-1 font-mono"
+                                    style={{ maxWidth: 160, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                                  >
+                                    <EvalSourceLogo src={logoSrc} size={13} />
+                                    <span className="truncate">{name}</span>
+                                  </span>
+                                )
+                              })}
                               {combinedSources.length > 2 && (
                                 <span className="font-mono" style={{ color: "var(--fg-subtle)" }}>
                                   +{combinedSources.length - 2} more
@@ -4228,7 +4314,17 @@ export function EvalDetail({
                               )}
                             </span>
                           ) : sourceTypeLabel ? (
-                            <span className="inline-flex items-center justify-end gap-1">
+                            <span className="inline-flex items-center justify-end gap-1.5">
+                              <EvalSourceLogo
+                                src={resolveEvalSourceLogoSrc(
+                                  sourceEvaluatorName ??
+                                    modelResult.source_metadata.source_organization_name ??
+                                    modelResult.source_metadata.source_name,
+                                  orgMeta,
+                                  sourceTypeLabel,
+                                )}
+                                size={13}
+                              />
                               {sourceEvaluatorName ? (
                                 <EvaluatorName
                                   display={sourceTypeLabel}
@@ -4811,6 +4907,7 @@ function MultiMetricLeaderboard({
   // The sole-evaluator fallback only holds when that sole value is itself
   // an org with an evaluator page.
   const isKnownEvaluator = useKnownEvaluator()
+  const orgMeta = useOrgMetadata()
   const soleEvaluator = (() => {
     if (knownEvaluatorByLower.size !== 1) return null
     const only = Array.from(knownEvaluatorByLower.values())[0]
@@ -5618,7 +5715,7 @@ function MultiMetricLeaderboard({
                           className="font-semibold text-[14px] hover:text-[color:var(--accent)] transition-colors"
                           style={{ color: "var(--fg)" }}
                         >
-                          {row.model_info.name}
+                          {stripDeveloperPrefix(row.model_info.name, row.model_info.developer)}
                         </Link>
                         {familyLabel && (
                           <div
@@ -5706,8 +5803,14 @@ function MultiMetricLeaderboard({
                       const sourceEvaluatorName =
                         resolveEvaluatorName(row.source_metadata?.source_organization_name)
                         ?? resolveEvaluatorName(row.source_metadata?.source_name)
+                      const matrixSourceLogo = resolveEvalSourceLogoSrc(
+                        sourceEvaluatorName ?? row.source_metadata?.source_organization_name ?? sourceLabel,
+                        orgMeta,
+                        sourceLabel,
+                      )
                       return sourceLabel ? (
-                      <span className="inline-flex items-center justify-end gap-1">
+                      <span className="inline-flex items-center justify-end gap-1.5">
+                        <EvalSourceLogo src={matrixSourceLogo} size={13} />
                         <EvaluatorName
                           display={sourceLabel}
                           linkName={sourceEvaluatorName}

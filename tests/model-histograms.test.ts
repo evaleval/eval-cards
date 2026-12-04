@@ -5,15 +5,23 @@ import { describe, expect, it } from "vitest"
 import {
   buildDrawerSignalBadges,
   resolveModelExternalLink,
+  resolveSourceChipLogoSrc,
+  SourceChipLogo,
 } from "@/components/benchmark-detail"
+import {
+  ModelComparisonBarGrid,
+  selectTopPeersForBarCard,
+} from "@/components/charts/model-comparison-bar-grid"
 import {
   buildHistogramBins,
   DistributionChart,
   InlineField,
   ModelGlanceBand,
 } from "@/components/glance"
+import { areaColor } from "@/lib/benchmark-areas"
 import type { BenchmarkEvaluation, ModelSummaryCore } from "@/lib/benchmark-schema"
 import type { BenchmarkField, ModelGlance } from "@/lib/glance"
+import { stripDeveloperPrefix } from "@/lib/model-variant-parser"
 import { scoreDensity } from "@/lib/score-density"
 
 function makeBenchmarkField(scores: number[]): BenchmarkField {
@@ -129,24 +137,28 @@ describe("DistributionChart — HLE & AA-LCR histogram and beeswarm rendering", 
     0.18, 0.24, 0.31, 0.37, 0.44, 0.51, 0.55, 0.59, 0.63, 0.67, 0.71, 0.74, 0.78,
   ])
 
-  it("renders HLE histogram with explicit plot height, visible bars, IQR band, and median marker", () => {
+  it("renders HLE density curve with explicit plot height, KDE area/line, rug ticks, IQR band, and median marker without blocky bars", () => {
     const html = renderToStaticMarkup(
       createElement(DistributionChart, { field: hleField, color: "#0b6e99", styleMode: "histogram" }),
     )
     expect(html).toContain('data-dist-style="histogram"')
     expect(html).toContain("height:170px")
-    expect(html).toContain("hist-bar-rect")
+    expect(html).toContain("density-plot")
+    expect(html).toContain("<path")
+    expect(html).toContain('class="rug"')
+    expect(html).not.toContain("hist-bar-rect")
     expect(html).toContain('class="iqr"')
     expect(html).toContain("median ")
     expect(html).toContain("14 models")
   })
 
-  it("renders AA-LCR histogram and supports toggling to beeswarm mode", () => {
-    const histHtml = renderToStaticMarkup(
+  it("renders AA-LCR density curve and supports toggling to beeswarm mode", () => {
+    const densityHtml = renderToStaticMarkup(
       createElement(DistributionChart, { field: aalcrField, color: "#2d7d6f", styleMode: "histogram" }),
     )
-    expect(histHtml).toContain("hist-bar-rect")
-    expect(histHtml).toContain("histogram-plot")
+    expect(densityHtml).toContain("density-plot")
+    expect(densityHtml).toContain('class="rug"')
+    expect(densityHtml).not.toContain("hist-bar-rect")
 
     const swarmHtml = renderToStaticMarkup(
       createElement(DistributionChart, { field: aalcrField, color: "#2d7d6f", styleMode: "beeswarm" }),
@@ -198,7 +210,7 @@ describe("InlineField — Beeswarm & Histogram mini peer strips", () => {
   })
 })
 
-describe("ModelGlanceBand — Where it ranks Beeswarm | Histogram toggle", () => {
+describe("ModelGlanceBand — Capability Profile Card", () => {
   const sampleGlance: ModelGlance = {
     scored: 4,
     ranked: 4,
@@ -228,34 +240,70 @@ describe("ModelGlanceBand — Where it ranks Beeswarm | Histogram toggle", () =>
     claims: null,
   }
 
-  it("renders Beeswarm | Histogram toggle in the Where it ranks header and switches cleanly between modes", () => {
-    const beeswarmHtml = renderToStaticMarkup(
+  it("renders narrative headline, 4 high-signal KPIs, and domain capability profile sorted strongest to weakest without redundant Beeswarm|Histogram toggle", () => {
+    const html = renderToStaticMarkup(
       createElement(ModelGlanceBand, {
         routeId: "qwen/qwen3.5-27b",
         modelName: "Qwen3.5-27B",
-        styleMode: "beeswarm",
         initialGlance: sampleGlance,
       }),
     )
-    expect(beeswarmHtml).toContain("Where it ranks")
-    expect(beeswarmHtml).toContain("dist-style-toggle")
-    expect(beeswarmHtml).toContain("Beeswarm")
-    expect(beeswarmHtml).toContain("Histogram")
-    expect(beeswarmHtml).toContain('data-rank-style="beeswarm"')
+    expect(html).toContain('data-capability-profile="true"')
+    expect(html).toContain("Leads on <strong>1</strong> of 4 benchmarks")
+    expect(html).toContain("Strongest domain")
+    expect(html).toContain("Third-party verified")
+    expect(html).toContain("75%")
+    expect(html).toContain("3 3rd-party · 2 lab")
+    expect(html).toContain("Capability profile")
+    expect(html).toContain("Top 25%")
+    expect(html).toContain("cap-median-dot")
+    expect(html).toContain("#1 on 1")
+    expect(html).not.toContain("dist-style-toggle")
+    expect(html).not.toContain("0/1 first")
+    // Strongest domain (Coding: rank 2/65 -> Top 2%) sorts ahead of Reasoning (median rank 3/80 -> Top 3%)
+    expect(html.indexOf('data-capability-area="code"')).toBeLessThan(
+      html.indexOf('data-capability-area="reasoning"'),
+    )
+  })
 
-    const histHtml = renderToStaticMarkup(
+  it("renders a clear median-standing narrative and Top N% labels when the model holds zero #1 leads (never '#1 on 0' or '0/N first')", () => {
+    const noLeadsGlance: ModelGlance = {
+      ...sampleGlance,
+      scored: 4,
+      ranked: 4,
+      first: 0,
+      topThree: 1,
+      leads: [],
+      byArea: [
+        {
+          area: "reasoning",
+          benchmarks: [
+            { id: "hle", name: "HLE", href: "/evals/hle", rank: 4, total: 50, score: 0.31 },
+            { id: "gpqa", name: "GPQA Diamond", href: "/evals/gpqa", rank: 3, total: 80, score: 0.79 },
+          ],
+        },
+        {
+          area: "code",
+          benchmarks: [
+            { id: "swe", name: "SWE-bench Verified", href: "/evals/swe", rank: 20, total: 50, score: 0.41 },
+            { id: "lcb", name: "LiveCodeBench", href: "/evals/lcb", rank: 25, total: 50, score: 0.35 },
+          ],
+        },
+      ],
+    }
+    const html = renderToStaticMarkup(
       createElement(ModelGlanceBand, {
-        routeId: "qwen/qwen3.5-27b",
-        modelName: "Qwen3.5-27B",
-        styleMode: "histogram",
-        initialGlance: sampleGlance,
+        routeId: "inclusionai/ling-3.2-air",
+        modelName: "Ling 3.2 Air",
+        initialGlance: noLeadsGlance,
       }),
     )
-    expect(histHtml).toContain('data-rank-style="histogram"')
-    expect(histHtml).toContain("glance-area-hist-svg")
-    expect(histHtml).toContain("hist-bar-rect")
-    expect(histHtml).toContain("mchart-hist-pin")
-    expect(histHtml).toContain("mchart-hist-dot")
+    expect(html).toContain("median standing across 4 benchmarks")
+    expect(html).toContain("strongest in <strong>Reasoning &amp; maths</strong>")
+    expect(html).toContain("weakest in Code")
+    expect(html).not.toContain("#1 on 0")
+    expect(html).not.toContain("0/2 first")
+    expect(html).not.toContain("Ranked first")
   })
 })
 
@@ -271,6 +319,8 @@ describe("resolveModelExternalLink — HF open-weight & official closed model li
       label: "Hugging Face",
       kind: "huggingface",
       title: "View Qwen/Qwen3.5-27B on Hugging Face",
+      logoSrc: "/org-logos/huggingface.svg",
+      logoAlt: "Hugging Face",
     })
 
     const deepseek = makeModelSummary({
@@ -283,6 +333,8 @@ describe("resolveModelExternalLink — HF open-weight & official closed model li
       label: "Hugging Face",
       kind: "huggingface",
       title: "View deepseek-ai/DeepSeek-R1-Distill-Qwen-14B on Hugging Face",
+      logoSrc: "/org-logos/huggingface.svg",
+      logoAlt: "Hugging Face",
     })
   })
 
@@ -330,6 +382,8 @@ describe("resolveModelExternalLink — HF open-weight & official closed model li
       label: "System card",
       kind: "official",
       title: "System card (www.anthropic.com)",
+      logoSrc: "/org-logos/si-anthropic.svg",
+      logoAlt: "Anthropic",
     })
 
     const gpt4o = makeModelSummary({
@@ -343,6 +397,8 @@ describe("resolveModelExternalLink — HF open-weight & official closed model li
       label: "Release page",
       kind: "official",
       title: "Release page (openai.com)",
+      logoSrc: "/org-logos/lh-openai.svg",
+      logoAlt: "OpenAI",
     })
 
     const googleModel = makeModelSummary({
@@ -358,6 +414,32 @@ describe("resolveModelExternalLink — HF open-weight & official closed model li
       ],
     })
     expect(resolveModelExternalLink(googleModel)?.label).toBe("Model card")
+    expect(resolveModelExternalLink(googleModel)?.logoSrc).toBe("/org-logos/si-google.svg")
+  })
+
+  it("falls back to hostname-based org logo resolution when developer is unknown and returns null logo for generic hosts", () => {
+    const unknownDevXai = makeModelSummary({
+      id: "grok-4",
+      developer: "Unknown",
+      open_weights: false,
+      model_url: "https://x.ai/news/grok-4",
+    })
+    expect(resolveModelExternalLink(unknownDevXai)).toEqual({
+      href: "https://x.ai/news/grok-4",
+      label: "Release page",
+      kind: "official",
+      title: "Release page (x.ai)",
+      logoSrc: "/org-logos/lh-xai.svg",
+      logoAlt: "xAI",
+    })
+
+    const unknownDevGithub = makeModelSummary({
+      id: "custom-model",
+      developer: "Unknown",
+      open_weights: false,
+      model_url: "https://github.com/some-random-lab/custom-model",
+    })
+    expect(resolveModelExternalLink(unknownDevGithub)?.logoSrc).toBeNull()
   })
 
   it("returns null for closed models with only aggregator URLs or no verified URL (never invents URLs)", () => {
@@ -415,5 +497,137 @@ describe("buildDrawerSignalBadges — clear plain-language badges instead of cry
         cross_party_divergence: null,
       }),
     ).toEqual([])
+  })
+})
+
+describe("resolveSourceChipLogoSrc & SourceChipLogo — crisp org logos in source chips", () => {
+  it("resolves known evaluators, labs, and suite aliases to on-disk org logos", () => {
+    expect(resolveSourceChipLogoSrc("Hugging Face")).toBe("/org-logos/huggingface.svg")
+    expect(resolveSourceChipLogoSrc("Open LLM Leaderboard v2")).toBe("/org-logos/huggingface.svg")
+    expect(resolveSourceChipLogoSrc("Artificial Analysis")).toBe("/org-logos/artificial-analysis.svg")
+    expect(resolveSourceChipLogoSrc("Vals.ai")).toBe("/org-logos/org-vals.svg")
+    expect(resolveSourceChipLogoSrc("LLM Stats")).toBe("/org-logos/llm-stats.svg")
+    expect(resolveSourceChipLogoSrc("Epoch AI")).toBe("/org-logos/org-epoch.svg")
+    expect(resolveSourceChipLogoSrc("HELM Capabilities")).toBe("/org-logos/stanford-crfm.png")
+    expect(resolveSourceChipLogoSrc("inclusionAI")).toBe("/org-logos/org-antgroup.svg")
+    expect(resolveSourceChipLogoSrc("Unknown Custom Suite", undefined, "Anthropic")).toBe(
+      "/org-logos/si-anthropic.svg",
+    )
+    expect(resolveSourceChipLogoSrc("Unmapped Paper Suite")).toBeNull()
+  })
+
+  it("renders Hugging Face icon directly and monochrome org icons inside a light plate", () => {
+    const hfHtml = renderToStaticMarkup(
+      createElement(SourceChipLogo, { src: "/org-logos/huggingface.svg", size: 14 }),
+    )
+    expect(hfHtml).toContain('class="src-logo-raw"')
+    expect(hfHtml).toContain("/org-logos/huggingface.svg")
+    expect(hfHtml).not.toContain("src-logo-plate")
+
+    const aaHtml = renderToStaticMarkup(
+      createElement(SourceChipLogo, { src: "/org-logos/artificial-analysis.svg", size: 14 }),
+    )
+    expect(aaHtml).toContain('class="src-logo-plate"')
+    expect(aaHtml).toContain("/org-logos/artificial-analysis.svg")
+  })
+})
+
+describe("stripDeveloperPrefix — remove baked '<Developer>: ' prefixes from model names", () => {
+  it("strips known and matching developer prefixes while keeping non-org colons intact", () => {
+    expect(stripDeveloperPrefix("inclusionAI: Ling 3.2 Air", "inclusionAI")).toBe("Ling 3.2 Air")
+    expect(stripDeveloperPrefix("OpenAI: GPT-4 Turbo", "OpenAI")).toBe("GPT-4 Turbo")
+    expect(stripDeveloperPrefix("Anthropic: Claude 3.5 Sonnet", "Anthropic")).toBe("Claude 3.5 Sonnet")
+    expect(stripDeveloperPrefix("Z Ai: GLM-5v", "Z.AI")).toBe("GLM-5v")
+    expect(stripDeveloperPrefix("Google: Gemini 2.5 Pro", "Google")).toBe("Gemini 2.5 Pro")
+    expect(stripDeveloperPrefix("CustomOrg: Nebula 7B", "CustomOrg")).toBe("Nebula 7B")
+
+    // Non-org colons must never be stripped
+    expect(stripDeveloperPrefix("DeepSeek-R1: 14B", "DeepSeek")).toBe("DeepSeek-R1: 14B")
+    expect(stripDeveloperPrefix("Qwen3: 32B", "Alibaba")).toBe("Qwen3: 32B")
+    expect(stripDeveloperPrefix("Llama 3.1: 8B Instruct", "Meta")).toBe("Llama 3.1: 8B Instruct")
+  })
+})
+
+describe("ModelComparisonBarGrid — 4-column small-multiples vertical comparison bar grid", () => {
+  const peerField: BenchmarkField = {
+    total: 47,
+    sampled: false,
+    density: null,
+    points: [
+      { key: "anthropic/claude-opus-4.6", model: "Anthropic: Claude Opus 4.6", developer: "Anthropic", score: 0.727, rank: 1, date: "2026-02-01", dateKind: "release" },
+      { key: "anthropic/claude-opus-4.6-high", model: "Claude Opus 4.6 (high)", developer: "Anthropic", score: 0.715, rank: 2, date: "2026-02-01", dateKind: "release" },
+      { key: "minimax/m2.7", model: "MiniMax M2.7", developer: "MiniMax", score: 0.684, rank: 3, date: "2026-03-01", dateKind: "release" },
+      { key: "openai/gpt-5.2", model: "OpenAI: GPT-5.2", developer: "OpenAI", score: 0.662, rank: 4, date: "2026-01-15", dateKind: "release" },
+      { key: "google/gemini-3-pro", model: "Google: Gemini 3 Pro", developer: "Google", score: 0.641, rank: 5, date: "2026-01-10", dateKind: "release" },
+      { key: "deepseek/deepseek-r1", model: "DeepSeek-R1", developer: "DeepSeek", score: 0.618, rank: 6, date: "2025-12-01", dateKind: "release" },
+    ],
+  }
+
+  it("selects up to 4 diverse top peer developers excluding the focal model and duplicate variants", () => {
+    const peers = selectTopPeersForBarCard(
+      peerField.points,
+      "minimax/m2.7",
+      "MiniMax M2.7",
+      "MiniMax",
+      4,
+    )
+    expect(peers).toHaveLength(4)
+    expect(peers.map((p) => p.developer)).toEqual(["Anthropic", "OpenAI", "Google", "DeepSeek"])
+    expect(peers.some((p) => p.key === "minimax/m2.7")).toBe(false)
+  })
+
+  it("renders a 4-column responsive grid with category-colored focal bars, neutral peers, and single-bar fallback", () => {
+    const html = renderToStaticMarkup(
+      createElement(ModelComparisonBarGrid, {
+        focalModelKey: "minimax/m2.7",
+        focalModelName: "MiniMax M2.7",
+        focalDeveloper: "MiniMax",
+        items: [
+          {
+            key: "swe-bench",
+            benchmarkId: "swe-bench",
+            benchmarkName: "SWE-bench Pro",
+            href: "/evals/swe-bench",
+            area: "code",
+            category: "coding",
+            score: 0.684,
+            displayScore: "68.4%",
+            isProportionScore: true,
+            rank: { position: 3, total: 47 },
+            subtaskCount: 4,
+            initialField: peerField,
+          },
+          {
+            key: "custom-no-peers",
+            benchmarkId: null,
+            benchmarkName: "Custom Eval",
+            href: "/evals/custom",
+            area: "reasoning",
+            category: "reasoning",
+            score: 0.562,
+            displayScore: "56.2%",
+            isProportionScore: true,
+            rank: null,
+            initialField: null,
+          },
+        ],
+      }),
+    )
+
+    expect(html).toContain('data-comparison-bar-grid="true"')
+    expect(html).toContain("xl:grid-cols-4")
+    expect(html).toContain(`--card-area:${areaColor("code")}`)
+    expect(html).toContain('class="mbar-fill focal"')
+    expect(html).toContain('class="mbar-fill peer"')
+    expect(html).toContain('class="mbar-val-inside">68.4</span>')
+    // Stripped peer display names (no baked "Anthropic: " or "OpenAI: " prefix)
+    expect(html).toContain(">Claude Opus 4.6<")
+    expect(html).toContain(">GPT-5.2<")
+    expect(html).not.toContain(">Anthropic: Claude Opus 4.6<")
+    // Card footer link, rank pill, subtask pill, and single-bar fallback
+    expect(html).toContain('href="/evals/swe-bench"')
+    expect(html).toContain("#3/47")
+    expect(html).toContain("+4 subtasks")
+    expect(html).toContain("No comparable peer spread")
   })
 })

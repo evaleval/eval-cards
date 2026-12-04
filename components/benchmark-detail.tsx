@@ -4,8 +4,15 @@ import "./detail-redesign.css"
 
 // Force recompile
 import type { ModelGlance } from "@/lib/glance"
+import { ModelComparisonBarGrid, type ModelComparisonCardItem } from "@/components/charts/model-comparison-bar-grid"
 import { LabLogo } from "@/components/lab-logo"
+import { useOrgMetadata } from "@/components/org-metadata-provider"
 import { areaColor, areaOf } from "@/lib/benchmark-areas"
+import { resolveOrgLogoSrc } from "@/lib/evaluator-logo"
+import type { OrgMetaMap } from "@/lib/evaluators"
+import { normalizeDeveloperName } from "@/lib/known-developers"
+import { labLogoSrc } from "@/lib/lab-logos"
+import { stripDeveloperPrefix } from "@/lib/model-variant-parser"
 import { fetchModelGlanceCached, InlineField, ModelGlanceBand } from "@/components/glance"
 import { setupItemLabel } from "@/lib/setup-items"
 import { categoryLabel } from "@/lib/benchmark-tags"
@@ -136,6 +143,154 @@ export interface ModelExternalLink {
   label: string
   kind: "huggingface" | "official"
   title: string
+  logoSrc?: string | null
+  logoAlt?: string
+}
+
+const OFFICIAL_HOST_ORG_MAP: ReadonlyArray<readonly [suffix: string, orgName: string]> = [
+  ["anthropic.com", "Anthropic"],
+  ["openai.com", "OpenAI"],
+  ["deepmind.google", "Google"],
+  ["blog.google", "Google"],
+  ["ai.google.dev", "Google"],
+  ["storage.googleapis.com", "Google"],
+  ["google.com", "Google"],
+  ["ai.meta.com", "Meta"],
+  ["llama.com", "Meta"],
+  ["meta.com", "Meta"],
+  ["mistral.ai", "Mistral AI"],
+  ["x.ai", "xAI"],
+  ["cohere.com", "Cohere"],
+  ["deepseek.com", "DeepSeek"],
+  ["qwenlm.github.io", "Qwen"],
+  ["qwen.ai", "Qwen"],
+  ["alibabacloud.com", "Alibaba"],
+  ["alibaba.com", "Alibaba"],
+  ["amazon.com", "Amazon"],
+  ["aws.amazon.com", "Amazon"],
+  ["nvidia.com", "NVIDIA"],
+  ["microsoft.com", "Microsoft"],
+  ["apple.com", "Apple"],
+  ["ibm.com", "IBM"],
+  ["zhipuai.cn", "Z.AI"],
+  ["z.ai", "Z.AI"],
+  ["moonshot.ai", "Moonshot AI"],
+  ["moonshot.cn", "Moonshot AI"],
+  ["bytedance.com", "ByteDance"],
+  ["minimax.io", "MiniMax"],
+  ["minimaxi.com", "MiniMax"],
+  ["perplexity.ai", "Perplexity AI"],
+  ["ai21.com", "AI21 Labs"],
+  ["allenai.org", "Allen Institute for AI"],
+  ["reka.ai", "Reka AI"],
+  ["writer.com", "Writer"],
+  ["huggingface.co", "Hugging Face"],
+  ["hf.co", "Hugging Face"],
+]
+
+function resolveOfficialLinkLogo(
+  developer: string | null | undefined,
+  url: URL,
+): { logoSrc: string | null; logoAlt?: string } {
+  const rawDev = developer?.trim()
+  const normDev = normalizeDeveloperName(rawDev)
+  const devLogo = labLogoSrc(rawDev) ?? labLogoSrc(normDev)
+  if (devLogo) {
+    return { logoSrc: devLogo, logoAlt: normDev || rawDev || undefined }
+  }
+
+  const host = url.hostname.toLowerCase()
+  for (const [suffix, orgName] of OFFICIAL_HOST_ORG_MAP) {
+    if (host === suffix || host.endsWith(`.${suffix}`)) {
+      const hostLogo = labLogoSrc(orgName)
+      if (hostLogo) {
+        return { logoSrc: hostLogo, logoAlt: orgName }
+      }
+    }
+  }
+  return { logoSrc: null }
+}
+
+const SOURCE_CHIP_ALIAS_TO_ORG: Readonly<Record<string, string>> = {
+  "open llm leaderboard": "Hugging Face",
+  "open llm leaderboard v2": "Hugging Face",
+  "hfopenllm-v2": "Hugging Face",
+  "hf open llm leaderboard": "Hugging Face",
+  helm: "Stanford CRFM",
+  "helm capabilities": "Stanford CRFM",
+  "helm lite": "Stanford CRFM",
+  "helm classic": "Stanford CRFM",
+  seal: "Scale",
+  "seal leaderboards": "Scale",
+  "chatbot arena": "LMSYS",
+  arena: "LMSYS",
+  "berkeley function calling leaderboard": "UC Berkeley",
+  bfcl: "UC Berkeley",
+}
+
+/**
+ * Resolve a crisp organization logo path on disk for a source/evaluator chip,
+ * preferring registry org metadata and falling back to local `public/org-logos/`
+ * and well-known leaderboard suite aliases.
+ */
+export function resolveSourceChipLogoSrc(
+  sourceName: string | null | undefined,
+  orgMeta?: OrgMetaMap,
+  fallbackOrgName?: string | null,
+): string | null {
+  const tryOne = (raw: string | null | undefined): string | null => {
+    const cleaned = raw?.trim()
+    if (!cleaned) return null
+    const direct = resolveOrgLogoSrc(cleaned, orgMeta)
+    if (direct) return direct
+    const normalized = normalizeDeveloperName(cleaned)
+    if (normalized && normalized !== cleaned) {
+      const fromNorm = resolveOrgLogoSrc(normalized, orgMeta)
+      if (fromNorm) return fromNorm
+    }
+    const aliasOrg = SOURCE_CHIP_ALIAS_TO_ORG[cleaned.toLowerCase().replace(/\s+/g, " ")]
+    if (aliasOrg) {
+      return resolveOrgLogoSrc(aliasOrg, orgMeta)
+    }
+    return null
+  }
+
+  return tryOne(sourceName) ?? tryOne(fallbackOrgName)
+}
+
+export function SourceChipLogo({
+  src,
+  size = 14,
+}: {
+  src: string | null | undefined
+  size?: number
+}) {
+  if (!src) return null
+  if (src.endsWith("/huggingface.svg")) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={src}
+        alt=""
+        width={size}
+        height={size}
+        className="src-logo-raw"
+        loading="lazy"
+        aria-hidden
+      />
+    )
+  }
+  const innerSize = Math.max(9, Math.round(size * 0.78))
+  return (
+    <span
+      className="src-logo-plate"
+      style={{ width: size, height: size }}
+      aria-hidden
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={src} alt="" width={innerSize} height={innerSize} loading="lazy" />
+    </span>
+  )
 }
 
 const NON_HF_REPO_PREFIXES = new Set([
@@ -376,6 +531,8 @@ export function resolveModelExternalLink(
           label: "Hugging Face",
           kind: "huggingface",
           title: `View ${repo} on Hugging Face`,
+          logoSrc: "/org-logos/huggingface.svg",
+          logoAlt: "Hugging Face",
         }
       }
     }
@@ -396,6 +553,8 @@ export function resolveModelExternalLink(
             label: "Hugging Face",
             kind: "huggingface",
             title: `View ${repo} on Hugging Face`,
+            logoSrc: "/org-logos/huggingface.svg",
+            logoAlt: "Hugging Face",
           }
         }
       }
@@ -443,11 +602,14 @@ export function resolveModelExternalLink(
   rankedOfficial.sort((a, b) => b.priority - a.priority)
   const best = rankedOfficial[0].url
   const label = labelForOfficialUrl(best)
+  const logo = resolveOfficialLinkLogo(summary.model_info.developer, best)
   return {
     href: best.toString(),
     label,
     kind: "official",
     title: `${label} (${best.hostname})`,
+    logoSrc: logo.logoSrc,
+    ...(logo.logoAlt ? { logoAlt: logo.logoAlt } : {}),
   }
 }
 
@@ -799,8 +961,9 @@ function formatRawScoreValue(score: number, unit?: string) {
   return `${value} ${normalizedUnit}`
 }
 
-function getModelDisplayName(value: string | null | undefined) {
-  return normalizeDisplayLabel(value) || "Unknown Model"
+function getModelDisplayName(value: string | null | undefined, developer?: string | null) {
+  const stripped = value ? stripDeveloperPrefix(value, developer) : ""
+  return normalizeDisplayLabel(stripped) || "Unknown Model"
 }
 
 function getOrganizationDisplayName(value: string | null | undefined) {
@@ -2846,7 +3009,15 @@ export function BenchmarkDetail({
   initialMetricKey,
 }: BenchmarkDetailProps) {
   const { mode } = useAudienceMode()
+  const orgMeta = useOrgMetadata()
   const isResearchView = mode === "research"
+  const canonicalDeveloper =
+    normalizeDeveloperName(summary.model_info.developer) ||
+    getOrganizationDisplayName(summary.model_info.developer)
+  const displayModelName = getModelDisplayName(
+    summary.model_info.name,
+    summary.model_info.developer,
+  )
   const router = useRouter()
   const pathname = usePathname()
   // Where this model stands on each benchmark (rank among all models with
@@ -5772,11 +5943,11 @@ export function BenchmarkDetail({
         <div className="kicker">Evaluation Card</div>
         <div className="mt-3 flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">
           <div className="min-w-0">
-            <h1 className="ec-page-h1">{getModelDisplayName(summary.model_info.name)}</h1>
+            <h1 className="ec-page-h1">{displayModelName}</h1>
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <span className="model-chip lead">
-                <LabLogo developer={getOrganizationDisplayName(summary.model_info.developer)} size={20} />
-                {getOrganizationDisplayName(summary.model_info.developer)}
+                <LabLogo developer={canonicalDeveloper} size={20} />
+                {canonicalDeveloper}
               </span>
               {summary.model_info.release_date && (
                 <span className="model-chip">
@@ -5816,6 +5987,9 @@ export function BenchmarkDetail({
               {(() => {
                 const externalLink = resolveModelExternalLink(summary, modelCards)
                 if (!externalLink) return null
+                const isHfLogo =
+                  externalLink.kind === "huggingface" ||
+                  externalLink.logoSrc?.endsWith("/huggingface.svg")
                 return (
                   <a
                     href={externalLink.href}
@@ -5825,6 +5999,28 @@ export function BenchmarkDetail({
                     title={externalLink.title}
                     data-model-external-link={externalLink.kind}
                   >
+                    {externalLink.logoSrc ? (
+                      isHfLogo ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={externalLink.logoSrc}
+                          alt=""
+                          width={15}
+                          height={15}
+                          className="model-chip-hf-logo"
+                          aria-hidden
+                        />
+                      ) : (
+                        <span
+                          className="lab-logo model-chip-org-logo"
+                          style={{ width: 16, height: 16 }}
+                          aria-hidden
+                        >
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img src={externalLink.logoSrc} alt="" width={11} height={11} />
+                        </span>
+                      )
+                    ) : null}
                     <span>{externalLink.label}</span>
                     <ArrowUpRight className="h-3.5 w-3.5 shrink-0 opacity-75" aria-hidden />
                   </a>
@@ -5908,7 +6104,7 @@ export function BenchmarkDetail({
       {/* AT A GLANCE — where this model stands across the corpus. */}
       <ModelGlanceBand
         routeId={comparisonRouteIdOf(summary)}
-        modelName={getModelDisplayName(summary.model_info.name)}
+        modelName={displayModelName}
         styleMode={distStyle}
         onStyleModeChange={setDistStyle}
       />
@@ -5928,9 +6124,9 @@ export function BenchmarkDetail({
             // no clue which model these reported metrics belong to.
             <div className="min-w-0">
               <div className="kicker mb-1">Reported metrics</div>
-              <h2 className="truncate">{getModelDisplayName(summary.model_info.name)}</h2>
+              <h2 className="truncate">{displayModelName}</h2>
               <div className="text-[12px] text-[color:var(--fg-muted)] mt-0.5">
-                {getOrganizationDisplayName(summary.model_info.developer)}
+                {canonicalDeveloper}
               </div>
             </div>
           ) : (
@@ -6517,12 +6713,13 @@ export function BenchmarkDetail({
                         type="button"
                         className={distStyle === "histogram" ? "on" : ""}
                         aria-pressed={distStyle === "histogram"}
+                        title="4-column benchmark comparison bar grid"
                         onClick={() => setDistStyle("histogram")}
                       >
                         Histogram
                       </button>
                     </span>
-                    {expandableSlugs.length > 0 && (
+                    {distStyle !== "histogram" && expandableSlugs.length > 0 && (
                       <button
                         type="button"
                         className="model-cat-pill"
@@ -6544,6 +6741,107 @@ export function BenchmarkDetail({
                 </div>
               )}
 
+              {distStyle === "histogram" && !embedReportedMetricsOnly ? (
+                (() => {
+                  const barGridItems: ModelComparisonCardItem[] = visibleSuites.map((suite) => {
+                    const metricLinkSuffix = effectiveMetricKey
+                      ? `&metric=${encodeURIComponent(effectiveMetricKey)}`
+                      : ""
+                    if (suite.hasSubtasks) {
+                      const aggregateRaw = suite.officialAggregateRaw
+                      const aggregateInfo = aggregateRaw ? infoOf(aggregateRaw) : null
+                      const aggregateRawStanding = aggregateRaw
+                        ? lookupWithNorm(standings, standingsNorm, aggregateRaw)
+                        : null
+                      const aggregateStanding =
+                        suite.officialAggregate?.rank ??
+                        (aggregateRawStanding
+                          ? { position: aggregateRawStanding.rank, total: aggregateRawStanding.total }
+                          : null)
+                      const baseHref =
+                        aggregateInfo?.href ??
+                        suite.officialAggregate?.evalHref ??
+                        suite.subtasks[0]?.evalHref ??
+                        "/evals"
+                      const href = `${baseHref}${baseHref.includes("?") ? "&" : "?"}from=${encodeURIComponent(effectiveDetailHref)}${metricLinkSuffix}`
+                      const score =
+                        aggregateInfo?.score ??
+                        suite.officialAggregate?.canonicalValue ??
+                        suite.officialAggregate?.value ??
+                        null
+                      const displayScore =
+                        suite.officialAggregate?.displayValue ??
+                        (suite.subtaskSpread
+                          ? `${suite.subtaskSpread.minDisplay}–${suite.subtaskSpread.maxDisplay}`
+                          : "—")
+                      const isProportionScore = Boolean(
+                        aggregateInfo ||
+                          (suite.officialAggregate &&
+                            !suite.officialAggregate.plainUnit &&
+                            !suite.officialAggregate.statedUnitless),
+                      )
+                      return {
+                        key: suite.suiteKey,
+                        benchmarkId: aggregateInfo?.id ?? null,
+                        benchmarkName: suite.displayName,
+                        href,
+                        area: suite.area,
+                        category: suite.category,
+                        score,
+                        displayScore,
+                        isProportionScore,
+                        rank: aggregateStanding,
+                        subtaskCount: suite.subtasks.length,
+                      }
+                    }
+
+                    const row = suite.singleRaw!
+                    const info = infoOf(row)
+                    const standing = lookupWithNorm(standings, standingsNorm, row)
+                    const baseHref =
+                      info?.href ??
+                      `/evals/${routeIdToPath(row.appearances[0]?.evalSummaryId ?? row.canonicalKey)}`
+                    const href = `${baseHref}${baseHref.includes("?") ? "&" : "?"}from=${encodeURIComponent(effectiveDetailHref)}${metricLinkSuffix}`
+                    const rawMean = Number.isFinite(row.mean) ? row.mean : null
+                    const score =
+                      info?.score ??
+                      (rawMean != null
+                        ? row.isPercentScale && rawMean > 1.0001
+                          ? rawMean / 100
+                          : rawMean
+                        : null)
+                    const displayScore =
+                      rawMean != null
+                        ? fmtRowScore(row, rawMean)
+                        : suite.officialAggregate?.displayValue ?? "—"
+                    const isProportionScore = Boolean(
+                      info || (!row.plainUnit && !row.statedUnitless),
+                    )
+                    return {
+                      key: row.rowKey,
+                      benchmarkId: info?.id ?? null,
+                      benchmarkName: suite.displayName,
+                      href,
+                      area: suite.area,
+                      category: suite.category,
+                      score,
+                      displayScore,
+                      isProportionScore,
+                      rank: standing
+                        ? { position: standing.rank, total: standing.total }
+                        : null,
+                    }
+                  })
+                  return (
+                    <ModelComparisonBarGrid
+                      items={barGridItems}
+                      focalModelKey={fieldModelKey || standingsRouteId}
+                      focalModelName={displayModelName}
+                      focalDeveloper={canonicalDeveloper}
+                    />
+                  )
+                })()
+              ) : (
               <div className="overflow-hidden border border-[color:var(--border-soft)]">
                 <div className={`grid ${listGrid} model-metrics-colhead items-center gap-3`}>
                   <div>Benchmark</div>
@@ -6760,13 +7058,15 @@ export function BenchmarkDetail({
                                     : src.provenance === "third_party"
                                       ? "third"
                                       : "other"
+                                const logoSrc = resolveSourceChipLogoSrc(src.name, orgMeta)
                                 return (
                                   <span
                                     key={`${src.key}-${sIdx}`}
                                     className={`model-src ${kind}`}
                                     title={`${src.name} · ${kind === "lab" ? "the lab's own report" : kind === "third" ? "third party" : "relationship not stated"}`}
                                   >
-                                    {src.name}
+                                    <SourceChipLogo src={logoSrc} size={14} />
+                                    <span className="model-src-label">{src.name}</span>
                                   </span>
                                 )
                               })}
@@ -7254,6 +7554,7 @@ export function BenchmarkDetail({
                                       : src.provenance === "third_party"
                                         ? "third"
                                         : "other"
+                                  const logoSrc = resolveSourceChipLogoSrc(src.name, orgMeta)
                                   return (
                                     <span
                                       key={`${src.key}-${i}`}
@@ -7262,13 +7563,20 @@ export function BenchmarkDetail({
                                         kind === "lab" ? "the lab's own report" : kind === "third" ? "third party" : "relationship not stated"
                                       }`}
                                     >
-                                      {src.name}
+                                      <SourceChipLogo src={logoSrc} size={14} />
+                                      <span className="model-src-label">{src.name}</span>
                                     </span>
                                   )
                                 })
                               : row.appearances.map((a, i) => {
                                   const rel = relationshipByEvalId.get(a.evalSummaryId)
                                   const kind = rel === "first_party" ? "lab" : rel === "third_party" ? "third" : "other"
+                                  const appEvalObj = a.evalSummaryId ? evaluationById.get(a.evalSummaryId) : undefined
+                                  const logoSrc = resolveSourceChipLogoSrc(
+                                    a.familyName,
+                                    orgMeta,
+                                    appEvalObj?.source_metadata?.source_organization_name,
+                                  )
                                   return (
                                     <span
                                       key={`${a.familyKey}-${i}`}
@@ -7277,7 +7585,8 @@ export function BenchmarkDetail({
                                         kind === "lab" ? "the lab's own report" : kind === "third" ? "third party" : "relationship not stated"
                                       }`}
                                     >
-                                      {a.familyName}
+                                      <SourceChipLogo src={logoSrc} size={14} />
+                                      <span className="model-src-label">{a.familyName}</span>
                                     </span>
                                   )
                                 })}
@@ -7365,22 +7674,34 @@ export function BenchmarkDetail({
 
                               const signalBadges = buildDrawerSignalBadges(app.annotations)
 
+                              const drawerLogoSrc = resolveSourceChipLogoSrc(
+                                app.familyName,
+                                orgMeta,
+                                evalObj?.source_metadata?.source_organization_name,
+                              )
+
                               const sourceLabel =
                                 app.sourceKind === "comparison-index" && app.evalSummaryId ? (
-                                  <Link
-                                    href={`/evals/${routeIdToPath(app.evalSummaryId)}?from=${encodeURIComponent(effectiveDetailHref)}${metricLinkSuffix}`}
-                                    prefetch={false}
-                                    className="model-drawer-source-link"
-                                    title={`${app.familyName} · ${app.metricName} — view eval`}
-                                  >
-                                    {app.familyName}
-                                  </Link>
+                                  <span className="model-drawer-source-wrap">
+                                    <SourceChipLogo src={drawerLogoSrc} size={15} />
+                                    <Link
+                                      href={`/evals/${routeIdToPath(app.evalSummaryId)}?from=${encodeURIComponent(effectiveDetailHref)}${metricLinkSuffix}`}
+                                      prefetch={false}
+                                      className="model-drawer-source-link"
+                                      title={`${app.familyName} · ${app.metricName} — view eval`}
+                                    >
+                                      {app.familyName}
+                                    </Link>
+                                  </span>
                                 ) : (
-                                  <span
-                                    className="model-drawer-source-name"
-                                    title={`${app.familyName} · ${app.metricName}`}
-                                  >
-                                    {app.familyName}
+                                  <span className="model-drawer-source-wrap">
+                                    <SourceChipLogo src={drawerLogoSrc} size={15} />
+                                    <span
+                                      className="model-drawer-source-name"
+                                      title={`${app.familyName} · ${app.metricName}`}
+                                    >
+                                      {app.familyName}
+                                    </span>
                                   </span>
                                 )
 
@@ -7552,6 +7873,7 @@ export function BenchmarkDetail({
                   )
                 })}
               </div>
+              )}
             </>
           )
         })() : filteredBenchmarkGroups.length === 0 ||

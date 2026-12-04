@@ -5,7 +5,11 @@
 // (`/models`, `/evals/[id]`) can parse and group model variants consistently
 // without changing or breaking any existing `/models/<route_id>` URL.
 
-import { normalizeDeveloperName } from "@/lib/known-developers"
+import {
+  KNOWN_DEVELOPER_NAMES,
+  OFFICIAL_DEVELOPER_NAMES,
+  normalizeDeveloperName,
+} from "@/lib/known-developers"
 
 export type ThinkingModifier =
   | "thinking"
@@ -107,6 +111,108 @@ const BAKED_ORG_PREFIX_PATTERNS: RegExp[] = [
   /^(?:z[\s._-]*ai|zai[\s._-]*org)[\s._-]+(?=(?:glm|chatglm|codegeex)\b)/i,
   /^c4ai[\s._-]+(?=(?:command|aya)\b)/i,
 ]
+
+function normOrgSpace(value: string): string {
+  return value.trim().toLowerCase().replace(/[\s._-]+/g, " ").trim()
+}
+
+function normOrgCompact(value: string): string {
+  return value.trim().toLowerCase().replace(/[^a-z0-9]+/g, "")
+}
+
+const KNOWN_ORG_PREFIX_KEYS: ReadonlySet<string> = (() => {
+  const keys = new Set<string>()
+  const add = (raw: string) => {
+    const spaced = normOrgSpace(raw)
+    const compact = normOrgCompact(raw)
+    if (spaced) keys.add(spaced)
+    if (compact) keys.add(compact)
+  }
+  for (const [alias, canonical] of Object.entries(KNOWN_DEVELOPER_NAMES)) {
+    add(alias)
+    add(canonical)
+  }
+  for (const official of OFFICIAL_DEVELOPER_NAMES) {
+    add(official)
+  }
+  for (const extra of [
+    "mistral",
+    "z ai",
+    "zai",
+    "zhipu",
+    "zhipu ai",
+    "alibaba cloud",
+    "google cloud",
+    "google research",
+    "meta llama",
+    "deepseek ai",
+    "qwenlm",
+    "ai2",
+    "ai21",
+    "aws",
+    "amazon web services",
+    "amazon science",
+    "ibm research",
+    "microsoft research",
+    "microsoft ai",
+    "bytedance research",
+    "tencent hunyuan",
+    "inception",
+    "nous",
+    "sarvam",
+    "samsung",
+  ]) {
+    add(extra)
+  }
+  return keys
+})()
+
+/**
+ * Strip a baked upstream `"<Developer>: <Model>"` prefix (e.g. from OpenRouter /
+ * models.dev / HF strings like `"inclusionAI: Ling 3.2 Air"`, `"OpenAI: GPT-4 Turbo"`,
+ * `"Z Ai: GLM-5v"`) whenever `<prefix>` matches the raw `developer`, its canonical
+ * `normalizeDeveloperName(developer)`, or any known developer/org alias.
+ *
+ * Non-org colons (e.g. `"DeepSeek-R1: 14B"`, `"Qwen3: 32B"`) are left untouched.
+ */
+export function stripDeveloperPrefix(
+  modelName: string,
+  developer?: string | null,
+): string {
+  if (!modelName || typeof modelName !== "string") return ""
+  const trimmed = modelName.trim()
+  const match = trimmed.match(/^([^:/]{1,48}?)\s*:\s+(.+)$/)
+  if (!match) return trimmed
+
+  const prefix = match[1].trim()
+  const remainder = match[2].trim()
+  if (!prefix || !remainder) return trimmed
+
+  const prefixSpace = normOrgSpace(prefix)
+  const prefixCompact = normOrgCompact(prefix)
+
+  if (KNOWN_ORG_PREFIX_KEYS.has(prefixSpace) || KNOWN_ORG_PREFIX_KEYS.has(prefixCompact)) {
+    return remainder
+  }
+
+  if (developer && typeof developer === "string") {
+    const rawDev = developer.trim()
+    if (rawDev && rawDev.toLowerCase() !== "unknown") {
+      const devNorm = normalizeDeveloperName(rawDev)
+      for (const candidate of [rawDev, devNorm]) {
+        if (!candidate) continue
+        if (
+          normOrgSpace(candidate) === prefixSpace ||
+          (prefixCompact.length >= 2 && normOrgCompact(candidate) === prefixCompact)
+        ) {
+          return remainder
+        }
+      }
+    }
+  }
+
+  return trimmed
+}
 
 /** Non-date 4-digit numbers (context lengths / round powers) never treated as MMDD/YYMM snapshots. */
 const NON_DATE_4DIGIT = new Set([
@@ -256,20 +362,11 @@ function stripBakedOrgPrefixes(raw: string, developer?: string | null): string {
     s = s.slice(slashIdx + 1).trim()
   }
 
+  s = stripDeveloperPrefix(s, developer)
+
   for (const rx of BAKED_ORG_PREFIX_PATTERNS) {
     const stripped = s.replace(rx, "").trim()
     if (stripped.length > 0) s = stripped
-  }
-
-  if (developer) {
-    const devNorm = normalizeDeveloperName(developer)
-    for (const candidate of [developer.trim(), devNorm]) {
-      if (!candidate) continue
-      const escaped = candidate.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-      const colonRx = new RegExp(`^${escaped}\\s*:\\s+`, "i")
-      const stripped = s.replace(colonRx, "").trim()
-      if (stripped.length > 0) s = stripped
-    }
   }
 
   return s

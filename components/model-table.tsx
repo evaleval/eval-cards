@@ -8,8 +8,13 @@ import { ChevronDown, ChevronRight, ChevronUp, ChevronsUpDown } from "lucide-rea
 import { LabLogo } from "@/components/lab-logo"
 import type { BenchmarkEvaluationCardData } from "@/components/benchmark-evaluation-card"
 import { AREAS, areaColor, areaOf, type AreaId } from "@/lib/benchmark-areas"
+import { normalizeDeveloperName } from "@/lib/known-developers"
 import { modelOpenness } from "@/lib/model-openness"
-import type { ModelVariantGroup, ModelVariantModifiers } from "@/lib/model-variant-parser"
+import {
+  stripDeveloperPrefix,
+  type ModelVariantGroup,
+  type ModelVariantModifiers,
+} from "@/lib/model-variant-parser"
 import { cn, routeIdToPath } from "@/lib/utils"
 
 export type ModelTableSortCol =
@@ -229,7 +234,7 @@ export function ModelTable<TSort extends ModelTableExtendedSortCol = ModelTableS
               const areas = areaBreakdown(row.tag_stats)
               const benchmarksCount = row.benchmarks_count ?? 0
               const evaluationsCount = row.evaluations_count ?? 0
-              const developerName = row.developer?.trim() || "Unknown"
+              const developerName = normalizeDeveloperName(row.developer) || row.developer?.trim() || "Unknown"
               const coverageTitle =
                 areas.length > 0
                   ? `${benchmarksCount.toLocaleString()} benchmarks · ${areas.map((a) => `${a.label}: ${a.count}`).join(", ")}`
@@ -389,8 +394,8 @@ export function ModelTable<TSort extends ModelTableExtendedSortCol = ModelTableS
                   : []
                 const parentLabel =
                   group.hasVariants && group.baseDisplayName
-                    ? group.baseDisplayName
-                    : row.model_name
+                    ? stripDeveloperPrefix(group.baseDisplayName, row.developer)
+                    : stripDeveloperPrefix(row.model_name, row.developer)
 
                 return (
                   <Fragment key={group.groupKey}>
@@ -495,7 +500,7 @@ export function ModelTable<TSort extends ModelTableExtendedSortCol = ModelTableS
                                   className="min-w-0 truncate text-[12.5px] font-medium text-[color:var(--fg)] hover:text-[color:var(--accent-hover)] transition-colors"
                                   title={child.model_name}
                                 >
-                                  {pills.length > 0 ? child.model_name : child.model_name}
+                                  {stripDeveloperPrefix(child.model_name, child.developer)}
                                 </Link>
                                 {pills.map((pill) => (
                                   <span
@@ -556,7 +561,7 @@ export function ModelTable<TSort extends ModelTableExtendedSortCol = ModelTableS
                             : row.model_name
                         }
                       >
-                        {row.model_name}
+                        {stripDeveloperPrefix(row.model_name, row.developer)}
                       </Link>
                       {openness === "open" && (
                         <span className="model-weights-badge open" title="Open weights">
