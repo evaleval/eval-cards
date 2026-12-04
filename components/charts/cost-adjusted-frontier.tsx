@@ -167,13 +167,13 @@ export function CostAdjustedFrontierChart({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex max-w-full min-w-0 flex-wrap items-center gap-2">
           {data && data.benchmarks.length > 1 && (
             <select
               value={activeBenchmark.id}
               onChange={(e) => setSelectedId(e.target.value)}
               aria-label="Benchmark"
-              className="rounded-sm border px-2 py-1 font-mono"
+              className="max-w-full min-w-0 rounded-sm border px-2 py-1 font-mono"
               style={{
                 fontSize: 11,
                 background: "var(--bg)",
@@ -193,7 +193,7 @@ export function CostAdjustedFrontierChart({
             value={since}
             onChange={(e) => setSince(e.target.value)}
             aria-label="Since date"
-            className="rounded-sm border px-2 py-1 font-mono"
+            className="max-w-full min-w-0 rounded-sm border px-2 py-1 font-mono"
             style={{
               fontSize: 11,
               background: "var(--bg)",

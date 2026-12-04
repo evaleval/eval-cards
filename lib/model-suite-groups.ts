@@ -958,6 +958,7 @@ export function groupModelRowsIntoSuites<TRaw = unknown>(
 
   for (const [bucketKey, bucket] of buckets.entries()) {
     const bucketRows = bucket.rows
+    if (bucketRows.length === 0) continue
     const firstRow = bucketRows[0]
     const category = firstRow.category || "general"
     const area = firstRow.area ?? areaOf(category)
@@ -1302,7 +1303,7 @@ export function groupModelRowsIntoSuites<TRaw = unknown>(
           sourcesUniform: true,
           orderIndex,
           rawRowCount: bucketRows.length,
-          singleRaw: onlySub.raw,
+          singleRaw: onlySub.raw ?? bucketRows[0]?.raw,
         })
         continue
       }
@@ -1347,7 +1348,7 @@ export function groupModelRowsIntoSuites<TRaw = unknown>(
         sourcesUniform: true,
         orderIndex,
         rawRowCount: bucketRows.length,
-        singleRaw: officialAggregateRaw ?? onlySub.raw,
+        singleRaw: officialAggregateRaw ?? onlySub.raw ?? bucketRows[0]?.raw,
       })
       continue
     }
@@ -1437,7 +1438,15 @@ export function groupModelRowsIntoSuites<TRaw = unknown>(
         : []),
       ...subtasks.map((s) => s.sources),
     ]
-    const sources = dedupeSources(allSourceLists)
+    const effectiveSourceLists =
+      allSourceLists.length > 0
+        ? allSourceLists
+        : bucketRows.map((r) =>
+            r.sources?.length
+              ? r.sources
+              : [{ key: r.sourceKey, name: r.sourceName, provenance: r.provenance }],
+          )
+    const sources = dedupeSources(effectiveSourceLists)
     const subSigs = new Set(subtasks.map((s) => sourceSignature(s.sources)))
     const sourcesUniform = subSigs.size <= 1
 
@@ -1465,7 +1474,7 @@ export function groupModelRowsIntoSuites<TRaw = unknown>(
       sourcesUniform,
       orderIndex,
       rawRowCount: bucketRows.length,
-      singleRaw: officialAggregateRaw ?? subtasks[0]?.raw,
+      singleRaw: officialAggregateRaw ?? subtasks[0]?.raw ?? bucketRows[0]?.raw,
     })
   }
 

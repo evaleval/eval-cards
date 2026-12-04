@@ -1250,7 +1250,8 @@
     }
   }
   @media (max-width: 640px) {
-    .ee-page-shell {
+    .ee-page-shell,
+    .ec-page {
       padding: 20px 16px 64px;
     }
     .ee-page-head-standalone-inner {
@@ -1275,6 +1276,7 @@
     margin: 0 auto;
     padding: 28px 32px 80px;
     width: 100%;
+    min-width: 0;
   }
 
   /* Page header — used by every non-home page */
@@ -1448,6 +1450,8 @@
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent);
   }
   .ec-select {
+    max-width: 100%;
+    min-width: 0;
     padding: 8px 12px;
     border: 1px solid var(--border);
     background: var(--bg-surface);
@@ -1869,10 +1873,10 @@
   .pr-promo,
   .pr-slider,
   .pr-slider.inline {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 10px;
   }
-  .pr-readout-cell { justify-self: start; }
+  .pr-readout-cell { justify-self: start; flex-wrap: wrap; max-width: 100%; }
 }
 
 /* Native range inputs sit over the rail to provide drag + a11y. The track
@@ -3446,7 +3450,7 @@
 /* ============================================================
    Insights page
    ============================================================ */
-.ins-section { margin-top: 44px; }
+.ins-section { margin-top: 44px; min-width: 0; }
 .ee-page-head + .ins-section { margin-top: 0; }
 .ins-note {
   max-width: 78ch;
@@ -3461,6 +3465,7 @@
   gap: 22px 32px;
   margin-bottom: 22px;
 }
+.ins-stats > div { min-width: 0; }
 .ins-row-label {
   display: inline-flex;
   align-items: center;
@@ -3481,6 +3486,9 @@
   color: var(--fg-muted);
   white-space: nowrap;
   text-align: right;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Strip plot: lab minus third party. */
@@ -3548,6 +3556,7 @@
 }
 .ins-watch-card {
   display: block;
+  min-width: 0;
   padding: 20px 22px;
   border-right: 1px solid var(--border);
   border-bottom: 1px solid var(--border);
@@ -3641,12 +3650,17 @@
   .ins-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 700px) {
-  .ins-watch { grid-template-columns: 1fr; }
-  .ins-strip-row, .ins-life-row, .ins-life-years, .ins-db-row, .ins-db-axis {
-    grid-template-columns: 110px minmax(0, 1fr) 64px;
+  .ins-watch { grid-template-columns: minmax(0, 1fr); }
+  .ins-strip-row, .ins-life-row, .ins-life-years {
+    grid-template-columns: 96px minmax(0, 1fr) 72px;
     gap: 8px;
   }
-  .ins-strip-axis { margin: 0 72px 4px 118px; }
+  .ins-db-row, .ins-db-axis {
+    grid-template-columns: 96px minmax(0, 1fr) 100px;
+    gap: 8px;
+  }
+  .ins-row-meta { font-size: 10px; }
+  .ins-strip-axis { margin: 0 80px 4px 104px; }
   .ins-dumbbell-legend { margin-left: 0; }
 }
 
@@ -3709,7 +3723,21 @@
 .life-filter-dot.moving { background: var(--accent); }
 .life-filter-dot.saturated { background: var(--accent-ochre); }
 .life-filter-dot.dormant { background: var(--fg-subtle); }
-.life-sort { display: inline-flex; align-items: center; gap: 8px; font-family: var(--font-sans); font-size: 12px; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--fg-subtle); }
+.life-sort {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-width: 0;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--fg-subtle);
+}
+.life-sort .ec-select { max-width: 100%; min-width: 0; }
 .life-chart { outline: none; }
 .life-chart:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
 .life-grid {
@@ -3908,9 +3936,10 @@
   .life-row { animation: none; transition: none; }
 }
 @media (max-width: 700px) {
-  .life-grid { grid-template-columns: 110px minmax(0, 1fr) 128px; gap: 8px; }
+  .life-grid { grid-template-columns: 96px minmax(0, 1fr) 108px; gap: 8px; }
   .life-label { font-size: 11px; }
-  .life-headroom-badge { font-size: 9.5px; padding: 2px 5px; }
+  .life-meta { overflow: hidden; }
+  .life-headroom-badge { font-size: 9.5px; padding: 2px 5px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 }
 
 /* Claims chart (components/claims-chart). */
@@ -3968,7 +3997,7 @@
 .claims-tip strong { font-weight: 600; }
 .claims-tip .gap { margin-top: 3px; font-family: var(--font-mono); font-size: 11px; opacity: 0.8; }
 @media (max-width: 700px) {
-  .claims-grid { grid-template-columns: 104px minmax(0, 1fr) 70px; gap: 8px; }
+  .claims-grid { grid-template-columns: 92px minmax(0, 1fr) 98px; gap: 8px; }
 }
 
 /* ============================================================
@@ -4094,7 +4123,7 @@
 .glance-area .meta { font-family: var(--font-mono); font-size: 11px; color: var(--fg-muted); text-align: right; white-space: nowrap; }
 @media (max-width: 900px) {
   .glance { padding: 20px 16px; }
-  .glance-cols { grid-template-columns: 1fr; gap: 24px; }
+  .glance-cols { grid-template-columns: minmax(0, 1fr); gap: 24px; }
   .glance-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .glance-area { grid-template-columns: 110px minmax(0, 1fr) 58px; gap: 8px; }
 }
