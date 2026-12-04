@@ -3,9 +3,10 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
 
 import { AudienceModeProvider } from "@/components/audience-mode-provider"
+import { BenchmarkDetail } from "@/components/benchmark-detail"
 import { EvalDetail, extractCrispDescription, hasRenderableBenchmarkCard } from "@/components/eval-detail"
 import { ScoreDistribution } from "@/components/score-distribution"
-import type { BenchmarkCard } from "@/lib/benchmark-schema"
+import type { BenchmarkCard, BenchmarkEvaluation, ModelEvaluationSummary } from "@/lib/benchmark-schema"
 import type { BenchmarkEvalSummary } from "@/lib/eval-processing"
 
 vi.mock("next/navigation", () => import("./next-navigation-stub"))
@@ -748,8 +749,10 @@ describe("EvalDetail — hides empty Benchmark card button, single-metric struct
     const htmlNoCard = renderToStaticMarkup(
       createElement(AudienceModeProvider, null, createElement(EvalDetail, { summary: makeMinimalEvalSummary({ benchmark_card: emptyCardStub }) })),
     )
-    expect(htmlNoCard).not.toContain("eval-card-trigger")
+    expect(htmlNoCard).not.toContain("data-benchmark-card-trigger")
     expect(htmlNoCard).not.toContain(">Benchmark card<")
+    expect(htmlNoCard).toContain('data-raw-data-trigger="eval"')
+    expect(htmlNoCard).toContain("View raw data")
   })
 
   it("hides Benchmark structure when <=1 metric and 0 slices, hides zero-check Comparability, and removes the noisy SCORE SCALE/AVG SCORE strip", () => {
@@ -781,6 +784,117 @@ describe("EvalDetail — hides empty Benchmark card button, single-metric struct
       ),
     )
     expect(htmlMulti).toContain("Benchmark structure")
+  })
+})
+
+describe("BenchmarkDetail — flush-left suite alignment and RawDataButton header mount", () => {
+  function makeEval(id: string, name: string, score: number, category = "finance"): BenchmarkEvaluation {
+    return {
+      schema_version: "1.0",
+      evaluation_id: id,
+      eval_summary_id: id,
+      retrieved_timestamp: "2026-05-01T00:00:00Z",
+      benchmark: name,
+      display_name: name,
+      canonical_display_name: name,
+      composite_slug: "vals-ai",
+      source_data: {
+        dataset_name: name,
+      },
+      source_metadata: {
+        source_name: "Vals.ai",
+        source_type: "leaderboard",
+        source_organization_name: "Vals.ai",
+        evaluator_relationship: "third_party",
+      },
+      model_info: {
+        name: "Demo Frontier",
+        id: "acme/demo-frontier",
+        developer: "Acme",
+      },
+      evaluation_results: [
+        {
+          evaluation_name: name,
+          metric_key: "accuracy",
+          metric_summary_id: `${id}:accuracy`,
+          is_lead_metric: true,
+          evaluation_timestamp: "2026-05-01T00:00:00Z",
+          metric_config: {
+            evaluation_description: "Accuracy",
+            lower_is_better: false,
+            score_type: "continuous",
+            min_score: 0,
+            max_score: 1,
+          },
+          score_details: { score },
+        },
+        {
+          evaluation_name: "Cost Per Task",
+          metric_key: "cost_per_task",
+          metric_summary_id: `${id}:cost`,
+          evaluation_timestamp: "2026-05-01T00:00:00Z",
+          metric_config: {
+            evaluation_description: "Cost Per Task",
+            lower_is_better: true,
+            score_type: "continuous",
+            unit: "usd",
+          },
+          score_details: { score: 0.42 },
+        },
+      ],
+      tags: [category],
+    } as unknown as BenchmarkEvaluation
+  }
+
+  it("renders suite titles flush-left with chevron inside the subtasks pill button and mounts RawDataButton in model header", () => {
+    const summary: ModelEvaluationSummary = {
+      model_info: {
+        name: "Demo Frontier",
+        id: "acme/demo-frontier",
+        developer: "Acme",
+      },
+      model_group_id: "acme/demo-frontier",
+      model_route_id: "acme%2Fdemo-frontier",
+      model_family_name: "Demo Frontier",
+      raw_model_ids: ["acme/demo-frontier"],
+      variants: [],
+      evaluations_by_tag: {
+        finance: [
+          makeEval("vals-ai%2Ffabv2-1-overall", "fabv2 1 Overall", 0.686),
+          makeEval("vals-ai%2Ffabv2-1-earnings", "fabv2 1 Earnings Analysis", 0.885),
+          makeEval("vals-ai%2Ffabv2-1-precedents", "fabv2 1 Precedents", 0.317),
+        ],
+        legal: [
+          makeEval("vals-ai%2Flegal-research-bench", "Legal Research Bench", 0.742, "legal"),
+        ],
+      },
+      total_evaluations: 4,
+      last_updated: "2026-05-01T00:00:00Z",
+      tags_covered: ["finance", "legal"],
+    }
+
+    const html = renderToStaticMarkup(
+      createElement(AudienceModeProvider, null, createElement(BenchmarkDetail, { summary })),
+    )
+
+    // RawDataButton mounted in model header
+    expect(html).toContain('data-raw-data-trigger="model"')
+    expect(html).toContain("View raw data")
+
+    // Suite row renders flush-left title BEFORE subtasks pill button, with chevron nested inside pill button
+    const suiteMatch = html.match(/<div class="suite-title-line">([\s\S]*?)<\/div>/)
+    expect(suiteMatch).not.toBeNull()
+    const titleLineHtml = suiteMatch![1]
+    const namePos = titleLineHtml.indexOf("FAB v2.1")
+    const pillButtonPos = titleLineHtml.indexOf('<button type="button" class="suite-count-pill"')
+    const chevronPos = titleLineHtml.indexOf('class="suite-chevron"')
+    expect(namePos).toBeGreaterThan(-1)
+    expect(pillButtonPos).toBeGreaterThan(namePos)
+    expect(chevronPos).toBeGreaterThan(pillButtonPos)
+    expect(titleLineHtml).toContain('aria-expanded="false"')
+
+    // Operational strip has no residual left indentation (pl-5)
+    expect(html).not.toContain("suite-op-strip pl-5")
   })
 })
 
