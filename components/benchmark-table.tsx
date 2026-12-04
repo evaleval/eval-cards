@@ -1,6 +1,6 @@
 "use client"
 
-import { Fragment, useMemo, useState } from "react"
+import { type CSSProperties, Fragment, useMemo, useState } from "react"
 import { ChevronDown, ChevronRight } from "lucide-react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
@@ -27,7 +27,7 @@ const BASIS_WORD: Record<string, string> = {
 }
 
 const SOURCES_INLINE = 2
-const MEMBERS_INLINE = 4
+const MEMBERS_INLINE = 2
 const GLYPHS = ["R", "S", "P", "C", "X"]
 
 export { categoryLabel }
@@ -48,9 +48,9 @@ export interface BenchmarkSection {
 }
 
 /**
- * The flat benchmark list: one row per benchmark, one click to its
- * leaderboard. Sources are a column, not a level — each row names who
- * reports the benchmark instead of making the reader drill through them.
+ * The flat benchmark list: compact 52–58px rows with a 3px area accent border,
+ * max 2 inline version chips + drawer toggle, capability pills, soft area-tinted
+ * sentence-case category pill, single-line sources, and color-coded R·S·P·C·X squares.
  */
 export function BenchmarkTable({
   sections,
@@ -66,8 +66,6 @@ export function BenchmarkTable({
   groupLabel?: (key: string) => string
   highlightTags?: Set<string>
 }) {
-  // Bars compare rows on screen, on a log scale: model counts span four
-  // orders of magnitude and a linear bar would be empty for all but a few.
   const [toggled, setToggled] = useState<Record<string, boolean>>({})
   const maxLogModels = useMemo(
     () =>
@@ -85,12 +83,12 @@ export function BenchmarkTable({
       <table className="ec-htable bench-table">
         <thead>
           <tr>
-            <th style={{ minWidth: 300, width: "38%" }}>Benchmark</th>
-            <th className="hidden md:table-cell">Category</th>
-            <th style={{ minWidth: 200 }}>Sources</th>
-            <th className="num" style={{ width: 110 }}>Models</th>
-            <th className="hidden lg:table-cell" style={{ width: 200 }}>Newest model</th>
-            <th style={{ width: 110 }}>
+            <th style={{ minWidth: 300, width: "40%" }}>Benchmark</th>
+            <th className="hidden md:table-cell" style={{ width: 175 }}>Category</th>
+            <th style={{ minWidth: 190 }}>Sources</th>
+            <th className="num" style={{ width: 96 }}>Models</th>
+            <th className="hidden lg:table-cell" style={{ width: 176 }}>Newest model</th>
+            <th style={{ width: 108 }}>
               <SignalSquaresHeader glyphs={GLYPHS} />
             </th>
           </tr>
@@ -101,11 +99,11 @@ export function BenchmarkTable({
               {section.key != null && section.rows.length > 0 && (
                 <tr className="bench-group-head">
                   <td colSpan={6}>
-                    <span className="inline-flex items-center gap-2 text-[15px] font-semibold text-[color:var(--fg)]">
+                    <span className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[color:var(--fg)]">
                       {groupLabel && section.key !== "general" && (
                         <span
                           className="area-dot"
-                          style={{ width: 10, height: 10, background: areaColor(areaOf(section.key)) }}
+                          style={{ width: 9, height: 9, background: areaColor(areaOf(section.key)) }}
                           aria-hidden
                         />
                       )}
@@ -132,8 +130,6 @@ export function BenchmarkTable({
                       }
                     />
                     {open &&
-                      // Inside the accordion members read in name order
-                      // (numeric-aware, so versions run 1, 2, 3).
                       [...row.members]
                         .sort((x, y) =>
                           x.name.localeCompare(y.name, undefined, { numeric: true, sensitivity: "base" }),
@@ -169,14 +165,11 @@ function BenchmarkRowView({
   isMember = false,
 }: {
   entry: BenchmarkIndexEntry
-  /** Lead first; empty unless this row stands for a group of related
-   *  benchmarks. */
   members: BenchmarkIndexEntry[]
   maxLogModels: number
   highlightTags?: Set<string>
   membersOpen?: boolean
   onToggleMembers?: () => void
-  /** True for a row shown inside its group's accordion. */
   isMember?: boolean
 }) {
   const router = useRouter()
@@ -187,70 +180,103 @@ function BenchmarkRowView({
   const extraSources = entry.sources.length - SOURCES_INLINE
   const readings = useMemo(() => signalReadings(entry), [entry])
   const isGroup = members.length > 1
+  const hiddenMembers = isGroup ? Math.max(0, members.length - MEMBERS_INLINE) : 0
+
+  const rowArea = areaOf(entry.category)
+  const rowAccent = rowArea === "other" ? "var(--accent)" : areaColor(rowArea)
+  const primaryTag = entry.tags[0] ?? entry.category ?? "general"
+  const extraTags = entry.tags.slice(1)
+  const primaryTagArea = areaOf(primaryTag)
+  const primaryTagOn = Boolean(highlightTags?.has(primaryTag))
+
+  const opLabel =
+    entry.hasCostMetric && entry.hasLatencyMetric
+      ? "$/ms"
+      : entry.hasCostMetric
+        ? "$"
+        : entry.hasLatencyMetric
+          ? "ms"
+          : null
 
   return (
     <tr
       className={`bench-row${dormant || saturated ? " quiet" : ""}${isMember ? " variant" : ""}`}
+      style={{ "--row-area": rowArea === "other" ? "var(--border-strong)" : areaColor(rowArea) } as CSSProperties}
       onClick={(event) => {
-        // The name is a real link (open-in-new-tab, keyboard); the rest of
-        // the row is a bigger target for the same destination.
         if ((event.target as HTMLElement).closest("a, button, [role='listitem']")) return
         router.push(entry.href)
       }}
     >
       <td>
-        {isMember && (
-          <span className="mr-2 font-mono text-[10px] text-[color:var(--fg-subtle)]" aria-hidden>
-            └
-          </span>
-        )}
-        <Link href={entry.href} className="bench-name" title={isMember ? entry.name : undefined}>
-          {isMember && entry.group
-            ? entry.group.memberLabel
-            : isGroup && entry.group
-              ? entry.group.label
-              : entry.name}
-        </Link>
-        {isGroup && (
-          // A group is one row, never one leaderboard: each chip opens a
-          // member's own. The row's numbers are the highlighted member's.
-          <span className="ml-2 inline-flex flex-wrap items-center gap-1 align-middle">
-            {members.slice(0, MEMBERS_INLINE).map((member, index) => (
-              <Link
-                key={member.id}
-                href={member.href}
-                className={`bench-version${index === 0 ? " on" : ""}`}
-                title={`${member.name} · ${member.modelsCount.toLocaleString()} models${index === 0 ? " · shown on this row" : ""}`}
-              >
-                {member.group?.memberLabel ?? member.name}
-              </Link>
-            ))}
-            <button
-              type="button"
-              className="bench-variants-toggle"
-              aria-expanded={membersOpen}
-              onClick={onToggleMembers}
-              style={{ marginLeft: 0 }}
-            >
-              {membersOpen ? (
-                <ChevronDown className="h-3 w-3" aria-hidden />
-              ) : (
-                <ChevronRight className="h-3 w-3" aria-hidden />
-              )}
-              all {members.length}
-            </button>
-          </span>
-        )}
-        {entry.description && <div className="bench-desc">{entry.description}</div>}
-        <div className="mt-1 flex flex-wrap items-center gap-1.5">
-          {entry.metric && (
-            <span className="font-mono text-[10px] tracking-[0.04em] text-[color:var(--fg-subtle)]">
-              {entry.metric}
+        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 leading-snug">
+          {isMember && (
+            <span className="font-mono text-[10px] text-[color:var(--fg-subtle)]" aria-hidden>
+              └
             </span>
           )}
-          {entry.slicesCount > 0 && (
-            <span className="font-mono text-[10px] tracking-[0.04em] text-[color:var(--fg-subtle)]">
-              · {entry.slicesCount} {entry.slicesCount === 1 ? "split" : "splits"}
+          <Link
+            href={entry.href}
+            prefetch={false}
+            className="bench-name"
+            title={isMember ? entry.name : undefined}
+          >
+            {isMember && entry.group
+              ? entry.group.memberLabel
+              : isGroup && entry.group
+                ? entry.group.label
+                : entry.name}
+          </Link>
+
+          {isGroup && (
+            <span className="inline-flex items-center gap-1 align-middle">
+              {members.slice(0, MEMBERS_INLINE).map((member, index) => (
+                <Link
+                  key={member.id}
+                  href={member.href}
+                  prefetch={false}
+                  className={`bench-version${index === 0 ? " on" : ""}`}
+                  title={`${member.name} · ${member.modelsCount.toLocaleString()} models${index === 0 ? " · shown on this row" : ""}`}
+                >
+                  {member.group?.memberLabel ?? member.name}
+                </Link>
+              ))}
+              <button
+                type="button"
+                className="bench-variants-toggle"
+                aria-expanded={membersOpen}
+                onClick={onToggleMembers}
+                title={membersOpen ? "Collapse variants" : `Show all ${members.length} related benchmarks`}
+              >
+                {membersOpen ? (
+                  <ChevronDown className="h-3 w-3" aria-hidden />
+                ) : (
+                  <ChevronRight className="h-3 w-3" aria-hidden />
+                )}
+                {hiddenMembers > 0 ? `+${hiddenMembers}` : `${members.length}`}
+              </button>
+            </span>
+          )}
+
+          {(entry.metricsCount ?? 0) > 1 && (
+            <span
+              className="bench-cap-pill"
+              title={`Multi-metric benchmark (${entry.metricsCount} distinct metrics reported)`}
+            >
+              {entry.metricsCount} metrics
+            </span>
+          )}
+          {opLabel && (
+            <span
+              className="bench-cap-pill"
+              title={
+                entry.hasCostMetric && entry.hasLatencyMetric
+                  ? "Reports native cost and latency/speed metrics"
+                  : entry.hasCostMetric
+                    ? "Reports native cost metrics"
+                    : "Reports native latency or throughput metrics"
+              }
+            >
+              {opLabel}
             </span>
           )}
           {dormant && (
@@ -270,47 +296,93 @@ function BenchmarkRowView({
             </span>
           )}
         </div>
+
+        <div className="mt-0.5 flex items-center gap-1.5 min-w-0">
+          {entry.metric && (
+            <span className="shrink-0 font-mono text-[10.5px] tracking-[0.02em] text-[color:var(--fg-subtle)]">
+              {entry.metric}
+            </span>
+          )}
+          {entry.slicesCount > 0 && (
+            <span className="shrink-0 font-mono text-[10.5px] text-[color:var(--fg-subtle)]">
+              · {entry.slicesCount} {entry.slicesCount === 1 ? "split" : "splits"}
+            </span>
+          )}
+          {entry.description && (
+            <span
+              className="truncate text-[11.5px] text-[color:var(--fg-muted)]"
+              title={entry.description}
+            >
+              {entry.metric || entry.slicesCount > 0 ? "· " : ""}
+              {entry.description}
+            </span>
+          )}
+        </div>
       </td>
 
       <td className="hidden md:table-cell">
-        <div className="flex flex-wrap gap-1">
-          {entry.tags.slice(0, 3).map((tag) => {
-            const on = highlightTags?.has(tag)
-            return (
+        <div className="inline-flex items-center gap-1 flex-nowrap">
+          <span
+            className={`bench-cat-pill${primaryTag === "general" ? " general" : ""}${entry.tagsInferred ? " inferred" : ""}${primaryTagOn ? " on" : ""}`}
+            style={
+              primaryTag !== "general"
+                ? ({ "--pill-area": areaColor(primaryTagArea) } as CSSProperties)
+                : undefined
+            }
+            title={
+              primaryTag === "general"
+                ? "Not yet categorised"
+                : entry.tagsInferred
+                  ? `Inferred from the benchmark's ${BASIS_WORD[entry.tagsBasis ?? "name"]}; not yet curated`
+                  : undefined
+            }
+          >
+            {primaryTag !== "general" && (
               <span
-                key={tag}
-                className="bench-chip tag"
-                title={
-                  tag === "general"
-                    ? "Not yet categorised"
-                    : entry.tagsInferred
-                      ? `Inferred from the benchmark's ${BASIS_WORD[entry.tagsBasis ?? "name"]}; not yet curated`
-                      : undefined
-                }
-                style={
-                  on
-                    ? { background: "var(--fg)", color: "var(--bg)", borderColor: "var(--fg)" }
-                    : tag === "general"
-                      ? { borderStyle: "dashed", color: "var(--fg-subtle)" }
-                      : entry.tagsInferred
-                        ? { borderStyle: "dashed" }
-                        : undefined
-                }
+                className="area-dot"
+                style={{ background: areaColor(primaryTagArea) }}
+                aria-hidden
+              />
+            )}
+            {categoryLabel(primaryTag)}
+          </span>
+          {extraTags.length > 0 && (
+            <SignalTooltip
+              content={
+                <span>
+                  <strong className="block font-semibold">Also tagged</strong>
+                  {extraTags.map((tag) => categoryLabel(tag)).join(" · ")}
+                </span>
+              }
+            >
+              <span
+                role="listitem"
+                tabIndex={0}
+                className="bench-chip more"
+                style={{ cursor: "help" }}
               >
-                {tag !== "general" && (
-                  <span className="area-dot" style={{ background: areaColor(areaOf(tag)) }} aria-hidden />
-                )}
-                {categoryLabel(tag)}
+                +{extraTags.length}
               </span>
-            )
-          })}
+            </SignalTooltip>
+          )}
         </div>
       </td>
 
       <td>
         <div className="bench-sources">
           {entry.sources.slice(0, SOURCES_INLINE).map((source) => (
-            <span key={source.slug} className="bench-chip" title={`${source.name} · ${source.models.toLocaleString()} models`}>
+            <span
+              key={source.slug}
+              className="bench-chip"
+              title={
+                `${source.name} · ${source.models.toLocaleString()} models` +
+                (entry.sources.length > 1
+                  ? entry.merged
+                    ? ` (combined across ${entry.sources.length} sources)`
+                    : ` (${entry.sources.length} sources)`
+                  : "")
+              }
+            >
               {source.name}
             </span>
           ))}
@@ -319,7 +391,7 @@ function BenchmarkRowView({
               content={
                 <span>
                   <strong className="block font-semibold">
-                    All {entry.sources.length} sources
+                    {entry.sources.length} sources{entry.merged ? " (combined)" : ""}
                   </strong>
                   {entry.sources.map((source) => (
                     <span key={source.slug} className="flex justify-between gap-4">
@@ -330,44 +402,57 @@ function BenchmarkRowView({
                 </span>
               }
             >
-              <span role="listitem" tabIndex={0} className="bench-chip more" style={{ cursor: "help", borderStyle: "dashed" }}>
+              <span
+                role="listitem"
+                tabIndex={0}
+                className="bench-chip more"
+                style={{ cursor: "help" }}
+              >
                 +{extraSources}
               </span>
             </SignalTooltip>
           )}
         </div>
-        <div className="mt-1 font-mono text-[10px] text-[color:var(--fg-subtle)]">
-          {entry.sources.length === 1
-            ? "1 source"
-            : entry.merged
-              ? `${entry.sources.length} sources, combined`
-              : `${entry.sources.length} sources, not yet combined`}
-        </div>
       </td>
 
       <td className="num">
-        <span className="bench-models font-mono text-[13px] tabular-nums">
+        <span className="bench-models font-mono text-[12.5px] font-medium tabular-nums">
           {entry.modelsCount.toLocaleString()}
         </span>
         <div className="bench-bar" aria-hidden>
-          <span style={{ width: `${(Math.log10(1 + entry.modelsCount) / maxLogModels) * 100}%` }} />
+          <span
+            style={{
+              width: `${Math.max(4, (Math.log10(1 + entry.modelsCount) / maxLogModels) * 100)}%`,
+              background: rowAccent,
+            }}
+          />
         </div>
       </td>
 
       <td className="hidden lg:table-cell">
         {newest ? (
-          <>
+          <div className="min-w-0 leading-tight">
             {entry.newestModelName && (
               <div
-                className="truncate text-[13px] text-[color:var(--fg)]"
-                style={{ maxWidth: 190 }}
+                className="truncate text-[12.5px] text-[color:var(--fg)]"
+                style={{ maxWidth: 168 }}
                 title={entry.newestModelName}
               >
                 {entry.newestModelName}
               </div>
             )}
-            <span className="font-mono text-[11px] tabular-nums text-[color:var(--fg-muted)]">{newest}</span>
-          </>
+            <div className="flex items-center gap-2 font-mono text-[10.5px] tabular-nums text-[color:var(--fg-muted)]">
+              <span>{newest}</span>
+              {entry.topScore != null && Number.isFinite(entry.topScore) && (
+                <span
+                  className="text-[color:var(--fg-subtle)]"
+                  title={`Top normalized score: ${(entry.topScore * 100).toFixed(1)}%`}
+                >
+                  · top {Math.round(entry.topScore * 100)}%
+                </span>
+              )}
+            </div>
+          </div>
         ) : lastRun ? (
           <span
             className="font-mono text-[11px] tabular-nums text-[color:var(--fg-muted)]"

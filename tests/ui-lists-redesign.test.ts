@@ -1,0 +1,311 @@
+import { createElement } from "react"
+import { renderToStaticMarkup } from "react-dom/server"
+import { describe, expect, it } from "vitest"
+
+import {
+  computeCorpusSaturationRollup,
+  CorpusSignalsStrip,
+} from "@/components/signals/corpus-signals-strip"
+import { deriveSaturation } from "@/components/signals/benchmark-signals-strip"
+import { SignalSquares, SignalSquaresHeader } from "@/components/signals/signal-squares"
+import type { CorpusAggregates } from "@/lib/backend-artifacts"
+import {
+  buildBenchmarkIndex,
+  type BenchmarkIndexEvalRow,
+  type SignalReading,
+} from "@/lib/benchmark-index"
+import type { BenchmarkEvalSummary, ModelResultForBenchmark } from "@/lib/eval-processing"
+
+function makeResult(
+  routeId: string,
+  name: string,
+  score: number,
+  sourceName: string,
+  sampleSize = 2500,
+): ModelResultForBenchmark {
+  return {
+    model_info: { name, id: routeId.replace(/%2F/g, "/") },
+    model_route_id: routeId,
+    score,
+    score_details: { score, sample_size: sampleSize },
+    evaluation_timestamp: "2026-01-01T00:00:00Z",
+    source_metadata: {
+      source_name: sourceName,
+      source_type: "leaderboard",
+      source_organization_name: sourceName,
+      evaluator_relationship: "third_party",
+    },
+    source_data: { dataset_name: "HLE" },
+    result: {
+      evaluation_name: "Accuracy",
+      evaluation_timestamp: "2026-01-01T00:00:00Z",
+      metric_config: {
+        evaluation_description: "Accuracy",
+        lower_is_better: false,
+        score_type: "continuous",
+        min_score: 0,
+        max_score: 1,
+      },
+      score_details: { score, sample_size: sampleSize },
+    },
+    is_headline: true,
+  }
+}
+
+describe("CorpusSignalsStrip (5-card R · S · P · C · X)", () => {
+  it("computes corpus saturation ceiling share, median headroom, and statistical counts", () => {
+    const entries = [
+      {
+        id: "b1",
+        signals: {
+          reproducibility: null,
+          completeness: null,
+          provenance: { sources: 1, multiSourceShare: null, thirdPartyShare: null },
+          comparability: { checks: 0, divergent: 0 },
+          saturation: { index: 0.85, category: "very_high" as const, testSetSize: 1000, sizeSource: "results" as const },
+        },
+      },
+      {
+        id: "b2",
+        signals: {
+          reproducibility: null,
+          completeness: null,
+          provenance: { sources: 1, multiSourceShare: null, thirdPartyShare: null },
+          comparability: { checks: 0, divergent: 0 },
+          saturation: { index: 0.4, category: "low" as const, testSetSize: 1000, sizeSource: "results" as const },
+        },
+      },
+      {
+        id: "b3",
+        signals: {
+          reproducibility: null,
+          completeness: null,
+          provenance: { sources: 1, multiSourceShare: null, thirdPartyShare: null },
+          comparability: { checks: 0, divergent: 0 },
+          saturation: null,
+        },
+      },
+    ]
+    const spreads = new Map<string, { max: number }>([
+      ["b1", { max: 0.92 }],
+      ["b2", { max: 0.75 }],
+      ["b3", { max: 0.50 }],
+    ])
+
+    const rollup = computeCorpusSaturationRollup(entries, spreads)
+    expect(rollup).toEqual({
+      ceilingCount: 1,
+      ceilingTotal: 3,
+      medianHeadroomPts: 25,
+      statisticalSaturated: 1,
+      statisticalTotal: 2,
+    })
+  })
+
+  it("renders all five signals in exact R · S · P · C · X order with fill bars", () => {
+    const aggregates = {
+      generated_at: "2026-12-04T10:50:47Z",
+      signal_version: "1",
+      stratification_dimensions: ["category"],
+      reproducibility: {
+        overall: { reproducibility_gap_rate: 0.8, per_field_missingness: {} },
+        by_category: {},
+      },
+      completeness: {
+        overall: { completeness_avg: 0.42, completeness_min: 0.1, completeness_max: 0.9, total_triples: 1000 },
+        by_category: {},
+      },
+      provenance: {
+        overall: {
+          total_triples: 1000,
+          multi_source_triples: 120,
+          source_type_distribution: { third_party: 800, first_party: 200 },
+        },
+        by_category: {},
+      },
+      comparability: {
+        overall: {
+          variant_divergent_count: 50,
+          groups_with_variant_check: 200,
+          cross_party_divergent_count: 10,
+          groups_with_cross_party_check: 100,
+        },
+        by_category: {},
+      },
+    } as unknown as CorpusAggregates
+
+    const html = renderToStaticMarkup(
+      createElement(CorpusSignalsStrip, {
+        aggregates,
+        saturation: {
+          ceilingCount: 717,
+          ceilingTotal: 2122,
+          medianHeadroomPts: 24.6,
+          statisticalSaturated: 65,
+          statisticalTotal: 144,
+        },
+      }),
+    )
+
+    const order = [
+      html.indexOf("sig-tile-reproducibility"),
+      html.indexOf("sig-tile-saturation"),
+      html.indexOf("sig-tile-provenance"),
+      html.indexOf("sig-tile-completeness"),
+      html.indexOf("sig-tile-comparability"),
+    ]
+    expect(order.every((idx) => idx >= 0)).toBe(true)
+    expect(order).toEqual([...order].sort((a, b) => a - b))
+    expect(html).toContain("34")
+    expect(html).toContain("24.6 pts median headroom")
+    expect(html).toContain("65 of 144 (45%)")
+    expect((html.match(/class="sig-tile-bar"/g) ?? []).length).toBe(5)
+  })
+})
+
+describe("SignalSquares color-coded classes", () => {
+  it("applies per-signal OKLCH classes alongside level classes", () => {
+    const readings: SignalReading[] = [
+      { glyph: "R", name: "Reproducibility", level: "full", detail: "90%" },
+      { glyph: "S", name: "Saturation", level: "flag", detail: "88%" },
+      { glyph: "P", name: "Provenance", level: "partial", detail: "1 source" },
+      { glyph: "C", name: "Completeness", level: "none", detail: "10%" },
+      { glyph: "X", name: "Comparability", level: "na", detail: "None" },
+    ]
+    const html = renderToStaticMarkup(createElement(SignalSquares, { readings }))
+    expect(html).toContain("sigsq sigsq-r sigsq-full")
+    expect(html).toContain("sigsq sigsq-s sigsq-flag")
+    expect(html).toContain("sigsq sigsq-p sigsq-partial")
+    expect(html).toContain("sigsq sigsq-c sigsq-none")
+    expect(html).toContain("sigsq sigsq-x sigsq-na")
+
+    const headerHtml = renderToStaticMarkup(
+      createElement(SignalSquaresHeader, { glyphs: ["R", "S", "P", "C", "X"] }),
+    )
+    expect(headerHtml).toContain("sigsq-letter-r")
+    expect(headerHtml).toContain("sigsq-letter-s")
+    expect(headerHtml).toContain("sigsq-letter-p")
+    expect(headerHtml).toContain("sigsq-letter-c")
+    expect(headerHtml).toContain("sigsq-letter-x")
+  })
+})
+
+describe("deriveSaturation multi-source deduplication (HLE fix)", () => {
+  it("deduplicates repeated observations of the same model before taking top 5", () => {
+    const uniqueTopFive: ModelResultForBenchmark[] = [
+      makeResult("org%2Fm1", "Model 1", 0.58, "SourceA"),
+      makeResult("org%2Fm2", "Model 2", 0.52, "SourceA"),
+      makeResult("org%2Fm3", "Model 3", 0.47, "SourceA"),
+      makeResult("org%2Fm4", "Model 4", 0.43, "SourceA"),
+      makeResult("org%2Fm5", "Model 5", 0.39, "SourceA"),
+    ]
+    const withDuplicates: ModelResultForBenchmark[] = [
+      ...uniqueTopFive,
+      // Four extra sources reporting slightly lower/identical scores for m1 & m2.
+      // Without deduplication these would flood the top-5 window and inflate S_index.
+      makeResult("org%2Fm1", "Model 1", 0.57, "SourceB"),
+      makeResult("org%2Fm1", "Model 1", 0.56, "SourceC"),
+      makeResult("org%2Fm1", "Model 1", 0.55, "SourceD"),
+      makeResult("org%2Fm2", "Model 2", 0.51, "SourceB"),
+    ]
+
+    const baseSummary = {
+      evaluation_id: "hle",
+      evaluation_name: "Humanity's Last Exam",
+      composite_benchmark_key: "merged",
+      composite_benchmark_name: "Merged",
+      metric_config: {
+        evaluation_description: "Accuracy",
+        lower_is_better: false,
+        score_type: "continuous",
+        min_score: 0,
+        max_score: 1,
+        unit: "proportion",
+      },
+      evaluator_names: ["SourceA", "SourceB"],
+      source_types: [],
+      third_party_ratio: 1,
+      missing_generation_config_count: 0,
+      best_model: null,
+      worst_model: null,
+      avg_score: 0.48,
+      avg_score_norm: 0.48,
+    } as unknown as BenchmarkEvalSummary
+
+    const sUnique = deriveSaturation({ ...baseSummary, model_results: uniqueTopFive, models_count: 5 })
+    const sDup = deriveSaturation({ ...baseSummary, model_results: withDuplicates, models_count: 5 })
+
+    expect(sDup.statValue).toBe(sUnique.statValue)
+    expect(sDup.breakdown.inputs.find((i) => i.label === "Top score (s1)")?.value).toBe("0.580")
+    expect(sDup.breakdown.inputs.find((i) => i.label === "#5 score (s5)")?.value).toBe("0.390")
+    expect(sDup.breakdown.inputs.find((i) => i.label === "Score range")?.value).toBe("0.190")
+  })
+})
+
+describe("BenchmarkIndexEntry optional capability & headroom fields", () => {
+  it("propagates optional metricsCount, hasCostMetric, hasLatencyMetric, and topScore cleanly", () => {
+    const evalRow: BenchmarkIndexEvalRow = {
+      evaluation_id: "bfcl%2Fbfcl",
+      composite_slug: "bfcl",
+      composite_display_name: "BFCL",
+      benchmark_id: "bfcl",
+      is_slice: false,
+      parent_benchmark_id: null,
+      evaluation_name: "BFCL",
+      canonical_display_name: "BFCL",
+      derived_tags: ["agentic"],
+      models_count: 92,
+      evaluator_names: ["Berkeley"],
+      verified_evaluator_names: ["Berkeley"],
+      metric_name: "Accuracy",
+      overview: "Function calling benchmark.",
+      domains: [],
+      dataset_name: null,
+      goal: null,
+      repro_total: 10,
+      repro_gap: 2,
+      prov_groups: 10,
+      prov_multi: 0,
+      prov_first_party: 0,
+      prov_third_party: 10,
+      prov_results: 10,
+      cmp_variant_checks: 0,
+      cmp_cross_checks: 0,
+      cmp_variant_divergent: 0,
+      cmp_cross_divergent: 0,
+      metrics_count: 6,
+      has_cost_metric: true,
+      has_latency_metric: true,
+    }
+
+    const index = buildBenchmarkIndex({
+      asOf: "2026-12-04",
+      evals: [evalRow],
+      merged: [],
+      results: [
+        {
+          benchmark_id: "bfcl",
+          models: 92,
+          results: 552,
+          newest_model_date: "2026-11-15",
+          newest_model_name: "Claude 5",
+          last_run_date: "2026-11-20",
+          completeness: 0.75,
+        },
+      ],
+      saturation: [
+        {
+          benchmark_id: "bfcl",
+          top: [0.724, 0.71, 0.69, 0.67, 0.65],
+          test_set_size: 2000,
+        },
+      ],
+    })
+
+    expect(index.entries).toHaveLength(1)
+    expect(index.entries[0].metricsCount).toBe(6)
+    expect(index.entries[0].hasCostMetric).toBe(true)
+    expect(index.entries[0].hasLatencyMetric).toBe(true)
+    expect(index.entries[0].topScore).toBeCloseTo(0.724)
+  })
+})

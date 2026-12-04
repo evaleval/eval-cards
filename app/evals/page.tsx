@@ -1,6 +1,6 @@
 "use client"
 
-import { Suspense, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react"
+import { type CSSProperties, Suspense, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import { ChevronDown, Search } from "lucide-react"
 
@@ -10,6 +10,7 @@ import { InfiniteScrollSentinel } from "@/components/infinite-scroll"
 import { Navigation } from "@/components/navigation"
 import { useOrgMetadata } from "@/components/org-metadata-provider"
 import { PageLoadingState, type PageLoadingStage } from "@/components/page-loading-state"
+import { AREAS, areaColor, areaOf, type AreaId } from "@/lib/benchmark-areas"
 import {
   BENCHMARK_SORTS,
   collapseRelated,
@@ -43,6 +44,7 @@ const GROUPINGS: Array<{ id: GroupBy; label: string }> = [
 ]
 
 const SORT_IDS = new Set<string>(BENCHMARK_SORTS.map((s) => s.id))
+const AREA_IDS = new Set<string>(AREAS.map((a) => a.id))
 
 function flag(value: string | null, fallback: boolean): boolean {
   if (value == null) return fallback
@@ -101,11 +103,12 @@ function EvalsPageInner() {
       : "benchmarks",
   )
   const [searchQuery, setSearchQuery] = useState(initial.get("q") ?? "")
+  const [selectedArea, setSelectedArea] = useState<AreaId | null>(
+    AREA_IDS.has(initial.get("area") ?? "") ? (initial.get("area") as AreaId) : null,
+  )
   const [categories, setCategories] = useState<string[]>(
     (initial.get("cat") ?? "").split(",").filter(Boolean),
   )
-  // `?family=` is the retired hierarchy's deep link. A family was, in
-  // practice, a reporting source, so it resolves to the source filter.
   const [source, setSource] = useState<string>(initial.get("source") ?? initial.get("family") ?? "")
   const [agentMode, setAgentMode] = useState<AgentMode>(
     initial.get("style") === "agentic" || initial.get("style") === "non-agentic"
@@ -131,9 +134,6 @@ function EvalsPageInner() {
 
   const [evaluatorSortCol, setEvaluatorSortCol] = useState<EvaluatorTableSortCol>("evals")
   const [evaluatorSortDir, setEvaluatorSortDir] = useState<"asc" | "desc">("desc")
-  // In verified-only mode the Verified column is hidden (it equals
-  // Evaluations reported), so a stale "verified" sort would sit active on a
-  // column the reader can no longer see. Clamp it to "evals".
   const effectiveEvaluatorSortCol: EvaluatorTableSortCol =
     verifiedOnly && evaluatorSortCol === "verified" ? "evals" : evaluatorSortCol
 
@@ -148,9 +148,6 @@ function EvalsPageInner() {
       })
   }, [])
 
-  // The evaluator tab is the only reader of the full evaluation list,
-  // which is two orders of magnitude heavier than the benchmark index, so
-  // it loads when that tab is first opened rather than on every visit.
   useEffect(() => {
     if (tab !== "evaluators" || evalList) return
     fetchEvalList()
@@ -158,11 +155,12 @@ function EvalsPageInner() {
       .catch(console.error)
   }, [tab, evalList])
 
-  // Mirror the controls into the URL so a filtered index is a link.
+  // Mirror controls into the URL so any filtered view is shareable.
   useEffect(() => {
     const params = new URLSearchParams()
     if (tab === "evaluators") params.set("tab", "evaluators")
     if (deferredQuery.trim()) params.set("q", deferredQuery.trim())
+    if (selectedArea) params.set("area", selectedArea)
     if (categories.length) params.set("cat", categories.join(","))
     if (source) params.set("source", source)
     if (agentMode !== "all") params.set("style", agentMode)
@@ -176,11 +174,26 @@ function EvalsPageInner() {
     const qs = params.toString()
     router.replace(qs ? `/evals?${qs}` : "/evals", { scroll: false })
   }, [
-    router, tab, deferredQuery, categories, source, agentMode, groupBy, sort,
+    router, tab, deferredQuery, selectedArea, categories, source, agentMode, groupBy, sort,
     hideDormant, hideSaturated, multiSourceOnly, groupVersions, verifiedOnly,
   ])
 
   const all = useMemo(() => entries ?? [], [entries])
+
+  const areaCounts = useMemo(() => {
+    const counts = new Map<AreaId, number>()
+    for (const entry of all) {
+      const seen = new Set<AreaId>()
+      const primary = areaOf(entry.category)
+      if (primary !== "other") seen.add(primary)
+      for (const tag of entry.tags) {
+        const a = areaOf(tag)
+        if (a !== "other") seen.add(a)
+      }
+      for (const a of seen) counts.set(a, (counts.get(a) ?? 0) + 1)
+    }
+    return counts
+  }, [all])
 
   const categoryOptions = useMemo(() => {
     const counts = new Map<string, number>()
@@ -209,8 +222,6 @@ function EvalsPageInner() {
       .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
   }, [all])
 
-  // A legacy `?family=` key that names no source narrows nothing; fall
-  // back to searching for it so the link still lands somewhere sensible.
   useEffect(() => {
     if (!entries || !source) return
     if (sourceOptions.some((s) => s.slug === source)) return
@@ -218,12 +229,17 @@ function EvalsPageInner() {
     setSource("")
   }, [entries, source, sourceOptions])
 
-  // Everything except the two "hide" toggles, so their counts can say how
-  // many rows each one would remove from the current selection.
   const scoped = useMemo(() => {
     const cats = new Set(categories)
     return all.filter((entry) => {
       if (!matchesBenchmarkQuery(entry, deferredQuery)) return false
+      if (
+        selectedArea &&
+        areaOf(entry.category) !== selectedArea &&
+        !entry.tags.some((t) => areaOf(t) === selectedArea)
+      ) {
+        return false
+      }
       if (cats.size > 0 && !entry.tags.some((t) => cats.has(t))) return false
       if (source && !entry.sources.some((s) => s.slug === source)) return false
       if (agentMode === "agentic" && !entry.agentic) return false
@@ -234,7 +250,7 @@ function EvalsPageInner() {
       }
       return true
     })
-  }, [all, deferredQuery, categories, source, agentMode, multiSourceOnly, verifiedOnly])
+  }, [all, deferredQuery, selectedArea, categories, source, agentMode, multiSourceOnly, verifiedOnly])
 
   const dormantCount = useMemo(() => scoped.filter((e) => e.activity === "dormant").length, [scoped])
   const saturatedCount = useMemo(() => scoped.filter(isSaturated).length, [scoped])
@@ -254,9 +270,6 @@ function EvalsPageInner() {
     return undefined
   }, [filtered, groupBy])
 
-  // Rows, section by section: versions of one benchmark fold into a single
-  // row (unless the reader turns that off), and paging counts rows in the
-  // order they appear on screen.
   const allSections = useMemo<BenchmarkSection[]>(() => {
     const toRows = (list: BenchmarkIndexEntry[]) =>
       groupVersions
@@ -271,6 +284,7 @@ function EvalsPageInner() {
       return { key: group.key, total: rows.length, rows }
     })
   }, [filtered, groups, groupVersions])
+
   const rowCount = useMemo(
     () => allSections.reduce((total, section) => total + section.rows.length, 0),
     [allSections],
@@ -284,7 +298,7 @@ function EvalsPageInner() {
     })
   }, [allSections, visibleCount])
 
-  // Evaluator tab ---------------------------------------------------------
+  // Evaluator tab
   const orgMeta = useOrgMetadata()
   const evaluatorGroups = useMemo(
     () => groupEvalsByEvaluator(evalList ?? [], { verifiedOnly, orgMeta }),
@@ -319,7 +333,7 @@ function EvalsPageInner() {
   useEffect(() => {
     setVisibleCount(PAGE_SIZE)
   }, [
-    tab, deferredQuery, categories, source, agentMode, groupBy, sort, hideDormant,
+    tab, deferredQuery, selectedArea, categories, source, agentMode, groupBy, sort, hideDormant,
     hideSaturated, multiSourceOnly, groupVersions, verifiedOnly, evaluatorSortCol, evaluatorSortDir,
   ])
 
@@ -330,11 +344,20 @@ function EvalsPageInner() {
   }, [totalRows])
 
   const filtersActive =
-    Boolean(deferredQuery.trim()) || categories.length > 0 || Boolean(source) ||
-    agentMode !== "all" || multiSourceOnly || verifiedOnly || !groupVersions ||
-    hideDormant !== DEFAULT_HIDE_DORMANT || hideSaturated !== DEFAULT_HIDE_SATURATED
+    Boolean(deferredQuery.trim()) ||
+    selectedArea != null ||
+    categories.length > 0 ||
+    Boolean(source) ||
+    agentMode !== "all" ||
+    multiSourceOnly ||
+    verifiedOnly ||
+    !groupVersions ||
+    hideDormant !== DEFAULT_HIDE_DORMANT ||
+    hideSaturated !== DEFAULT_HIDE_SATURATED
+
   const resetFilters = () => {
     setSearchQuery("")
+    setSelectedArea(null)
     setCategories([])
     setSource("")
     setAgentMode("all")
@@ -356,62 +379,106 @@ function EvalsPageInner() {
 
   const sourceName = sourceOptions.find((s) => s.slug === source)?.name
   const sortLabel = BENCHMARK_SORTS.find((s) => s.id === sort)?.label ?? ""
-  const hiddenNotes = [
-    hideDormant && dormantCount > 0 ? `${dormantCount.toLocaleString()} dormant` : null,
-    hideSaturated && saturatedCount > 0 ? `${saturatedCount.toLocaleString()} saturated` : null,
-  ].filter(Boolean)
 
   return (
     <div className="min-h-screen bg-background">
       <Navigation />
 
-      <main className="mx-auto w-full max-w-[96rem] px-4 pt-12 pb-24 sm:px-8">
-        <div className="kicker">Index</div>
-        <h1 className="ec-page-h1">Benchmarks</h1>
-        <p className="ec-page-lede">
-          {tab === "evaluators" ? (
-            <>
-              The <strong>organizations that report results</strong>. A verified evaluator
-              submitted the results from the org that ran the evaluation.
-            </>
-          ) : (
-            <>
-              Every benchmark in the corpus, one row each. Where several sources report the
-              same benchmark their results are <strong>combined on one leaderboard</strong>, and
-              each row names the sources behind it.
-            </>
-          )}
-        </p>
+      <main className="mx-auto w-full max-w-[96rem] px-4 pt-3 pb-20 sm:px-8">
+        {/* SINGLE-LINE COMPACT HEADER BAND -------------------------- */}
+        <header className="ec-dir-header">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 min-w-0">
+            <h1 className="ec-dir-h1">Benchmarks</h1>
+            <div className="ec-mode-toggle" role="tablist" aria-label="Index view">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === "benchmarks"}
+                className={tab === "benchmarks" ? "on" : ""}
+                onClick={() => setTab("benchmarks")}
+              >
+                Benchmarks
+                {entries && <span className="ml-1.5 opacity-75">{entries.length.toLocaleString()}</span>}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === "evaluators"}
+                className={tab === "evaluators" ? "on" : ""}
+                onClick={() => setTab("evaluators")}
+              >
+                Evaluators
+                {evalList && <span className="ml-1.5 opacity-75">{evaluatorGroups.length.toLocaleString()}</span>}
+              </button>
+            </div>
+            <p className="ec-dir-sub hidden xl:block">
+              {tab === "evaluators"
+                ? "Organizations that ran or published evaluations."
+                : "Every benchmark combined across sources on one leaderboard."}
+            </p>
+          </div>
 
-        <div className="ec-tabs" role="tablist" aria-label="Index view">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "benchmarks"}
-            className={tab === "benchmarks" ? "on" : ""}
-            onClick={() => setTab("benchmarks")}
-          >
-            Benchmarks
-            {entries && <span className="n">{entries.length.toLocaleString()}</span>}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "evaluators"}
-            className={tab === "evaluators" ? "on" : ""}
-            onClick={() => setTab("evaluators")}
-          >
-            Evaluators
-            {evalList && <span className="n">{evaluatorGroups.length.toLocaleString()}</span>}
-          </button>
-        </div>
+          <div className="ec-dir-kpis">
+            {tab === "benchmarks" && entries && (
+              <span className="ec-dir-kpi">
+                <strong>{filtered.length.toLocaleString()}</strong>
+                {filtered.length !== all.length && <>of {all.length.toLocaleString()} </>}
+                benchmarks
+                {rowCount !== filtered.length && (
+                  <span className="text-[color:var(--fg-subtle)]">
+                    · {rowCount.toLocaleString()} rows
+                  </span>
+                )}
+              </span>
+            )}
+            {tab === "evaluators" && evalList && (
+              <span className="ec-dir-kpi">
+                <strong>{filteredEvaluators.length.toLocaleString()}</strong>
+                evaluators
+              </span>
+            )}
+          </div>
+        </header>
 
-        {/* FILTER ROW ------------------------------------------------ */}
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative min-w-[220px] flex-1 sm:max-w-[380px]">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[color:var(--fg-subtle)]" />
+        {/* 1-ROW HORIZONTAL AREA QUICK-FILTER PILL BAR -------------- */}
+        {tab === "benchmarks" && (
+          <div className="ec-area-bar" role="group" aria-label="Filter by evaluation area">
+            <button
+              type="button"
+              aria-pressed={selectedArea == null}
+              className={`ec-area-pill${selectedArea == null ? " on" : ""}`}
+              onClick={() => setSelectedArea(null)}
+            >
+              <span>All areas</span>
+              {entries && <span className="n">{entries.length.toLocaleString()}</span>}
+            </button>
+            {AREAS.map((area) => {
+              const active = selectedArea === area.id
+              const count = areaCounts.get(area.id) ?? 0
+              return (
+                <button
+                  key={area.id}
+                  type="button"
+                  aria-pressed={active}
+                  className={`ec-area-pill${active ? " on" : ""}`}
+                  style={{ "--pill-accent": areaColor(area.id) } as CSSProperties}
+                  onClick={() => setSelectedArea(active ? null : area.id)}
+                >
+                  <span className="area-dot" style={{ background: areaColor(area.id) }} aria-hidden />
+                  <span>{area.label}</span>
+                  {entries && <span className="n">{count.toLocaleString()}</span>}
+                </button>
+              )
+            })}
+          </div>
+        )}
+
+        {/* STICKY SOLID FILTER BAR ---------------------------------- */}
+        <div className="ec-dir-toolbar">
+          <div className="relative min-w-[200px] flex-1 sm:max-w-[300px]">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[color:var(--fg-subtle)]" />
             <input
-              className="ec-input pl-9"
+              className="ec-input"
               value={searchQuery}
               onChange={(event) => setSearchQuery(event.target.value)}
               placeholder={
@@ -464,7 +531,7 @@ function EvalsPageInner() {
               <FilterMenu
                 label={
                   agentMode === "all"
-                    ? "Interaction style"
+                    ? "Style"
                     : agentMode === "agentic"
                       ? "Style · Agent"
                       : "Style · Non-agent"
@@ -556,7 +623,7 @@ function EvalsPageInner() {
                 </label>
               </FilterMenu>
 
-              <span className="mx-1 hidden h-6 w-px bg-[color:var(--border-strong)] lg:block" aria-hidden />
+              <span className="hidden h-5 w-px bg-[color:var(--border-soft)] lg:block" aria-hidden />
 
               <FilterMenu
                 label={GROUPINGS.find((g) => g.id === groupBy)?.label ?? "No grouping"}
@@ -591,6 +658,16 @@ function EvalsPageInner() {
                   ))}
                 </FilterMenu>
               )}
+
+              {filtersActive && (
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  className="ml-auto font-mono text-[10.5px] uppercase tracking-[0.08em] text-[color:var(--accent-hover)] hover:underline cursor-pointer px-1"
+                >
+                  Reset
+                </button>
+              )}
             </>
           )}
 
@@ -605,38 +682,6 @@ function EvalsPageInner() {
             </div>
           )}
         </div>
-
-        {/* SCOPE LINE: what the table below is, in one sentence. -------- */}
-        {tab === "benchmarks" && entries && (
-          <div className="ec-scope">
-            <span className="tagbox">Scope</span>
-            <span>
-              <strong className="text-[color:var(--fg)]">{filtered.length.toLocaleString()}</strong> of{" "}
-              {all.length.toLocaleString()} benchmarks
-              {rowCount !== filtered.length && <> in {rowCount.toLocaleString()} rows (related benchmarks share a row)</>}
-              {groupBy === "category"
-                ? ", grouped by category"
-                : groupBy === "az"
-                  ? ", A–Z"
-                  : `, ${sortLabel.toLowerCase()} first`}
-              .
-              {hiddenNotes.length > 0 && <> {hiddenNotes.join(" and ")} hidden.</>}
-              {!hideDormant && !hideSaturated && (dormantCount > 0 || saturatedCount > 0) && (
-                <>
-                  {" "}Includes {dormantCount.toLocaleString()} dormant
-                  {saturatedCount > 0 && <> and {saturatedCount.toLocaleString()} saturated</>}, labelled
-                  and ranked lower.
-                </>
-              )}
-            </span>
-            {filtersActive && (
-              <button type="button" onClick={resetFilters}>
-                Reset filters
-              </button>
-            )}
-          </div>
-        )}
-        {tab === "evaluators" && <div className="mb-4" />}
 
         {/* TABLE ---------------------------------------------------- */}
         {loadError && tab === "benchmarks" ? (

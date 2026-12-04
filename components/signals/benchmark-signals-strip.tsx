@@ -1,6 +1,7 @@
 "use client"
 
 import { type ReactNode, useMemo, useState } from "react"
+import Link from "next/link"
 
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import type {
@@ -13,7 +14,7 @@ import type { BenchmarkEvalSummary } from "@/lib/eval-processing"
 import { SETUP_ITEMS, setupItemState } from "@/lib/setup-items"
 import { averageable, onOneScale, type AverageableReading } from "@/lib/headline-readings"
 import type { ModelResultForBenchmark } from "@/lib/eval-processing"
-import { isHeadlineResult } from "@/lib/eval-processing"
+import { isHeadlineResult, modelGroupKey } from "@/lib/eval-processing"
 
 /**
  * The rows every page-level statistic on this strip is computed over.
@@ -1356,8 +1357,9 @@ function CrossSuiteBreakdown({ aggregate }: { aggregate: CrossSuiteAggregate }) 
                   {a.familyName} (current)
                 </span>
               ) : (
-                <a
+                <Link
                   href={`/evals/${a.evalSummaryId.replace(/%2F/g, "/")}`}
+                  prefetch={false}
                   className="ec-tag outline"
                   style={{
                     textTransform: "none",
@@ -1367,7 +1369,7 @@ function CrossSuiteBreakdown({ aggregate }: { aggregate: CrossSuiteAggregate }) 
                   }}
                 >
                   {a.familyName}
-                </a>
+                </Link>
               )}
             </li>
           ))}
@@ -1609,20 +1611,34 @@ export function deriveSaturation(
       }
     : summary.metric_config
 
-  const scored: { norm: number; reported: number }[] = []
+  // Deduplicate by distinct model (taking max normalized score per model),
+  // matching lib/view-data.ts so multi-source merged benchmarks (e.g. HLE)
+  // never let repeated observations of the top 1–2 models fill the top-5
+  // window and artificially inflate S_index.
+  const bestByModel = new Map<string, { norm: number; reported: number }>()
   if (isNonPrimary) {
-    for (const row of summary.leaderboard_rows ?? []) {
+    const rows = summary.leaderboard_rows ?? []
+    for (let i = 0; i < rows.length; i += 1) {
+      const row = rows[i]
       const val = row.values[activeMetric!.columnKey]
       if (typeof val !== "number" || !Number.isFinite(val)) continue
       const norm = normalizeScoreToFraction(val, effectiveMetricConfig)
-      if (norm != null) scored.push({ norm, reported: val })
+      if (norm == null) continue
+      const key = modelGroupKey(row) || `row:${i}`
+      const prev = bestByModel.get(key)
+      if (!prev || norm > prev.norm) bestByModel.set(key, { norm, reported: val })
     }
   } else {
-    for (const t of triples) {
+    for (let i = 0; i < triples.length; i += 1) {
+      const t = triples[i]
       const norm = normalizeScoreToFraction(t.score, effectiveMetricConfig)
-      if (norm != null) scored.push({ norm, reported: t.score })
+      if (norm == null) continue
+      const key = modelGroupKey(t) || `triple:${i}`
+      const prev = bestByModel.get(key)
+      if (!prev || norm > prev.norm) bestByModel.set(key, { norm, reported: t.score })
     }
   }
+  const scored = Array.from(bestByModel.values())
 
   const formula =
     "S_index = exp(-R_norm²); R_norm = (s1 − s5) / SE_Δ; SE_Δ ≈ sqrt(SE(s1)² + SE(s5)²); " +

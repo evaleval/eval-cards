@@ -1,10 +1,13 @@
-import type { ReactNode } from "react"
+import type { CSSProperties, ReactNode } from "react"
 import Link from "next/link"
 import { ArrowRight, Search } from "lucide-react"
 
 import { LabLogo } from "@/components/lab-logo"
 import { Navigation } from "@/components/navigation"
-import { CorpusSignalsStrip } from "@/components/signals/corpus-signals-strip"
+import {
+  computeCorpusSaturationRollup,
+  CorpusSignalsStrip,
+} from "@/components/signals/corpus-signals-strip"
 import {
   DORMANT_AFTER_MONTHS,
   isSaturated,
@@ -15,7 +18,12 @@ import { categoryLabel } from "@/lib/benchmark-tags"
 import { isOfficialDeveloper } from "@/lib/known-developers"
 import { AreaShareChart, type AreaSharePeriod } from "@/components/area-share-chart"
 import { areaColor, areaOf, type AreaId } from "@/lib/benchmark-areas"
-import { getBenchmarkIndex, getDeveloperList, getResultsByReleasePeriod } from "@/lib/data-backend"
+import {
+  getBenchmarkIndex,
+  getBenchmarkSpreads,
+  getDeveloperList,
+  getResultsByReleasePeriod,
+} from "@/lib/data-backend"
 import { fetchBackendManifest, fetchCorpusAggregates } from "@/lib/hf-data"
 
 function formatGeneratedAt(value: string | null | undefined) {
@@ -40,16 +48,18 @@ function monthYear(date: string | null): string {
 const pct = (part: number, whole: number) => (whole > 0 ? Math.round((part / whole) * 100) : 0)
 
 export default async function HomePage() {
-  const [aggregates, manifest, index, developers, byPeriod] = await Promise.all([
+  const [aggregates, manifest, index, developers, byPeriod, spreads] = await Promise.all([
     fetchCorpusAggregates(),
     fetchBackendManifest(),
     getBenchmarkIndex().catch(() => ({ asOf: null, entries: [] as BenchmarkIndexEntry[] })),
     getDeveloperList().catch(() => []),
     getResultsByReleasePeriod().catch(() => []),
+    getBenchmarkSpreads().catch(() => new Map<string, { max: number }>()),
   ])
 
   const entries = index.entries
   const generatedAt = formatGeneratedAt(manifest?.generated_at)
+  const corpusSaturation = computeCorpusSaturationRollup(entries, spreads)
 
   // ---- Corpus facts ------------------------------------------------------
   const sourceCounts = new Map<string, { name: string; benchmarks: number }>()
@@ -164,16 +174,13 @@ export default async function HomePage() {
     <div className="min-h-screen bg-background">
       <Navigation />
 
-      <main className="mx-auto w-full max-w-[96rem] px-4 pb-24 pt-12 sm:px-8">
+      <main className="mx-auto w-full max-w-[96rem] px-4 pb-20 pt-6 sm:px-8">
         {/* HERO ----------------------------------------------------------- */}
         <section className="home-hero">
           <div>
             <h1 className="home-hero-h1">
-              Every reported AI
-              <br />
-              benchmark result,
-              <br />
-              in one place.
+              Every reported AI benchmark result,{" "}
+              <span className="accent-em">in one place.</span>
             </h1>
             <p className="home-hero-lede">
               <strong>Evaluation Cards</strong> gathers the scores that labs, leaderboards and
@@ -195,7 +202,7 @@ export default async function HomePage() {
               </button>
             </form>
 
-            <div className="mt-5 flex flex-wrap items-center gap-3">
+            <div className="mt-4 flex flex-wrap items-center gap-2.5">
               <Link href="/evals" className="btn-ec outline">
                 All {n(entries.length)} benchmarks
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden />
@@ -222,19 +229,19 @@ export default async function HomePage() {
                 )}
               </div>
               <div className="corpus-grid">
-                <CorpusStat value={n(entries.length)} label="Benchmarks" detail={`${n(multiSource.length)} reported by 2+ sources`} href="/evals" />
+                <CorpusStat value={n(entries.length)} label="Benchmarks" detail={`${n(multiSource.length)} by 2+ sources`} href="/evals" />
                 <CorpusStat value={n(manifest?.model_count)} label="Models" detail={`from ${n(developers.length)} developers`} href="/models" />
-                <CorpusStat value={n(sourceCounts.size)} label="Sources" detail="Leaderboards, suites and papers" href="/evals?sort=sources" />
-                <CorpusStat value={n(aggregates?.reporting_org_count)} label="Reporting organizations" detail="Who ran or published the evaluations" href="/evals?tab=evaluators" />
-                <CorpusStat value={n(active.length)} label="Active benchmarks" detail={`New models or runs in the last ${DORMANT_AFTER_MONTHS} months`} href="/evals?hideDormant=1" />
-                <CorpusStat value={n(aggregates?.provenance?.overall?.total_triples)} label="Reported results" detail="(model, benchmark, metric) triples" />
+                <CorpusStat value={n(sourceCounts.size)} label="Sources" detail="Leaderboards & papers" href="/evals?sort=sources" />
+                <CorpusStat value={n(aggregates?.reporting_org_count)} label="Reporting orgs" detail="Who ran evaluations" href="/evals?tab=evaluators" />
+                <CorpusStat value={n(active.length)} label="Active benchmarks" detail={`Activity in last ${DORMANT_AFTER_MONTHS} mo`} href="/evals?hideDormant=1" />
+                <CorpusStat value={n(aggregates?.provenance?.overall?.total_triples)} label="Reported results" detail="Scored triples" />
               </div>
             </div>
           </div>
         </section>
 
         {/* WHERE TO LOOK --------------------------------------------------- */}
-        <section className="mb-20">
+        <section className="mb-14">
           <div className="section-head">
             <h2>Where the evidence is</h2>
             <Link href="/insights" className="micro-meta-link">
@@ -248,6 +255,7 @@ export default async function HomePage() {
               takeaway="The benchmarks with results for the most models: the widest basis for comparing them."
               href="/evals?sort=models"
               cta="Sort all by models"
+              accent="var(--accent)"
             >
               {mostModels.map((entry) => (
                 <BarRow
@@ -265,9 +273,10 @@ export default async function HomePage() {
 
             <Panel
               title="Most independently reported"
-              takeaway={`${n(multiSource.length)} benchmarks (${pct(multiSource.length, entries.length)}%) are reported by more than one source. These are the ones where a score can be cross-checked.`}
+              takeaway={`${n(multiSource.length)} benchmarks (${pct(multiSource.length, entries.length)}%) are reported by more than one source. These are where scores can be cross-checked.`}
               href="/evals?multi=1&sort=sources"
               cta="All multi-source benchmarks"
+              accent="var(--area-knowledge)"
             >
               {mostCorroborated.map((entry) => (
                 <BarRow
@@ -284,9 +293,10 @@ export default async function HomePage() {
 
             <Panel
               title="Where sources disagree"
-              takeaway="Share of repeated measurements of the same model that differ beyond the threshold. High values mean the setup matters as much as the model."
+              takeaway="Share of repeated measurements of the same model that differ beyond the threshold. High values mean setup matters as much as the model."
               href="/insights"
               cta="Who checks the labs' numbers?"
+              accent="var(--destructive)"
             >
               {mostContested.length === 0 ? (
                 <p className="home-panel-note">No benchmark has enough repeated measurements yet.</p>
@@ -310,9 +320,11 @@ export default async function HomePage() {
 
             <Panel
               title="Still moving"
-              takeaway="The most widely reported benchmarks that models from the last three months have been run on, excluding saturated ones."
+              takeaway="Widely reported benchmarks with models released in the last three months, excluding saturated ones."
               href="/evals?sort=recent&hideDormant=1"
               cta="Newest activity first"
+              accent="var(--area-agents)"
+              wide
             >
               {frontier.map((entry) => (
                 <ListRow
@@ -328,11 +340,13 @@ export default async function HomePage() {
               title="Running out of headroom"
               takeaway={
                 withSaturation.length > 0
-                  ? `Of the ${n(withSaturation.length)} benchmarks where saturation can be computed, ${n(saturated.length)} have a top five that is statistically hard to tell apart (index ≥ ${SATURATED_AT}).`
+                  ? `Of ${n(withSaturation.length)} benchmarks where statistical saturation can be computed, ${n(saturated.length)} have a top five hard to tell apart (index ≥ ${SATURATED_AT}).`
                   : "Saturation cannot be computed for any benchmark in this snapshot."
               }
               href="/evals?hideSaturated=1"
               cta="Hide saturated benchmarks"
+              accent="var(--sig-saturation)"
+              wide
             >
               {saturatedTop.map((entry) => (
                 <ListRow
@@ -343,28 +357,43 @@ export default async function HomePage() {
                 />
               ))}
               <p className="home-panel-note">
-                Needs a recorded test-set size, which only {pct(withSaturation.length, entries.length)}% of
-                benchmarks have.
+                Needs a recorded test-set size ({pct(withSaturation.length, entries.length)}% of benchmarks).
               </p>
             </Panel>
+          </div>
 
-            <Panel
-              title="How current the corpus is"
-              takeaway={`Dormant: no newly released model and no new evaluation run in ${DORMANT_AFTER_MONTHS} months. Dormant benchmarks stay listed, ranked lower.`}
-              href="/evals?hideDormant=1"
-              cta="Hide dormant benchmarks"
+          {/* Inline corpus currency ribbon (replaces half-empty 6th panel) */}
+          <div
+            className="home-currency-ribbon"
+            title={`Dormant: no newly released model and no new evaluation run in ${DORMANT_AFTER_MONTHS} months.`}
+          >
+            <span className="home-currency-title">Corpus currency</span>
+            <div
+              className="home-currency-bar"
+              role="img"
+              aria-label={`${active.length} active, ${dormant.length} dormant, ${undated.length} undated benchmarks`}
             >
-              <div className="home-stack" role="img" aria-label={`${active.length} active, ${dormant.length} dormant, ${undated.length} undated benchmarks`}>
-                <span style={{ flexGrow: active.length, background: "var(--fg)" }} />
-                <span style={{ flexGrow: dormant.length, background: "var(--fg-subtle)" }} />
-                <span className="hatch" style={{ flexGrow: undated.length }} />
-              </div>
-              <dl className="home-legend">
-                <LegendRow swatch="var(--fg)" label="Active" value={`${n(active.length)} · ${pct(active.length, entries.length)}%`} />
-                <LegendRow swatch="var(--fg-subtle)" label="Dormant" value={`${n(dormant.length)} · ${pct(dormant.length, entries.length)}%`} />
-                <LegendRow hatch label="Not dated" value={`${n(undated.length)} · ${pct(undated.length, entries.length)}%`} />
-              </dl>
-            </Panel>
+              <span style={{ flexGrow: active.length, background: "var(--accent)" }} />
+              <span style={{ flexGrow: dormant.length, background: "var(--fg-subtle)" }} />
+              <span className="hatch" style={{ flexGrow: undated.length }} />
+            </div>
+            <div className="home-currency-items">
+              <span className="home-currency-item">
+                <span className="home-swatch" style={{ background: "var(--accent)" }} aria-hidden />
+                Active <strong>{n(active.length)}</strong> ({pct(active.length, entries.length)}%)
+              </span>
+              <span className="home-currency-item">
+                <span className="home-swatch" style={{ background: "var(--fg-subtle)" }} aria-hidden />
+                Dormant <strong>{n(dormant.length)}</strong> ({pct(dormant.length, entries.length)}%)
+              </span>
+              <span className="home-currency-item">
+                <span className="home-swatch hatch" aria-hidden />
+                Undated <strong>{n(undated.length)}</strong> ({pct(undated.length, entries.length)}%)
+              </span>
+            </div>
+            <Link href="/evals?hideDormant=1" className="micro-meta-link ml-auto">
+              Hide dormant →
+            </Link>
           </div>
         </section>
 
@@ -470,12 +499,11 @@ export default async function HomePage() {
           <p className="signals-lede">
             Every benchmark page carries five interpretive signals, shown as{" "}
             <em>R · S · P · C · X</em>: reproducibility, saturation, provenance, completeness
-            and comparability. Four of them roll up to the whole corpus below; saturation is
-            specific to each benchmark.
+            and comparability. All five roll up across the corpus below.
           </p>
 
           {aggregates ? (
-            <CorpusSignalsStrip aggregates={aggregates} />
+            <CorpusSignalsStrip aggregates={aggregates} saturation={corpusSaturation} />
           ) : (
             <div className="border border-dashed border-[color:var(--border-soft)] bg-[color:var(--bg-warm)] p-8 text-center">
               <h3 className="text-lg font-semibold tracking-tight">Corpus aggregates unavailable</h3>
@@ -522,17 +550,26 @@ function Panel({
   takeaway,
   href,
   cta,
+  accent,
+  wide,
   children,
 }: {
   title: string
   takeaway: string
   href: string
   cta: string
+  accent?: string
+  wide?: boolean
   children: ReactNode
 }) {
   return (
-    <article className="home-panel">
-      <h3 className="home-panel-title">{title}</h3>
+    <article
+      className={`home-panel${wide ? " home-panel-wide" : ""}`}
+      style={accent ? ({ "--panel-accent": accent } as CSSProperties) : undefined}
+    >
+      <div className="home-panel-head">
+        <h3 className="home-panel-title">{title}</h3>
+      </div>
       <p className="home-panel-takeaway">{takeaway}</p>
       <div className="home-panel-body">{children}</div>
       <Link href={href} className="home-panel-cta">
@@ -594,27 +631,5 @@ function ListRow({ href, label, meta }: { href: string; label: string; meta: str
         <span>{meta}</span>
       </span>
     </Link>
-  )
-}
-
-function LegendRow({
-  swatch,
-  hatch,
-  label,
-  value,
-}: {
-  swatch?: string
-  hatch?: boolean
-  label: string
-  value: string
-}) {
-  return (
-    <div className="home-legend-row">
-      <dt>
-        <span className={`home-swatch${hatch ? " hatch" : ""}`} style={swatch ? { background: swatch } : undefined} />
-        {label}
-      </dt>
-      <dd>{value}</dd>
-    </div>
   )
 }

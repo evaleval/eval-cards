@@ -114,6 +114,14 @@ export interface BenchmarkIndexEntry {
   slicesCount: number
   /** Display name of the metric the leaderboard leads with. */
   metric: string | null
+  /** Number of distinct metrics reported on this benchmark (> 1 = multi-metric). */
+  metricsCount?: number
+  /** True when the benchmark natively reports a cost metric (e.g. USD/task). */
+  hasCostMetric?: boolean
+  /** True when the benchmark natively reports a latency or throughput metric. */
+  hasLatencyMetric?: boolean
+  /** Best normalized 0–1 score across models, when comparable bounds exist. */
+  topScore?: number | null
   /** Release date (YYYY-MM-DD) of the newest model reported here. */
   newestModelDate: string | null
   /** Name of that model. */
@@ -170,6 +178,9 @@ export interface BenchmarkIndexEvalRow {
   cmp_cross_checks: number
   cmp_variant_divergent: number
   cmp_cross_divergent: number
+  metrics_count?: number
+  has_cost_metric?: boolean
+  has_latency_metric?: boolean
 }
 
 export interface BenchmarkIndexMergedRow {
@@ -198,6 +209,10 @@ export interface BenchmarkIndexResultRow {
   newest_model_name: string | null
   last_run_date: string | null
   completeness: number | null
+  metrics_count?: number
+  has_cost_metric?: boolean
+  has_latency_metric?: boolean
+  top_score?: number | null
 }
 
 export interface BenchmarkIndexSaturationRow {
@@ -409,9 +424,35 @@ export function buildBenchmarkIndex(input: {
     // run is not evidence that a benchmark is still in use.
     const lastActiveDate = newestModelDate ?? lastRunDate
     const activity = activityFor(lastActiveDate, input.asOf)
-    const saturation = saturationFor(saturationById.get(id))
+    const saturationRow = saturationById.get(id)
+    const saturation = saturationFor(saturationRow)
     const mergedCounts = merged && !merged.counts_stale ? merged : undefined
     const modelsCount = mergedCounts?.models_count ?? agg?.models ?? lead.models_count
+    const rowMaxMetrics = rows.reduce(
+      (max, r) => (typeof r.metrics_count === "number" && r.metrics_count > max ? r.metrics_count : max),
+      0,
+    )
+    const metricsCount =
+      typeof agg?.metrics_count === "number" && agg.metrics_count > 0
+        ? agg.metrics_count
+        : rowMaxMetrics > 0
+          ? rowMaxMetrics
+          : undefined
+    const hasCostMetric =
+      agg?.has_cost_metric === true || rows.some((r) => r.has_cost_metric === true)
+        ? true
+        : undefined
+    const hasLatencyMetric =
+      agg?.has_latency_metric === true || rows.some((r) => r.has_latency_metric === true)
+        ? true
+        : undefined
+    const satTop = saturationRow?.top?.[0]
+    const topScore =
+      typeof agg?.top_score === "number" && Number.isFinite(agg.top_score)
+        ? agg.top_score
+        : typeof satTop === "number" && Number.isFinite(satTop) && satTop >= 0 && satTop <= 1
+          ? satTop
+          : undefined
     const signals: BenchmarkIndexSignals = {
       reproducibility: reproTotal > 0 ? 1 - sum((r) => r.repro_gap) / reproTotal : null,
       completeness: agg?.completeness ?? null,
@@ -447,6 +488,10 @@ export function buildBenchmarkIndex(input: {
       resultsCount: mergedCounts?.results_count ?? agg?.results ?? sum((r) => r.prov_results),
       slicesCount: slicesByParent.get(id) ?? 0,
       metric: merged?.metric_name || lead.metric_name || null,
+      ...(metricsCount !== undefined ? { metricsCount } : {}),
+      ...(hasCostMetric ? { hasCostMetric } : {}),
+      ...(hasLatencyMetric ? { hasLatencyMetric } : {}),
+      ...(topScore !== undefined ? { topScore } : {}),
       newestModelDate,
       newestModelName: agg?.newest_model_name ?? null,
       lastRunDate,
