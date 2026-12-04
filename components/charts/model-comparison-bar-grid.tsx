@@ -3,12 +3,14 @@
 import { type CSSProperties, useEffect, useMemo, useState } from "react"
 import Link from "next/link"
 
+import { EmbedButton } from "@/components/embed-button"
 import { fetchGlanceCached } from "@/components/glance"
 import { LabLogo } from "@/components/lab-logo"
 import { areaColor, type AreaId } from "@/lib/benchmark-areas"
 import type { BenchmarkField } from "@/lib/glance"
 import { normalizeDeveloperName } from "@/lib/known-developers"
 import { parseModelVariant, stripDeveloperPrefix } from "@/lib/model-variant-parser"
+import { routeIdToPath } from "@/lib/utils"
 import type { FieldPoint } from "@/lib/view-data"
 
 export interface ModelComparisonCardItem {
@@ -29,6 +31,8 @@ export interface ModelComparisonCardItem {
   rank?: { position: number; total: number } | null
   /** Number of rolled-up subtasks when representing a collapsed parent suite. */
   subtaskCount?: number
+  /** Optional explicit `/embed/eval/histogram/...` path for this card's embed button. */
+  embedPath?: string | null
   /** Preloaded field data (used for SSR/unit tests or when already cached). */
   initialField?: BenchmarkField | null
 }
@@ -282,6 +286,13 @@ function ComparisonBarCard({
       ? { position: bars[0].rank, total: field.total }
       : null)
 
+  const resolvedEmbedPath =
+    item.embedPath !== undefined
+      ? item.embedPath
+      : item.benchmarkId
+        ? `/embed/eval/histogram/${routeIdToPath(item.benchmarkId)}?model=${encodeURIComponent(routeIdToPath(focalModelKey))}`
+        : null
+
   return (
     <article
       ref={setNode}
@@ -289,6 +300,16 @@ function ComparisonBarCard({
       data-comparison-card={item.key}
       style={{ ["--card-area" as string]: areaHex } as CSSProperties}
     >
+      {resolvedEmbedPath && (
+        <div className="mbar-embed-wrap">
+          <EmbedButton
+            embedPath={resolvedEmbedPath}
+            label={`${item.benchmarkName} histogram`}
+            defaultHeight={320}
+            size="sm"
+          />
+        </div>
+      )}
       <div
         className={`mbar-stage${!hasPeers ? " is-single" : ""}`}
         role="img"
@@ -343,7 +364,7 @@ function ComparisonBarCard({
         ) : (
           <div className="mbar-empty">
             <span className="mbar-empty-score">{item.displayScore}</span>
-            <span className="mbar-empty-note">Summary reading</span>
+            <span className="mbar-empty-note">No peer ranking yet</span>
           </div>
         )}
       </div>

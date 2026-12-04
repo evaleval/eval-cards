@@ -1,9 +1,14 @@
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
-import { extractCrispDescription } from "@/components/eval-detail"
+import { AudienceModeProvider } from "@/components/audience-mode-provider"
+import { EvalDetail, extractCrispDescription, hasRenderableBenchmarkCard } from "@/components/eval-detail"
 import { ScoreDistribution } from "@/components/score-distribution"
+import type { BenchmarkCard } from "@/lib/benchmark-schema"
+import type { BenchmarkEvalSummary } from "@/lib/eval-processing"
+
+vi.mock("next/navigation", () => import("./next-navigation-stub"))
 import {
   classifyMetricRole,
   collapseGlanceBenchmarksBySuite,
@@ -644,6 +649,138 @@ describe("extractCrispDescription — complete sentences with zero mid-sentence 
     const twoShort = "Measures coding proficiency on real GitHub issues. Models must generate passing patches."
     expect(extractCrispDescription(twoShort, "SWE-bench")?.short).toBe(twoShort)
     expect(extractCrispDescription("Accuracy — merged across 2 sources", "AA-LCR")).toBeNull()
+  })
+})
+
+describe("EvalDetail — hides empty Benchmark card button, single-metric structure box, zero-check Comparability, and spec strip", () => {
+  const emptyCardStub: BenchmarkCard = {
+    benchmark_details: {
+      name: "Vals Finance",
+      overview: "",
+      data_type: "",
+      domains: [],
+      languages: [],
+      similar_benchmarks: [],
+      resources: [],
+    },
+    purpose_and_intended_users: {
+      goal: "Not specified",
+      audience: [],
+      tasks: [],
+      limitations: "",
+      out_of_scope_uses: [],
+    },
+    data: { source: "Not specified", size: "", format: "", annotation: "" },
+    methodology: {
+      methods: [],
+      metrics: [],
+      calculation: "",
+      interpretation: "",
+      baseline_results: "",
+      validation: "",
+    },
+    ethical_and_legal_considerations: {
+      privacy_and_anonymity: "",
+      data_licensing: "",
+      consent_procedures: "",
+      compliance_with_regulations: "",
+    },
+    possible_risks: [],
+    flagged_fields: {},
+    missing_fields: [],
+    card_info: { created_at: "", llm: "" },
+  }
+
+  function makeMinimalEvalSummary(overrides: Partial<BenchmarkEvalSummary> = {}): BenchmarkEvalSummary {
+    return {
+      evaluation_id: "vals-ai%2Ffinance-bench",
+      evaluation_name: "Vals Finance",
+      composite_benchmark_key: "vals-ai",
+      composite_benchmark_name: "Vals.ai",
+      metric_config: {
+        evaluation_description: "Accuracy",
+        lower_is_better: false,
+        score_type: "continuous",
+        min_score: 0,
+        max_score: 1,
+        unit: "percent",
+      },
+      model_results: [],
+      models_count: 29,
+      evaluator_names: ["Vals.ai"],
+      source_types: ["leaderboard"],
+      third_party_ratio: 1,
+      missing_generation_config_count: 0,
+      best_model: null,
+      worst_model: null,
+      avg_score: 0.24,
+      avg_score_norm: 0.24,
+      root_metrics: [
+        {
+          metric_summary_id: "accuracy",
+          display_name: "Accuracy",
+          canonical_display_name: "Accuracy",
+          top_score: 0.72,
+          unit: "proportion",
+        },
+      ],
+      subtasks: [],
+      comparability_summary: {
+        groups_with_variant_check: 0,
+        groups_with_cross_party_check: 0,
+        variant_divergent_count: 0,
+        cross_party_divergent_count: 0,
+      },
+      ...overrides,
+    } as unknown as BenchmarkEvalSummary
+  }
+
+  it("hides Benchmark card trigger when card is missing or an empty stub, and shows it when populated", () => {
+    expect(hasRenderableBenchmarkCard(null)).toBe(false)
+    expect(hasRenderableBenchmarkCard(emptyCardStub)).toBe(false)
+    expect(
+      hasRenderableBenchmarkCard({
+        ...emptyCardStub,
+        purpose_and_intended_users: { ...emptyCardStub.purpose_and_intended_users, goal: "Evaluates financial reasoning." },
+      }),
+    ).toBe(true)
+
+    const htmlNoCard = renderToStaticMarkup(
+      createElement(AudienceModeProvider, null, createElement(EvalDetail, { summary: makeMinimalEvalSummary({ benchmark_card: emptyCardStub }) })),
+    )
+    expect(htmlNoCard).not.toContain("eval-card-trigger")
+    expect(htmlNoCard).not.toContain(">Benchmark card<")
+  })
+
+  it("hides Benchmark structure when <=1 metric and 0 slices, hides zero-check Comparability, and removes the noisy SCORE SCALE/AVG SCORE strip", () => {
+    const html = renderToStaticMarkup(
+      createElement(AudienceModeProvider, null, createElement(EvalDetail, { summary: makeMinimalEvalSummary() })),
+    )
+    expect(html).not.toContain("Benchmark structure")
+    expect(html).not.toContain('id="comparability-panel"')
+    expect(html).not.toContain("No third-party reports are available")
+    expect(html).not.toContain("eval-spec-strip")
+    expect(html).not.toContain("0.24 percent")
+    // Keeps sr-only Score scale metadata for accessibility & metric-selection tests
+    expect(html).toContain("<dt>Score scale</dt><dd>0 – 1</dd>")
+  })
+
+  it("still renders Benchmark structure when >1 root metric or >=1 slice exists", () => {
+    const htmlMulti = renderToStaticMarkup(
+      createElement(
+        AudienceModeProvider,
+        null,
+        createElement(EvalDetail, {
+          summary: makeMinimalEvalSummary({
+            root_metrics: [
+              { metric_summary_id: "m1", display_name: "Accuracy", canonical_display_name: "Accuracy", top_score: 0.72 },
+              { metric_summary_id: "m2", display_name: "F1", canonical_display_name: "F1", top_score: 0.68 },
+            ] as BenchmarkEvalSummary["root_metrics"],
+          }),
+        }),
+      ),
+    )
+    expect(htmlMulti).toContain("Benchmark structure")
   })
 })
 

@@ -729,6 +729,60 @@ function SliceSelector({
   )
 }
 
+export const SPARSE_PROTOCOL_COLUMN_THRESHOLD = 0.15
+
+/**
+ * Split optional protocol columns into visible vs sparse (<15% populated rows
+ * or <2 populated rows on multi-row tables). Dedicated tiny per-source study
+ * tables where every row explicitly reads "Not reported" stay visible, and any
+ * column with an active filter or sort is always kept visible.
+ */
+export function partitionSparseProtocolColumns(
+  columns: readonly ProtocolColumn[],
+  rows: readonly { modelResult: ModelResultForBenchmark }[],
+  readAxis: (result: ModelResultForBenchmark, column: ProtocolColumn) => ProtocolAxisReading,
+  opts: {
+    isMergedView?: boolean
+    alwaysVisibleKeys?: ReadonlySet<string>
+  } = {},
+): {
+  visible: ProtocolColumn[]
+  sparse: ProtocolColumn[]
+} {
+  const total = rows.length
+  if (total === 0 || columns.length === 0) {
+    return { visible: [...columns], sparse: [] }
+  }
+  const visible: ProtocolColumn[] = []
+  const sparse: ProtocolColumn[] = []
+  for (const col of columns) {
+    if (opts.alwaysVisibleKeys?.has(col.key)) {
+      visible.push(col)
+      continue
+    }
+    let nonEmpty = 0
+    let notApplicable = 0
+    for (const r of rows) {
+      const reading = readAxis(r.modelResult, col)
+      if (reading.state === "value") nonEmpty += 1
+      else if (reading.state === "not_applicable") notApplicable += 1
+    }
+    const fillRatio = nonEmpty / total
+    const isDedicatedUnreportedBudget =
+      !opts.isMergedView && total < 10 && nonEmpty === 0 && notApplicable === 0
+    const isTooFewRows = total >= 4 && nonEmpty < 2
+    const isSparse =
+      !isDedicatedUnreportedBudget &&
+      (fillRatio < SPARSE_PROTOCOL_COLUMN_THRESHOLD || isTooFewRows)
+    if (isSparse) {
+      sparse.push(col)
+    } else {
+      visible.push(col)
+    }
+  }
+  return { visible, sparse }
+}
+
 function getParamsBillionsFromModelInfo(modelInfo: ModelResultForBenchmark["model_info"]) {
   const additionalDetails = modelInfo.additional_details
   const rawParamsBillions =
@@ -1333,14 +1387,15 @@ export function EvalDetail({
       return { modelsCount: 0, avgScoreLabel: "—" }
     }
     const mean = values.reduce((sum, v) => sum + v, 0) / modelsCount
-    const isPercentColumn = /percent|%|pct/i.test(activeRootMetric.unit ?? "") && allFractions
-    const avgScoreLabel = isPercentColumn
-      ? `${(mean * 100).toFixed(1)}%`
+    const isPercentUnit = /percent|%|pct/i.test(activeRootMetric.unit ?? "")
+    const avgScoreLabel = isPercentUnit
+      ? allFractions
+        ? `${(mean * 100).toFixed(1)}%`
+        : `${mean.toFixed(1)}%`
       : formatRawScore(mean, activeRootMetric.unit ?? undefined)
     return { modelsCount, avgScoreLabel }
   }, [activeRootMetric, lb.leaderboard_rows])
   const [overviewOpen, setOverviewOpen] = useState(true)
-  const [specExpanded, setSpecExpanded] = useState(false)
   const [benchmarkCardOpen, setBenchmarkCardOpen] = useState(false)
   const [chartPanelTab, setChartPanelTab] = useState<"overview" | "tradeoff">("overview")
   const [tradeoffMeta, setTradeoffMeta] = useState<TradeoffMetaPayload | null>(() =>
@@ -1377,6 +1432,7 @@ export function EvalDetail({
   // Rows from developers outside the known-lab list are hidden until asked
   // for; see `otherDeveloperCount` for when that default applies.
   const [showOtherDevelopers, setShowOtherDevelopers] = useState(false)
+  const [showSparseProtocolColumns, setShowSparseProtocolColumns] = useState(false)
 
   const maxScore = lb.metric_config.max_score ?? 1
   const minScore = lb.metric_config.min_score ?? 0
@@ -2334,7 +2390,6 @@ export function EvalDetail({
     return userRowSort.dir === "asc" ? "↑" : "↓"
   }
 
-  const avgScoreLabel = activeMetricStats?.avgScoreLabel ?? formatRawScore(lb.avg_score, lb.metric_config.unit)
   // `metric_config` describes the `primary_metric_id` metric only. On a page
   // with several root metrics its direction and scale are named as the active
   // metric's, never borrowed across measures.
@@ -2349,7 +2404,6 @@ export function EvalDetail({
   const effectiveSpecScaleConfig = isNonPrimaryRootMetric
     ? { min_score: null, max_score: null }
     : summary.metric_config
-  const displayedModelsCount = activeMetricStats ? activeMetricStats.modelsCount : summary.models_count
   const scoreDirectionLabel = `${primaryMetricPrefix}${
     effectiveHeroLowerIsBetter == null
       ? lb.merged_view
@@ -2365,16 +2419,33 @@ export function EvalDetail({
       : `${cfg.min_score ?? "not reported"} – ${cfg.max_score ?? "not reported"}`
   const leaderboardTitle = isResearchView ? "Leaderboard" : "Reporting Comparison"
   const sourceDatasetLabel = summary.source_data?.hf_repo ?? summary.source_data?.dataset_name ?? "Summary source"
-  const instanceDataLabel = summary.instance_data?.available
-    ? `${summary.instance_data.url_count.toLocaleString()} linked URL${summary.instance_data.url_count === 1 ? "" : "s"}`
-    : "Not linked"
   const leaderboardDescription = isResearchView
     ? "Models ranked by raw score for this benchmark."
     : "Model results with benchmark context, upstream dataset detail, and optional instance-data links."
-  const reportingCompleteness = summary.evalcards?.annotations?.reporting_completeness
-  const documentationPopulatedCount = reportingCompleteness
-    ? getCompletenessPopulatedCount(reportingCompleteness)
-    : null
+
+  const activeProtocolColumnKeys = useMemo(() => {
+    const keys = new Set<string>()
+    for (const [k, vals] of Object.entries(protocolFilters)) {
+      if (vals && vals.length > 0) keys.add(k)
+    }
+    if (userRowSort.key.startsWith("protocol:")) {
+      keys.add(userRowSort.key.slice("protocol:".length))
+    }
+    return keys
+  }, [protocolFilters, userRowSort.key])
+
+  const partitionedProtocolColumns = useMemo(
+    () =>
+      partitionSparseProtocolColumns(protocolColumns, leaderboardRows, protocolReading, {
+        isMergedView: Boolean(summary.merged_view),
+        alwaysVisibleKeys: activeProtocolColumnKeys,
+      }),
+    [protocolColumns, leaderboardRows, protocolReading, summary.merged_view, activeProtocolColumnKeys],
+  )
+  const sparseProtocolColumns = partitionedProtocolColumns.sparse
+  const visibleProtocolColumns = showSparseProtocolColumns
+    ? protocolColumns
+    : partitionedProtocolColumns.visible
 
   const toggleRow = (key: string) =>
     setExpandedRows((current) => ({
@@ -2544,6 +2615,43 @@ export function EvalDetail({
     displayName,
     activeMetricNarrative,
   ])
+
+  const benchmarkCardKnownIssues = useMemo(
+    () =>
+      getKnownIssues(
+        summary.evaluation_name,
+        summary.composite_benchmark_name,
+        summary.composite_benchmark_key,
+        summary.family_id,
+        summary.benchmark_id,
+        summary.benchmark_card?.benchmark_details?.name,
+      ),
+    [
+      summary.evaluation_name,
+      summary.composite_benchmark_name,
+      summary.composite_benchmark_key,
+      summary.family_id,
+      summary.benchmark_id,
+      summary.benchmark_card?.benchmark_details?.name,
+    ],
+  )
+
+  const hasBenchmarkCard = useMemo(
+    () =>
+      hasRenderableBenchmarkCard(summary.benchmark_card, {
+        evaluationName: summary.evaluation_name,
+        isResearchView,
+        suppressDescriptionText: mastheadDesc?.full ?? mastheadDesc?.short ?? null,
+        knownIssuesCount: benchmarkCardKnownIssues.length,
+      }),
+    [
+      summary.benchmark_card,
+      summary.evaluation_name,
+      isResearchView,
+      mastheadDesc,
+      benchmarkCardKnownIssues.length,
+    ],
+  )
 
   const canShowTradeoff = useMemo(() => {
     const count = Math.max(
@@ -2834,7 +2942,7 @@ export function EvalDetail({
                 </div>
               )
             })()}
-            {summary.benchmark_card && (
+            {hasBenchmarkCard && summary.benchmark_card && (
               <button
                 type="button"
                 className={`eval-card-trigger${benchmarkCardOpen ? " open" : ""}`}
@@ -2855,7 +2963,7 @@ export function EvalDetail({
       </header>
 
       {/* BENCHMARK CARD — collapsed by default, toggled from the masthead trigger */}
-      {summary.benchmark_card && benchmarkCardOpen && (
+      {hasBenchmarkCard && summary.benchmark_card && benchmarkCardOpen && (
         <BenchmarkCardCollapsible
           card={summary.benchmark_card}
           sourcePath={summary.benchmark_card_source_path}
@@ -2871,14 +2979,7 @@ export function EvalDetail({
               : null
           }
           suppressDescriptionText={mastheadDesc?.full ?? mastheadDesc?.short ?? null}
-          knownIssues={getKnownIssues(
-            summary.evaluation_name,
-            summary.composite_benchmark_name,
-            summary.composite_benchmark_key,
-            summary.family_id,
-            summary.benchmark_id,
-            summary.benchmark_card.benchmark_details?.name,
-          )}
+          knownIssues={benchmarkCardKnownIssues}
         />
       )}
 
@@ -2992,7 +3093,7 @@ export function EvalDetail({
                 className="font-mono text-[10px] uppercase tracking-[0.12em]"
                 style={{ color: "var(--fg-subtle)" }}
               >
-                metric spec · completeness · comparability{summary.subtasks?.length ? " · splits" : ""}
+                reproducibility · completeness · provenance · comparability{summary.subtasks?.length ? " · splits" : ""}
               </span>
             </div>
             {overviewOpen ? (
@@ -3024,104 +3125,25 @@ export function EvalDetail({
               }
             />
 
-            {/* Compact toggleable inline Metric Specification strip (collapsed by default) */}
-            <div className="eval-spec-strip">
-              <div className="eval-spec-strip-head">
-                <dl className="eval-spec-inline-dl">
-                  <div className="eval-spec-inline-item">
-                    <dt>{isResearchView ? "Score scale" : "How to read scores"}</dt>
-                    <dd>
-                      {isResearchView
-                        ? `${primaryMetricPrefix}${scaleLabel(effectiveSpecScaleConfig)}`
-                        : scoreDirectionLabel}
-                    </dd>
-                  </div>
-                  <div className="eval-spec-inline-item">
-                    <dt>Models</dt>
-                    <dd className="font-mono tabular-nums">{displayedModelsCount.toLocaleString()}</dd>
-                  </div>
-                  <div className="eval-spec-inline-item">
-                    <dt>{activeRootMetric ? "Avg score" : hasMultiMetricLeaderboard ? "Measures" : "Avg score"}</dt>
-                    <dd className="font-mono tabular-nums">
-                      {activeRootMetric
-                        ? avgScoreLabel
-                        : hasMultiMetricLeaderboard
-                          ? summary.metrics_count ?? summary.leaderboard_metrics?.length ?? 1
-                          : avgScoreLabel}
-                    </dd>
-                  </div>
-                  <div className="eval-spec-inline-item">
-                    <dt>Composite</dt>
-                    <dd>{summary.composite_benchmark_name}</dd>
-                  </div>
-                  {reportingCompleteness && (
-                    <div className="eval-spec-inline-item">
-                      <dt>Card completeness</dt>
-                      <dd className="font-mono tabular-nums" style={{ color: "var(--accent)" }}>
-                        {Math.round(reportingCompleteness.completeness_score * 100)}%
-                      </dd>
-                    </div>
-                  )}
-                </dl>
-                <button
-                  type="button"
-                  className="eval-spec-toggle"
-                  aria-expanded={specExpanded}
-                  onClick={() => setSpecExpanded((prev) => !prev)}
-                >
-                  <span>{specExpanded ? "Hide spec" : isResearchView ? "Metric spec" : "More context"}</span>
-                  {specExpanded ? (
-                    <ChevronUp className="h-3 w-3" />
-                  ) : (
-                    <ChevronDown className="h-3 w-3" />
-                  )}
-                </button>
-              </div>
-              {specExpanded && (
-                <dl className="ec-datalist compact mt-3 border-t border-[color:var(--border-soft)] pt-2">
-                  {(isResearchView ||
-                    normalizeDescriptionForDedup(activeMetricNarrative) !==
-                      normalizeDescriptionForDedup(mastheadDesc?.full ?? mastheadDesc?.short)) && (
-                    <>
-                      <dt>{isResearchView ? "Benchmark ID" : "What this covers"}</dt>
-                      <dd className="break-words">
-                        {isResearchView
-                          ? humanizeEvaluationId(summary.evaluation_id)
-                          : activeMetricNarrative}
-                      </dd>
-                    </>
-                  )}
-                  {summary.tags?.domains && summary.tags.domains.length > 0 && (
-                    <>
-                      <dt>Domain tags</dt>
-                      <dd className="capitalize">
-                        {summary.tags.domains.slice(0, 4).join(", ")}
-                        {summary.tags.domains.length > 4 ? ` +${summary.tags.domains.length - 4} more` : ""}
-                      </dd>
-                    </>
-                  )}
-                  <dt>Upstream dataset</dt>
-                  <dd>{sourceDatasetLabel}</dd>
-                  <dt>Instance data</dt>
-                  <dd>{instanceDataLabel}</dd>
-                  {reportingCompleteness && (
-                    <>
-                      <dt>Card fields</dt>
-                      <dd className="font-mono tabular-nums">
-                        {documentationPopulatedCount}/{reportingCompleteness.total_fields_evaluated} fields
-                      </dd>
-                    </>
-                  )}
-                </dl>
-              )}
-            </div>
+            {/* Accessible metric metadata (replaces redundant visible SCORE SCALE / AVG SCORE bar) */}
+            <dl className="sr-only">
+              <dt>{isResearchView ? "Score scale" : "How to read scores"}</dt>
+              <dd>
+                {isResearchView
+                  ? `${primaryMetricPrefix}${scaleLabel(effectiveSpecScaleConfig)}`
+                  : scoreDirectionLabel}
+              </dd>
+              <dt>Upstream dataset</dt>
+              <dd>{sourceDatasetLabel}</dd>
+            </dl>
 
             {/* The compact BenchmarkSignalsStrip above already covers
              *  completeness and comparability with paper-aligned framing,
              *  so the standalone rounded shadcn cards that used to live
              *  here are intentionally dropped. */}
 
-            {!hasMultiMetricLeaderboard && (summary.root_metrics?.length || summary.subtasks?.length) ? (
+            {!hasMultiMetricLeaderboard &&
+            ((summary.root_metrics?.length ?? 0) > 1 || (summary.subtasks?.length ?? 0) > 0) ? (
               <section
                 style={{
                   padding: 22,
@@ -3171,23 +3193,37 @@ export function EvalDetail({
       </Collapsible>
 
       {/* Comparability deep-dive — sits with the rest of the eval
-          metadata above the leaderboard. Auto-hidden by the panel
-          itself when there are no divergence groups to show. */}
-      <ComparabilityPanel
-        comparability={
-          isNonPrimaryRootMetric ? undefined : summary.evalcards?.annotations?.benchmark_comparability
+          metadata above the leaderboard. Hidden when setupChecks === 0 &&
+          sourceChecks === 0 (the R·S·P·C·X strip already shows X is N/A). */}
+      {(() => {
+        const compSummary = isNonPrimaryRootMetric ? undefined : summary.comparability_summary
+        const compAnnotation = isNonPrimaryRootMetric
+          ? undefined
+          : summary.evalcards?.annotations?.benchmark_comparability
+        const setupChecks = compSummary?.groups_with_variant_check ?? 0
+        const sourceChecks = compSummary?.groups_with_cross_party_check ?? 0
+        const hasDivergenceGroups =
+          (compAnnotation?.variant_divergence_groups?.length ?? 0) > 0 ||
+          (compAnnotation?.cross_party_divergence_groups?.length ?? 0) > 0
+        if (compSummary && setupChecks === 0 && sourceChecks === 0 && !hasDivergenceGroups) {
+          return null
         }
-        summary={isNonPrimaryRootMetric ? undefined : summary.comparability_summary}
-        modelResults={isNonPrimaryRootMetric ? [] : summary.model_results}
-        leaderboardMetrics={activeRootMetric ? [activeRootMetric] : summary.leaderboard_metrics}
-        leaderboardRows={
-          activeRootMetric
-            ? (summary.leaderboard_rows ?? []).filter((r) =>
-                isNumericScore(r.values[activeRootMetric.column_key]),
-              )
-            : summary.leaderboard_rows
-        }
-      />
+        return (
+          <ComparabilityPanel
+            comparability={compAnnotation}
+            summary={compSummary}
+            modelResults={isNonPrimaryRootMetric ? [] : summary.model_results}
+            leaderboardMetrics={activeRootMetric ? [activeRootMetric] : summary.leaderboard_metrics}
+            leaderboardRows={
+              activeRootMetric
+                ? (summary.leaderboard_rows ?? []).filter((r) =>
+                    isNumericScore(r.values[activeRootMetric.column_key]),
+                  )
+                : summary.leaderboard_rows
+            }
+          />
+        )
+      })()}
 
       {hasMultiMetricLeaderboard ? (
         <section>
@@ -3606,22 +3642,44 @@ export function EvalDetail({
             </div>
           )}
 
-          <div className="flex items-end justify-end gap-4 mb-2">
-            {otherDeveloperCount > 0 && (
-              <label className="claims-check mr-auto" title="Known labs are shown by default. Tick to add models from every other developer.">
-                <input
-                  type="checkbox"
-                  checked={showOtherDevelopers}
-                  onChange={(e) => {
-                    setShowOtherDevelopers(e.target.checked)
-                    setLeaderboardPage(1)
-                  }}
-                />
-                Show other developers ({otherDeveloperCount})
-              </label>
+          <div className="flex flex-wrap items-center justify-end gap-3 mb-2">
+            {(otherDeveloperCount > 0 || sparseProtocolColumns.length > 0) && (
+              <div className="mr-auto flex flex-wrap items-center gap-3">
+                {otherDeveloperCount > 0 && (
+                  <label className="claims-check" title="Known labs are shown by default. Tick to add models from every other developer.">
+                    <input
+                      type="checkbox"
+                      checked={showOtherDevelopers}
+                      onChange={(e) => {
+                        setShowOtherDevelopers(e.target.checked)
+                        setLeaderboardPage(1)
+                      }}
+                    />
+                    Show other developers ({otherDeveloperCount})
+                  </label>
+                )}
+                {sparseProtocolColumns.length > 0 && (
+                  <button
+                    type="button"
+                    className={`ec-pill${showSparseProtocolColumns ? " on" : ""}`}
+                    aria-expanded={showSparseProtocolColumns}
+                    data-sparse-columns-toggle=""
+                    title={
+                      showSparseProtocolColumns
+                        ? `Hide sparse columns: ${sparseProtocolColumns.map((c) => c.label).join(", ")}`
+                        : `Show sparse columns (<15% populated): ${sparseProtocolColumns.map((c) => c.label).join(", ")}`
+                    }
+                    onClick={() => setShowSparseProtocolColumns((prev) => !prev)}
+                  >
+                    {showSparseProtocolColumns
+                      ? `Hide ${sparseProtocolColumns.length} sparse ${sparseProtocolColumns.length === 1 ? "column" : "columns"}`
+                      : `+${sparseProtocolColumns.length} sparse ${sparseProtocolColumns.length === 1 ? "column" : "columns"}`}
+                  </button>
+                )}
+              </div>
             )}
             {leaderboardNotes && leaderboardNotes.length > 0 && (
-              <div className={otherDeveloperCount > 0 ? "space-y-1" : "mr-auto space-y-1"} style={{ maxWidth: 720 }}>
+              <div className={otherDeveloperCount > 0 || sparseProtocolColumns.length > 0 ? "space-y-1" : "mr-auto space-y-1"} style={{ maxWidth: 720 }}>
                 {leaderboardNotes.map((note) => (
                   <p key={note} className="text-[12px] leading-[1.6]" style={{ color: "var(--fg-muted)" }}>
                     {SCALE_HARMONIZED_MARK} {note}
@@ -3754,12 +3812,12 @@ export function EvalDetail({
                             instead of one run's value. */}
                         {fold.members.length > 1 ? (
                           <ProtocolNarrowRanges
-                            columns={protocolColumns}
+                            columns={visibleProtocolColumns}
                             summaryFor={(column) => foldProtocolSummary(fold, column)}
                           />
                         ) : (
                           <ProtocolNarrowItems
-                            columns={protocolColumns}
+                            columns={visibleProtocolColumns}
                             readingFor={(column) => protocolReading(modelResult, column)}
                           />
                         )}
@@ -3834,7 +3892,7 @@ export function EvalDetail({
                       onClick={() => cycleRowSort("developer")}
                     />
                   </th>
-                  {protocolColumns.map((column) => {
+                  {visibleProtocolColumns.map((column) => {
                     const sortKey: RowSortKey = `protocol:${column.key}`
                     const active = userRowSort.key === sortKey
                     return (
@@ -4146,7 +4204,7 @@ export function EvalDetail({
                           </div>
                         </td>
 
-                        {protocolColumns.map((column) => {
+                        {visibleProtocolColumns.map((column) => {
                           // A row standing for several runs has no single
                           // value for an axis the study varied, so the cell
                           // states the range those runs covered rather than
@@ -4383,7 +4441,7 @@ export function EvalDetail({
                               protocol axis, or the panel stops short of
                               the table's right edge. */}
                           <td
-                            colSpan={7 + protocolColumns.length}
+                            colSpan={7 + visibleProtocolColumns.length}
                             style={{ background: "var(--bg-warm)", padding: 0 }}
                           >
                             <div className="space-y-5 px-4 py-5 sm:px-6">
@@ -4813,7 +4871,7 @@ export function EvalDetail({
                 {leaderboardRows.length === 0 && (
                   <tr>
                     <td
-                      colSpan={7 + protocolColumns.length}
+                      colSpan={7 + visibleProtocolColumns.length}
                       style={{ padding: "32px 16px", textAlign: "center", color: "var(--fg-muted)" }}
                     >
                       No leaderboard entries match the selected parameter range.
@@ -5927,6 +5985,81 @@ function MultiMetricLeaderboard({
         )}
       </div>
     </section>
+  )
+}
+
+/**
+ * True when a benchmark card carries actual renderable card metadata (not null
+ * and not an all-empty / "Not specified" stub). Gates the masthead "Benchmark card"
+ * button so empty benchmarks never render a dead toggle button.
+ */
+export function hasRenderableBenchmarkCard(
+  card: BenchmarkCard | null | undefined,
+  opts: {
+    evaluationName?: string
+    isResearchView?: boolean
+    suppressDescriptionText?: string | null
+    knownIssuesCount?: number
+  } = {},
+): boolean {
+  if (!card) return false
+  const meaningful = (v: string | undefined | null) =>
+    Boolean(v && v.trim() && v.trim() !== "Not specified")
+  const looksLikeEvalTitle = (v: string | undefined | null) =>
+    Boolean(
+      v &&
+        opts.evaluationName &&
+        v.trim().toLowerCase() === opts.evaluationName.trim().toLowerCase(),
+    )
+  const usefulFallback = (v: string | undefined | null) =>
+    meaningful(v) && !looksLikeEvalTitle(v)
+
+  const purpose = card.purpose_and_intended_users
+  const methodology = card.methodology
+  const data = card.data
+  const ethical = card.ethical_and_legal_considerations
+  const tasks = toStringArray(purpose?.tasks)
+  const audience = toStringArray(purpose?.audience)
+  const domains = toStringArray(card.benchmark_details?.domains)
+  const languages = toStringArray(card.benchmark_details?.languages)
+  const resources = (card.benchmark_details?.resources ?? []).filter(Boolean)
+  const flaggedFieldsRaw = card.flagged_fields as unknown
+  const hasFlaggedFields =
+    typeof flaggedFieldsRaw === "string"
+      ? flaggedFieldsRaw.length > 2
+      : flaggedFieldsRaw != null &&
+        typeof flaggedFieldsRaw === "object" &&
+        Object.keys(flaggedFieldsRaw).length > 0
+  const hasMissingFields = (card.missing_fields ?? []).length > 0
+  const goalDuplicatesMasthead =
+    Boolean(opts.suppressDescriptionText) &&
+    meaningful(purpose?.goal) &&
+    normalizeDescriptionForDedup(purpose?.goal) ===
+      normalizeDescriptionForDedup(opts.suppressDescriptionText)
+
+  return Boolean(
+    (meaningful(purpose?.goal) && !goalDuplicatesMasthead) ||
+      meaningful(methodology?.interpretation) ||
+      meaningful(purpose?.limitations) ||
+      (methodology?.methods?.length ?? 0) > 0 ||
+      meaningful(methodology?.calculation) ||
+      meaningful(methodology?.validation) ||
+      (methodology?.metrics?.length ?? 0) > 0 ||
+      tasks.length > 0 ||
+      audience.length > 0 ||
+      domains.length > 0 ||
+      languages.length > 0 ||
+      resources.length > 0 ||
+      (card.possible_risks?.length ?? 0) > 0 ||
+      meaningful(ethical?.data_licensing) ||
+      meaningful(ethical?.compliance_with_regulations) ||
+      meaningful(ethical?.privacy_and_anonymity) ||
+      meaningful(data?.size) ||
+      meaningful(data?.format) ||
+      usefulFallback(data?.source) ||
+      Boolean(hasFlaggedFields) ||
+      hasMissingFields ||
+      (opts.knownIssuesCount ?? 0) > 0,
   )
 }
 

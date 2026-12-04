@@ -2954,6 +2954,183 @@ export function buildBenchmarkHistograms({
   return result
 }
 
+export interface ScoreBarWhisker {
+  lo: number
+  hi: number
+  label: string
+  kind: "sources" | "se"
+}
+
+export function computeRowWhisker(opts: {
+  score: number
+  appearancesCount: number
+  min?: number
+  max?: number
+  isPercentScale?: boolean
+  formatValue?: (v: number) => string
+  uncertainty?: {
+    value: number
+    canonicalValue?: number | null
+    isPercentScale?: boolean
+    displayValue: string
+  } | null
+}): ScoreBarWhisker | null {
+  const { score, appearancesCount, min, max, isPercentScale, formatValue, uncertainty } = opts
+  if (!Number.isFinite(score)) return null
+
+  if (
+    appearancesCount > 1 &&
+    min != null &&
+    max != null &&
+    Number.isFinite(min) &&
+    Number.isFinite(max) &&
+    max > min + 1e-6
+  ) {
+    const onPctScale = Boolean(isPercentScale) && (max > 1.0001 || min > 1.0001)
+    const lo = onPctScale ? min / 100 : min
+    const hi = onPctScale ? max / 100 : max
+    if (lo >= 0 && hi <= 1.0001 && hi > lo) {
+      const fmt = formatValue ?? ((v: number) => `${(onPctScale ? v : v * 100).toFixed(1)}%`)
+      return {
+        lo: Math.max(0, Math.min(1, lo)),
+        hi: Math.max(0, Math.min(1, hi)),
+        label: `Spread across ${appearancesCount} sources: ${fmt(min)}–${fmt(max)}`,
+        kind: "sources",
+      }
+    }
+  }
+
+  if (uncertainty && Number.isFinite(uncertainty.value) && uncertainty.value > 0) {
+    const seUnit =
+      typeof uncertainty.canonicalValue === "number" &&
+      Number.isFinite(uncertainty.canonicalValue) &&
+      uncertainty.canonicalValue > 0 &&
+      uncertainty.canonicalValue < 1
+        ? uncertainty.canonicalValue
+        : uncertainty.isPercentScale || uncertainty.value > 1
+          ? uncertainty.value / 100
+          : uncertainty.value
+    if (seUnit > 0 && seUnit < 1) {
+      return {
+        lo: Math.max(0, score - seUnit),
+        hi: Math.min(1, score + seUnit),
+        label: `±${uncertainty.displayValue} SE`,
+        kind: "se",
+      }
+    }
+  }
+
+  return null
+}
+
+/** Calm Vals.ai-style filled horizontal bar (0–100%) with optional median/leader
+ *  reference ticks and high-contrast multi-source spread or ±SE whisker bracket. */
+export function InlineScoreBar({
+  score,
+  color,
+  spread,
+  whisker,
+  ariaLabel,
+}: {
+  score: number
+  color: string
+  spread?: { min: number; q1: number; median: number; q3: number; max: number } | null
+  whisker?: ScoreBarWhisker | null
+  ariaLabel: string
+}) {
+  const [hovered, setHovered] = useState(false)
+  const clamp01 = (v: number) => Math.max(0, Math.min(1, v))
+  const clamped = clamp01(score)
+  const pctStr = (v: number) => `${(clamp01(v) * 100).toFixed(1)}%`
+  const medianPct = spread && Number.isFinite(spread.median) ? clamp01(spread.median) * 100 : null
+  const leaderPct = spread && Number.isFinite(spread.max) ? clamp01(spread.max) * 100 : null
+  const whiskerLoPct = whisker ? clamp01(whisker.lo) * 100 : null
+  const whiskerHiPct = whisker ? clamp01(whisker.hi) * 100 : null
+  const whiskerWidthPct =
+    whiskerLoPct != null && whiskerHiPct != null
+      ? Math.max(0.8, whiskerHiPct - whiskerLoPct)
+      : null
+
+  const tooltipLines: string[] = []
+  if (whisker) tooltipLines.push(whisker.label)
+  if (spread && Number.isFinite(spread.median)) {
+    const parts = [`Median ${pctStr(spread.median)}`]
+    if (Number.isFinite(spread.max)) parts.push(`Top ${pctStr(spread.max)}`)
+    tooltipLines.push(parts.join(" · "))
+  }
+  const titleText = tooltipLines.length > 0 ? tooltipLines.join(" · ") : `${ariaLabel} (${pctStr(clamped)})`
+
+  return (
+    <span
+      className="score-bar-track"
+      data-score-bar="true"
+      role="img"
+      aria-label={whisker ? `${ariaLabel} (${whisker.label})` : ariaLabel}
+      title={titleText}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+    >
+      {[25, 50, 75].map((x) => (
+        <span key={x} className="score-bar-grid" style={{ left: `${x}%` }} aria-hidden />
+      ))}
+      <span
+        className="score-bar-fill"
+        style={{
+          width: `${(clamped * 100).toFixed(2)}%`,
+          background: color,
+        }}
+        aria-hidden
+      />
+      {medianPct != null && (
+        <span
+          className="score-bar-ref median"
+          style={{ left: `${medianPct.toFixed(2)}%` }}
+          title={`Field median: ${pctStr(spread!.median)}`}
+          aria-hidden
+        />
+      )}
+      {leaderPct != null && (
+        <span
+          className="score-bar-ref leader"
+          style={{ left: `${leaderPct.toFixed(2)}%` }}
+          title={`Top leader: ${pctStr(spread!.max)}`}
+          aria-hidden
+        />
+      )}
+      {whisker && whiskerLoPct != null && whiskerWidthPct != null && (
+        <span
+          className="score-bar-whisker"
+          data-whisker-kind={whisker.kind}
+          style={{
+            left: `${whiskerLoPct.toFixed(2)}%`,
+            width: `${whiskerWidthPct.toFixed(2)}%`,
+          }}
+          title={whisker.label}
+          aria-label={whisker.label}
+        >
+          <span className="score-bar-whisker-cap left" aria-hidden />
+          <span className="score-bar-whisker-line" aria-hidden />
+          <span className="score-bar-whisker-cap right" aria-hidden />
+        </span>
+      )}
+      {hovered && tooltipLines.length > 0 && (
+        <span
+          className="score-bar-tip"
+          style={{
+            left: `${Math.min(82, Math.max(18, clamped * 100))}%`,
+          }}
+        >
+          {tooltipLines.map((line, i) => (
+            <span key={i} className={i === 0 && whisker ? "score-bar-tip-strong" : ""}>
+              {line}
+            </span>
+          ))}
+        </span>
+      )}
+    </span>
+  )
+}
+
 /** Hoverable micro-bar strip showing performance across a suite's subtasks. */
 function SubtaskSparkbar({
   spread,
@@ -6700,14 +6877,15 @@ export function BenchmarkDetail({
                     </>
                   )}
                   <div className="model-cat-actions">
-                    <span className="dist-style-toggle" role="group" aria-label="Reported metrics distribution style">
+                    <span className="dist-style-toggle" role="group" aria-label="Reported metrics view mode">
                       <button
                         type="button"
                         className={distStyle === "beeswarm" ? "on" : ""}
                         aria-pressed={distStyle === "beeswarm"}
+                        title="Compact list with score bars and expandable peer beeswarm"
                         onClick={() => setDistStyle("beeswarm")}
                       >
-                        Beeswarm
+                        List
                       </button>
                       <button
                         type="button"
@@ -6716,7 +6894,7 @@ export function BenchmarkDetail({
                         title="4-column benchmark comparison bar grid"
                         onClick={() => setDistStyle("histogram")}
                       >
-                        Histogram
+                        Bar grid
                       </button>
                     </span>
                     {distStyle !== "histogram" && expandableSlugs.length > 0 && (
@@ -6780,6 +6958,14 @@ export function BenchmarkDetail({
                             !suite.officialAggregate.plainUnit &&
                             !suite.officialAggregate.statedUnitless),
                       )
+                      const embedEvalId =
+                        aggregateRaw?.appearances[0]?.evalSummaryId ??
+                        suite.officialAggregate?.evalSummaryId ??
+                        suite.subtasks[0]?.primary.evalSummaryId ??
+                        null
+                      const embedPath = embedEvalId
+                        ? `/embed/eval/histogram/${routeIdToPath(embedEvalId)}?model=${encodeURIComponent(routeIdToPath(standingsRouteId))}${effectiveMetricKey ? `&metric=${encodeURIComponent(effectiveMetricKey)}` : ""}`
+                        : null
                       return {
                         key: suite.suiteKey,
                         benchmarkId: aggregateInfo?.id ?? null,
@@ -6792,6 +6978,7 @@ export function BenchmarkDetail({
                         isProportionScore,
                         rank: aggregateStanding,
                         subtaskCount: suite.subtasks.length,
+                        embedPath,
                       }
                     }
 
@@ -6817,6 +7004,10 @@ export function BenchmarkDetail({
                     const isProportionScore = Boolean(
                       info || (!row.plainUnit && !row.statedUnitless),
                     )
+                    const embedEvalId = row.appearances[0]?.evalSummaryId ?? null
+                    const embedPath = embedEvalId
+                      ? `/embed/eval/histogram/${routeIdToPath(embedEvalId)}?model=${encodeURIComponent(routeIdToPath(standingsRouteId))}${effectiveMetricKey ? `&metric=${encodeURIComponent(effectiveMetricKey)}` : ""}`
+                      : null
                     return {
                       key: row.rowKey,
                       benchmarkId: info?.id ?? null,
@@ -6830,6 +7021,7 @@ export function BenchmarkDetail({
                       rank: standing
                         ? { position: standing.rank, total: standing.total }
                         : null,
+                      embedPath,
                     }
                   })
                   return (
@@ -6849,7 +7041,7 @@ export function BenchmarkDetail({
                   {!embedReportedMetricsOnly && (
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-mono text-[10px] font-normal text-[color:var(--fg-subtle)]">0%</span>
-                      <span>Distribution</span>
+                      <span>Score bar</span>
                       <span className="font-mono text-[10px] font-normal text-[color:var(--fg-subtle)]">100%</span>
                     </div>
                   )}
@@ -7024,29 +7216,58 @@ export function BenchmarkDetail({
                             )}
                           </div>
 
-                          {/* Col 3: Compact 36px Peer Strip + Subtask Profile Sparkbar */}
-                          {!embedReportedMetricsOnly && (
-                            <div className="suite-visual-cell self-center">
-                              {aggregateInfo && fieldModelKey ? (
-                                <div className="suite-strip-wrap">
-                                  <InlineField benchmark={aggregateInfo} modelKey={fieldModelKey} styleMode={distStyle} />
-                                </div>
-                              ) : null}
-                              {suite.subtaskSpread ? (
-                                <SubtaskSparkbar
-                                  spread={suite.subtaskSpread}
-                                  areaHex={areaHex}
-                                  fullWidth={!aggregateInfo || !fieldModelKey}
-                                />
-                              ) : !aggregateInfo && !standingsLoaded ? (
-                                <span className="mchart-plot inline loading" aria-label="Loading" />
-                              ) : !aggregateInfo ? (
-                                <span className="font-mono text-[10px] text-[color:var(--fg-subtle)]">
-                                  expand for {suite.subtasks.length} subtasks
-                                </span>
-                              ) : null}
-                            </div>
-                          )}
+                          {/* Col 3: Calm Filled Score Bar (+ whisker) & Subtask Profile Sparkbar */}
+                          {!embedReportedMetricsOnly && (() => {
+                            const suiteBarScore =
+                              aggregateInfo && Number.isFinite(aggregateInfo.score)
+                                ? aggregateInfo.score
+                                : typeof suite.officialAggregate?.canonicalValue === "number" &&
+                                    Number.isFinite(suite.officialAggregate.canonicalValue) &&
+                                    suite.officialAggregate.canonicalValue >= 0 &&
+                                    suite.officialAggregate.canonicalValue <= 1
+                                  ? suite.officialAggregate.canonicalValue
+                                  : null
+                            const suiteWhisker =
+                              suiteBarScore != null
+                                ? computeRowWhisker({
+                                    score: suiteBarScore,
+                                    appearancesCount: aggregateRaw?.appearances.length ?? 1,
+                                    min: aggregateRaw?.min,
+                                    max: aggregateRaw?.max,
+                                    isPercentScale: aggregateRaw?.isPercentScale,
+                                    formatValue: aggregateRaw ? (v) => fmtRowScore(aggregateRaw, v) : undefined,
+                                    uncertainty: suite.uncertainty,
+                                  })
+                                : null
+                            return (
+                              <div className="suite-visual-cell self-center">
+                                {suiteBarScore != null ? (
+                                  <div className="suite-strip-wrap">
+                                    <InlineScoreBar
+                                      score={suiteBarScore}
+                                      color={areaHex}
+                                      spread={aggregateInfo?.spread ?? null}
+                                      whisker={suiteWhisker}
+                                      ariaLabel={`${suite.displayName}: ${suite.officialAggregate?.displayValue ?? `${(suiteBarScore * 100).toFixed(1)}%`}`}
+                                    />
+                                  </div>
+                                ) : null}
+                                {suite.subtaskSpread ? (
+                                  <SubtaskSparkbar
+                                    spread={suite.subtaskSpread}
+                                    areaHex={areaHex}
+                                    fullWidth={suiteBarScore == null}
+                                  />
+                                ) : suiteBarScore == null && !standingsLoaded ? (
+                                  <span className="mchart-plot inline loading" aria-label="Loading" />
+                                ) : suiteBarScore == null ? (
+                                  <span className="font-mono text-[10px] text-[color:var(--fg-subtle)]">
+                                    expand for {suite.subtasks.length} subtasks
+                                  </span>
+                                ) : null}
+                              </div>
+                            )
+                          })()}
 
                           {/* Col 4: Deduplicated Source Chips */}
                           <div className="flex min-w-0 items-center justify-between gap-1.5">
@@ -7118,7 +7339,7 @@ export function BenchmarkDetail({
                                         setSuiteViewModeByKey((prev) => ({ ...prev, [suite.suiteKey]: "strips" }))
                                       }
                                     >
-                                      {distStyle === "histogram" ? "Peer Histograms" : "Peer Dot-Strips"}
+                                      Peer Beeswarm
                                     </button>
                                   </div>
                                 )}
@@ -7139,6 +7360,21 @@ export function BenchmarkDetail({
                               </div>
                             </div>
 
+                            {drawerView === "matrix" && !embedReportedMetricsOnly && aggregateInfo && fieldModelKey && (
+                              <div className="model-drawer-beeswarm mb-3" data-drawer-beeswarm={suite.openSlug}>
+                                <div className="model-drawer-beeswarm-head">
+                                  <span>Overall peer distribution</span>
+                                  <span className="tabular-nums">
+                                    #{aggregateInfo.rank} of {aggregateInfo.total.toLocaleString()} models
+                                    {aggregateInfo.spread
+                                      ? ` · median ${(aggregateInfo.spread.median * 100).toFixed(1)}%`
+                                      : ""}
+                                  </span>
+                                </div>
+                                <InlineField benchmark={aggregateInfo} modelKey={fieldModelKey} styleMode="beeswarm" />
+                              </div>
+                            )}
+
                             {drawerView === "strips" && !embedReportedMetricsOnly ? (
                               <div className="suite-peer-strip-list">
                                 {suite.officialAggregate && aggregateRaw && (
@@ -7155,7 +7391,7 @@ export function BenchmarkDetail({
                                     </span>
                                     <div>
                                       {aggregateInfo && fieldModelKey ? (
-                                        <InlineField benchmark={aggregateInfo} modelKey={fieldModelKey} styleMode={distStyle} />
+                                        <InlineField benchmark={aggregateInfo} modelKey={fieldModelKey} styleMode="beeswarm" />
                                       ) : (
                                         <span className="font-mono text-[10px] text-[color:var(--fg-subtle)]">—</span>
                                       )}
@@ -7183,7 +7419,7 @@ export function BenchmarkDetail({
                                       </span>
                                       <div>
                                         {subInfo && fieldModelKey ? (
-                                          <InlineField benchmark={subInfo} modelKey={fieldModelKey} styleMode={distStyle} />
+                                          <InlineField benchmark={subInfo} modelKey={fieldModelKey} styleMode="beeswarm" />
                                         ) : (() => {
                                           const missing = describeMissingPeerStrip({
                                             row: sub.raw ?? null,
@@ -7367,9 +7603,6 @@ export function BenchmarkDetail({
                   const parts = row.appearances[0]?.parts ?? null
                   const hasNumber = Number.isFinite(row.mean)
                   const standing = lookupWithNorm(standings, standingsNorm, row)
-                  const strongText = isSingle
-                    ? "text-[color:var(--fg-muted)]"
-                    : "text-[color:var(--fg)]"
                   const info = infoOf(row)
                   const activePivotId = activePivotBySuite[suite.suiteKey] ?? null
                   const activePivotReading = activePivotId
@@ -7412,14 +7645,14 @@ export function BenchmarkDetail({
                         }}
                       >
                         <div className="min-w-0">
-                          <div className={`truncate text-[13px] font-semibold ${strongText}`}>
+                          <div className="truncate text-[13px] font-semibold text-[color:var(--fg)]">
                             {(() => {
                               const href = info?.href ?? `/evals/${routeIdToPath(row.appearances[0]?.evalSummaryId ?? row.canonicalKey)}`
                               const link = (
                                 <Link
                                   href={href}
                                   prefetch={false}
-                                  className="model-bench-name"
+                                  className="model-bench-name text-[color:var(--fg)]"
                                   onClick={(e) => e.stopPropagation()}
                                 >
                                   {info?.name ?? suite.displayName}
@@ -7489,7 +7722,7 @@ export function BenchmarkDetail({
                             )
                           })()}
                         </div>
-                        <div className={`min-w-0 font-mono text-[12px] tabular-nums ${strongText}`}>
+                        <div className="min-w-0 font-mono text-[12px] tabular-nums text-[color:var(--fg)]">
                           <div className="suite-score-head">
                             <span className="suite-score-val">{shownScoreText}</span>
                             {suite.uncertainty && !activePivotReading && Number.isFinite(suite.uncertainty.value) && (
@@ -7520,30 +7753,62 @@ export function BenchmarkDetail({
                             </div>
                           )}
                         </div>
-                        {!embedReportedMetricsOnly && (
-                          <div className="self-center">
-                            {info && fieldModelKey && !activePivotReading ? (
-                              <InlineField benchmark={info} modelKey={fieldModelKey} styleMode={distStyle} />
-                            ) : !standingsLoaded ? (
-                              <span className="mchart-plot inline loading" aria-label="Loading" />
-                            ) : (() => {
-                              const missing = describeMissingPeerStrip({
-                                row,
-                                reading: activePivotReading ?? suite.officialAggregate,
-                                isSecondaryPivot: Boolean(activePivotReading),
-                                peerCount: info?.total ?? standing?.total ?? null,
-                              })
-                              return (
-                                <span
-                                  className="font-mono text-[10px] text-[color:var(--fg-subtle)]"
-                                  title={missing.title}
-                                >
-                                  {missing.label}
-                                </span>
-                              )
-                            })()}
-                          </div>
-                        )}
+                        {!embedReportedMetricsOnly && (() => {
+                          const rowBarScore = (() => {
+                            if (activePivotReading) {
+                              const c = activePivotReading.canonicalValue
+                              return typeof c === "number" && Number.isFinite(c) && c >= 0 && c <= 1 ? c : null
+                            }
+                            if (info && Number.isFinite(info.score)) return info.score
+                            if (hasNumber && !row.plainUnit && !row.statedUnitless) {
+                              const scaled = row.isPercentScale && row.mean > 1.0001 ? row.mean / 100 : row.mean
+                              return scaled >= 0 && scaled <= 1 ? scaled : null
+                            }
+                            return null
+                          })()
+                          const rowWhisker =
+                            !activePivotReading && rowBarScore != null
+                              ? computeRowWhisker({
+                                  score: rowBarScore,
+                                  appearancesCount: row.appearances.length,
+                                  min: row.min,
+                                  max: row.max,
+                                  isPercentScale: row.isPercentScale,
+                                  formatValue: fmt,
+                                  uncertainty: suite.uncertainty,
+                                })
+                              : null
+                          return (
+                            <div className="self-center">
+                              {rowBarScore != null ? (
+                                <InlineScoreBar
+                                  score={rowBarScore}
+                                  color={areaHex}
+                                  spread={activePivotReading ? null : info?.spread ?? null}
+                                  whisker={rowWhisker}
+                                  ariaLabel={`${info?.name ?? suite.displayName}: ${shownScoreText}`}
+                                />
+                              ) : !standingsLoaded ? (
+                                <span className="mchart-plot inline loading" aria-label="Loading" />
+                              ) : (() => {
+                                const missing = describeMissingPeerStrip({
+                                  row,
+                                  reading: activePivotReading ?? suite.officialAggregate,
+                                  isSecondaryPivot: Boolean(activePivotReading),
+                                  peerCount: info?.total ?? standing?.total ?? null,
+                                })
+                                return (
+                                  <span
+                                    className="font-mono text-[10px] text-[color:var(--fg-subtle)]"
+                                    title={missing.title}
+                                  >
+                                    {missing.label}
+                                  </span>
+                                )
+                              })()}
+                            </div>
+                          )
+                        })()}
                         <div className="flex min-w-0 items-center justify-between gap-1.5">
                           <span className="model-sources">
                             {suite.rawRowCount > 1 && suite.sources.length > row.appearances.length
@@ -7614,6 +7879,18 @@ export function BenchmarkDetail({
                               borderBottom: isLast ? "none" : "1px solid var(--border-soft)",
                             }}
                           >
+                            {!embedReportedMetricsOnly && info && fieldModelKey && (
+                              <div className="model-drawer-beeswarm" data-drawer-beeswarm={row.rowKey}>
+                                <div className="model-drawer-beeswarm-head">
+                                  <span>Peer distribution</span>
+                                  <span className="tabular-nums">
+                                    #{info.rank} of {info.total.toLocaleString()} models
+                                    {info.spread ? ` · median ${(info.spread.median * 100).toFixed(1)}%` : ""}
+                                  </span>
+                                </div>
+                                <InlineField benchmark={info} modelKey={fieldModelKey} styleMode="beeswarm" />
+                              </div>
+                            )}
                             {row.appearances.map((app, appIdx) => {
                               const evalObj = app.evalSummaryId ? evaluationById.get(app.evalSummaryId) : undefined
                               const rel = relationshipByEvalId.get(app.evalSummaryId)
@@ -10978,9 +11255,16 @@ function loadBrief(id: string): Promise<BenchmarkBriefPayload | null> {
 /** What a benchmark is, shown when its name is hovered in the model list:
  *  the corpus facts at once, and the benchmark card's own account of the
  *  eval as soon as it loads (only mounted while the card is open). */
-function BenchmarkHoverCard({ info }: { info: ModelGlance["benchmarks"][number] }) {
-  const [brief, setBrief] = useState<BenchmarkBriefPayload | null | undefined>(undefined)
+export function BenchmarkHoverCard({
+  info,
+  initialBrief,
+}: {
+  info: ModelGlance["benchmarks"][number]
+  initialBrief?: BenchmarkBriefPayload | null
+}) {
+  const [brief, setBrief] = useState<BenchmarkBriefPayload | null | undefined>(initialBrief)
   useEffect(() => {
+    if (initialBrief !== undefined) return
     let live = true
     loadBrief(info.id).then((b) => {
       if (live) setBrief(b)
@@ -10988,7 +11272,7 @@ function BenchmarkHoverCard({ info }: { info: ModelGlance["benchmarks"][number] 
     return () => {
       live = false
     }
-  }, [info.id])
+  }, [info.id, initialBrief])
   const newest = info.newestModelDate
     ? new Date(`${info.newestModelDate.slice(0, 10)}T00:00:00Z`).toLocaleDateString("en-US", {
         month: "short",
@@ -11005,7 +11289,6 @@ function BenchmarkHoverCard({ info }: { info: ModelGlance["benchmarks"][number] 
         {info.name}
       </strong>
       {what && <span className="desc">{clip(what, 320)}</span>}
-      {brief === undefined && !what && <span className="desc muted">Loading the benchmark card…</span>}
       {brief && (brief.goal || brief.tasks.length > 0 || brief.size || brief.methods.length > 0) && (
         <span className="facts card">
           {brief.goal && <span><i>Goal</i>{clip(brief.goal, 200)}</span>}
@@ -11017,11 +11300,11 @@ function BenchmarkHoverCard({ info }: { info: ModelGlance["benchmarks"][number] 
           {brief.limitations && <span className="warn"><i>Limitation</i>{clip(brief.limitations, 200)}</span>}
         </span>
       )}
-      {brief === null && <span className="desc muted">No benchmark card yet.</span>}
       <span className="facts">
         <span><i>Category</i>{categoryLabel(info.category)}</span>
+        {info.metric && <span><i>Metric</i>{info.metric}</span>}
         <span><i>Models</i>{info.modelsCount.toLocaleString()}</span>
-        <span><i>Sources</i>{info.sources.join(", ")}</span>
+        {info.sources.length > 0 && <span><i>Sources</i>{info.sources.join(", ")}</span>}
         {newest && <span><i>Newest model</i>{info.newestModelName ? `${info.newestModelName}, ` : ""}{newest}</span>}
         <span>
           <i>Status</i>
