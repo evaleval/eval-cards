@@ -60,6 +60,7 @@ import {
 } from "lucide-react"
 import type { BenchmarkCard, SourceData } from "@/lib/benchmark-schema"
 import { tagLabel } from "@/lib/benchmark-schema"
+import { formatScaleBounds, resolveMetricScale } from "@/lib/metric-scales"
 import {
   groupByHeadlineModel,
   isAssistedResult,
@@ -1485,11 +1486,63 @@ export function EvalDetail({
   const [showOtherDevelopers, setShowOtherDevelopers] = useState(false)
   const [showSparseProtocolColumns, setShowSparseProtocolColumns] = useState(false)
 
-  const maxScore = lb.metric_config.max_score ?? 1
-  const minScore = lb.metric_config.min_score ?? 0
+  const observedLeaderboardScores = useMemo(
+    () => lb.model_results.map((r) => r.score).filter((s): s is number => Number.isFinite(s)),
+    [lb.model_results],
+  )
+  const resolvedMetricScale = useMemo(
+    () =>
+      resolveMetricScale({
+        benchmarkId: lb.benchmark_id,
+        evaluationId: lb.evaluation_id,
+        metricId: lb.primary_metric_id,
+        unit: lb.metric_config.unit,
+        declaredMin: lb.metric_config.min_score,
+        declaredMax: lb.metric_config.max_score,
+        lowerIsBetter: lb.metric_config.lower_is_better,
+        observedMin:
+          observedLeaderboardScores.length > 0 ? Math.min(...observedLeaderboardScores) : undefined,
+        observedMax:
+          observedLeaderboardScores.length > 0 ? Math.max(...observedLeaderboardScores) : undefined,
+      }),
+    [
+      lb.benchmark_id,
+      lb.evaluation_id,
+      lb.primary_metric_id,
+      lb.metric_config.unit,
+      lb.metric_config.min_score,
+      lb.metric_config.max_score,
+      lb.metric_config.lower_is_better,
+      observedLeaderboardScores,
+    ],
+  )
+  const effectiveMetricScaleConfig = useMemo(
+    () => ({
+      min_score:
+        resolvedMetricScale?.kind === "unbounded"
+          ? resolvedMetricScale.min
+          : (resolvedMetricScale?.min ?? lb.metric_config.min_score ?? null),
+      max_score:
+        resolvedMetricScale?.kind === "unbounded"
+          ? resolvedMetricScale.max
+          : (resolvedMetricScale?.max ?? lb.metric_config.max_score ?? null),
+      scale_kind: resolvedMetricScale?.kind ?? lb.metric_config.scale_kind ?? null,
+    }),
+    [resolvedMetricScale, lb.metric_config.min_score, lb.metric_config.max_score, lb.metric_config.scale_kind],
+  )
+  const hasBoundedScale =
+    effectiveMetricScaleConfig.scale_kind !== "unbounded" &&
+    typeof effectiveMetricScaleConfig.min_score === "number" &&
+    Number.isFinite(effectiveMetricScaleConfig.min_score) &&
+    typeof effectiveMetricScaleConfig.max_score === "number" &&
+    Number.isFinite(effectiveMetricScaleConfig.max_score) &&
+    effectiveMetricScaleConfig.max_score > effectiveMetricScaleConfig.min_score
+  const maxScore = hasBoundedScale ? (effectiveMetricScaleConfig.max_score as number) : 1
+  const minScore = hasBoundedScale ? (effectiveMetricScaleConfig.min_score as number) : 0
   const range = maxScore - minScore
 
-  const normalizeScore = (raw: number) => (range > 0 ? (raw - minScore) / range : raw)
+  const normalizeScore = (raw: number) =>
+    hasBoundedScale && range > 0 ? (raw - minScore) / range : raw
 
   const numericMinParams = useMemo(() => paramStepToNumeric(minParamStep, "min"), [minParamStep])
   const numericMaxParams = useMemo(() => paramStepToNumeric(maxParamStep, "max"), [maxParamStep])
@@ -2453,8 +2506,8 @@ export function EvalDetail({
     ? (activeRootMetric?.unit || "score")
     : lb.metric_config.score_type
   const effectiveSpecScaleConfig = isNonPrimaryRootMetric
-    ? { min_score: null, max_score: null }
-    : summary.metric_config
+    ? { min_score: null, max_score: null, scale_kind: null }
+    : effectiveMetricScaleConfig
   const scoreDirectionLabel = `${primaryMetricPrefix}${
     effectiveHeroLowerIsBetter == null
       ? lb.merged_view
@@ -2464,10 +2517,11 @@ export function EvalDetail({
         ? "Lower scores rank higher"
         : "Higher scores rank higher"
   }`
-  const scaleLabel = (cfg: { min_score?: number | null; max_score?: number | null }) =>
-    cfg.min_score == null && cfg.max_score == null
-      ? "not reported"
-      : `${cfg.min_score ?? "not reported"} – ${cfg.max_score ?? "not reported"}`
+  const scaleLabel = (cfg: {
+    min_score?: number | null
+    max_score?: number | null
+    scale_kind?: "bounded" | "unbounded" | null
+  }) => formatScaleBounds(cfg)
   const leaderboardTitle = isResearchView ? "Leaderboard" : "Reporting Comparison"
   const sourceDatasetLabel = summary.source_data?.hf_repo ?? summary.source_data?.dataset_name ?? "Summary source"
   const leaderboardDescription = isResearchView
@@ -3342,7 +3396,7 @@ export function EvalDetail({
                   : "higher is better ↑"}
               {isResearchView && (
                 <>
-                  {" · "}scale {scaleLabel(lb.metric_config)}
+                  {" · "}scale {scaleLabel(effectiveMetricScaleConfig)}
                 </>
               )}
             </span>

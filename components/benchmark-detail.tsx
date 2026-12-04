@@ -69,6 +69,12 @@ import { RunProtocolSummary } from "@/components/protocol-axis-fields"
 import type { BenchmarkCard, BenchmarkEvaluation, EvalTag, EvaluationResult } from "@/lib/benchmark-schema"
 import { getTagColor as getCategoryTone, inferTagsFromBenchmark } from "@/lib/benchmark-schema"
 import { formatTagLabel } from "@/lib/benchmark-tags"
+import {
+  formatBoundedScaleScore,
+  formatScaleBounds,
+  normalizeScoreToUnit,
+  resolveMetricScale,
+} from "@/lib/metric-scales"
 import type { BenchmarkEvalSummary } from "@/lib/eval-processing"
 import type {
   ModelEvaluationSummary,
@@ -6666,6 +6672,16 @@ export function BenchmarkDetail({
 
           const fmtRowScore = (r: OverlapRow, v: number) => {
             if (!Number.isFinite(v)) return "—"
+            if (r.scaleKind === "bounded" && (r.scaleDisplayStyle === "index" || r.scaleDisplayStyle === "points")) {
+              return formatBoundedScaleScore(v, {
+                kind: "bounded",
+                min: r.scaleMin ?? null,
+                max: r.scaleMax ?? null,
+                displayStyle: r.scaleDisplayStyle,
+                label: formatScaleBounds({ min_score: r.scaleMin, max_score: r.scaleMax, scale_kind: "bounded" }),
+                source: "",
+              })
+            }
             if (r.plainUnit) return formatPlainUnitScore(v, r.plainUnit)
             if (r.statedUnitless) return formatReading(v, null)
             return r.isPercentScale ? `${v.toFixed(1)}%` : `${(v * 100).toFixed(1)}%`
@@ -6705,7 +6721,20 @@ export function BenchmarkDetail({
               displayValue: Number.isFinite(row.mean)
                 ? fmtRowScore(row, row.mean)
                 : partsCountLabel((leadApp?.parts ?? leadApp?.ownEvalParts)?.length ?? 0),
-              canonicalValue: info?.score ?? (Number.isFinite(row.mean) && !row.plainUnit && !row.statedUnitless ? (row.isPercentScale ? row.mean / 100 : row.mean) : null),
+              canonicalValue:
+                info?.score ??
+                (Number.isFinite(row.mean) &&
+                row.scaleKind === "bounded" &&
+                row.scaleMin != null &&
+                row.scaleMax != null
+                  ? normalizeScoreToUnit(row.mean, {
+                      min: row.scaleMin,
+                      max: row.scaleMax,
+                      kind: "bounded",
+                    })
+                  : Number.isFinite(row.mean) && !row.plainUnit && !row.statedUnitless
+                    ? (row.isPercentScale ? row.mean / 100 : row.mean)
+                    : null),
               unit: row.plainUnit ?? leadApp?.unit ?? null,
               isPercentScale: row.isPercentScale,
               plainUnit: row.plainUnit,
@@ -7019,16 +7048,26 @@ export function BenchmarkDetail({
                     const score =
                       info?.score ??
                       (rawMean != null
-                        ? row.isPercentScale && rawMean > 1.0001
-                          ? rawMean / 100
-                          : rawMean
+                        ? row.scaleKind === "bounded" &&
+                          row.scaleMin != null &&
+                          row.scaleMax != null
+                          ? normalizeScoreToUnit(rawMean, {
+                              min: row.scaleMin,
+                              max: row.scaleMax,
+                              kind: "bounded",
+                            })
+                          : row.isPercentScale && rawMean > 1.0001
+                            ? rawMean / 100
+                            : rawMean
                         : null)
                     const displayScore =
                       rawMean != null
                         ? fmtRowScore(row, rawMean)
                         : suite.officialAggregate?.displayValue ?? "—"
                     const isProportionScore = Boolean(
-                      info || (!row.plainUnit && !row.statedUnitless),
+                      info ||
+                        row.scaleKind === "bounded" ||
+                        (!row.plainUnit && !row.statedUnitless),
                     )
                     const embedEvalId = row.appearances[0]?.evalSummaryId ?? null
                     const embedPath = embedEvalId
@@ -7797,6 +7836,18 @@ export function BenchmarkDetail({
                               return typeof c === "number" && Number.isFinite(c) && c >= 0 && c <= 1 ? c : null
                             }
                             if (info && Number.isFinite(info.score)) return info.score
+                            if (
+                              hasNumber &&
+                              row.scaleKind === "bounded" &&
+                              row.scaleMin != null &&
+                              row.scaleMax != null
+                            ) {
+                              return normalizeScoreToUnit(row.mean, {
+                                min: row.scaleMin,
+                                max: row.scaleMax,
+                                kind: "bounded",
+                              })
+                            }
                             if (hasNumber && !row.plainUnit && !row.statedUnitless) {
                               const scaled = row.isPercentScale && row.mean > 1.0001 ? row.mean / 100 : row.mean
                               return scaled >= 0 && scaled <= 1 ? scaled : null
@@ -9020,29 +9071,68 @@ function BenchmarkResultCard({
   const formatDate = formatDateISO
 
   const { score } = result.score_details
-  const { min_score = 0, max_score = 1, unit, lower_is_better } = result.metric_config
+  const resolvedCardScale = resolveMetricScale({
+    benchmarkId: evaluation.benchmark ?? evaluation.evaluation_id,
+    evaluationId: evaluation.evaluation_id,
+    metricId: result.metric_key ?? result.metric_summary_id,
+    metricName: result.display_name ?? result.evaluation_name,
+    unit: result.metric_config.unit,
+    declaredMin: result.metric_config.min_score,
+    declaredMax: result.metric_config.max_score,
+    lowerIsBetter: result.metric_config.lower_is_better,
+    observedScore: score,
+  })
+  const effectiveMinScore =
+    resolvedCardScale?.kind === "bounded" && resolvedCardScale.min != null
+      ? resolvedCardScale.min
+      : (result.metric_config.min_score ?? 0)
+  const effectiveMaxScore =
+    resolvedCardScale?.kind === "bounded" && resolvedCardScale.max != null
+      ? resolvedCardScale.max
+      : (result.metric_config.max_score ?? 1)
+  const isUnboundedCard = resolvedCardScale?.kind === "unbounded" || result.metric_config.scale_kind === "unbounded"
+  const { unit, lower_is_better } = result.metric_config
+  const min_score = effectiveMinScore
+  const max_score = effectiveMaxScore
   const detailEntries = result.score_details.details
     ? Object.entries(result.score_details.details)
     : []
   const numericBreakdown = detailEntries.filter(([, value]) => typeof value === "number")
   const structuredBreakdown = detailEntries.filter(([, value]) => typeof value !== "number")
   
-  // Normalize to 0-1 for color coding
-  let normalized = (score - min_score) / (max_score - min_score)
-  if (lower_is_better) normalized = 1 - normalized
+  // Normalize to 0-1 for color coding / progress bar (guarded against unbounded or degenerate scales)
+  let normalized =
+    !isUnboundedCard && max_score > min_score
+      ? Math.max(0, Math.min(1, (score - min_score) / (max_score - min_score)))
+      : 0.5
+  if (lower_is_better && !isUnboundedCard) normalized = 1 - normalized
   
-  const isHigh = normalized >= 0.8
-  const isMedium = normalized >= 0.6
+  const isHigh = !isUnboundedCard && normalized >= 0.8
+  const isMedium = !isUnboundedCard && normalized >= 0.6
   
-    let displayScore = formatRawScoreValue(score)
-    let displayUnit = normalizeDisplayLabel(unit) || "Score"
+  let displayScore = formatRawScoreValue(score)
+  let displayUnit = normalizeDisplayLabel(unit) || "Score"
   const evaluationVariant = getEvaluationVariantLabel(evaluation)
   
-    if (unit === 'points') {
+  if (resolvedCardScale?.kind === "bounded" && resolvedCardScale.min != null && resolvedCardScale.max != null) {
+    if (resolvedCardScale.displayStyle === "index") {
       displayScore = score.toFixed(1)
-      displayUnit = "/ 10"
-    } else if (unit === 'accuracy' || unit === 'pass@1' || !unit) {
-      displayUnit = normalizeDisplayLabel(unit) || "Accuracy"
+      displayUnit = `/ ${resolvedCardScale.max}`
+    } else if (resolvedCardScale.displayStyle === "points" && resolvedCardScale.max > 1) {
+      displayScore = score.toFixed(1)
+      displayUnit = `/ ${resolvedCardScale.max}`
+    } else if (resolvedCardScale.displayStyle === "percent") {
+      displayScore = formatBoundedScaleScore(score, resolvedCardScale)
+      displayUnit = "Percent"
+    }
+  } else if (isUnboundedCard) {
+    displayScore = formatRawScoreValue(score)
+    displayUnit = resolvedCardScale?.unit || normalizeDisplayLabel(unit) || "Unbounded"
+  } else if (unit === 'points') {
+    displayScore = score.toFixed(1)
+    displayUnit = max_score > 1 ? `/ ${max_score}` : "Points"
+  } else if (unit === 'accuracy' || unit === 'pass@1' || !unit) {
+    displayUnit = normalizeDisplayLabel(unit) || "Accuracy"
   }
 
   return (
@@ -9176,7 +9266,13 @@ function BenchmarkResultCard({
                   <div>
                     <div className="font-medium text-lg">Overall Score</div>
                     <div className="text-xs text-muted-foreground">
-                      {result.metric_config.score_type} • {result.metric_config.min_score}-{result.metric_config.max_score} • {result.metric_config.lower_is_better ? 'Lower is better' : 'Higher is better'}
+                      {result.metric_config.score_type} •{" "}
+                      {formatScaleBounds({
+                        min_score: isUnboundedCard ? resolvedCardScale?.min : min_score,
+                        max_score: isUnboundedCard ? resolvedCardScale?.max : max_score,
+                        scale_kind: isUnboundedCard ? "unbounded" : "bounded",
+                      })}{" "}
+                      • {result.metric_config.lower_is_better ? 'Lower is better' : 'Higher is better'}
                     </div>
                   </div>
                   <div className="text-2xl font-bold text-primary">{displayScore}</div>
