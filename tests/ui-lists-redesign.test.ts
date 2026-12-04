@@ -393,3 +393,33 @@ describe("LifecycleChart reign logos, truncation, and right-column fit (/insight
     expect(globalsSrc).toMatch(/\.life-reign-label\s*\{[^}]*text-overflow:\s*ellipsis/)
   })
 })
+
+describe("ModelTable and DeveloperTable balanced fixed columns (/models)", () => {
+  it("uses fixed table layout with balanced colgroup tracks, left-aligned Released, and wider coverage bar", () => {
+    const globalsSrc = fs.readFileSync(path.join(process.cwd(), "app/globals.css"), "utf8")
+    const modelTableSrc = fs.readFileSync(
+      path.join(process.cwd(), "components/model-table.tsx"),
+      "utf8",
+    )
+    const devTableSrc = fs.readFileSync(
+      path.join(process.cwd(), "components/developer-table.tsx"),
+      "utf8",
+    )
+
+    expect(modelTableSrc).toContain('className="ec-table-wrap"')
+    expect(modelTableSrc).toContain("<colgroup>")
+    expect(modelTableSrc).toContain('className="model-col-developer"')
+    expect(modelTableSrc).toContain('className="model-col-released"')
+    // Released column must be left-aligned (not .num) so it sits cleanly next to Developer
+    expect(modelTableSrc).toContain('<SortTh col="released">Released</SortTh>')
+    expect(modelTableSrc).not.toMatch(/SortTh\s+col="released"\s+className="num"/)
+    expect(globalsSrc).toMatch(/\.model-table\s*\{[^}]*table-layout:\s*fixed/)
+    expect(globalsSrc).toMatch(/\.model-col-developer\s*\{\s*width:\s*15%/)
+    expect(globalsSrc).toMatch(/\.model-cov-bar\s*\{[^}]*width:\s*104px/)
+
+    expect(devTableSrc).toContain('className="ec-table-wrap"')
+    expect(devTableSrc).toContain("<colgroup>")
+    expect(devTableSrc).toContain('className="dev-col-action"')
+    expect(globalsSrc).toMatch(/\.developer-table\s*\{[^}]*table-layout:\s*fixed/)
+  })
+})

@@ -60,15 +60,22 @@ export function DeveloperTable({ rows, sortCol, sortDir, onSort }: DeveloperTabl
   }
 
   return (
-    <div className="overflow-x-auto">
-      <table className="ec-htable">
+    <div className="ec-table-wrap">
+      <table className="ec-htable ec-htable-tight developer-table">
+        <colgroup>
+          <col className="dev-col-name" />
+          <col className="dev-col-models" />
+          <col className="dev-col-benchmarks" />
+          <col className="dev-col-results" />
+          <col className="dev-col-action" />
+        </colgroup>
         <thead>
           <tr>
-            <SortTh col="name" style={{ width: "32%" }}>Developer</SortTh>
+            <SortTh col="name">Developer</SortTh>
             <SortTh col="models" className="num">Models</SortTh>
             <SortTh col="benchmarks" className="num">Benchmarks</SortTh>
             <SortTh col="results" className="num">Reported results</SortTh>
-            <th style={{ width: 90 }} />
+            <th className="num" aria-label="Open developer" />
           </tr>
         </thead>
         <tbody>
@@ -79,26 +86,27 @@ export function DeveloperTable({ rows, sortCol, sortDir, onSort }: DeveloperTabl
                   <Link
                     href={`/developers/${routeIdToPath(dev.route_id)}`}
                     className="block min-w-0 group"
+                    title={dev.developer}
                   >
-                    <div className="flex items-center gap-2 font-semibold text-[14px] text-[color:var(--fg)] group-hover:text-[color:var(--accent)] transition-colors">
-                      <LabLogo developer={dev.developer} size={20} />
-                      {dev.developer}
+                    <div className="flex items-center gap-2 min-w-0 font-semibold text-[13.5px] text-[color:var(--fg)] group-hover:text-[color:var(--accent)] transition-colors">
+                      <LabLogo developer={dev.developer} size={20} className="shrink-0" />
+                      <span className="truncate">{dev.developer}</span>
                     </div>
                   </Link>
                 </td>
-                <td className="num font-mono text-[13px]">
+                <td className="num font-mono text-[12.5px] text-[color:var(--fg-muted)] whitespace-nowrap">
                   {dev.model_count.toLocaleString()}
                 </td>
-                <td className="num font-mono text-[13px]">
+                <td className="num font-mono text-[12.5px] text-[color:var(--fg-muted)] whitespace-nowrap">
                   {dev.benchmark_count.toLocaleString()}
                 </td>
-                <td className="num font-mono text-[13px]">
+                <td className="num font-mono text-[12.5px] font-semibold text-[color:var(--fg)] whitespace-nowrap">
                   {dev.evaluation_count.toLocaleString()}
                 </td>
-                <td>
+                <td className="num whitespace-nowrap">
                   <Link
                     href={`/developers/${routeIdToPath(dev.route_id)}`}
-                    className="font-mono text-[10px] tracking-[0.12em] uppercase text-[color:var(--accent)] hover:text-[color:var(--accent-hover)] inline-flex items-center gap-1"
+                    className="font-mono text-[10px] tracking-[0.12em] uppercase text-[color:var(--accent)] hover:text-[color:var(--accent-hover)] inline-flex items-center justify-end gap-1"
                   >
                     Open
                     <ArrowUpRight className="h-3 w-3" aria-hidden />
