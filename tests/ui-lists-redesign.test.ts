@@ -1,6 +1,10 @@
+import fs from "node:fs"
+import path from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
+
+import { formatGroupMemberPillLabel } from "@/components/benchmark-table"
 
 import {
   computeCorpusSaturationRollup,
@@ -308,5 +312,25 @@ describe("BenchmarkIndexEntry optional capability & headroom fields", () => {
     expect(index.entries[0].hasCostMetric).toBe(true)
     expect(index.entries[0].hasLatencyMetric).toBe(true)
     expect(index.entries[0].topScore).toBeCloseTo(0.724)
+  })
+})
+
+describe("BenchmarkTable row polish (/evals)", () => {
+  it("shortens duplicate base group pill labels to 'Base' while keeping distinct variant names", () => {
+    expect(formatGroupMemberPillLabel("Humanity's Last Exam", "Humanity's Last Exam")).toBe("Base")
+    expect(formatGroupMemberPillLabel("CritPt", "CritPt")).toBe("Base")
+    expect(formatGroupMemberPillLabel("  critpt ", "CritPt")).toBe("Base")
+    expect(formatGroupMemberPillLabel("Verified", "SWE-bench")).toBe("Verified")
+    expect(formatGroupMemberPillLabel("v2", "ARC-AGI")).toBe("v2")
+  })
+
+  it("removes the redundant 3px left color border on /evals table rows", () => {
+    const globalsSrc = fs.readFileSync(path.join(process.cwd(), "app/globals.css"), "utf8")
+    const tableSrc = fs.readFileSync(
+      path.join(process.cwd(), "components/benchmark-table.tsx"),
+      "utf8",
+    )
+    expect(globalsSrc).not.toContain("inset 3px 0 0 var(--row-area")
+    expect(tableSrc).not.toContain('"--row-area"')
   })
 })
