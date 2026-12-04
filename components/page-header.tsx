@@ -1,49 +1,120 @@
-interface PageHeaderProps {
-  title: string
-  description?: string
-  eyebrow?: string
-  metaItems?: Array<{
-    label: string
-    value: string
-  }>
+import type React from "react"
+import { cn } from "@/lib/utils"
+
+export interface PageHeaderMetaItem {
+  label: string
+  value: string | number
+  /** Optional subtle muted suffix rendered after the label (e.g. "· 420 rows"). */
+  suffix?: string
+  /** Optional cerulean highlight (e.g. active compare selection count). */
+  accent?: boolean
+  /** Optional responsive visibility class (e.g. "hidden sm:inline-flex"). */
+  className?: string
+}
+
+export interface PageHeaderProps {
+  /** Page headline rendered in Inter (`--font-sans`) display typography. */
+  title: React.ReactNode
+  /** Concise editorial deck/subtitle below the heading. */
+  description?: React.ReactNode
+  /** Short kicker rendered in Geist Mono (`--font-mono`) above the heading. */
+  eyebrow?: React.ReactNode
+  /** Show the signature EvalEval cerulean dot before the eyebrow (default: true). */
+  eyebrowDot?: boolean
+  /** Right-side tabular KPI pills. */
+  metaItems?: PageHeaderMetaItem[]
+  /** Optional inline action buttons rendered below the description. */
+  actions?: React.ReactNode
+  /** Optional custom right-side visual/panel (e.g. Overview KPI + waffle snapshot). */
+  aside?: React.ReactNode
+  /**
+   * Density & layout variant:
+   * - "default": standard top-level editorial header (Insights, About, Feedback)
+   * - "compact": tighter bottom margin for directory pages with toolbars (Models, Benchmarks)
+   * - "hero": two-column balanced editorial hero for Overview (/)
+   */
+  variant?: "default" | "compact" | "hero"
+  /**
+   * When rendered outside `.ee-page-shell` (e.g. /survey), wraps the header
+   * inside its own max-w-[96rem] aligned band.
+   */
+  standalone?: boolean
+  /** Legacy prop preserved for backward compatibility. */
   size?: "default" | "wide"
+  /** Optional right-side controls rendered above metaItems (e.g. view switcher). */
   children?: React.ReactNode
+  className?: string
 }
 
 export function PageHeader({
   title,
   description,
   eyebrow,
+  eyebrowDot = true,
   metaItems = [],
+  actions,
+  aside,
+  variant = "default",
+  standalone = false,
   children,
+  className,
 }: PageHeaderProps) {
-  return (
-    <div className="motion-academic-enter border-b border-[color:var(--border-soft)] bg-background">
-      <div className="mx-auto w-full max-w-[96rem] px-4 pt-12 pb-10 sm:px-8">
-        <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end">
-          <div>
-            {eyebrow && <div className="kicker">{eyebrow}</div>}
-            <h1 className="ec-page-h1">{title}</h1>
-            {description && <p className="ec-page-lede">{description}</p>}
-          </div>
+  const hasAside = Boolean(aside || children || metaItems.length > 0)
 
-          {(children || metaItems.length > 0) && (
-            <div className="flex flex-col gap-3 lg:items-end">
-              {children && <div className="flex flex-wrap items-center gap-2">{children}</div>}
-              {metaItems.length > 0 && (
-                <div className="flex flex-wrap gap-2 lg:justify-end">
-                  {metaItems.map((item) => (
-                    <div key={`${item.label}-${item.value}`} className="ec-page-meta-item">
-                      <span className="ec-page-meta-item-l">{item.label}</span>
-                      <span className="ec-page-meta-item-v">{item.value}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
+  const headerNode = (
+    <header
+      className={cn(
+        "ee-page-head",
+        variant === "compact" && "ee-page-head--compact",
+        variant === "hero" && "ee-page-head--hero",
+        !hasAside && variant !== "hero" && "is-single-col",
+        className,
+      )}
+    >
+      <div className="ee-page-head-main">
+        {eyebrow && (
+          <div className="ee-page-eyebrow">
+            {eyebrowDot && <span className="ee-page-eyebrow-dot" aria-hidden />}
+            <span>{eyebrow}</span>
+          </div>
+        )}
+        <h1 className="ee-page-h1">{title}</h1>
+        {description && <p className="ee-page-lede">{description}</p>}
+        {actions && <div className="ee-page-actions">{actions}</div>}
+      </div>
+
+      {hasAside && (
+        <div className="ee-page-head-aside">
+          {aside}
+          {children && <div className="ee-page-aside-controls">{children}</div>}
+          {metaItems.length > 0 && (
+            <div className="ee-page-kpis">
+              {metaItems.map((item) => (
+                <span
+                  key={`${item.label}-${item.value}`}
+                  className={cn("ee-stat-pill", item.accent && "is-accent", item.className)}
+                >
+                  <strong>
+                    {typeof item.value === "number"
+                      ? item.value.toLocaleString("en-US")
+                      : item.value}
+                  </strong>
+                  <span>{item.label}</span>
+                  {item.suffix && <span className="ee-stat-pill-suffix">{item.suffix}</span>}
+                </span>
+              ))}
             </div>
           )}
         </div>
-      </div>
+      )}
+    </header>
+  )
+
+  if (!standalone) return headerNode
+
+  return (
+    <div className="ee-page-head-standalone">
+      <div className="ee-page-head-standalone-inner">{headerNode}</div>
     </div>
   )
 }

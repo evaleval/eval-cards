@@ -39,12 +39,10 @@ export function Navigation() {
     {
       href: "/about",
       label: "About",
-      isActive: pathname === "/about" || pathname?.startsWith("/help/"),
-    },
-    {
-      href: "/feedback",
-      label: "Feedback",
-      isActive: pathname === "/feedback",
+      isActive:
+        pathname === "/about" ||
+        pathname === "/feedback" ||
+        pathname?.startsWith("/help/"),
     },
   ]
 

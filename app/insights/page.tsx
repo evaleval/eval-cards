@@ -10,6 +10,7 @@ import {
 import { InsightsNewVizSection } from "@/components/insights-new-viz-section"
 import { LabLogo } from "@/components/lab-logo"
 import { Navigation } from "@/components/navigation"
+import { PageHeader } from "@/components/page-header"
 import { SignalSquares } from "@/components/signals/signal-squares"
 import { areaColor, areaOf } from "@/lib/benchmark-areas"
 import { isSaturated, signalReadings, type BenchmarkIndexEntry } from "@/lib/benchmark-index"
@@ -215,15 +216,17 @@ export default async function InsightsPage() {
   return (
     <div className="min-h-screen bg-background">
       <Navigation />
-      <main className="mx-auto w-full max-w-[96rem] px-4 pb-24 pt-12 sm:px-8">
-        <div className="kicker">Insights</div>
-        <h1 className="ec-page-h1">What the evaluation record shows</h1>
-        <p className="ec-page-lede">
-          Seven readings of the whole corpus — from lab vs. third-party verification and benchmark
-          lifecycles to coverage blind spots, cost-adjusted frontiers, and setup disclosure. Scores
-          are compared only where every source states them on the same 0–1 scale, and each chart
-          says what it leaves out.
-        </p>
+      <main className="ee-page-shell">
+        <PageHeader
+          eyebrow="Corpus analysis · 7 readings"
+          title="What the evaluation record shows"
+          description="Seven readings of the whole corpus — from lab vs. third-party verification and benchmark lifecycles to coverage blind spots, cost-adjusted frontiers, and setup disclosure. Scores are compared only where every source states them on the same 0–1 scale, and each chart says what it leaves out."
+          metaItems={[
+            { value: index.entries.length, label: "benchmarks" },
+            { value: pairs.length, label: "lab–3rd-party pairs" },
+            { value: watch.length, label: "active watchlists", className: "hidden sm:inline-flex" },
+          ]}
+        />
 
         {/* 1 ------------------------------------------------------------- */}
         <section className="ins-section">

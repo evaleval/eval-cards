@@ -32,7 +32,7 @@ export function SiteFooter() {
           >
             How to cite
           </Link>
-          <Link href="/feedback" className="transition-colors hover:text-[color:var(--fg)]">
+          <Link href="/about#feedback" className="transition-colors hover:text-[color:var(--fg)]">
             Feedback
           </Link>
           <a

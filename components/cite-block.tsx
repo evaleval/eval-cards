@@ -18,13 +18,13 @@ export function CiteBlock({ bibtex, label = "BibTeX" }: { bibtex: string; label?
   }
 
   return (
-    <div className="border border-[color:var(--border-soft)]">
+    <div className="overflow-hidden rounded-[6px] border border-[color:var(--border-soft)] bg-[color:var(--bg-surface)]">
       <div className="flex items-center justify-between border-b border-[color:var(--border-soft)] bg-[color:var(--bg-warm)] px-4 py-2.5">
-        <span className="kicker">{label}</span>
+        <span className="ee-card-kicker mb-0">{label}</span>
         <button
           type="button"
           onClick={copy}
-          className="inline-flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-[0.12em] text-[color:var(--fg-muted)] transition-colors hover:text-[color:var(--fg)]"
+          className="inline-flex cursor-pointer items-center gap-1.5 font-mono text-[11px] uppercase tracking-[0.1em] text-[color:var(--fg-muted)] transition-colors hover:text-[color:var(--fg)]"
         >
           {copied ? (
             <>
