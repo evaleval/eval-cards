@@ -14,6 +14,11 @@ import { useRouter } from "next/navigation"
 
 import { LabLogo } from "@/components/lab-logo"
 import { AREAS, areaColor, areaLabel, type AreaId } from "@/lib/benchmark-areas"
+import {
+  normalizeGlanceFieldPoints,
+  normalizeGlanceModelName,
+  selectGlanceHeadline,
+} from "@/lib/benchmark-glance"
 import { categoryLabel } from "@/lib/benchmark-tags"
 import type { BenchmarkField, BenchmarkGlance, ModelGlance } from "@/lib/glance"
 import { routeIdToPath } from "@/lib/utils"
@@ -184,19 +189,25 @@ export function BenchmarkGlanceBand({
   benchmarkId,
   metricSwitcher,
   defaultDistributionStyle = "histogram",
+  initialGlance,
+  initialField,
 }: {
   benchmarkId: string | null | undefined
   metricSwitcher?: GlanceMetricSwitcher | null
   defaultDistributionStyle?: "beeswarm" | "histogram"
+  initialGlance?: BenchmarkGlance | null
+  initialField?: BenchmarkField | null
 }) {
   const router = useRouter()
-  const g = useGlance<BenchmarkGlance>(
-    benchmarkId ? `/api/benchmark-glance?id=${encodeURIComponent(benchmarkId)}` : null,
+  const fetchedGlance = useGlance<BenchmarkGlance>(
+    !initialGlance && benchmarkId ? `/api/benchmark-glance?id=${encodeURIComponent(benchmarkId)}` : null,
   )
+  const g = initialGlance ?? fetchedGlance
   // One fetch feeds both charts: every model's score and date.
-  const field = useGlance<BenchmarkField>(
-    benchmarkId ? `/api/benchmark-field?id=${encodeURIComponent(benchmarkId)}` : null,
+  const fetchedField = useGlance<BenchmarkField>(
+    !initialField && benchmarkId ? `/api/benchmark-field?id=${encodeURIComponent(benchmarkId)}` : null,
   )
+  const field = initialField ?? fetchedField
   const [distStyle, setDistStyle] = useState<"beeswarm" | "histogram">(defaultDistributionStyle)
   useEffect(() => {
     const fromUrl = readStyleFromUrl(defaultDistributionStyle)
@@ -207,8 +218,8 @@ export function BenchmarkGlanceBand({
   // A placeholder holds the band's place while it loads, so a slow first
   // request reads as loading rather than as a page with no summary.
   if (!g) return <section className="glance glance-pending" aria-busy="true" aria-label="At a glance" />
-  const leader = g.top[0]
-  const runnerUp = g.top[1]
+  const { leader, runnerUp } = selectGlanceHeadline(g.top)
+  const newestModelName = g.newestModelName ? normalizeGlanceModelName(g.newestModelName) : undefined
   const color = areaColor(g.area)
 
   const showMetricSwitcher = Boolean(metricSwitcher && metricSwitcher.items.length > 1)
@@ -306,7 +317,7 @@ export function BenchmarkGlanceBand({
       <div className="glance-tiles">
         <Tile value={g.modelsCount.toLocaleString()} label="Models" />
         <Tile value={String(g.sourcesCount)} label={g.sourcesCount === 1 ? "Source" : "Sources"} />
-        <Tile value={monthLabel(g.newestModelDate) ?? "—"} label="Newest model" detail={g.newestModelName ?? undefined} />
+        <Tile value={monthLabel(g.newestModelDate) ?? "—"} label="Newest model" detail={newestModelName} />
         <Tile
           value={g.recordHolders > 0 ? String(g.recordHolders) : "—"}
           label="Record-holders"
@@ -417,7 +428,8 @@ function FrontierChart({ field, color }: { field: BenchmarkField | null; color: 
   const router = useRouter()
   const [hover, setHover] = useState<number | null>(null)
   const points = useMemo(() => {
-    const dated = (field?.points ?? [])
+    const normalized = normalizeGlanceFieldPoints(field?.points ?? [])
+    const dated = normalized
       .filter((p) => p.date)
       .map((p) => ({ ...p, t: Date.parse(`${p.date}T00:00:00Z`) }))
       .filter((p) => Number.isFinite(p.t))
@@ -583,7 +595,10 @@ export function DistributionChart({
     return { xOf, yAt, line, area: `${line} L 100 100 L 0 100 Z`, span }
   }, [density])
 
-  const points = useMemo(() => [...(field?.points ?? [])].sort((a, b) => a.score - b.score), [field])
+  const points = useMemo(
+    () => [...normalizeGlanceFieldPoints(field?.points ?? [])].sort((a, b) => a.score - b.score),
+    [field],
+  )
 
   const beeswarmOffsets = useMemo(() => {
     if (styleMode !== "beeswarm" || !density || !shape || points.length === 0) return []
@@ -1231,7 +1246,7 @@ export function InlineField({
       : null,
   )
   const field = initialField ?? fetchedField
-  const points = field?.points ?? []
+  const points = useMemo(() => normalizeGlanceFieldPoints(field?.points ?? []), [field])
   const active = hover != null ? points[hover] : null
   const s = b.spread
 

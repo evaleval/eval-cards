@@ -7,6 +7,11 @@ import "server-only"
 // a benchmark with no such readings gets a glance without scores.
 
 import { areaOf, type AreaId } from "@/lib/benchmark-areas"
+import {
+  normalizeGlanceFieldPoints,
+  normalizeGlanceModelEntries,
+  normalizeGlanceModelName,
+} from "@/lib/benchmark-glance"
 import { compareBenchmarks, isSaturated, type BenchmarkIndexEntry } from "@/lib/benchmark-index"
 import {
   getBenchmarkFields,
@@ -37,7 +42,7 @@ export interface BenchmarkGlance {
   /** Related benchmarks (versions, sub-scores), this one included. */
   related: Array<{ id: string; label: string; href: string; models: number; current: boolean }>
   relatedLabel: string | null
-  top: Array<{ model: string; developer: string | null; score: number; source: string }>
+  top: Array<{ model: string; baseKey?: string; developer: string | null; score: number; source: string }>
   /** Best score so far by month of model release, with who held it. */
   frontier: Array<{ month: string; best: number; model: string | null; record: boolean }>
   recordHolders: number
@@ -80,8 +85,11 @@ export async function getBenchmarkGlance(benchmarkId: string): Promise<Benchmark
     const record = cell.best > running
     if (record) {
       running = cell.best
-      if (cell.best_model !== leader) recordHolders += 1
-      leader = cell.best_model
+      const normalizedModel = cell.best_model
+        ? normalizeGlanceModelName(cell.best_model, cell.best_developer)
+        : null
+      if (normalizedModel !== leader) recordHolders += 1
+      leader = normalizedModel
     }
     frontier.push({ month: cell.month, best: running, model: leader, record })
   }
@@ -100,14 +108,16 @@ export async function getBenchmarkGlance(benchmarkId: string): Promise<Benchmark
     saturationIndex: entry.signals.saturation?.index ?? null,
     modelsCount: entry.modelsCount,
     sourcesCount: entry.sources.length,
-    newestModelName: entry.newestModelName,
+    newestModelName: entry.newestModelName ? normalizeGlanceModelName(entry.newestModelName) : null,
     newestModelDate: entry.newestModelDate,
     related: related.length > 1 ? related : [],
     relatedLabel: related.length > 1 ? (entry.group?.label ?? null) : null,
-    top: insights.topModels
-      .filter((t) => t.benchmark_id === benchmarkId)
-      .sort((a, b) => b.score - a.score)
-      .map((t) => ({ model: t.model, developer: t.developer, score: t.score, source: t.source })),
+    top: normalizeGlanceModelEntries(
+      insights.topModels
+        .filter((t) => t.benchmark_id === benchmarkId)
+        .sort((a, b) => b.score - a.score)
+        .map((t) => ({ model: t.model, developer: t.developer, score: t.score, source: t.source })),
+    ),
     frontier,
     recordHolders,
     claims:
@@ -241,7 +251,7 @@ export async function getModelGlance(routeId: string): Promise<ModelGlance | nul
         description: entry.description,
         sources: entry.sources.map((src) => src.name),
         modelsCount: entry.modelsCount,
-        newestModelName: entry.newestModelName,
+        newestModelName: entry.newestModelName ? normalizeGlanceModelName(entry.newestModelName) : null,
         newestModelDate: entry.newestModelDate,
         activity: entry.activity,
         saturationIndex: entry.signals.saturation?.index ?? null,
@@ -286,7 +296,9 @@ export async function getBenchmarkField(benchmarkId: string, keep?: string | nul
   const all = (await getBenchmarkFields()).get(benchmarkId)
   if (!all) return null
   const density = scoreDensity(all.map((p) => p.score))
-  if (all.length <= FIELD_MAX) return { total: all.length, sampled: false, points: all, density }
+  if (all.length <= FIELD_MAX) {
+    return { total: all.length, sampled: false, points: normalizeGlanceFieldPoints(all), density }
+  }
   const kept = new Set<FieldPoint>(all.slice(0, FIELD_TOP))
   const rest = all.slice(FIELD_TOP)
   const step = rest.length / (FIELD_MAX - FIELD_TOP)
@@ -302,5 +314,10 @@ export async function getBenchmarkField(benchmarkId: string, keep?: string | nul
   }
   const own = keep ? all.find((p) => p.key === keep) : null
   if (own) kept.add(own)
-  return { total: all.length, sampled: true, points: all.filter((p) => kept.has(p)), density }
+  return {
+    total: all.length,
+    sampled: true,
+    points: normalizeGlanceFieldPoints(all.filter((p) => kept.has(p))),
+    density,
+  }
 }
