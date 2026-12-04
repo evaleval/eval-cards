@@ -107,7 +107,7 @@ function useGlance<T>(url: string | null): T | null {
   return data
 }
 
-function readStyleFromUrl(fallback: "beeswarm" | "histogram"): "beeswarm" | "histogram" {
+export function readStyleFromUrl(fallback: "beeswarm" | "histogram"): "beeswarm" | "histogram" {
   if (typeof window === "undefined") return fallback
   try {
     const param = new URLSearchParams(window.location.search).get("style")?.toLowerCase()
@@ -116,6 +116,54 @@ function readStyleFromUrl(fallback: "beeswarm" | "histogram"): "beeswarm" | "his
     // Opaque origin or malformed search string — fall back cleanly.
   }
   return fallback
+}
+
+export interface HistogramBin {
+  idx: number
+  count: number
+  x: number
+  w: number
+  y: number
+  h: number
+  lo: number
+  hi: number
+}
+
+/**
+ * Bin a list of numeric scores across `[lo, hi]` into `binCount` equal-width
+ * vertical histogram bars in a 0–100 SVG coordinate space.
+ */
+export function buildHistogramBins(
+  scores: readonly number[],
+  lo: number,
+  hi: number,
+  binCount: number,
+  maxHeight = 86,
+  minNonEmptyHeight = 4,
+): HistogramBin[] {
+  const safeCount = Math.max(1, Math.round(binCount))
+  const span = hi - lo > 0 ? hi - lo : 1
+  const counts = new Array<number>(safeCount).fill(0)
+  for (const s of scores) {
+    if (!Number.isFinite(s)) continue
+    const ratio = Math.max(0, Math.min(0.999999, (s - lo) / span))
+    counts[Math.floor(ratio * safeCount)] += 1
+  }
+  const maxCount = Math.max(...counts, 1)
+  const binW = 100 / safeCount
+  return counts.map((count, idx) => {
+    const height = count > 0 ? Math.max(minNonEmptyHeight, (count / maxCount) * maxHeight) : 0
+    return {
+      idx,
+      count,
+      x: idx * binW,
+      w: binW,
+      y: 100 - height,
+      h: height,
+      lo: lo + (idx / safeCount) * span,
+      hi: lo + ((idx + 1) / safeCount) * span,
+    }
+  })
 }
 
 // ---------------------------------------------------------------------------
@@ -142,6 +190,7 @@ export function BenchmarkGlanceBand({
   metricSwitcher?: GlanceMetricSwitcher | null
   defaultDistributionStyle?: "beeswarm" | "histogram"
 }) {
+  const router = useRouter()
   const g = useGlance<BenchmarkGlance>(
     benchmarkId ? `/api/benchmark-glance?id=${encodeURIComponent(benchmarkId)}` : null,
   )
@@ -315,7 +364,12 @@ export function BenchmarkGlanceBand({
               </a>
             </span>
           </h3>
-          <DistributionChart field={field} color={color} styleMode={distStyle} />
+          <DistributionChart
+            field={field}
+            color={color}
+            styleMode={distStyle}
+            onSelectModel={(key) => router.push(`/models/${routeIdToPath(key)}`)}
+          />
         </div>
       </div>
 
@@ -477,19 +531,31 @@ function FrontierChart({ field, color }: { field: BenchmarkField | null; color: 
  * ("histogram") or a force-packed non-overlapping beeswarm ("beeswarm").
  * Hovering picks the nearest model; clicking navigates to its profile.
  */
-function DistributionChart({
+export function DistributionChart({
   field,
   color,
   styleMode = "histogram",
+  onSelectModel,
 }: {
   field: BenchmarkField | null
   color: string
   styleMode?: "beeswarm" | "histogram"
+  onSelectModel?: (modelKey: string) => void
 }) {
-  const router = useRouter()
   const [hover, setHover] = useState<number | null>(null)
+  const [hoveredBin, setHoveredBin] = useState<number | null>(null)
   const [plotNode, setPlotNode] = useState<HTMLDivElement | null>(null)
   const [plotSize, setPlotSize] = useState({ w: 420, h: 170 })
+
+  const navigateToModel = (modelKey: string) => {
+    if (onSelectModel) {
+      onSelectModel(modelKey)
+      return
+    }
+    if (typeof window !== "undefined") {
+      window.location.assign(`/models/${routeIdToPath(modelKey)}`)
+    }
+  }
 
   useEffect(() => {
     if (!plotNode || typeof ResizeObserver === "undefined") return
@@ -523,27 +589,15 @@ function DistributionChart({
 
   const histogramBins = useMemo(() => {
     if (!density || !shape || points.length === 0) return []
-    const binCount = Math.min(24, Math.max(8, Math.round(Math.sqrt(points.length))))
-    const counts = new Array<number>(binCount).fill(0)
-    for (const p of points) {
-      const ratio = Math.max(0, Math.min(0.999999, (p.score - density.lo) / shape.span))
-      counts[Math.floor(ratio * binCount)] += 1
-    }
-    const maxCount = Math.max(...counts, 1)
-    const binW = 100 / binCount
-    return counts.map((count, idx) => {
-      const height = (count / maxCount) * 86
-      return {
-        idx,
-        count,
-        x: idx * binW,
-        w: binW,
-        y: 100 - height,
-        h: height,
-        lo: density.lo + (idx / binCount) * shape.span,
-        hi: density.lo + ((idx + 1) / binCount) * shape.span,
-      }
-    })
+    const binCount = Math.min(24, Math.max(10, Math.round(Math.sqrt(points.length))))
+    return buildHistogramBins(
+      points.map((p) => p.score),
+      density.lo,
+      density.hi,
+      binCount,
+      88,
+      4,
+    )
   }, [density, shape, points])
 
   const beeswarmOffsets = useMemo(() => {
@@ -557,17 +611,21 @@ function DistributionChart({
   if (!density || !shape) return <p className="glance-note">Too few models with a 0–100% score to chart.</p>
 
   const active = hover != null ? points[hover] : null
+  const activeBin = hoveredBin != null ? histogramBins[hoveredBin] ?? null : null
   const gid = `gd-${color.replace(/[^a-z0-9]/gi, "")}`
   const dotSize = points.length > 220 ? 5.5 : points.length > 100 ? 6.5 : 8
 
   return (
-    <div className="glance-dist">
+    <div className="glance-dist" data-dist-style={styleMode}>
       {styleMode === "beeswarm" ? (
         <div
           ref={setPlotNode}
           className="plot beeswarm-plot"
           style={{ height: 170 }}
-          onMouseLeave={() => setHover(null)}
+          onMouseLeave={() => {
+            setHover(null)
+            setHoveredBin(null)
+          }}
           onMouseMove={(e) => {
             if (points.length === 0) return
             const rect = e.currentTarget.getBoundingClientRect()
@@ -586,7 +644,7 @@ function DistributionChart({
             })
             setHover(nearest)
           }}
-          onClick={() => active && router.push(`/models/${routeIdToPath(active.key)}`)}
+          onClick={() => active && navigateToModel(active.key)}
         >
           <span
             className="beeswarm-iqr"
@@ -635,52 +693,79 @@ function DistributionChart({
       ) : (
         <div
           ref={setPlotNode}
-          className="plot"
-          onMouseLeave={() => setHover(null)}
+          className="plot histogram-plot"
+          style={{ height: 170 }}
+          onMouseLeave={() => {
+            setHover(null)
+            setHoveredBin(null)
+          }}
           onMouseMove={(e) => {
             if (points.length === 0) return
             const rect = e.currentTarget.getBoundingClientRect()
-            const x = ((e.clientX - rect.left) / rect.width) * 100
+            const x = Math.max(0, Math.min(100, ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100))
+            if (histogramBins.length > 0) {
+              const binIdx = Math.max(
+                0,
+                Math.min(histogramBins.length - 1, Math.floor((x / 100) * histogramBins.length)),
+              )
+              setHoveredBin(binIdx)
+            }
             let nearest = 0
             points.forEach((p, i) => {
               if (Math.abs(shape.xOf(p.score) - x) < Math.abs(shape.xOf(points[nearest].score) - x)) nearest = i
             })
             setHover(nearest)
           }}
-          onClick={() => active && router.push(`/models/${routeIdToPath(active.key)}`)}
+          onClick={() => active && navigateToModel(active.key)}
         >
           <span
             className="iqr"
-            style={{ left: `${shape.xOf(density.q1)}%`, width: `${shape.xOf(density.q3) - shape.xOf(density.q1)}%` }}
+            style={{
+              left: `${shape.xOf(density.q1)}%`,
+              width: `${Math.max(0.5, shape.xOf(density.q3) - shape.xOf(density.q1))}%`,
+            }}
           />
           <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden>
             <defs>
               <linearGradient id={gid} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor={color} stopOpacity="0.24" />
+                <stop offset="0%" stopColor={color} stopOpacity="0.18" />
                 <stop offset="100%" stopColor={color} stopOpacity="0.02" />
               </linearGradient>
             </defs>
-            {histogramBins.map((bin) => (
-              <rect
-                key={bin.idx}
-                x={bin.x + 0.35}
-                y={bin.y}
-                width={Math.max(0.4, bin.w - 0.7)}
-                height={bin.h}
-                fill={color}
-                opacity={0.34}
-                className="hist-bar-rect"
-              />
-            ))}
-            <path d={shape.area} fill={`url(#${gid})`} />
-            <path d={shape.line} fill="none" stroke={color} strokeWidth="1.8" vectorEffect="non-scaling-stroke" />
+            {histogramBins.map((bin) =>
+              bin.count > 0 ? (
+                <rect
+                  key={bin.idx}
+                  x={bin.x + 0.4}
+                  y={bin.y}
+                  width={Math.max(0.5, bin.w - 0.8)}
+                  height={bin.h}
+                  fill={color}
+                  fillOpacity={hoveredBin === bin.idx ? 0.82 : 0.48}
+                  stroke={color}
+                  strokeOpacity={hoveredBin === bin.idx ? 0.95 : 0.58}
+                  strokeWidth={0.85}
+                  vectorEffect="non-scaling-stroke"
+                  className={`hist-bar-rect${hoveredBin === bin.idx ? " on" : ""}`}
+                />
+              ) : null,
+            )}
+            <path d={shape.area} fill={`url(#${gid})`} style={{ pointerEvents: "none" }} />
+            <path
+              d={shape.line}
+              fill="none"
+              stroke={color}
+              strokeWidth="1.8"
+              vectorEffect="non-scaling-stroke"
+              style={{ pointerEvents: "none" }}
+            />
           </svg>
           <span className="med" style={{ left: `${shape.xOf(density.median)}%` }}>
             <i>median {pct(density.median)}</i>
           </span>
           {points.map((p, i) => (
             <span
-              key={p.key}
+              key={`${p.key}-${i}`}
               className={`rug${hover === i ? " on" : ""}`}
               style={{ left: `${shape.xOf(p.score)}%`, background: color }}
             />
@@ -692,6 +777,22 @@ function DistributionChart({
                 className="pt"
                 style={{ left: `${shape.xOf(active.score)}%`, top: `${shape.yAt(active.score)}%`, background: color }}
               />
+              <span
+                className="beeswarm-tip"
+                style={{
+                  left: `${shape.xOf(active.score)}%`,
+                  transform: `translate(${shape.xOf(active.score) > 70 ? "-100%" : shape.xOf(active.score) < 30 ? "0" : "-50%"}, -100%)`,
+                }}
+              >
+                <strong className="inline-flex items-center">
+                  <LabLogo developer={active.developer} size={14} className="mr-1.5" />
+                  {active.model}
+                </strong>
+                <span>
+                  {pct(active.score)} · #{active.rank} of {field.total.toLocaleString()}
+                  {activeBin ? ` · ${activeBin.count} in ${pct(activeBin.lo)}–${pct(activeBin.hi)}` : ""}
+                </span>
+              </span>
             </>
           )}
         </div>
@@ -705,6 +806,9 @@ function DistributionChart({
           <>
             <strong>{active.model}</strong>: {pct(active.score)} · #{active.rank} of {field.total.toLocaleString()}
             {active.developer ? ` · ${active.developer}` : ""}
+            {styleMode === "histogram" && activeBin && (
+              <> · {activeBin.count} {activeBin.count === 1 ? "model" : "models"} in {pct(activeBin.lo)}–{pct(activeBin.hi)}</>
+            )}
           </>
         ) : (
           <>
@@ -721,9 +825,181 @@ function DistributionChart({
 // Model
 // ---------------------------------------------------------------------------
 
-export function ModelGlanceBand({ routeId, modelName }: { routeId: string | null | undefined; modelName: string }) {
-  const g = useGlance<ModelGlance>(routeId ? `/api/model-glance?id=${encodeURIComponent(routeId)}` : null)
+type RolledAreaBenchmark = ReturnType<typeof collapseGlanceBenchmarksBySuite>[number]
+
+const AREA_HIST_BINS = 12
+const INLINE_HIST_BINS = 20
+
+function AreaRankTrack({
+  area,
+  benchmarks,
+  styleMode,
+}: {
+  area: AreaId
+  benchmarks: RolledAreaBenchmark[]
+  styleMode: "beeswarm" | "histogram"
+}) {
+  const color = areaColor(area)
+  const [hoveredBin, setHoveredBin] = useState<number | null>(null)
+
+  const standings = useMemo(
+    () =>
+      benchmarks.map((b) => ({
+        benchmark: b,
+        pos: Math.max(0, Math.min(1, 1 - (b.rank - 1) / Math.max(1, b.total - 1))),
+      })),
+    [benchmarks],
+  )
+
+  const medianPos = useMemo(() => {
+    if (standings.length === 0) return 0.5
+    const sorted = standings.map((s) => s.pos).sort((a, b) => a - b)
+    const mid = Math.floor(sorted.length / 2)
+    return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
+  }, [standings])
+
+  const bins = useMemo(() => {
+    if (styleMode !== "histogram") return []
+    const base = buildHistogramBins(
+      standings.map((s) => s.pos),
+      0,
+      1,
+      AREA_HIST_BINS,
+      86,
+      14,
+    )
+    const members: RolledAreaBenchmark[][] = Array.from({ length: AREA_HIST_BINS }, () => [])
+    for (const item of standings) {
+      const idx = Math.max(0, Math.min(AREA_HIST_BINS - 1, Math.floor(Math.min(0.999999, item.pos) * AREA_HIST_BINS)))
+      members[idx].push(item.benchmark)
+    }
+    return base.map((bin, i) => ({ ...bin, members: members[i] }))
+  }, [styleMode, standings])
+
+  if (styleMode === "beeswarm") {
+    return (
+      <div className="track" data-rank-style="beeswarm">
+        {standings.map(({ benchmark: b, pos }, i) => (
+          <Link
+            key={b.id}
+            href={b.href}
+            prefetch={false}
+            className={`dot${b.rank === 1 ? " first" : ""}`}
+            style={{
+              left: `${pos * 100}%`,
+              top: `${22 + ((i * 41) % 56)}%`,
+              background: color,
+            }}
+            title={`${b.name}${b.isSuiteRollup && b.subtaskCount > 0 ? ` (${b.subtaskCount} subtasks)` : ""}: #${b.rank} of ${b.total} (${pct(b.score)})`}
+            aria-label={`${b.name}: rank ${b.rank} of ${b.total}`}
+          />
+        ))}
+      </div>
+    )
+  }
+
+  const activeBin = hoveredBin != null ? bins[hoveredBin] ?? null : null
+  const medianTopPct = Math.max(1, Math.round((1 - medianPos) * 100))
+
+  return (
+    <div
+      className="track is-histogram"
+      data-rank-style="histogram"
+      onMouseLeave={() => setHoveredBin(null)}
+      onMouseMove={(e) => {
+        const rect = e.currentTarget.getBoundingClientRect()
+        const ratio = Math.max(0, Math.min(0.999999, (e.clientX - rect.left) / Math.max(1, rect.width)))
+        setHoveredBin(Math.floor(ratio * AREA_HIST_BINS))
+      }}
+    >
+      <svg className="glance-area-hist-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden>
+        {bins.map((bin) =>
+          bin.count > 0 ? (
+            <rect
+              key={bin.idx}
+              x={bin.x + 0.55}
+              y={bin.y}
+              width={Math.max(0.6, bin.w - 1.1)}
+              height={bin.h}
+              fill={color}
+              fillOpacity={hoveredBin === bin.idx ? 0.85 : 0.42}
+              stroke={color}
+              strokeOpacity={hoveredBin === bin.idx ? 0.95 : 0.58}
+              strokeWidth={0.8}
+              vectorEffect="non-scaling-stroke"
+              className={`hist-bar-rect${hoveredBin === bin.idx ? " on" : ""}`}
+            />
+          ) : null,
+        )}
+      </svg>
+      <span
+        className="mchart-hist-pin"
+        style={{ left: `${medianPos * 100}%` }}
+        title={`Area median standing: Top ${medianTopPct}%`}
+        aria-hidden
+      />
+      <span
+        className="mchart-hist-dot"
+        style={{ left: `${medianPos * 100}%`, background: color }}
+        aria-hidden
+      />
+      {activeBin && (
+        <span
+          className="mchart-tip"
+          style={{
+            left: `${activeBin.x + activeBin.w / 2}%`,
+            transform: `translate(${activeBin.x + activeBin.w / 2 > 70 ? "-100%" : activeBin.x + activeBin.w / 2 < 30 ? "0" : "-50%"}, -100%)`,
+          }}
+        >
+          <strong>
+            {Math.round(activeBin.lo * 100)}–{Math.round(activeBin.hi * 100)}th pct · {activeBin.count}{" "}
+            {activeBin.count === 1 ? "benchmark" : "benchmarks"}
+          </strong>
+          <span>
+            {activeBin.members.length > 0
+              ? activeBin.members
+                  .slice(0, 3)
+                  .map((m) => `${m.name} (#${m.rank}/${m.total}, ${pct(m.score)})`)
+                  .join(" · ") + (activeBin.members.length > 3 ? ` +${activeBin.members.length - 3} more` : "")
+              : `Area median: Top ${medianTopPct}%`}
+          </span>
+        </span>
+      )}
+    </div>
+  )
+}
+
+export function ModelGlanceBand({
+  routeId,
+  modelName,
+  styleMode,
+  onStyleModeChange,
+  initialGlance,
+}: {
+  routeId: string | null | undefined
+  modelName: string
+  styleMode?: "beeswarm" | "histogram"
+  onStyleModeChange?: (mode: "beeswarm" | "histogram") => void
+  initialGlance?: ModelGlance | null
+}) {
+  const fetched = useGlance<ModelGlance>(
+    !initialGlance && routeId ? `/api/model-glance?id=${encodeURIComponent(routeId)}` : null,
+  )
+  const g = initialGlance ?? fetched
   const [includeSubtasks, setIncludeSubtasks] = useState(false)
+  const [internalStyle, setInternalStyle] = useState<"beeswarm" | "histogram">("beeswarm")
+
+  useEffect(() => {
+    if (styleMode !== undefined) return
+    const fromUrl = readStyleFromUrl("beeswarm")
+    if (fromUrl !== "beeswarm") setInternalStyle(fromUrl)
+  }, [styleMode])
+
+  const activeStyle = styleMode ?? internalStyle
+  const handleStyleChange = (next: "beeswarm" | "histogram") => {
+    setInternalStyle(next)
+    onStyleModeChange?.(next)
+  }
 
   const rolledAreas = useMemo(() => {
     if (!g) return []
@@ -837,14 +1113,36 @@ export function ModelGlanceBand({ routeId, modelName }: { routeId: string | null
         <div>
           <h3 className="glance-h3">
             <span>Where it ranks</span>
-            {hasCollapsedSubtasks && !includeSubtasks && (
-              <span className="font-mono text-[10px] font-normal text-[color:var(--fg-subtle)]">
-                subtasks rolled into parent suites
+            <span className="inline-flex flex-wrap items-center gap-2.5">
+              {hasCollapsedSubtasks && !includeSubtasks && (
+                <span className="font-mono text-[10px] font-normal text-[color:var(--fg-subtle)]">
+                  subtasks rolled into parent suites
+                </span>
+              )}
+              <span className="dist-style-toggle" role="group" aria-label="Where it ranks plot style">
+                <button
+                  type="button"
+                  className={activeStyle === "beeswarm" ? "on" : ""}
+                  aria-pressed={activeStyle === "beeswarm"}
+                  onClick={() => handleStyleChange("beeswarm")}
+                >
+                  Beeswarm
+                </button>
+                <button
+                  type="button"
+                  className={activeStyle === "histogram" ? "on" : ""}
+                  aria-pressed={activeStyle === "histogram"}
+                  onClick={() => handleStyleChange("histogram")}
+                >
+                  Histogram
+                </button>
               </span>
-            )}
+            </span>
           </h3>
           <p className="glance-note mb-2">
-            One dot per {!includeSubtasks && hasCollapsedSubtasks ? "suite or benchmark" : "benchmark"}. Right edge = first place.
+            {activeStyle === "histogram"
+              ? `Binned percentile standings per ${!includeSubtasks && hasCollapsedSubtasks ? "suite or benchmark" : "benchmark"}; vertical pin marks area median. Right edge = first place.`
+              : `One dot per ${!includeSubtasks && hasCollapsedSubtasks ? "suite or benchmark" : "benchmark"}. Right edge = first place.`}
           </p>
           <div className="glance-areas">
             <div className="glance-area axis">
@@ -862,23 +1160,7 @@ export function ModelGlanceBand({ routeId, modelName }: { routeId: string | null
                   <span className="area-dot" style={{ background: areaColor(a.area) }} />
                   {areaLabel(a.area)}
                 </span>
-                <div className="track">
-                  {a.benchmarks.map((b, i) => (
-                    <Link
-                      key={b.id}
-                      href={b.href}
-                      prefetch={false}
-                      className={`dot${b.rank === 1 ? " first" : ""}`}
-                      style={{
-                        left: `${(1 - (b.rank - 1) / Math.max(1, b.total - 1)) * 100}%`,
-                        top: `${22 + ((i * 41) % 56)}%`,
-                        background: areaColor(a.area),
-                      }}
-                      title={`${b.name}${b.isSuiteRollup && b.subtaskCount > 0 ? ` (${b.subtaskCount} subtasks)` : ""}: #${b.rank} of ${b.total} (${pct(b.score)})`}
-                      aria-label={`${b.name}: rank ${b.rank} of ${b.total}`}
-                    />
-                  ))}
-                </div>
+                <AreaRankTrack area={a.area} benchmarks={a.benchmarks} styleMode={activeStyle} />
                 <span className="meta">
                   {a.benchmarks.filter((b) => b.rank === 1).length}/{a.benchmarks.length} first
                 </span>
@@ -977,20 +1259,36 @@ const DOT = 8
 
 /**
  * The same field of models as a row-sized strip, for the model page's
- * list: every dot a model, this model ringed, hover for which is which.
- * Dots are not links here (the row itself is a button).
+ * list: either force-packed beeswarm dots with this model ringed, or a
+ * binned vertical histogram with a high-contrast vertical pin + marker dot
+ * showing where this model sits. Dots are not links here (the row itself is a button).
  */
 export function InlineField({
   benchmark: b,
   modelKey,
+  styleMode,
+  initialField,
 }: {
   benchmark: Pick<ChartBenchmark, "id" | "name" | "area" | "score" | "rank" | "total" | "spread">
   modelKey: string
+  styleMode?: "beeswarm" | "histogram"
+  initialField?: BenchmarkField | null
 }) {
   const color = areaColor(b.area)
   const [node, setNode] = useState<HTMLSpanElement | null>(null)
-  const [visible, setVisible] = useState(false)
+  const [visible, setVisible] = useState(Boolean(initialField))
   const [hover, setHover] = useState<number | null>(null)
+  const [hoveredBin, setHoveredBin] = useState<number | null>(null)
+  const [urlStyle, setUrlStyle] = useState<"beeswarm" | "histogram">("beeswarm")
+
+  useEffect(() => {
+    if (styleMode !== undefined) return
+    const fromUrl = readStyleFromUrl("beeswarm")
+    if (fromUrl !== "beeswarm") setUrlStyle(fromUrl)
+  }, [styleMode])
+
+  const activeStyle = styleMode ?? urlStyle
+
   useEffect(() => {
     if (!node || visible) return
     if (typeof IntersectionObserver === "undefined") {
@@ -1006,14 +1304,18 @@ export function InlineField({
     observer.observe(node)
     return () => observer.disconnect()
   }, [node, visible])
-  const field = useGlance<import("@/lib/glance").BenchmarkField>(
-    visible ? `/api/benchmark-field?id=${encodeURIComponent(b.id)}&keep=${encodeURIComponent(modelKey)}` : null,
+
+  const fetchedField = useGlance<BenchmarkField>(
+    !initialField && visible
+      ? `/api/benchmark-field?id=${encodeURIComponent(b.id)}&keep=${encodeURIComponent(modelKey)}`
+      : null,
   )
+  const field = initialField ?? fetchedField
   const points = field?.points ?? []
   const active = hover != null ? points[hover] : null
   const s = b.spread
-  // The strip's own size drives the layout, so dots never overlap at any
-  // column width.
+
+  // The strip's own size drives the beeswarm layout, so dots never overlap at any column width.
   const [size, setSize] = useState({ w: 0, h: 0 })
   useEffect(() => {
     if (!node || typeof ResizeObserver === "undefined") return
@@ -1022,14 +1324,121 @@ export function InlineField({
     setSize({ w: node.clientWidth, h: node.clientHeight })
     return () => observer.disconnect()
   }, [node])
+
   const offsets = useMemo(
-    () => beeswarm(points.map((p) => p.score), size.w, size.h, DOT),
-    [points, size.w, size.h],
+    () => (activeStyle === "beeswarm" ? beeswarm(points.map((p) => p.score), size.w, size.h, DOT) : []),
+    [activeStyle, points, size.w, size.h],
   )
+
+  const histogramBins = useMemo(() => {
+    if (activeStyle !== "histogram") return []
+    const base = buildHistogramBins(
+      points.map((p) => p.score),
+      0,
+      1,
+      INLINE_HIST_BINS,
+      86,
+      10,
+    )
+    const topModelByBin: Array<BenchmarkField["points"][number] | null> = new Array(INLINE_HIST_BINS).fill(null)
+    for (const p of points) {
+      const idx = Math.max(
+        0,
+        Math.min(INLINE_HIST_BINS - 1, Math.floor(Math.max(0, Math.min(0.999999, p.score)) * INLINE_HIST_BINS)),
+      )
+      const prev = topModelByBin[idx]
+      if (!prev || p.score > prev.score) topModelByBin[idx] = p
+    }
+    return base.map((bin, i) => ({ ...bin, topModel: topModelByBin[i] }))
+  }, [activeStyle, points])
+
+  const clampedScore = Math.max(0, Math.min(1, b.score))
+  const modelBinIdx = Math.max(
+    0,
+    Math.min(INLINE_HIST_BINS - 1, Math.floor(Math.min(0.999999, clampedScore) * INLINE_HIST_BINS)),
+  )
+
+  if (activeStyle === "histogram") {
+    const activeBin = hoveredBin != null ? histogramBins[hoveredBin] ?? null : null
+    const tipCenter = activeBin ? activeBin.x + activeBin.w / 2 : clampedScore * 100
+    return (
+      <span
+        ref={setNode}
+        className="mchart-plot inline is-histogram"
+        data-strip-style="histogram"
+        role="img"
+        aria-label={`${b.name} histogram: ${pct(b.score)}, rank ${b.rank} of ${b.total}`}
+        onMouseLeave={() => setHoveredBin(null)}
+        onMouseMove={(e) => {
+          const rect = e.currentTarget.getBoundingClientRect()
+          const ratio = Math.max(0, Math.min(0.999999, (e.clientX - rect.left) / Math.max(1, rect.width)))
+          setHoveredBin(Math.floor(ratio * INLINE_HIST_BINS))
+        }}
+      >
+        {[25, 50, 75].map((x) => (
+          <span key={x} className="tick" style={{ left: `${x}%` }} />
+        ))}
+        {s && (
+          <>
+            <span
+              className="band"
+              style={{ left: `${s.q1 * 100}%`, width: `${Math.max(0.5, (s.q3 - s.q1) * 100)}%`, background: color }}
+            />
+            <span className="med" style={{ left: `${s.median * 100}%` }} />
+          </>
+        )}
+        <svg className="mchart-hist-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden>
+          {histogramBins.map((bin) =>
+            bin.count > 0 ? (
+              <rect
+                key={bin.idx}
+                x={bin.x + 0.45}
+                y={bin.y}
+                width={Math.max(0.5, bin.w - 0.9)}
+                height={bin.h}
+                fill={color}
+                fillOpacity={hoveredBin === bin.idx ? 0.86 : bin.idx === modelBinIdx ? 0.56 : 0.34}
+                stroke={color}
+                strokeOpacity={hoveredBin === bin.idx ? 0.95 : bin.idx === modelBinIdx ? 0.72 : 0.48}
+                strokeWidth={0.75}
+                vectorEffect="non-scaling-stroke"
+                className={`hist-bar-rect${hoveredBin === bin.idx ? " on" : ""}${bin.idx === modelBinIdx ? " model-bin" : ""}`}
+              />
+            ) : null,
+          )}
+        </svg>
+        <span className="mchart-hist-pin" style={{ left: `${clampedScore * 100}%` }} aria-hidden />
+        <span className="mchart-hist-dot" style={{ left: `${clampedScore * 100}%`, background: color }} aria-hidden />
+        {activeBin && (
+          <span
+            className="mchart-tip"
+            style={{
+              left: `${tipCenter}%`,
+              transform: `translate(${tipCenter > 70 ? "-100%" : tipCenter < 30 ? "0" : "-50%"}, -100%)`,
+            }}
+          >
+            <strong>
+              {Math.round(activeBin.lo * 100)}%–{Math.round(activeBin.hi * 100)}% · {activeBin.count}{" "}
+              {activeBin.count === 1 ? "model" : "models"}
+              {activeBin.idx === modelBinIdx ? " · incl. this model" : ""}
+            </strong>
+            <span>
+              This model: {pct(b.score)} · #{b.rank} of {field?.total ?? b.total}
+              {activeBin.count === 1 && activeBin.topModel && activeBin.topModel.key !== modelKey
+                ? ` · ${activeBin.topModel.model}`
+                : ""}
+            </span>
+          </span>
+        )}
+      </span>
+    )
+  }
+
   return (
     <span
       ref={setNode}
       className="mchart-plot inline"
+      data-strip-style="beeswarm"
       role="img"
       aria-label={`${b.name}: ${pct(b.score)}, rank ${b.rank} of ${b.total}`}
       onMouseLeave={() => setHover(null)}
@@ -1068,7 +1477,7 @@ export function InlineField({
           />
         ),
       )}
-      <span className="me" style={{ left: `${b.score * 100}%`, background: color }} />
+      <span className="me" style={{ left: `${clampedScore * 100}%`, background: color }} />
       {active && (
         <span
           className="mchart-tip"

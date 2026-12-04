@@ -805,12 +805,276 @@
 }
 
 .hist-bar-rect {
-  transition: opacity 0.12s ease;
+  transition: fill-opacity 0.12s ease, opacity 0.12s ease;
 }
 
 .hist-bar-rect:hover,
 .hist-bar-rect.on {
   opacity: 1 !important;
+  fill-opacity: 0.88 !important;
+}
+
+/* --------------------------------------------------------------------------
+   4. Inline & Model Glance Histogram Strips (Beeswarm <-> Histogram)
+   -------------------------------------------------------------------------- */
+
+.mchart-plot.inline.is-histogram::before {
+  display: none;
+}
+
+.mchart-hist-svg,
+.glance-area-hist-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.mchart-hist-pin {
+  position: absolute;
+  top: 2px;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--fg);
+  z-index: 3;
+  pointer-events: none;
+}
+
+.mchart-hist-dot {
+  position: absolute;
+  top: 3px;
+  width: 9px;
+  height: 9px;
+  margin-left: -4.5px;
+  margin-top: -3px;
+  border-radius: 50%;
+  z-index: 4;
+  box-shadow: 0 0 0 1.75px var(--bg), 0 0 0 3.25px var(--fg);
+  pointer-events: none;
+}
+
+.glance-area .track.is-histogram {
+  cursor: crosshair;
+  border-bottom: 1px solid var(--border-strong);
+}
+
+.glance-area .track.is-histogram .mchart-tip {
+  display: flex;
+  text-align: left;
+}
+
+/* --------------------------------------------------------------------------
+   5. Model Detail: Header External Link, Column Header & Clean Row Drawer
+   -------------------------------------------------------------------------- */
+
+.model-chip-link {
+  text-decoration: none;
+  font-weight: 500;
+  color: var(--fg);
+  border-color: var(--border-strong);
+  background: var(--bg-surface);
+  transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+}
+
+.model-chip-link:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 6%, var(--bg-surface));
+}
+
+.model-chip-link.huggingface {
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+}
+
+.model-metrics-colhead {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border-strong);
+  background: var(--bg-warm);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--fg-muted);
+}
+
+.model-row-drawer {
+  background: var(--bg-warm);
+  padding: 12px 16px;
+}
+
+.model-drawer-item.has-border {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.model-drawer-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.model-drawer-main {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  flex: 1 1 260px;
+}
+
+.model-drawer-source-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.model-drawer-source-link {
+  font-weight: 600;
+  color: var(--fg);
+  text-decoration: none;
+  border-bottom: 1px solid var(--border-strong);
+  transition: color 0.12s ease, border-color 0.12s ease;
+}
+
+.model-drawer-source-link:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.model-drawer-source-name {
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.model-drawer-prov {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.45;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--fg-muted);
+}
+
+.model-drawer-prov.lab {
+  background: var(--fg);
+  border-color: var(--fg);
+  color: var(--bg);
+}
+
+.model-drawer-prov.third {
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg));
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+  color: var(--fg);
+}
+
+.model-drawer-score {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg);
+}
+
+.model-drawer-submeta {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--fg-subtle);
+}
+
+.model-drawer-meta-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.model-drawer-config {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.model-drawer-config i {
+  font-style: normal;
+  color: var(--fg-subtle);
+}
+
+.model-drawer-config .sep {
+  opacity: 0.45;
+}
+
+.model-drawer-undisclosed {
+  font-size: 12px;
+  color: var(--fg-subtle);
+}
+
+.model-drawer-signals {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.model-drawer-signal {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--fg-muted);
+  font-size: 11px;
+  line-height: 1.45;
+  cursor: help;
+}
+
+.model-drawer-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.model-drawer-open-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 9px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 12px;
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: border-color 0.12s ease, color 0.12s ease, background-color 0.12s ease;
+}
+
+.model-drawer-open-link:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 5%, var(--bg));
 }
 
 @media (max-width: 900px) {
