@@ -2,6 +2,7 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
 
+import { extractCrispDescription } from "@/components/eval-detail"
 import { ScoreDistribution } from "@/components/score-distribution"
 import {
   classifyMetricRole,
@@ -623,6 +624,26 @@ describe("groupModelRowsIntoSuites — Qwen3.5-27B regression fixes (#60)", () =
     expect(groups[0].displayName).toBe("OmniDocBench v1.5")
     expect(groups[0].secondaryMetrics).toHaveLength(0)
     expect(groups[0].sources.map((s) => s.name).sort()).toEqual(["LLM Stats", "Papers with Code"])
+  })
+})
+
+describe("extractCrispDescription — complete sentences with zero mid-sentence ellipsis cutoffs", () => {
+  it("preserves a long first sentence intact without chopping mid-sentence with ellipsis (HLE)", () => {
+    const hle =
+      "Humanity's Last Exam (HLE) is a multi-modal academic benchmark with 2,700 questions across dozens of subjects, including mathematics, humanities, and the natural sciences, designed to be the final closed-ended academic benchmark of its kind with broad subject coverage. It was developed globally by subject-matter experts to test frontier reasoning."
+    const res = extractCrispDescription(hle, "Humanity's Last Exam")
+    expect(res).not.toBeNull()
+    expect(res!.short).not.toContain("…")
+    expect(res!.short).not.toContain("...")
+    expect(res!.short).toBe(
+      "Humanity's Last Exam (HLE) is a multi-modal academic benchmark with 2,700 questions across dozens of subjects, including mathematics, humanities, and the natural sciences, designed to be the final closed-ended academic benchmark of its kind with broad subject coverage.",
+    )
+  })
+
+  it("includes sentence 2 only when the two complete sentences stay concise, and rejects merged boilerplate", () => {
+    const twoShort = "Measures coding proficiency on real GitHub issues. Models must generate passing patches."
+    expect(extractCrispDescription(twoShort, "SWE-bench")?.short).toBe(twoShort)
+    expect(extractCrispDescription("Accuracy — merged across 2 sources", "AA-LCR")).toBeNull()
   })
 })
 

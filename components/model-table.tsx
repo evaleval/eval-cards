@@ -227,10 +227,13 @@ export function ModelTable<TSort extends ModelTableExtendedSortCol = ModelTableS
           {(() => {
             const renderDataCells = (row: BenchmarkEvaluationCardData) => {
               const areas = areaBreakdown(row.tag_stats)
+              const benchmarksCount = row.benchmarks_count ?? 0
+              const evaluationsCount = row.evaluations_count ?? 0
+              const developerName = row.developer?.trim() || "Unknown"
               const coverageTitle =
                 areas.length > 0
-                  ? `${row.benchmarks_count.toLocaleString()} benchmarks · ${areas.map((a) => `${a.label}: ${a.count}`).join(", ")}`
-                  : `${row.benchmarks_count.toLocaleString()} benchmarks`
+                  ? `${benchmarksCount.toLocaleString()} benchmarks · ${areas.map((a) => `${a.label}: ${a.count}`).join(", ")}`
+                  : `${benchmarksCount.toLocaleString()} benchmarks`
 
               const verifiedRatio = clamp01(row.independent_verification_ratio)
               const verifiedPct = verifiedRatio != null ? Math.round(verifiedRatio * 100) : null
@@ -251,7 +254,7 @@ export function ModelTable<TSort extends ModelTableExtendedSortCol = ModelTableS
                   <td className="text-[12.5px] text-[color:var(--fg-muted)]">
                     <span className="inline-flex items-center gap-1.5 min-w-0 max-w-[180px]">
                       <LabLogo developer={row.developer} />
-                      <span className="truncate">{row.developer}</span>
+                      <span className="truncate">{developerName}</span>
                     </span>
                   </td>
 
@@ -281,7 +284,7 @@ export function ModelTable<TSort extends ModelTableExtendedSortCol = ModelTableS
                         )}
                       </span>
                       <span className="font-mono text-[11.5px] tabular-nums text-[color:var(--fg)] w-8 text-right">
-                        {row.benchmarks_count.toLocaleString()}
+                        {benchmarksCount.toLocaleString()}
                       </span>
                     </div>
                   </td>
@@ -330,7 +333,7 @@ export function ModelTable<TSort extends ModelTableExtendedSortCol = ModelTableS
 
                   <td className="num">
                     <span className="font-mono text-[12.5px] font-semibold tabular-nums text-[color:var(--fg)]">
-                      {row.evaluations_count.toLocaleString()}
+                      {evaluationsCount.toLocaleString()}
                     </span>
                   </td>
                 </>

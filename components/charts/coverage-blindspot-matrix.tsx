@@ -56,7 +56,7 @@ export function CoverageBlindSpotMatrix({
     () => new Set(initialAreas ?? []),
   )
   const [provenance, setProvenance] = useState<MatrixProvenanceFilter>(initialProvenance)
-  const [readerMode, setReaderMode] = useState<MatrixReaderMode>(initialMode)
+  const readerMode: MatrixReaderMode = initialMode
   const [hoverCell, setHoverCell] = useState<{
     model: CoverageMatrixModelRow
     benchmark: CoverageMatrixBenchmarkCol
@@ -216,31 +216,6 @@ export function CoverageBlindSpotMatrix({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div
-            className="inline-flex items-center rounded-sm border p-0.5"
-            style={{ borderColor: "var(--border-soft)", background: "var(--bg)" }}
-            role="group"
-            aria-label="Reader framing"
-          >
-            {(["research", "policy"] as const).map((rm) => (
-              <button
-                key={rm}
-                type="button"
-                onClick={() => setReaderMode(rm)}
-                className="font-mono uppercase px-2 py-0.5"
-                style={{
-                  fontSize: 9,
-                  letterSpacing: "0.1em",
-                  borderRadius: 2,
-                  background: readerMode === rm ? "var(--fg)" : "transparent",
-                  color: readerMode === rm ? "var(--bg)" : "var(--fg-muted)",
-                }}
-              >
-                {rm}
-              </button>
-            ))}
-          </div>
-
           {!embedded && (
             <EmbedButton
               embedPath={embedPath}
