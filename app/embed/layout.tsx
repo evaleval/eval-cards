@@ -44,7 +44,7 @@ export default function EmbedLayout({
         title="Open Evaluation Cards"
       >
         <img
-          src="https://evalevalai.com/assets/img/logo-square.png"
+          src="/logo-square.png"
           alt=""
           width={20}
           height={20}

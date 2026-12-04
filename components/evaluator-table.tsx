@@ -3,7 +3,9 @@
 import Link from "next/link"
 import { ArrowUpRight, ChevronDown, ChevronUp, ChevronsUpDown } from "lucide-react"
 
+import { useOrgMetadata } from "@/components/org-metadata-provider"
 import { VerifiedBadge } from "@/components/signals/verified-badge"
+import { resolveOrgLogoSrc } from "@/lib/evaluator-logo"
 import { isRecognizedEvaluator, type EvaluatorGroup } from "@/lib/evaluators"
 import { cn } from "@/lib/utils"
 
@@ -19,6 +21,7 @@ interface EvaluatorTableProps {
 }
 
 export function EvaluatorTable({ rows, sortCol, sortDir, onSort, verifiedOnly }: EvaluatorTableProps) {
+  const orgMeta = useOrgMetadata()
   function SortIcon({ col }: { col: EvaluatorTableSortCol }) {
     if (sortCol !== col) return <ChevronsUpDown className="h-3 w-3 opacity-30" aria-hidden />
     return sortDir === "asc"
@@ -79,11 +82,19 @@ export function EvaluatorTable({ rows, sortCol, sortDir, onSort, verifiedOnly }:
           </tr>
         </thead>
         <tbody>
-          {rows.map((row) => (
+          {rows.map((row) => {
+            const logoSrc = resolveOrgLogoSrc(row.name, orgMeta)
+            return (
             <tr key={row.slug}>
               <td>
                 <Link href={hrefFor(row.slug)} className="block min-w-0 group">
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-2">
+                    {logoSrc && (
+                      <span className="lab-logo" style={{ width: 20, height: 20 }} aria-hidden>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={logoSrc} alt="" width={14} height={14} loading="lazy" />
+                      </span>
+                    )}
                     <span className="font-semibold text-[14px] text-[color:var(--fg)] group-hover:text-[color:var(--accent)] transition-colors">
                       {row.name}
                     </span>
@@ -135,7 +146,8 @@ export function EvaluatorTable({ rows, sortCol, sortDir, onSort, verifiedOnly }:
                 </Link>
               </td>
             </tr>
-          ))}
+            )
+          })}
         </tbody>
       </table>
     </div>

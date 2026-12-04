@@ -37,9 +37,9 @@ export const metadata: Metadata = {
   creator: "EvalEval Coalition",
   publisher: "EvalEval Coalition",
   icons: {
-    icon: "https://evalevalai.com/assets/img/logo-square.png",
-    shortcut: "https://evalevalai.com/assets/img/logo-square.png",
-    apple: "https://evalevalai.com/assets/img/logo-square.png",
+    icon: "/logo-square.png",
+    shortcut: "/logo-square.png",
+    apple: "/logo-square.png",
   },
   openGraph: {
     type: "website",

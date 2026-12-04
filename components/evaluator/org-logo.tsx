@@ -123,7 +123,7 @@ export function OrgLogo({
         onLoad={(e) => measure(e.currentTarget)}
         onError={() => setStatus("error")}
         className={cn(
-          "object-contain transition-opacity duration-200",
+          "h-full w-full object-contain transition-opacity duration-200",
           status === "pending" ? "opacity-0" : "opacity-100",
         )}
         style={{ maxWidth: `${maxW * 100}%`, maxHeight: `${maxH * 100}%` }}
