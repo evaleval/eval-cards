@@ -2,8 +2,11 @@
 
 // "At a glance" bands for a benchmark page and a model page: what the
 // record says, before the reader reaches the metadata below. Each fetches
-// its own small payload and renders nothing until it arrives, so a page
-// with no comparable scores simply has no band.
+// its own small payload (deduplicated via a shared in-flight/resolved cache)
+// and renders nothing until it arrives, so a page with no comparable scores
+// simply has no band.
+
+import "./detail-redesign.css"
 
 import { useEffect, useMemo, useState } from "react"
 import Link from "next/link"
@@ -13,6 +16,7 @@ import { LabLogo } from "@/components/lab-logo"
 import { AREAS, areaColor, areaLabel, type AreaId } from "@/lib/benchmark-areas"
 import { categoryLabel } from "@/lib/benchmark-tags"
 import type { BenchmarkField, BenchmarkGlance, ModelGlance } from "@/lib/glance"
+import { collapseGlanceBenchmarksBySuite } from "@/lib/model-suite-groups"
 import { routeIdToPath } from "@/lib/utils"
 
 const pct = (v: number) => `${(v * 100).toFixed(1)}%`
@@ -25,26 +29,119 @@ function monthLabel(value: string | null): string | null {
   return d.toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" })
 }
 
+// ---------------------------------------------------------------------------
+// Shared client fetch deduplication cache
+//
+// Eliminates double `/api/model-glance` (ModelGlanceBand + BenchmarkDetail)
+// and double `/api/benchmark-glance` (BenchmarkGlanceBand + useBenchmarkDisplayName)
+// fetches on detail pages.
+// ---------------------------------------------------------------------------
+
+const MAX_GLANCE_CACHE_ENTRIES = 96
+const inflightGlanceCache = new Map<string, Promise<unknown>>()
+const resolvedGlanceCache = new Map<string, unknown>()
+
+function setBoundedCache<T>(map: Map<string, T>, key: string, value: T) {
+  if (map.has(key)) map.delete(key)
+  map.set(key, value)
+  while (map.size > MAX_GLANCE_CACHE_ENTRIES) {
+    const oldest = map.keys().next().value
+    if (oldest === undefined) break
+    map.delete(oldest)
+  }
+}
+
+export function fetchGlanceCached<T>(url: string): Promise<T | null> {
+  if (resolvedGlanceCache.has(url)) {
+    return Promise.resolve(resolvedGlanceCache.get(url) as T | null)
+  }
+  const existing = inflightGlanceCache.get(url)
+  if (existing) {
+    return existing as Promise<T | null>
+  }
+  const promise = fetch(url)
+    .then((r) => (r.ok ? r.json() : null))
+    .then((payload) => {
+      setBoundedCache(resolvedGlanceCache, url, payload)
+      inflightGlanceCache.delete(url)
+      return payload as T | null
+    })
+    .catch(() => {
+      inflightGlanceCache.delete(url)
+      return null
+    })
+  inflightGlanceCache.set(url, promise)
+  return promise
+}
+
+export function fetchModelGlanceCached(routeId: string): Promise<ModelGlance | null> {
+  return fetchGlanceCached<ModelGlance>(`/api/model-glance?id=${encodeURIComponent(routeId)}`)
+}
+
+export function fetchBenchmarkGlanceCached(benchmarkId: string): Promise<BenchmarkGlance | null> {
+  return fetchGlanceCached<BenchmarkGlance>(`/api/benchmark-glance?id=${encodeURIComponent(benchmarkId)}`)
+}
+
 function useGlance<T>(url: string | null): T | null {
-  const [data, setData] = useState<T | null>(null)
+  const [data, setData] = useState<T | null>(() =>
+    url && resolvedGlanceCache.has(url) ? (resolvedGlanceCache.get(url) as T | null) : null,
+  )
   useEffect(() => {
+    if (!url) {
+      setData(null)
+      return
+    }
+    if (resolvedGlanceCache.has(url)) {
+      setData(resolvedGlanceCache.get(url) as T | null)
+      return
+    }
     setData(null)
-    if (!url) return
-    const controller = new AbortController()
-    fetch(url, { signal: controller.signal })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((payload) => setData(payload as T | null))
-      .catch(() => {})
-    return () => controller.abort()
+    let active = true
+    fetchGlanceCached<T>(url).then((payload) => {
+      if (active) setData(payload)
+    })
+    return () => {
+      active = false
+    }
   }, [url])
   return data
+}
+
+function readStyleFromUrl(fallback: "beeswarm" | "histogram"): "beeswarm" | "histogram" {
+  if (typeof window === "undefined") return fallback
+  try {
+    const param = new URLSearchParams(window.location.search).get("style")?.toLowerCase()
+    if (param === "beeswarm" || param === "histogram") return param
+  } catch {
+    // Opaque origin or malformed search string — fall back cleanly.
+  }
+  return fallback
 }
 
 // ---------------------------------------------------------------------------
 // Benchmark
 // ---------------------------------------------------------------------------
 
-export function BenchmarkGlanceBand({ benchmarkId }: { benchmarkId: string | null | undefined }) {
+export interface GlanceMetricSwitcher {
+  items: Array<{
+    key: string
+    label: string
+    count?: number
+    isDefault?: boolean
+  }>
+  activeKey: string | null
+  onSelect: (key: string | null) => void
+}
+
+export function BenchmarkGlanceBand({
+  benchmarkId,
+  metricSwitcher,
+  defaultDistributionStyle = "histogram",
+}: {
+  benchmarkId: string | null | undefined
+  metricSwitcher?: GlanceMetricSwitcher | null
+  defaultDistributionStyle?: "beeswarm" | "histogram"
+}) {
   const g = useGlance<BenchmarkGlance>(
     benchmarkId ? `/api/benchmark-glance?id=${encodeURIComponent(benchmarkId)}` : null,
   )
@@ -52,6 +149,10 @@ export function BenchmarkGlanceBand({ benchmarkId }: { benchmarkId: string | nul
   const field = useGlance<BenchmarkField>(
     benchmarkId ? `/api/benchmark-field?id=${encodeURIComponent(benchmarkId)}` : null,
   )
+  const [distStyle, setDistStyle] = useState<"beeswarm" | "histogram">(() =>
+    readStyleFromUrl(defaultDistributionStyle),
+  )
+
   if (!benchmarkId) return null
   // A placeholder holds the band's place while it loads, so a slow first
   // request reads as loading rather than as a page with no summary.
@@ -59,6 +160,8 @@ export function BenchmarkGlanceBand({ benchmarkId }: { benchmarkId: string | nul
   const leader = g.top[0]
   const runnerUp = g.top[1]
   const color = areaColor(g.area)
+
+  const showMetricSwitcher = Boolean(metricSwitcher && metricSwitcher.items.length > 1)
 
   return (
     <section className="glance" aria-label="At a glance">
@@ -93,6 +196,39 @@ export function BenchmarkGlanceBand({ benchmarkId }: { benchmarkId: string | nul
         </div>
       </div>
 
+      {showMetricSwitcher && metricSwitcher && (
+        <div
+          className="glance-metric-bar"
+          data-glance-metric-switcher=""
+          role="group"
+          aria-label="Switch benchmark metric"
+        >
+          <span className="kicker mr-1">Metric</span>
+          {metricSwitcher.items.slice(0, 6).map((item) => {
+            const isActive =
+              metricSwitcher.activeKey === item.key ||
+              (metricSwitcher.activeKey == null && Boolean(item.isDefault))
+            return (
+              <button
+                key={item.key}
+                type="button"
+                className={`glance-metric-pill${isActive ? " on" : ""}`}
+                aria-pressed={isActive}
+                onClick={() => metricSwitcher.onSelect(item.isDefault && isActive ? null : item.key)}
+              >
+                <span>{item.label}</span>
+                {typeof item.count === "number" && (
+                  <span className="cnt tabular-nums">{item.count}</span>
+                )}
+              </button>
+            )
+          })}
+          {metricSwitcher.items.length > 6 && (
+            <span className="glance-more">+{metricSwitcher.items.length - 6} more below</span>
+          )}
+        </div>
+      )}
+
       {g.related.length > 1 && (
         <div className="glance-related">
           <span className="kicker">{g.relatedLabel ?? "Related"}</span>
@@ -102,7 +238,13 @@ export function BenchmarkGlanceBand({ benchmarkId }: { benchmarkId: string | nul
                 {r.label}
               </span>
             ) : (
-              <Link key={r.id} href={r.href} className="bench-version" title={`${r.models.toLocaleString()} models`}>
+              <Link
+                key={r.id}
+                href={r.href}
+                prefetch={false}
+                className="bench-version"
+                title={`${r.models.toLocaleString()} models`}
+              >
                 {r.label}
               </Link>
             ),
@@ -140,18 +282,38 @@ export function BenchmarkGlanceBand({ benchmarkId }: { benchmarkId: string | nul
         </div>
         <div>
           <h3 className="glance-h3">
-            How models score
-            <a
-              className="glance-embed"
-              href={`/embed/eval/distribution/${g.embedId}`}
-              target="_blank"
-              rel="noreferrer"
-              title="Open the embeddable distribution chart"
-            >
-              embed ↗
-            </a>
+            <span>How models score</span>
+            <span className="inline-flex items-center gap-2.5">
+              <span className="dist-style-toggle" role="group" aria-label="Distribution plot style">
+                <button
+                  type="button"
+                  className={distStyle === "beeswarm" ? "on" : ""}
+                  aria-pressed={distStyle === "beeswarm"}
+                  onClick={() => setDistStyle("beeswarm")}
+                >
+                  Beeswarm
+                </button>
+                <button
+                  type="button"
+                  className={distStyle === "histogram" ? "on" : ""}
+                  aria-pressed={distStyle === "histogram"}
+                  onClick={() => setDistStyle("histogram")}
+                >
+                  Histogram
+                </button>
+              </span>
+              <a
+                className="glance-embed"
+                href={`/embed/eval/distribution/${g.embedId}${distStyle === "beeswarm" ? "?style=beeswarm" : ""}`}
+                target="_blank"
+                rel="noreferrer"
+                title="Open the embeddable distribution chart"
+              >
+                embed ↗
+              </a>
+            </span>
           </h3>
-          <DistributionChart field={field} color={color} />
+          <DistributionChart field={field} color={color} styleMode={distStyle} />
         </div>
       </div>
 
@@ -167,7 +329,7 @@ export function BenchmarkGlanceBand({ benchmarkId }: { benchmarkId: string | nul
           {g.claims.differ > 0 && g.claims.same > 0 && " · "}
           {g.claims.same > 0 && <>{g.claims.same} republished</>}
           {" · "}
-          <Link href="/insights" className="underline underline-offset-2">
+          <Link href="/insights" prefetch={false} className="underline underline-offset-2">
             all benchmarks →
           </Link>
         </p>
@@ -309,12 +471,34 @@ function FrontierChart({ field, color }: { field: BenchmarkField | null; color: 
 }
 
 /**
- * The spread of scores as a smoothed curve over every model, with one
- * tick per model along the baseline. Hovering picks the nearest model.
+ * The spread of scores as either a binned histogram + smoothed KDE overlay
+ * ("histogram") or a force-packed non-overlapping beeswarm ("beeswarm").
+ * Hovering picks the nearest model; clicking navigates to its profile.
  */
-function DistributionChart({ field, color }: { field: BenchmarkField | null; color: string }) {
+function DistributionChart({
+  field,
+  color,
+  styleMode = "histogram",
+}: {
+  field: BenchmarkField | null
+  color: string
+  styleMode?: "beeswarm" | "histogram"
+}) {
   const router = useRouter()
   const [hover, setHover] = useState<number | null>(null)
+  const [plotNode, setPlotNode] = useState<HTMLDivElement | null>(null)
+  const [plotSize, setPlotSize] = useState({ w: 420, h: 170 })
+
+  useEffect(() => {
+    if (!plotNode || typeof ResizeObserver === "undefined") return
+    const observer = new ResizeObserver(() =>
+      setPlotSize({ w: plotNode.clientWidth || 420, h: plotNode.clientHeight || 170 }),
+    )
+    observer.observe(plotNode)
+    setPlotSize({ w: plotNode.clientWidth || 420, h: plotNode.clientHeight || 170 })
+    return () => observer.disconnect()
+  }, [plotNode])
+
   const density = field?.density ?? null
   const shape = useMemo(() => {
     if (!density) return null
@@ -330,64 +514,186 @@ function DistributionChart({ field, color }: { field: BenchmarkField | null; col
       return 100 - (density.ys[lo] + (density.ys[hi] - density.ys[lo]) * (pos - lo)) * 90
     }
     const line = curve.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x.toFixed(2)} ${p.y.toFixed(2)}`).join(" ")
-    return { xOf, yAt, line, area: `${line} L 100 100 L 0 100 Z` }
+    return { xOf, yAt, line, area: `${line} L 100 100 L 0 100 Z`, span }
   }, [density])
+
   const points = useMemo(() => [...(field?.points ?? [])].sort((a, b) => a.score - b.score), [field])
+
+  const histogramBins = useMemo(() => {
+    if (!density || !shape || points.length === 0) return []
+    const binCount = Math.min(24, Math.max(8, Math.round(Math.sqrt(points.length))))
+    const counts = new Array<number>(binCount).fill(0)
+    for (const p of points) {
+      const ratio = Math.max(0, Math.min(0.999999, (p.score - density.lo) / shape.span))
+      counts[Math.floor(ratio * binCount)] += 1
+    }
+    const maxCount = Math.max(...counts, 1)
+    const binW = 100 / binCount
+    return counts.map((count, idx) => {
+      const height = (count / maxCount) * 86
+      return {
+        idx,
+        count,
+        x: idx * binW,
+        w: binW,
+        y: 100 - height,
+        h: height,
+        lo: density.lo + (idx / binCount) * shape.span,
+        hi: density.lo + ((idx + 1) / binCount) * shape.span,
+      }
+    })
+  }, [density, shape, points])
+
+  const beeswarmOffsets = useMemo(() => {
+    if (styleMode !== "beeswarm" || !density || !shape || points.length === 0) return []
+    const dotSize = points.length > 220 ? 5.5 : points.length > 100 ? 6.5 : 8
+    const normXs = points.map((p) => Math.max(0, Math.min(1, (p.score - density.lo) / shape.span)))
+    return beeswarm(normXs, plotSize.w, Math.max(120, plotSize.h - 14), dotSize)
+  }, [styleMode, density, shape, points, plotSize.w, plotSize.h])
+
   if (!field) return <p className="glance-note">Loading…</p>
   if (!density || !shape) return <p className="glance-note">Too few models with a 0–100% score to chart.</p>
 
   const active = hover != null ? points[hover] : null
   const gid = `gd-${color.replace(/[^a-z0-9]/gi, "")}`
+  const dotSize = points.length > 220 ? 5.5 : points.length > 100 ? 6.5 : 8
+
   return (
     <div className="glance-dist">
-      <div
-        className="plot"
-        onMouseLeave={() => setHover(null)}
-        onMouseMove={(e) => {
-          const rect = e.currentTarget.getBoundingClientRect()
-          const x = ((e.clientX - rect.left) / rect.width) * 100
-          let nearest = 0
-          points.forEach((p, i) => {
-            if (Math.abs(shape.xOf(p.score) - x) < Math.abs(shape.xOf(points[nearest].score) - x)) nearest = i
-          })
-          setHover(nearest)
-        }}
-        onClick={() => active && router.push(`/models/${routeIdToPath(active.key)}`)}
-      >
-        <span
-          className="iqr"
-          style={{ left: `${shape.xOf(density.q1)}%`, width: `${shape.xOf(density.q3) - shape.xOf(density.q1)}%` }}
-        />
-        <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden>
-          <defs>
-            <linearGradient id={gid} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={color} stopOpacity="0.55" />
-              <stop offset="100%" stopColor={color} stopOpacity="0.04" />
-            </linearGradient>
-          </defs>
-          <path d={shape.area} fill={`url(#${gid})`} />
-          <path d={shape.line} fill="none" stroke={color} strokeWidth="2" vectorEffect="non-scaling-stroke" />
-        </svg>
-        <span className="med" style={{ left: `${shape.xOf(density.median)}%` }}>
-          <i>median {pct(density.median)}</i>
-        </span>
-        {points.map((p, i) => (
+      {styleMode === "beeswarm" ? (
+        <div
+          ref={setPlotNode}
+          className="plot beeswarm-plot"
+          style={{ height: 170 }}
+          onMouseLeave={() => setHover(null)}
+          onMouseMove={(e) => {
+            if (points.length === 0) return
+            const rect = e.currentTarget.getBoundingClientRect()
+            const px = e.clientX - rect.left
+            const py = e.clientY - rect.top - rect.height / 2
+            let nearest = 0
+            let best = Infinity
+            points.forEach((p, i) => {
+              const xPx = (shape.xOf(p.score) / 100) * rect.width
+              const yPx = beeswarmOffsets[i] ?? 0
+              const d = (xPx - px) ** 2 + (yPx - py) ** 2
+              if (d < best) {
+                best = d
+                nearest = i
+              }
+            })
+            setHover(nearest)
+          }}
+          onClick={() => active && router.push(`/models/${routeIdToPath(active.key)}`)}
+        >
           <span
-            key={p.key}
-            className={`rug${hover === i ? " on" : ""}`}
-            style={{ left: `${shape.xOf(p.score)}%`, background: color }}
+            className="beeswarm-iqr"
+            style={{
+              left: `${shape.xOf(density.q1)}%`,
+              width: `${Math.max(0.5, shape.xOf(density.q3) - shape.xOf(density.q1))}%`,
+            }}
           />
-        ))}
-        {active && (
-          <>
-            <span className="cursor" style={{ left: `${shape.xOf(active.score)}%` }} />
+          <span className="med" style={{ left: `${shape.xOf(density.median)}%` }}>
+            <i>median {pct(density.median)}</i>
+          </span>
+          {points.map((p, i) => (
             <span
-              className="pt"
-              style={{ left: `${shape.xOf(active.score)}%`, top: `${shape.yAt(active.score)}%`, background: color }}
+              key={`${p.key}-${i}`}
+              className={`beeswarm-dot third${hover === i ? " on" : ""}`}
+              style={{
+                left: `${shape.xOf(p.score)}%`,
+                top: `calc(50% + ${beeswarmOffsets[i] ?? 0}px)`,
+                width: dotSize,
+                height: dotSize,
+                marginLeft: -dotSize / 2,
+                marginTop: -dotSize / 2,
+                ["--dot-c" as string]: color,
+              }}
             />
-          </>
-        )}
-      </div>
+          ))}
+          {active && (
+            <span
+              className="beeswarm-tip"
+              style={{
+                left: `${shape.xOf(active.score)}%`,
+                transform: `translate(${shape.xOf(active.score) > 70 ? "-100%" : shape.xOf(active.score) < 30 ? "0" : "-50%"}, -100%)`,
+              }}
+            >
+              <strong className="inline-flex items-center">
+                <LabLogo developer={active.developer} size={14} className="mr-1.5" />
+                {active.model}
+              </strong>
+              <span>
+                {pct(active.score)} · #{active.rank} of {field.total.toLocaleString()}
+                {active.developer ? ` · ${active.developer}` : ""}
+              </span>
+            </span>
+          )}
+        </div>
+      ) : (
+        <div
+          ref={setPlotNode}
+          className="plot"
+          onMouseLeave={() => setHover(null)}
+          onMouseMove={(e) => {
+            if (points.length === 0) return
+            const rect = e.currentTarget.getBoundingClientRect()
+            const x = ((e.clientX - rect.left) / rect.width) * 100
+            let nearest = 0
+            points.forEach((p, i) => {
+              if (Math.abs(shape.xOf(p.score) - x) < Math.abs(shape.xOf(points[nearest].score) - x)) nearest = i
+            })
+            setHover(nearest)
+          }}
+          onClick={() => active && router.push(`/models/${routeIdToPath(active.key)}`)}
+        >
+          <span
+            className="iqr"
+            style={{ left: `${shape.xOf(density.q1)}%`, width: `${shape.xOf(density.q3) - shape.xOf(density.q1)}%` }}
+          />
+          <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden>
+            <defs>
+              <linearGradient id={gid} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor={color} stopOpacity="0.24" />
+                <stop offset="100%" stopColor={color} stopOpacity="0.02" />
+              </linearGradient>
+            </defs>
+            {histogramBins.map((bin) => (
+              <rect
+                key={bin.idx}
+                x={bin.x + 0.35}
+                y={bin.y}
+                width={Math.max(0.4, bin.w - 0.7)}
+                height={bin.h}
+                fill={color}
+                opacity={0.34}
+                className="hist-bar-rect"
+              />
+            ))}
+            <path d={shape.area} fill={`url(#${gid})`} />
+            <path d={shape.line} fill="none" stroke={color} strokeWidth="1.8" vectorEffect="non-scaling-stroke" />
+          </svg>
+          <span className="med" style={{ left: `${shape.xOf(density.median)}%` }}>
+            <i>median {pct(density.median)}</i>
+          </span>
+          {points.map((p, i) => (
+            <span
+              key={p.key}
+              className={`rug${hover === i ? " on" : ""}`}
+              style={{ left: `${shape.xOf(p.score)}%`, background: color }}
+            />
+          ))}
+          {active && (
+            <>
+              <span className="cursor" style={{ left: `${shape.xOf(active.score)}%` }} />
+              <span
+                className="pt"
+                style={{ left: `${shape.xOf(active.score)}%`, top: `${shape.yAt(active.score)}%`, background: color }}
+              />
+            </>
+          )}
+        </div>
+      )}
       <div className="axis">
         <span>{pct(density.lo)}</span>
         <span>{pct(density.hi)}</span>
@@ -396,6 +702,7 @@ function DistributionChart({ field, color }: { field: BenchmarkField | null; col
         {active ? (
           <>
             <strong>{active.model}</strong>: {pct(active.score)} · #{active.rank} of {field.total.toLocaleString()}
+            {active.developer ? ` · ${active.developer}` : ""}
           </>
         ) : (
           <>
@@ -414,20 +721,76 @@ function DistributionChart({ field, color }: { field: BenchmarkField | null; col
 
 export function ModelGlanceBand({ routeId, modelName }: { routeId: string | null | undefined; modelName: string }) {
   const g = useGlance<ModelGlance>(routeId ? `/api/model-glance?id=${encodeURIComponent(routeId)}` : null)
+  const [includeSubtasks, setIncludeSubtasks] = useState(false)
+
+  const rolledAreas = useMemo(() => {
+    if (!g) return []
+    return [...AREAS.map((a) => a.id as AreaId), "other" as AreaId]
+      .map((id) => g.byArea.find((a) => a.area === id))
+      .filter((a): a is ModelGlance["byArea"][number] => Boolean(a))
+      .map((a) => ({
+        area: a.area,
+        rawCount: a.benchmarks.length,
+        benchmarks: includeSubtasks
+          ? a.benchmarks.map((b) => ({
+              ...b,
+              subtaskCount: 0,
+              subtaskFirstCount: 0,
+              isSuiteRollup: false,
+            }))
+          : collapseGlanceBenchmarksBySuite(a.benchmarks),
+      }))
+  }, [g, includeSubtasks])
+
+  const rolledLeads = useMemo(() => {
+    if (!g) return []
+    if (includeSubtasks) {
+      return g.leads.map((b) => ({
+        ...b,
+        rank: 1,
+        subtaskCount: 0,
+        subtaskFirstCount: 0,
+        isSuiteRollup: false,
+      }))
+    }
+    const allRolled = rolledAreas.flatMap((a) => a.benchmarks)
+    return allRolled
+      .filter((b) => b.rank === 1)
+      .sort((a, b) => b.total - a.total)
+  }, [g, includeSubtasks, rolledAreas])
+
+  const hasCollapsedSubtasks = useMemo(() => {
+    if (!g) return false
+    const rawTotal = g.byArea.reduce((acc, a) => acc + a.benchmarks.length, 0)
+    const collapsedTotal = g.byArea.reduce(
+      (acc, a) => acc + collapseGlanceBenchmarksBySuite(a.benchmarks).length,
+      0,
+    )
+    return collapsedTotal < rawTotal
+  }, [g])
+
   if (!g || g.scored === 0) return null
-  const areas = [...AREAS.map((a) => a.id as AreaId), "other" as AreaId]
-    .map((id) => g.byArea.find((a) => a.area === id))
-    .filter((a): a is ModelGlance["byArea"][number] => Boolean(a))
+
   const measured = g.measuredBy.labOnly + g.measuredBy.thirdPartyOnly + g.measuredBy.both
+  const displayedRanked = includeSubtasks
+    ? g.ranked
+    : rolledAreas.reduce((acc, a) => acc + a.benchmarks.length, 0)
+  const displayedFirst = includeSubtasks
+    ? g.first
+    : rolledAreas.reduce((acc, a) => acc + a.benchmarks.filter((b) => b.rank === 1).length, 0)
+  const displayedTopThree = includeSubtasks
+    ? g.topThree
+    : rolledAreas.reduce((acc, a) => acc + a.benchmarks.filter((b) => b.rank <= 3).length, 0)
 
   return (
     <section className="glance" aria-label="At a glance">
       <div className="glance-head">
         <div>
           <div className="kicker mb-2">At a glance</div>
-          {g.ranked > 0 ? (
+          {displayedRanked > 0 ? (
             <h2 className="glance-finding">
-              <strong>#1 on {g.first}</strong> of {g.ranked} benchmarks.
+              <strong>#1 on {displayedFirst}</strong> of {displayedRanked}{" "}
+              {!includeSubtasks && hasCollapsedSubtasks ? "suites & benchmarks" : "benchmarks"}.
             </h2>
           ) : (
             <h2 className="glance-finding">
@@ -435,22 +798,52 @@ export function ModelGlanceBand({ routeId, modelName }: { routeId: string | null
             </h2>
           )}
         </div>
+        {hasCollapsedSubtasks && (
+          <label
+            className="glance-subtask-toggle"
+            title="By default, subtasks like FAB v2.1 or Legal Index are rolled into their parent suite."
+          >
+            <input
+              type="checkbox"
+              checked={includeSubtasks}
+              onChange={(e) => setIncludeSubtasks(e.target.checked)}
+            />
+            Include subtasks ({g.ranked})
+          </label>
+        )}
       </div>
 
       <div className="glance-tiles">
-        <Tile value={String(g.scored)} label="Benchmarks" />
-        <Tile value={String(g.first)} label="Ranked first" />
-        <Tile value={String(g.topThree)} label="Top three" />
+        <Tile
+          value={String(!includeSubtasks && hasCollapsedSubtasks ? displayedRanked : g.scored)}
+          label={!includeSubtasks && hasCollapsedSubtasks ? "Suites & benchmarks" : "Benchmarks"}
+          detail={!includeSubtasks && hasCollapsedSubtasks ? `${g.scored} incl. subtasks` : undefined}
+        />
+        <Tile
+          value={String(displayedFirst)}
+          label="Ranked first"
+          detail={!includeSubtasks && hasCollapsedSubtasks && g.first !== displayedFirst ? `${g.first} incl. subtasks` : undefined}
+        />
+        <Tile value={String(displayedTopThree)} label="Top three" />
         <Tile
           value={g.medianStanding != null ? `Top ${Math.max(1, Math.round(g.medianStanding * 100))}%` : "—"}
           label="Median standing"
         />
       </div>
 
-      {areas.length > 0 && (
+      {rolledAreas.length > 0 && (
         <div>
-          <h3 className="glance-h3">Where it ranks</h3>
-          <p className="glance-note mb-2">One dot per benchmark. Right edge = first place.</p>
+          <h3 className="glance-h3">
+            <span>Where it ranks</span>
+            {hasCollapsedSubtasks && !includeSubtasks && (
+              <span className="font-mono text-[10px] font-normal text-[color:var(--fg-subtle)]">
+                subtasks rolled into parent suites
+              </span>
+            )}
+          </h3>
+          <p className="glance-note mb-2">
+            One dot per {!includeSubtasks && hasCollapsedSubtasks ? "suite or benchmark" : "benchmark"}. Right edge = first place.
+          </p>
           <div className="glance-areas">
             <div className="glance-area axis">
               <span />
@@ -461,7 +854,7 @@ export function ModelGlanceBand({ routeId, modelName }: { routeId: string | null
               </div>
               <span />
             </div>
-            {areas.map((a) => (
+            {rolledAreas.map((a) => (
               <div key={a.area} className="glance-area">
                 <span className="label">
                   <span className="area-dot" style={{ background: areaColor(a.area) }} />
@@ -472,13 +865,14 @@ export function ModelGlanceBand({ routeId, modelName }: { routeId: string | null
                     <Link
                       key={b.id}
                       href={b.href}
+                      prefetch={false}
                       className={`dot${b.rank === 1 ? " first" : ""}`}
                       style={{
                         left: `${(1 - (b.rank - 1) / Math.max(1, b.total - 1)) * 100}%`,
                         top: `${22 + ((i * 41) % 56)}%`,
                         background: areaColor(a.area),
                       }}
-                      title={`${b.name}: #${b.rank} of ${b.total} (${pct(b.score)})`}
+                      title={`${b.name}${b.isSuiteRollup && b.subtaskCount > 0 ? ` (${b.subtaskCount} subtasks)` : ""}: #${b.rank} of ${b.total} (${pct(b.score)})`}
                       aria-label={`${b.name}: rank ${b.rank} of ${b.total}`}
                     />
                   ))}
@@ -492,15 +886,24 @@ export function ModelGlanceBand({ routeId, modelName }: { routeId: string | null
         </div>
       )}
 
-      {g.leads.length > 0 && (
+      {rolledLeads.length > 0 && (
         <div className="glance-related">
           <span className="kicker">Number one on</span>
-          {g.leads.slice(0, 12).map((b) => (
-            <Link key={b.id} href={b.href} className="bench-version" title={`${pct(b.score)} · first of ${b.total} models`}>
+          {rolledLeads.slice(0, 12).map((b) => (
+            <Link
+              key={b.id}
+              href={b.href}
+              prefetch={false}
+              className="bench-version"
+              title={`${pct(b.score)} · first of ${b.total} models${b.isSuiteRollup && b.subtaskCount > 0 ? ` · ${b.subtaskCount} subtasks rolled in` : ""}`}
+            >
               {b.name}
+              {b.isSuiteRollup && b.subtaskCount > 0 && (
+                <span className="ml-1 opacity-65">({b.subtaskCount})</span>
+              )}
             </Link>
           ))}
-          {g.leads.length > 12 && <span className="glance-more">+{g.leads.length - 12} more</span>}
+          {rolledLeads.length > 12 && <span className="glance-more">+{rolledLeads.length - 12} more</span>}
         </div>
       )}
 
@@ -533,7 +936,7 @@ type ChartBenchmark = ModelGlance["benchmarks"][number]
  *
  * Returns each point's vertical offset from the centre line, in pixels.
  */
-function beeswarm(scores: readonly number[], width: number, height: number, diameter: number): number[] {
+export function beeswarm(scores: readonly number[], width: number, height: number, diameter: number): number[] {
   const offsets = new Array<number>(scores.length).fill(0)
   if (width <= 0) return offsets
   const step = diameter + 1
@@ -687,34 +1090,15 @@ export function InlineField({
   )
 }
 
-const nameCache = new Map<string, Promise<string | null>>()
-
 /**
  * The benchmark index's display name for a benchmark: tidied from slugs
  * with spellings learned across the corpus ("healthbench-professional" ->
- * "HealthBench Professional"). Null until it arrives, or when the index
- * does not list the benchmark, so callers fall back to the raw name.
+ * "HealthBench Professional"). Shares the deduplicated benchmark-glance cache
+ * with BenchmarkGlanceBand so only one HTTP request fires per benchmark.
  */
 export function useBenchmarkDisplayName(benchmarkId: string | null | undefined): string | null {
-  const [name, setName] = useState<string | null>(null)
-  useEffect(() => {
-    setName(null)
-    if (!benchmarkId) return
-    let pending = nameCache.get(benchmarkId)
-    if (!pending) {
-      pending = fetch(`/api/benchmark-glance?id=${encodeURIComponent(benchmarkId)}`)
-        .then((r) => (r.ok ? r.json() : null))
-        .then((g: { name?: string } | null) => g?.name ?? null)
-        .catch(() => null)
-      nameCache.set(benchmarkId, pending)
-    }
-    let live = true
-    pending.then((n) => {
-      if (live) setName(n)
-    })
-    return () => {
-      live = false
-    }
-  }, [benchmarkId])
-  return name
+  const g = useGlance<BenchmarkGlance>(
+    benchmarkId ? `/api/benchmark-glance?id=${encodeURIComponent(benchmarkId)}` : null,
+  )
+  return g?.name ?? null
 }

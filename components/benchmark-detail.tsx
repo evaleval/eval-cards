@@ -1,11 +1,23 @@
 "use client"
 
+import "./detail-redesign.css"
+
 // Force recompile
 import type { ModelGlance } from "@/lib/glance"
 import { LabLogo } from "@/components/lab-logo"
 import { areaColor, areaOf } from "@/lib/benchmark-areas"
-import { InlineField, ModelGlanceBand } from "@/components/glance"
+import { fetchModelGlanceCached, InlineField, ModelGlanceBand } from "@/components/glance"
 import { categoryLabel } from "@/lib/benchmark-tags"
+import {
+  classifyMetricRole,
+  formatOperationalChip,
+  groupModelRowsIntoSuites,
+  type MetricReading,
+  type ModelMetricRowInput,
+  type ModelSuiteGroup,
+  type ProvenanceKind,
+  type SubtaskSpreadSummary,
+} from "@/lib/model-suite-groups"
 import Link from "next/link"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { useAudienceMode } from "@/components/audience-mode-provider"
@@ -2394,6 +2406,46 @@ export function buildBenchmarkHistograms({
   return result
 }
 
+/** Hoverable micro-bar strip showing performance across a suite's subtasks. */
+function SubtaskSparkbar({
+  spread,
+  areaHex,
+  fullWidth = false,
+}: {
+  spread: SubtaskSpreadSummary
+  areaHex: string
+  fullWidth?: boolean
+}) {
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null)
+  const active = hoveredIdx != null ? spread.scores[hoveredIdx] : null
+  return (
+    <div
+      className={`suite-sparkbar-wrap${fullWidth ? " full" : ""}`}
+      style={{ ["--suite-area" as string]: areaHex }}
+      onMouseLeave={() => setHoveredIdx(null)}
+      onClick={(e) => e.stopPropagation()}
+      title={`Subtask spread: ${spread.minDisplay} – ${spread.maxDisplay} (strongest: ${spread.strongest.label} ${spread.strongest.raw}; weakest: ${spread.weakest.label} ${spread.weakest.raw})`}
+    >
+      <div className="suite-sparkbar" role="img" aria-label={`Subtask spread ${spread.minDisplay} to ${spread.maxDisplay}`}>
+        {spread.scores.map((pt, i) => (
+          <span
+            key={`${pt.subtaskKey}-${i}`}
+            className={`suite-sparkbar-bar${hoveredIdx === i ? " active" : ""}`}
+            style={{ height: `${Math.max(12, Math.round(pt.norm * 100))}%` }}
+            onMouseEnter={() => setHoveredIdx(i)}
+          />
+        ))}
+      </div>
+      {active && (
+        <div className="suite-sparkbar-tip">
+          {active.label}: <strong>{active.raw}</strong>
+          {active.rank ? ` · #${active.rank.position}/${active.rank.total}` : ""}
+        </div>
+      )}
+    </div>
+  )
+}
+
 /** The family / category plot controls belong to the retired plot grids. */
 const LEGACY_PLOT_CONTROLS: boolean = false
 
@@ -2439,10 +2491,10 @@ export function BenchmarkDetail({
   const standingsRouteId = comparisonRouteIdOf(summary)
   useEffect(() => {
     if (!standingsRouteId) return
-    const controller = new AbortController()
-    fetch(`/api/model-glance?id=${encodeURIComponent(standingsRouteId)}`, { signal: controller.signal })
-      .then((r) => (r.ok ? r.json() : null))
+    let live = true
+    fetchModelGlanceCached(standingsRouteId)
       .then((g: ModelGlance | null) => {
+        if (!live) return
         const map = new Map<string, { rank: number; total: number }>()
         const order = new Map<string, number>()
         ;(g?.benchmarks ?? []).forEach((b, i) => {
@@ -2458,7 +2510,9 @@ export function BenchmarkDetail({
         setStandingsLoaded(true)
       })
       .catch(() => {})
-    return () => controller.abort()
+    return () => {
+      live = false
+    }
   }, [standingsRouteId])
   const searchParams = useSearchParams()
   const [benchmarkSearch, setBenchmarkSearch] = useState("")
@@ -2482,12 +2536,34 @@ export function BenchmarkDetail({
   // overlaps, else source) — see `groupingMode` just after `overlapsRows`.
   const [pickedGroupingMode, setGroupingMode] = useState<"source" | "category" | "overlaps" | null>(null)
   const [overlapsFilter, setOverlapsFilter] = useState<"all" | "multi">("all")
-  const [expandedOverlapRows, setExpandedOverlapRows] = useState<Set<string>>(new Set())
+  const [selectedOverlapCategory, setSelectedOverlapCategory] = useState<string | null>(null)
+  const [expandedOverlapRows, setExpandedOverlapRows] = useState<Set<string>>(() => {
+    const raw = searchParams.get("open")
+    if (!raw) return new Set()
+    return new Set(
+      raw
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean),
+    )
+  })
+  const [suiteViewModeByKey, setSuiteViewModeByKey] = useState<Record<string, "matrix" | "strips">>({})
+  const [suiteSortByKey, setSuiteSortByKey] = useState<Record<string, "default" | "score" | "rank">>({})
+  const [activePivotBySuite, setActivePivotBySuite] = useState<Record<string, string | null>>({})
+  const syncOpenUrl = useCallback(
+    (nextSet: Set<string>) => {
+      if (embedSurface) return
+      const list = Array.from(nextSet).filter(Boolean)
+      replaceUrlQueryParam(pathname, searchParams, "open", list.length > 0 ? list.join(",") : null)
+    },
+    [embedSurface, pathname, searchParams],
+  )
   const toggleOverlapRow = (key: string) =>
     setExpandedOverlapRows((prev) => {
       const next = new Set(prev)
       if (next.has(key)) next.delete(key)
       else next.add(key)
+      syncOpenUrl(next)
       return next
     })
   const [expandedFamilies, setExpandedFamilies] = useState<Set<string>>(new Set())
@@ -2701,6 +2777,16 @@ export function BenchmarkDetail({
       const rel = evaluation.source_metadata?.evaluator_relationship
       if (!rel) continue
       for (const id of [evaluation.eval_summary_id, evaluation.evaluation_id]) if (id) map.set(id, rel)
+    }
+    return map
+  }, [allEvaluations])
+
+  const evaluationById = useMemo(() => {
+    const map = new Map<string, BenchmarkEvaluation>()
+    for (const evaluation of allEvaluations) {
+      for (const id of [evaluation.eval_summary_id, evaluation.evaluation_id]) {
+        if (id && !map.has(id)) map.set(id, evaluation)
+      }
     }
     return map
   }, [allEvaluations])
@@ -5388,6 +5474,7 @@ export function BenchmarkDetail({
                     <dd className="min-w-0 truncate text-right">
                       <Link
                         href={`/models/${routeIdToPath(routeIdFromModelId(summary.lineage_origin_model_id))}`}
+                        prefetch={false}
                         className="font-mono hover:text-[color:var(--accent)]"
                       >
                         {summary.lineage_origin_model_id}
@@ -5636,14 +5723,7 @@ export function BenchmarkDetail({
 
         {groupingMode === "overlaps" ? (() => {
           const query = benchmarkSearch.trim().toLowerCase()
-          // Same order as the benchmark index: most recently used, then
-          // most models. Rows the index cannot place keep their order, last.
-          // A row's key is not always the benchmark's id, but each of its
-          // appearances names its evaluation ("source%2Fbenchmark-id"), whose
-          // last segment is. Exact ids only, no name matching.
           const idsOf = (r: (typeof visibleOverlapsRows)[number]): string[] => {
-            // A row made of parts has no evaluation id of its own; its key
-            // ("arc-agi/arc-agi-2") still ends in the benchmark's id.
             const keyTail = r.canonicalKey.split(/\/|%2F/).pop() ?? r.canonicalKey
             const ids = [r.canonicalKey, r.canonicalKey.toLowerCase(), keyTail, keyTail.toLowerCase()]
             for (const a of r.appearances) {
@@ -5668,49 +5748,203 @@ export function BenchmarkDetail({
           const infoOf = (r: (typeof visibleOverlapsRows)[number]) => lookup(benchmarkInfo, r)
           const categoryOf = (r: (typeof visibleOverlapsRows)[number]) =>
             infoOf(r)?.category ?? lookup(benchmarkCategories, r) ?? "general"
-          // Categories in order of how many of this model's benchmarks they
-          // hold, uncategorised last; rows keep the index order within one.
-          const categoryCounts = new Map<string, number>()
-          for (const r of visibleOverlapsRows) categoryCounts.set(categoryOf(r), (categoryCounts.get(categoryOf(r)) ?? 0) + 1)
-          const categoryRank = (c: string) => (c === "general" ? Number.MAX_SAFE_INTEGER : -(categoryCounts.get(c) ?? 0))
-          // Related benchmarks (ARC-AGI, ARC-AGI 2, ARC-AGI 3) sit together, in
-          // version order, where the group's most recent member would be.
           const groupOf = (r: (typeof visibleOverlapsRows)[number]) =>
             infoOf(r)?.groupKey ?? lookup(relatedGroupById, r) ?? null
-          const groupOrder = new Map<string, number>()
-          for (const r of visibleOverlapsRows) {
-            const g = groupOf(r)
-            if (g) groupOrder.set(g, Math.min(groupOrder.get(g) ?? Number.MAX_SAFE_INTEGER, orderOf(r)))
-          }
-          const placeOf = (r: (typeof visibleOverlapsRows)[number]) => {
-            const g = groupOf(r)
-            return g ? (groupOrder.get(g) ?? orderOf(r)) : orderOf(r)
-          }
           const nameOf = (r: (typeof visibleOverlapsRows)[number]) => infoOf(r)?.name ?? r.canonicalDisplayName
-          // An embed is often a narrow iframe: there the strips would be
-          // squeezed to nothing, so it drops them for a plain table. Each
-          // strip can be embedded on its own instead (/embed/eval/strip).
-          const listGrid = embedReportedMetricsOnly
-            ? "grid-cols-[minmax(0,1.6fr)_120px_minmax(120px,1fr)]"
-            : "grid-cols-[minmax(0,1.4fr)_130px_minmax(0,2.4fr)_minmax(150px,1fr)]"
-          const visibleOverlaps = [...visibleOverlapsRows].sort(
+
+          const fmtRowScore = (r: OverlapRow, v: number) => {
+            if (!Number.isFinite(v)) return "—"
+            if (r.plainUnit) return formatPlainUnitScore(v, r.plainUnit)
+            if (r.statedUnitless) return formatReading(v, null)
+            return r.isPercentScale ? `${v.toFixed(1)}%` : `${(v * 100).toFixed(1)}%`
+          }
+
+          const toProvenance = (rel: string | undefined): ProvenanceKind =>
+            rel === "first_party"
+              ? "first_party"
+              : rel === "third_party"
+                ? "third_party"
+                : rel === "collaborative"
+                  ? "collaborative"
+                  : "unspecified"
+
+          const rowInputs: ModelMetricRowInput<OverlapRow>[] = visibleOverlapsRows.map((row) => {
+            const info = infoOf(row)
+            const cat = categoryOf(row)
+            const standing = lookup(standings, row)
+            const leadApp = row.appearances[0]
+            const evalId = leadApp?.evalSummaryId ?? ""
+            const evalObj = evalId ? evaluationById.get(evalId) : undefined
+            const evalHref = info?.href ?? `/evals/${routeIdToPath(evalId || row.canonicalKey)}`
+            const prov = toProvenance(evalId ? relationshipByEvalId.get(evalId) : undefined)
+            const primaryLabel = info?.metric ?? leadApp?.metricName ?? "Score"
+            const primaryRole = classifyMetricRole({
+              metricId: leadApp?.metricKey ?? leadApp?.metricSummaryId ?? primaryLabel,
+              label: primaryLabel,
+              unit: row.plainUnit ?? leadApp?.unit,
+              isPrimaryHint: true,
+            })
+
+            const primaryReading: MetricReading = {
+              metricId: leadApp?.metricKey ?? leadApp?.metricSummaryId ?? primaryLabel,
+              label: primaryLabel,
+              role: primaryRole === "operational" ? "operational" : "primary",
+              value: row.mean,
+              displayValue: Number.isFinite(row.mean)
+                ? fmtRowScore(row, row.mean)
+                : partsCountLabel((leadApp?.parts ?? leadApp?.ownEvalParts)?.length ?? 0),
+              canonicalValue: info?.score ?? (Number.isFinite(row.mean) && !row.plainUnit && !row.statedUnitless ? (row.isPercentScale ? row.mean / 100 : row.mean) : null),
+              unit: row.plainUnit ?? leadApp?.unit ?? null,
+              isPercentScale: row.isPercentScale,
+              plainUnit: row.plainUnit,
+              statedUnitless: row.statedUnitless,
+              lowerIsBetter: leadApp?.lowerIsBetter ?? null,
+              rank: standing ? { position: standing.rank, total: standing.total } : null,
+              provenance: prov,
+              sourceName: leadApp?.familyName ?? "Unknown",
+              evalHref,
+              evalSummaryId: evalId,
+            }
+
+            // Collect companion secondary / operational / uncertainty metrics from the underlying evaluation
+            const extraMetrics: MetricReading[] = []
+            if (evalObj && evalObj.evaluation_results.length > 1) {
+              const leadMetricSummaryId = leadApp?.metricSummaryId
+              const leadMetricKey = leadApp?.metricKey
+              for (const res of evalObj.evaluation_results) {
+                if (
+                  (leadMetricSummaryId && res.metric_summary_id === leadMetricSummaryId) ||
+                  (leadMetricKey && res.metric_key === leadMetricKey)
+                ) {
+                  continue
+                }
+                const scoreVal = res.score_details?.score
+                if (typeof scoreVal !== "number" || !Number.isFinite(scoreVal)) continue
+                const mLabel = getMetricDisplayLabel(res)
+                const mUnit = res.metric_config?.unit ?? null
+                const mRole = classifyMetricRole({
+                  metricId: res.metric_summary_id ?? res.metric_key ?? res.evaluation_name,
+                  label: mLabel,
+                  unit: mUnit,
+                  isPrimaryHint: false,
+                })
+                const roleNormalized = mRole === "primary" ? "secondary" : mRole
+                const mIsPercent = !mUnit || mUnit === "%" || mUnit === "percent" || mUnit === "proportion"
+                const mDisplay = mRole === "operational"
+                  ? formatRawScoreValue(scoreVal, mUnit ?? undefined)
+                  : mIsPercent && scoreVal >= 0 && scoreVal <= 1
+                    ? `${(scoreVal * 100).toFixed(1)}%`
+                    : formatRawScoreValue(scoreVal, mUnit ?? undefined)
+                extraMetrics.push({
+                  metricId: res.metric_key ?? res.metric_summary_id ?? mLabel,
+                  label: mLabel,
+                  role: roleNormalized,
+                  value: scoreVal,
+                  displayValue: mDisplay,
+                  unit: mUnit,
+                  isPercentScale: mIsPercent && scoreVal > 1.5,
+                  plainUnit: mRole === "operational" ? mUnit : null,
+                  lowerIsBetter: res.metric_config?.lower_is_better ?? null,
+                  provenance: prov,
+                  sourceName: leadApp?.familyName ?? "Unknown",
+                  evalHref,
+                  evalSummaryId: evalId,
+                })
+              }
+            }
+
+            const rowSources = row.appearances.map((a) => ({
+              key: a.familyKey,
+              name: a.familyName,
+              provenance: toProvenance(relationshipByEvalId.get(a.evalSummaryId)),
+              displayScore: a.displayScore || undefined,
+            }))
+
+            const attachedParts = (leadApp?.parts ?? leadApp?.ownEvalParts)?.map((p) => ({
+              ...p,
+              evalHref: `/evals/${routeIdToPath(p.evalSummaryId)}?from=${encodeURIComponent(effectiveDetailHref)}${effectiveMetricKey ? `&metric=${encodeURIComponent(effectiveMetricKey)}` : ""}`,
+            }))
+
+            return {
+              rowKey: row.rowKey,
+              canonicalKey: row.canonicalKey,
+              displayName: nameOf(row),
+              evalSummaryId: evalId,
+              evalHref,
+              category: cat,
+              area: areaOf(cat),
+              isSlice: Boolean(evalObj?.is_slice),
+              parentBenchmarkId: evalObj?.parent_benchmark_id ?? null,
+              sourceKey: evalObj?.composite_slug ?? leadApp?.familyKey ?? "default",
+              sourceName: leadApp?.familyName ?? "Unknown",
+              provenance: prov,
+              relatedGroupKey: groupOf(row),
+              primary: primaryReading,
+              extraMetrics,
+              parts: attachedParts,
+              sources: rowSources,
+              orderIndex: orderOf(row),
+              raw: row,
+            }
+          })
+
+          const allSuites = groupModelRowsIntoSuites(rowInputs)
+
+          const suiteCategoryCounts = new Map<string, number>()
+          for (const s of allSuites) {
+            suiteCategoryCounts.set(s.category, (suiteCategoryCounts.get(s.category) ?? 0) + 1)
+          }
+          const categoryRank = (c: string) =>
+            c === "general" ? Number.MAX_SAFE_INTEGER : -(suiteCategoryCounts.get(c) ?? 0)
+
+          const sortedAllSuites = [...allSuites].sort(
             (a, b) =>
-              categoryRank(categoryOf(a)) - categoryRank(categoryOf(b)) ||
-              categoryOf(a).localeCompare(categoryOf(b)) ||
-              placeOf(a) - placeOf(b) ||
-              (groupOf(a) && groupOf(a) === groupOf(b)
-                ? nameOf(a).localeCompare(nameOf(b), undefined, { numeric: true, sensitivity: "base" })
-                : orderOf(a) - orderOf(b)),
+              categoryRank(a.category) - categoryRank(b.category) ||
+              a.category.localeCompare(b.category) ||
+              a.orderIndex - b.orderIndex ||
+              a.displayName.localeCompare(b.displayName, undefined, { numeric: true, sensitivity: "base" }),
           )
-          return visibleOverlaps.length === 0 ? (
+
+          const orderedCategories = Array.from(suiteCategoryCounts.entries()).sort(
+            ([ca], [cb]) => categoryRank(ca) - categoryRank(cb) || ca.localeCompare(cb),
+          )
+
+          const visibleSuites = selectedOverlapCategory
+            ? sortedAllSuites.filter((s) => s.category === selectedOverlapCategory)
+            : sortedAllSuites
+
+          const expandableSlugs = visibleSuites
+            .filter((s) => s.hasSubtasks)
+            .map((s) => s.openSlug)
+          const allSuitesExpanded =
+            expandableSlugs.length > 0 && expandableSlugs.every((slug) => expandedOverlapRows.has(slug))
+
+          const listGrid = embedReportedMetricsOnly
+            ? "grid-cols-[minmax(0,1.6fr)_140px_minmax(120px,1fr)]"
+            : "grid-cols-[minmax(0,1.45fr)_148px_minmax(0,2.35fr)_minmax(145px,1fr)]"
+
+          return visibleSuites.length === 0 ? (
             <div className="border border-dashed border-[color:var(--border-soft)] bg-[color:var(--bg-warm)] py-12 px-6 text-center font-mono text-[11px] uppercase tracking-[0.2em] text-[color:var(--fg-subtle)]">
               <div>
                 {query
                   ? "No overlaps match your search"
-                  : overlapsFilter === "multi"
-                    ? "No benchmarks with multiple sources. Switch to All to see single-source results."
-                    : "No benchmark results found for this model"}
+                  : selectedOverlapCategory
+                    ? `No benchmarks in ${categoryLabel(selectedOverlapCategory)}`
+                    : overlapsFilter === "multi"
+                      ? "No benchmarks with multiple sources. Switch to All to see single-source results."
+                      : "No benchmark results found for this model"}
               </div>
+              {selectedOverlapCategory && (
+                <div className="mt-4">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedOverlapCategory(null)}
+                    className="btn-ec outline"
+                  >
+                    Show all categories
+                  </button>
+                </div>
+              )}
               {effectiveMetricKey && (
                 <div className="mt-4">
                   <button
@@ -5724,386 +5958,950 @@ export function BenchmarkDetail({
               )}
             </div>
           ) : (
-            <div className="overflow-hidden border border-[color:var(--border-soft)]">
-              <div className={`grid ${listGrid} items-baseline gap-3 border-b border-[color:var(--border-strong)] bg-[color:var(--bg-warm)] px-3 py-2 font-mono text-[10px] uppercase tracking-[0.15em] text-[color:var(--fg-subtle)]`}>
-                <div>Benchmark</div>
-                <div>Score</div>
-                {!embedReportedMetricsOnly && (
-                  <div className="flex justify-between">
-                    <span>0%</span>
-                    <span>Among all models</span>
-                    <span>100%</span>
-                  </div>
-                )}
-                <div className="flex flex-wrap items-center gap-x-3">
-                  Sources
-                  <span className="model-src-key lab">Lab&apos;s own</span>
-                  <span className="model-src-key third">Third party</span>
-                </div>
-              </div>
-              {visibleOverlaps.map((row, idx) => {
-                const fmtNum = (v: number) =>
-                  row.plainUnit
-                    ? formatPlainUnitScore(v, row.plainUnit).split(" ")[0]
-                    : row.statedUnitless
-                      ? formatReading(v, null)
-                      : row.isPercentScale
-                        ? v.toFixed(1)
-                        : (v * 100).toFixed(1)
-                const fmt = (v: number) =>
-                  row.plainUnit
-                    ? formatPlainUnitScore(v, row.plainUnit)
-                    : row.statedUnitless
-                      ? formatReading(v, null)
-                      : `${fmtNum(v)}%`
-                const isSingle = row.appearances.length < 2
-                // A source that reports the benchmark only through its parts:
-                // their mean, labelled, or no number when they have none.
-                const parts = row.appearances[0]?.parts ?? null
-                const hasNumber = Number.isFinite(row.mean)
-                const isOpen = expandedOverlapRows.has(row.rowKey)
-                const standing = lookup(standings, row)
-                const isLast = idx === visibleOverlaps.length - 1
-                const ciLabel = row.ci95
-                  ? row.appearances.length === 2
-                    ? (() => {
-                        const halfWidth = (row.ci95.high - row.ci95.low) / 2 || 0
-                        return row.statedUnitless
-                          ? `±${formatReading(halfWidth, null)} (n=2, wide)`
-                          : `±${halfWidth.toFixed(1)} (n=2, wide)`
-                      })()
-                    : `[${fmt(row.ci95.low)}, ${fmt(row.ci95.high)}]`
-                  : "—"
-                const strongText = isSingle
-                  ? "text-[color:var(--fg-muted)]"
-                  : "text-[color:var(--fg)]"
-                const info = infoOf(row)
-                const category = categoryOf(row)
-                const startsGroup = idx === 0 || categoryOf(visibleOverlaps[idx - 1]) !== category
-                return (
-                  <Fragment key={`overlap-${row.rowKey}`}>
-                    {startsGroup && (
-                      <div className="model-group-head">
-                        {category !== "general" && (
-                          <span className="area-dot" style={{ background: areaColor(areaOf(category)) }} />
+            <>
+              {/* Sticky category filter pills + Expand/Collapse all suites */}
+              {!embedReportedMetricsOnly && (orderedCategories.length > 1 || expandableSlugs.length > 0) && (
+                <div className="model-cat-rail" role="region" aria-label="Filter reported metrics by category">
+                  <button
+                    type="button"
+                    className={`model-cat-pill${selectedOverlapCategory === null ? " on" : ""}`}
+                    onClick={() => setSelectedOverlapCategory(null)}
+                  >
+                    All <span className="cnt">{sortedAllSuites.length}</span>
+                  </button>
+                  {orderedCategories.map(([cat, count]) => {
+                    const isOn = selectedOverlapCategory === cat
+                    return (
+                      <button
+                        key={cat}
+                        type="button"
+                        className={`model-cat-pill${isOn ? " on" : ""}`}
+                        onClick={() => setSelectedOverlapCategory(isOn ? null : cat)}
+                      >
+                        {cat !== "general" && (
+                          <span className="area-dot" style={{ background: areaColor(areaOf(cat)) }} />
                         )}
-                        {categoryLabel(category)}
-                        <span>{categoryCounts.get(category)}</span>
-                      </div>
-                    )}
-                    <div
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => toggleOverlapRow(row.rowKey)}
-                      onKeyDown={(e) => {
-                        if (e.target !== e.currentTarget) return
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault()
-                          toggleOverlapRow(row.rowKey)
-                        }
-                      }}
-                      aria-expanded={isOpen}
-                      className={`grid w-full ${listGrid} items-baseline gap-3 px-3 py-3 text-left transition-colors hover:bg-[color:var(--bg-warm)]`}
-                      style={{
-                        borderBottom:
-                          isLast && !isOpen ? "none" : "1px solid var(--border-soft)",
-                      }}
-                    >
-                      <div className="min-w-0">
-                        <div className={`truncate text-[13px] font-semibold ${strongText}`}>
-                          {(() => {
-                            // The name opens the benchmark's own page; the rest
-                            // of the row expands it in place.
-                            const href = info?.href ?? `/evals/${routeIdToPath(row.appearances[0]?.evalSummaryId ?? row.canonicalKey)}`
-                            const link = (
-                              <Link
-                                href={href}
-                                className="model-bench-name"
-                                onClick={(e) => e.stopPropagation()}
-                              >
-                                {info?.name ?? row.canonicalDisplayName}
-                              </Link>
-                            )
-                            return info ? (
-                              <SignalTooltip content={<BenchmarkHoverCard info={info} />} contentClassName="max-w-[26rem]">
-                                {link}
-                              </SignalTooltip>
-                            ) : (
-                              link
-                            )
-                          })()}
-                        </div>
-                        <div className="mt-0.5 font-mono text-[10px] uppercase tracking-[0.12em] text-[color:var(--fg-subtle)]">
-                          {humanizeEvaluationId(row.canonicalKey)}
-                        </div>
-                      </div>
-                      <div className={`font-mono text-[12px] tabular-nums ${strongText}`}>
-                        <span className="text-[13px] font-semibold text-[color:var(--fg)]">
-                          {hasNumber ? fmt(row.mean) : partsCountLabel(parts?.length ?? 0)}
-                        </span>
-                        {hasNumber && !isSingle && (
-                          <span className="ml-2 text-[10px] text-[color:var(--fg-subtle)]">
-                            {fmt(row.min)}–{fmt(row.max)} across {row.appearances.length} sources
-                          </span>
-                        )}
-                        {hasNumber && parts && (
-                          <span className="ml-2 text-[10px] text-[color:var(--fg-subtle)]">{partsMeanLabel(parts.length)}</span>
-                        )}
-                        {info?.metric && (
-                          <span className="mt-0.5 block truncate text-[10px] text-[color:var(--fg-subtle)]" title="The metric this row's score, rank and dots are read on">
-                            {info.metric}
-                          </span>
-                        )}
-                        {standing && (
-                          <span className={`mt-0.5 block text-[11px] ${standing.rank <= 3 ? "model-rank top" : "model-rank"}`}>
-                            #{standing.rank}
-                            <span> of {standing.total}</span>
-                          </span>
-                        )}
-                      </div>
-                      {!embedReportedMetricsOnly && (
-                      <div className="self-center">
-                        {info && fieldModelKey ? (
-                          <InlineField benchmark={info} modelKey={fieldModelKey} />
-                        ) : !standingsLoaded ? (
-                          <span className="mchart-plot inline loading" aria-label="Loading" />
-                        ) : (
-                          <span
-                            className="font-mono text-[10px] text-[color:var(--fg-subtle)]"
-                            title="This score is on a different metric from the benchmark's main leaderboard, or not on a 0–100% scale, so it cannot be placed among the other models."
-                          >
-                            not comparable on the main metric
-                          </span>
-                        )}
-                      </div>
-                      )}
-                      <div className="flex min-w-0 items-start gap-1.5">
-                        <span className="model-sources">
-                          {row.appearances.map((a, i) => {
-                            const rel = relationshipByEvalId.get(a.evalSummaryId)
-                            const kind = rel === "first_party" ? "lab" : rel === "third_party" ? "third" : "other"
-                            return (
-                              <span
-                                key={`${a.familyKey}-${i}`}
-                                className={`model-src ${kind}`}
-                                title={`${a.familyName}: ${a.displayScore || "—"} · ${
-                                  kind === "lab" ? "the lab's own report" : kind === "third" ? "third party" : "relationship not stated"
-                                }`}
-                              >
-                                {a.familyName}
-                              </span>
-                            )
-                          })}
-                        </span>
-                        <ChevronDown
-                          className="h-3.5 w-3.5 shrink-0 self-center text-[color:var(--fg-muted)] transition-transform"
-                          style={{ transform: isOpen ? "rotate(0deg)" : "rotate(-90deg)" }}
-                        />
-                      </div>
-                    </div>
-                    {isOpen && (
-                      <div
-                        className="bg-[color:var(--bg-warm)] px-3 py-2"
-                        style={{
-                          borderBottom: isLast ? "none" : "1px solid var(--border-soft)",
+                        <span>{categoryLabel(cat)}</span>
+                        <span className="cnt">{count}</span>
+                      </button>
+                    )
+                  })}
+                  {expandableSlugs.length > 0 && (
+                    <div className="model-cat-actions">
+                      <button
+                        type="button"
+                        className="model-cat-pill"
+                        onClick={() => {
+                          const next = new Set(expandedOverlapRows)
+                          if (allSuitesExpanded) {
+                            for (const slug of expandableSlugs) next.delete(slug)
+                          } else {
+                            for (const slug of expandableSlugs) next.add(slug)
+                          }
+                          setExpandedOverlapRows(next)
+                          syncOpenUrl(next)
                         }}
                       >
-                        {info && !embedReportedMetricsOnly && (
-                          <div className="mb-1 flex justify-end">
-                            <EmbedButton
-                              embedPath={`/embed/eval/strip/${encodeURIComponent(info.id)}?model=${encodeURIComponent(routeIdToPath(standingsRouteId))}`}
-                              label={`${info.name} strip`}
-                              defaultHeight={190}
-                              size="sm"
-                            />
+                        {allSuitesExpanded ? "Collapse all suites" : `Expand all (${expandableSlugs.length})`}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="overflow-hidden border border-[color:var(--border-soft)]">
+                <div className={`grid ${listGrid} items-baseline gap-3 border-b border-[color:var(--border-strong)] bg-[color:var(--bg-warm)] px-3 py-2 font-mono text-[10px] uppercase tracking-[0.15em] text-[color:var(--fg-subtle)]`}>
+                  <div>Benchmark</div>
+                  <div>Score</div>
+                  {!embedReportedMetricsOnly && (
+                    <div className="flex justify-between">
+                      <span>0%</span>
+                      <span>Among all models / subtasks</span>
+                      <span>100%</span>
+                    </div>
+                  )}
+                  <div className="flex flex-wrap items-center gap-x-3">
+                    Sources
+                    <span className="model-src-key lab">Lab&apos;s own</span>
+                    <span className="model-src-key third">Third party</span>
+                  </div>
+                </div>
+                {visibleSuites.map((suite, idx) => {
+                  const isLast = idx === visibleSuites.length - 1
+                  const startsGroup = idx === 0 || visibleSuites[idx - 1].category !== suite.category
+                  const areaHex = areaColor(suite.area)
+                  const rowToggleKey = suite.hasSubtasks
+                    ? suite.openSlug
+                    : suite.singleRaw?.rowKey ?? suite.openSlug
+                  const isOpen =
+                    expandedOverlapRows.has(rowToggleKey) ||
+                    expandedOverlapRows.has(suite.openSlug) ||
+                    expandedOverlapRows.has(suite.suiteKey)
+                  const metricLinkSuffix = effectiveMetricKey
+                    ? `&metric=${encodeURIComponent(effectiveMetricKey)}`
+                    : ""
+
+                  // ========================================================
+                  // Branch A: Multi-subtask Parent Suite Row (56-60px)
+                  // ========================================================
+                  if (suite.hasSubtasks) {
+                    const drawerView = suiteViewModeByKey[suite.suiteKey] ?? "matrix"
+                    const drawerSort = suiteSortByKey[suite.suiteKey] ?? "default"
+                    const aggregateRaw = suite.officialAggregateRaw
+                    const aggregateInfo = aggregateRaw ? infoOf(aggregateRaw) : null
+                    const totalMetricsCount =
+                      1 + suite.secondaryMetrics.length + suite.operational.length + suite.matrixColumns.length
+                    const sortedSubtasks = [...suite.subtasks].sort((a, b) => {
+                      if (drawerSort === "score") {
+                        const aVal = Number.isFinite(a.primary.value) ? a.primary.value : -Infinity
+                        const bVal = Number.isFinite(b.primary.value) ? b.primary.value : -Infinity
+                        return a.primary.lowerIsBetter ? aVal - bVal : bVal - aVal
+                      }
+                      if (drawerSort === "rank") {
+                        const aR = a.primary.rank ? a.primary.rank.position / Math.max(1, a.primary.rank.total) : Infinity
+                        const bR = b.primary.rank ? b.primary.rank.position / Math.max(1, b.primary.rank.total) : Infinity
+                        return aR - bR
+                      }
+                      return a.label.localeCompare(b.label, undefined, { numeric: true, sensitivity: "base" })
+                    })
+
+                    return (
+                      <Fragment key={`suite-${suite.suiteKey}`}>
+                        {startsGroup && (
+                          <div className="model-group-head">
+                            {suite.category !== "general" && (
+                              <span className="area-dot" style={{ background: areaHex }} />
+                            )}
+                            {categoryLabel(suite.category)}
+                            <span>{suiteCategoryCounts.get(suite.category)}</span>
                           </div>
                         )}
-                        <div className="hidden grid-cols-[minmax(0,1.8fr)_minmax(0,0.9fr)_minmax(0,0.9fr)_minmax(0,0.9fr)_minmax(0,1.6fr)] items-center gap-3 px-1 py-1.5 font-mono text-[10px] uppercase tracking-[0.15em] text-[color:var(--fg-subtle)] sm:grid">
-                          <div>Source</div>
-                          <div>Score</div>
-                          <div>Temperature</div>
-                          <div>Max tokens</div>
-                          <div>Flags</div>
-                        </div>
-                        {row.appearances.map((app) => {
-                          const notReported = (
-                            <span className="text-[color:var(--fg-subtle)]">not reported</span>
-                          )
-                          const metricLinkSuffix = effectiveMetricKey
-                            ? `&metric=${encodeURIComponent(effectiveMetricKey)}`
-                            : ""
-                          const sourceNode =
-                            app.sourceKind === "comparison-index" && app.evalSummaryId ? (
-                              <Link
-                                href={`/evals/${routeIdToPath(app.evalSummaryId)}?from=${encodeURIComponent(effectiveDetailHref)}${metricLinkSuffix}`}
-                                className="ec-tag outline hover:border-[color:var(--accent)] hover:text-[color:var(--accent)] transition-colors"
-                                style={{ fontSize: 10 }}
-                                title={`${app.familyName} · ${app.metricName} — view eval`}
-                              >
-                                {app.familyName}
-                              </Link>
-                            ) : (
-                              <span
-                                className="text-[12px] text-[color:var(--fg-muted)]"
-                                title={`${app.familyName} · ${app.metricName}`}
-                              >
-                                {app.familyName}
+                        <div
+                          role="button"
+                          tabIndex={0}
+                          onClick={() => toggleOverlapRow(suite.openSlug)}
+                          onKeyDown={(e) => {
+                            if (e.target !== e.currentTarget) return
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault()
+                              toggleOverlapRow(suite.openSlug)
+                            }
+                          }}
+                          aria-expanded={isOpen}
+                          data-suite-row={suite.openSlug}
+                          className={`grid w-full ${listGrid} model-row-compact is-suite gap-3 text-left transition-colors hover:bg-[color:var(--bg-warm)]`}
+                          style={{
+                            ["--suite-area" as string]: areaHex,
+                            borderBottom: isLast && !isOpen ? "none" : "1px solid var(--border-soft)",
+                          }}
+                        >
+                          {/* Col 1: Chevron + Normalized Suite Name + Count Pill + Operational Strip */}
+                          <div className="min-w-0">
+                            <div className="suite-title-line">
+                              <span className={`suite-chevron${isOpen ? " open" : ""}`} aria-hidden>
+                                <ChevronDown className="h-3.5 w-3.5 -rotate-90" />
                               </span>
-                            )
-                          const scoreNode = Number.isFinite(app.score)
-                            ? fmt(app.score)
-                            : partsCountLabel(app.parts?.length ?? 0)
-                          const temperatureNode =
-                            app.temperature != null
-                              ? Number.isInteger(app.temperature)
-                                ? app.temperature.toFixed(1)
-                                : app.temperature
-                              : notReported
-                          const maxTokensNode =
-                            app.maxTokens != null ? app.maxTokens : notReported
-                          const flagsNode = (
-                            <RowFlagSquares annotations={app.annotations} />
-                          )
-                          return (
-                            <div
-                              key={`${row.rowKey}::${app.familyKey}::${app.evalSummaryId}`}
-                              className="border-t border-[color:var(--border-soft)]"
-                            >
-                              {/* Wide layout: single-row grid */}
-                              <div className="hidden grid-cols-[minmax(0,1.8fr)_minmax(0,0.9fr)_minmax(0,0.9fr)_minmax(0,0.9fr)_minmax(0,1.6fr)] items-center gap-3 px-1 py-2 sm:grid">
-                                <div className="min-w-0">{sourceNode}</div>
-                                <div className="font-mono text-[12px] tabular-nums text-[color:var(--fg)]">
-                                  {scoreNode}
+                              {suite.officialAggregate ? (
+                                <Link
+                                  href={suite.officialAggregate.evalHref}
+                                  prefetch={false}
+                                  className="model-bench-name truncate text-[13px] font-semibold text-[color:var(--fg)]"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  {suite.displayName}
+                                </Link>
+                              ) : (
+                                <span className="truncate text-[13px] font-semibold text-[color:var(--fg)]">
+                                  {suite.displayName}
+                                </span>
+                              )}
+                              <span className="suite-count-pill">
+                                {suite.subtasks.length} {suite.subtasks.length === 1 ? "subtask" : "subtasks"}
+                                {totalMetricsCount > 1 ? ` · ${totalMetricsCount} metrics` : ""}
+                              </span>
+                            </div>
+                            {suite.operational.length > 0 && (
+                              <div className="suite-op-strip pl-5">
+                                {suite.operational.slice(0, 3).map((op, i) => (
+                                  <Fragment key={`${op.metricId}-${i}`}>
+                                    {i > 0 && <span className="dot-sep">·</span>}
+                                    <span title={`${op.label}: ${op.displayValue}`}>
+                                      {formatOperationalChip(op)}
+                                    </span>
+                                  </Fragment>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Col 2: Official Overall + Rank + Subtask Spread (never fabricated average) */}
+                          <div className="min-w-0">
+                            {suite.officialAggregate ? (
+                              <>
+                                <div className="suite-score-head">
+                                  <span className="suite-score-val">
+                                    {suite.officialAggregate.displayValue}
+                                  </span>
+                                  {suite.uncertainty && Number.isFinite(suite.uncertainty.value) && (
+                                    <span className="suite-stderr">±{suite.uncertainty.displayValue}</span>
+                                  )}
+                                  {suite.officialAggregate.rank && (
+                                    <span
+                                      className={`font-mono text-[11px] ${suite.officialAggregate.rank.position <= 3 ? "model-rank top" : "model-rank"}`}
+                                    >
+                                      #{suite.officialAggregate.rank.position}
+                                      <span>/{suite.officialAggregate.rank.total}</span>
+                                    </span>
+                                  )}
                                 </div>
-                                <div className="font-mono text-[11px] tabular-nums text-[color:var(--fg-muted)]">
-                                  {temperatureNode}
+                                {suite.subtaskSpread && (
+                                  <div
+                                    className="suite-score-sub"
+                                    title={`Strongest: ${suite.subtaskSpread.strongest.label} (${suite.subtaskSpread.strongest.raw}) · Weakest: ${suite.subtaskSpread.weakest.label} (${suite.subtaskSpread.weakest.raw})`}
+                                  >
+                                    {suite.subtaskSpread.minDisplay}–{suite.subtaskSpread.maxDisplay}
+                                  </div>
+                                )}
+                              </>
+                            ) : (
+                              <>
+                                <div className="suite-score-head">
+                                  <span className="font-mono text-[11.5px] font-medium text-[color:var(--fg-muted)]">
+                                    {suite.subtasks.length} subtasks
+                                  </span>
+                                  {suite.medianRank && (
+                                    <span
+                                      className={`font-mono text-[11px] ${suite.medianRank.position <= 3 ? "model-rank top" : "model-rank"}`}
+                                      title="Median rank across ranked subtasks"
+                                    >
+                                      med #{suite.medianRank.position}
+                                      <span>/{suite.medianRank.total}</span>
+                                    </span>
+                                  )}
                                 </div>
-                                <div className="font-mono text-[11px] tabular-nums text-[color:var(--fg-muted)]">
-                                  {maxTokensNode}
+                                {suite.subtaskSpread && (
+                                  <div
+                                    className="suite-score-sub"
+                                    title={`Strongest: ${suite.subtaskSpread.strongest.label} (${suite.subtaskSpread.strongest.raw}) · Weakest: ${suite.subtaskSpread.weakest.label} (${suite.subtaskSpread.weakest.raw})`}
+                                  >
+                                    {suite.subtaskSpread.minDisplay}–{suite.subtaskSpread.maxDisplay}
+                                  </div>
+                                )}
+                              </>
+                            )}
+                          </div>
+
+                          {/* Col 3: Compact 36px Peer Strip + Subtask Profile Sparkbar */}
+                          {!embedReportedMetricsOnly && (
+                            <div className="suite-visual-cell self-center">
+                              {aggregateInfo && fieldModelKey ? (
+                                <div className="suite-strip-wrap">
+                                  <InlineField benchmark={aggregateInfo} modelKey={fieldModelKey} />
                                 </div>
-                                <div className="flex flex-wrap items-center gap-1">
-                                  {flagsNode}
+                              ) : null}
+                              {suite.subtaskSpread ? (
+                                <SubtaskSparkbar
+                                  spread={suite.subtaskSpread}
+                                  areaHex={areaHex}
+                                  fullWidth={!aggregateInfo || !fieldModelKey}
+                                />
+                              ) : !aggregateInfo && !standingsLoaded ? (
+                                <span className="mchart-plot inline loading" aria-label="Loading" />
+                              ) : !aggregateInfo ? (
+                                <span className="font-mono text-[10px] text-[color:var(--fg-subtle)]">
+                                  expand for {suite.subtasks.length} subtasks
+                                </span>
+                              ) : null}
+                            </div>
+                          )}
+
+                          {/* Col 4: Deduplicated Source Chips */}
+                          <div className="flex min-w-0 items-center justify-between gap-1.5">
+                            <span className="model-sources">
+                              {suite.sources.map((src, sIdx) => {
+                                const kind =
+                                  src.provenance === "first_party"
+                                    ? "lab"
+                                    : src.provenance === "third_party"
+                                      ? "third"
+                                      : "other"
+                                return (
+                                  <span
+                                    key={`${src.key}-${sIdx}`}
+                                    className={`model-src ${kind}`}
+                                    title={`${src.name} · ${kind === "lab" ? "the lab's own report" : kind === "third" ? "third party" : "relationship not stated"}`}
+                                  >
+                                    {src.name}
+                                  </span>
+                                )
+                              })}
+                            </span>
+                            <ChevronDown
+                              className="h-3.5 w-3.5 shrink-0 text-[color:var(--fg-muted)] transition-transform"
+                              style={{ transform: isOpen ? "rotate(0deg)" : "rotate(-90deg)" }}
+                            />
+                          </div>
+                        </div>
+
+                        {/* Expanded Indented Suite Drawer */}
+                        {isOpen && (
+                          <div
+                            className="suite-drawer"
+                            data-suite-drawer={suite.openSlug}
+                            style={{
+                              ["--suite-area" as string]: areaHex,
+                              borderBottom: isLast ? "none" : "1px solid var(--border-soft)",
+                            }}
+                          >
+                            <div className="suite-drawer-head">
+                              <div className="suite-drawer-meta">
+                                <span>
+                                  {suite.displayName} · {suite.subtasks.length} subtasks
+                                </span>
+                                {suite.subtaskSpread && (
+                                  <span>
+                                    · range {suite.subtaskSpread.minDisplay}–{suite.subtaskSpread.maxDisplay}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="suite-drawer-controls">
+                                {!embedReportedMetricsOnly && (
+                                  <div className="suite-seg-toggle" role="group" aria-label="Suite breakdown view">
+                                    <button
+                                      type="button"
+                                      className={drawerView === "matrix" ? "on" : ""}
+                                      onClick={() =>
+                                        setSuiteViewModeByKey((prev) => ({ ...prev, [suite.suiteKey]: "matrix" }))
+                                      }
+                                    >
+                                      Subtask Matrix
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className={drawerView === "strips" ? "on" : ""}
+                                      onClick={() =>
+                                        setSuiteViewModeByKey((prev) => ({ ...prev, [suite.suiteKey]: "strips" }))
+                                      }
+                                    >
+                                      Peer Dot-Strips
+                                    </button>
+                                  </div>
+                                )}
+                                <div className="suite-seg-toggle" role="group" aria-label="Sort subtasks">
+                                  {(["default", "score", "rank"] as const).map((modeKey) => (
+                                    <button
+                                      key={modeKey}
+                                      type="button"
+                                      className={drawerSort === modeKey ? "on" : ""}
+                                      onClick={() =>
+                                        setSuiteSortByKey((prev) => ({ ...prev, [suite.suiteKey]: modeKey }))
+                                      }
+                                    >
+                                      {modeKey === "default" ? "Default" : modeKey === "score" ? "Score ↓" : "Rank ↑"}
+                                    </button>
+                                  ))}
                                 </div>
                               </div>
-                              {/* Narrow layout: stacked label/value block */}
-                              <div className="px-1 py-2 sm:hidden">
-                                <div className="flex items-start justify-between gap-2">
+                            </div>
+
+                            {drawerView === "strips" && !embedReportedMetricsOnly ? (
+                              <div className="suite-peer-strip-list">
+                                {suite.officialAggregate && aggregateRaw && (
+                                  <div className="suite-peer-strip-row bg-[color:var(--bg-warm)]">
+                                    <Link
+                                      href={suite.officialAggregate.evalHref}
+                                      prefetch={false}
+                                      className="truncate text-[12px] font-semibold text-[color:var(--fg)] hover:text-[color:var(--accent)]"
+                                    >
+                                      Overall
+                                    </Link>
+                                    <span className="font-mono text-[12px] font-semibold tabular-nums text-[color:var(--fg)]">
+                                      {suite.officialAggregate.displayValue}
+                                    </span>
+                                    <div>
+                                      {aggregateInfo && fieldModelKey ? (
+                                        <InlineField benchmark={aggregateInfo} modelKey={fieldModelKey} />
+                                      ) : (
+                                        <span className="font-mono text-[10px] text-[color:var(--fg-subtle)]">—</span>
+                                      )}
+                                    </div>
+                                    <span className="text-right font-mono text-[11px] tabular-nums text-[color:var(--fg-muted)]">
+                                      {suite.officialAggregate.rank
+                                        ? `#${suite.officialAggregate.rank.position}/${suite.officialAggregate.rank.total}`
+                                        : "—"}
+                                    </span>
+                                  </div>
+                                )}
+                                {sortedSubtasks.map((sub) => {
+                                  const subInfo = sub.raw ? infoOf(sub.raw) : null
+                                  return (
+                                    <div key={sub.subtaskKey} className="suite-peer-strip-row">
+                                      <Link
+                                        href={sub.evalHref}
+                                        prefetch={false}
+                                        className="truncate text-[12px] text-[color:var(--fg)] hover:text-[color:var(--accent)]"
+                                      >
+                                        {sub.label}
+                                      </Link>
+                                      <span className="font-mono text-[12px] tabular-nums text-[color:var(--fg)]">
+                                        {sub.primary.displayValue}
+                                      </span>
+                                      <div>
+                                        {subInfo && fieldModelKey ? (
+                                          <InlineField benchmark={subInfo} modelKey={fieldModelKey} />
+                                        ) : (
+                                          <span className="font-mono text-[10px] text-[color:var(--fg-subtle)]">
+                                            not on 0–100% scale
+                                          </span>
+                                        )}
+                                      </div>
+                                      <span
+                                        className={`text-right font-mono text-[11px] tabular-nums ${
+                                          sub.primary.rank && sub.primary.rank.position === 1
+                                            ? "font-semibold text-[color:var(--accent)]"
+                                            : "text-[color:var(--fg-muted)]"
+                                        }`}
+                                      >
+                                        {sub.primary.rank
+                                          ? `#${sub.primary.rank.position}/${sub.primary.rank.total}`
+                                          : "—"}
+                                      </span>
+                                    </div>
+                                  )
+                                })}
+                              </div>
+                            ) : (
+                              <div className="suite-matrix-scroll">
+                                <table className="suite-matrix">
+                                  <thead>
+                                    <tr>
+                                      <th>Subtask</th>
+                                      <th className="num">
+                                        {suite.officialAggregate?.label || sortedSubtasks[0]?.primary.label || "Score"}
+                                      </th>
+                                      {suite.matrixColumns.map((col) => (
+                                        <th key={col.key} className="num">
+                                          {col.label}
+                                        </th>
+                                      ))}
+                                      <th className="num">Rank</th>
+                                      {!suite.sourcesUniform && <th>Source</th>}
+                                    </tr>
+                                  </thead>
+                                  <tbody>
+                                    {suite.officialAggregate && (
+                                      <tr className="is-overall">
+                                        <td>
+                                          <Link
+                                            href={suite.officialAggregate.evalHref}
+                                            prefetch={false}
+                                            className="text-[color:var(--fg)] underline-offset-2 hover:text-[color:var(--accent)] hover:underline"
+                                          >
+                                            Overall
+                                          </Link>
+                                        </td>
+                                        <td className="num">
+                                          <span className="suite-subtask-bar-cell">
+                                            {typeof suite.officialAggregate.canonicalValue === "number" && (
+                                              <span className="suite-subtask-bar" aria-hidden>
+                                                <span
+                                                  style={{
+                                                    width: `${Math.max(2, Math.min(100, suite.officialAggregate.canonicalValue * 100))}%`,
+                                                  }}
+                                                />
+                                              </span>
+                                            )}
+                                            <span>{suite.officialAggregate.displayValue}</span>
+                                          </span>
+                                        </td>
+                                        {suite.matrixColumns.map((col) => {
+                                          const hit =
+                                            col.role === "secondary"
+                                              ? suite.secondaryMetrics.find((m) => `sec:${m.label.toLowerCase()}` === col.key)
+                                              : suite.operational.find((m) => `op:${m.label.toLowerCase()}` === col.key)
+                                          return (
+                                            <td key={col.key} className="num text-[color:var(--fg-muted)]">
+                                              {hit ? (col.role === "operational" ? formatOperationalChip(hit) : hit.displayValue) : "—"}
+                                            </td>
+                                          )
+                                        })}
+                                        <td
+                                          className={`num ${
+                                            suite.officialAggregate.rank?.position === 1
+                                              ? "font-semibold text-[color:var(--accent)]"
+                                              : "text-[color:var(--fg-muted)]"
+                                          }`}
+                                        >
+                                          {suite.officialAggregate.rank
+                                            ? `#${suite.officialAggregate.rank.position}/${suite.officialAggregate.rank.total}`
+                                            : "—"}
+                                        </td>
+                                        {!suite.sourcesUniform && (
+                                          <td className="font-mono text-[10.5px] text-[color:var(--fg-muted)]">
+                                            {suite.officialAggregate.sourceName}
+                                          </td>
+                                        )}
+                                      </tr>
+                                    )}
+                                    {sortedSubtasks.map((sub) => {
+                                      const barPct =
+                                        typeof sub.primary.canonicalValue === "number"
+                                          ? Math.max(2, Math.min(100, sub.primary.canonicalValue * 100))
+                                          : null
+                                      return (
+                                        <tr key={sub.subtaskKey}>
+                                          <td>
+                                            <Link
+                                              href={sub.evalHref}
+                                              prefetch={false}
+                                              className="text-[color:var(--fg)] underline-offset-2 hover:text-[color:var(--accent)] hover:underline"
+                                            >
+                                              {sub.label}
+                                            </Link>
+                                          </td>
+                                          <td className="num">
+                                            <span className="suite-subtask-bar-cell">
+                                              {barPct != null && (
+                                                <span className="suite-subtask-bar" aria-hidden>
+                                                  <span style={{ width: `${barPct}%` }} />
+                                                </span>
+                                              )}
+                                              <span>{sub.primary.displayValue}</span>
+                                              {sub.uncertainty && Number.isFinite(sub.uncertainty.value) && (
+                                                <span className="suite-stderr">±{sub.uncertainty.displayValue}</span>
+                                              )}
+                                            </span>
+                                          </td>
+                                          {suite.matrixColumns.map((col) => {
+                                            const hit =
+                                              col.role === "secondary"
+                                                ? sub.secondary.find((m) => `sec:${m.label.toLowerCase()}` === col.key)
+                                                : sub.operational.find((m) => `op:${m.label.toLowerCase()}` === col.key)
+                                            return (
+                                              <td key={col.key} className="num text-[color:var(--fg-muted)]">
+                                                {hit ? (col.role === "operational" ? formatOperationalChip(hit) : hit.displayValue) : "—"}
+                                              </td>
+                                            )
+                                          })}
+                                          <td
+                                            className={`num ${
+                                              sub.primary.rank?.position === 1
+                                                ? "font-semibold text-[color:var(--accent)]"
+                                                : "text-[color:var(--fg-muted)]"
+                                            }`}
+                                          >
+                                            {sub.primary.rank
+                                              ? `#${sub.primary.rank.position}/${sub.primary.rank.total}`
+                                              : "—"}
+                                          </td>
+                                          {!suite.sourcesUniform && (
+                                            <td className="font-mono text-[10.5px] text-[color:var(--fg-muted)]">
+                                              {sub.sources.map((s) => s.name).join(", ")}
+                                            </td>
+                                          )}
+                                        </tr>
+                                      )
+                                    })}
+                                  </tbody>
+                                </table>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </Fragment>
+                    )
+                  }
+
+                  // ========================================================
+                  // Branch B: Compact Single-Task Row (~54-56px, with optional
+                  // inline secondary metric pivot chips & operational strip)
+                  // ========================================================
+                  const row = suite.singleRaw!
+                  const fmt = (v: number) => fmtRowScore(row, v)
+                  const isSingle = row.appearances.length < 2
+                  const parts = row.appearances[0]?.parts ?? null
+                  const hasNumber = Number.isFinite(row.mean)
+                  const standing = lookup(standings, row)
+                  const strongText = isSingle
+                    ? "text-[color:var(--fg-muted)]"
+                    : "text-[color:var(--fg)]"
+                  const info = infoOf(row)
+                  const activePivotId = activePivotBySuite[suite.suiteKey] ?? null
+                  const activePivotReading = activePivotId
+                    ? suite.secondaryMetrics.find((m) => m.metricId === activePivotId) ?? null
+                    : null
+                  const shownScoreText = activePivotReading
+                    ? activePivotReading.displayValue
+                    : hasNumber
+                      ? fmt(row.mean)
+                      : partsCountLabel(parts?.length ?? 0)
+                  const shownMetricSub = activePivotReading ? activePivotReading.label : info?.metric
+
+                  return (
+                    <Fragment key={`overlap-${row.rowKey}`}>
+                      {startsGroup && (
+                        <div className="model-group-head">
+                          {suite.category !== "general" && (
+                            <span className="area-dot" style={{ background: areaHex }} />
+                          )}
+                          {categoryLabel(suite.category)}
+                          <span>{suiteCategoryCounts.get(suite.category)}</span>
+                        </div>
+                      )}
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => toggleOverlapRow(row.rowKey)}
+                        onKeyDown={(e) => {
+                          if (e.target !== e.currentTarget) return
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault()
+                            toggleOverlapRow(row.rowKey)
+                          }
+                        }}
+                        aria-expanded={isOpen}
+                        className={`grid w-full ${listGrid} model-row-compact gap-3 text-left transition-colors hover:bg-[color:var(--bg-warm)]`}
+                        style={{
+                          borderBottom:
+                            isLast && !isOpen ? "none" : "1px solid var(--border-soft)",
+                        }}
+                      >
+                        <div className="min-w-0">
+                          <div className={`truncate text-[13px] font-semibold ${strongText}`}>
+                            {(() => {
+                              const href = info?.href ?? `/evals/${routeIdToPath(row.appearances[0]?.evalSummaryId ?? row.canonicalKey)}`
+                              const link = (
+                                <Link
+                                  href={href}
+                                  prefetch={false}
+                                  className="model-bench-name"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  {info?.name ?? row.canonicalDisplayName}
+                                </Link>
+                              )
+                              return info ? (
+                                <SignalTooltip content={<BenchmarkHoverCard info={info} />} contentClassName="max-w-[26rem]">
+                                  {link}
+                                </SignalTooltip>
+                              ) : (
+                                link
+                              )
+                            })()}
+                          </div>
+                          {suite.operational.length > 0 && (
+                            <div className="suite-op-strip">
+                              {suite.operational.slice(0, 3).map((op, i) => (
+                                <Fragment key={`${op.metricId}-${i}`}>
+                                  {i > 0 && <span className="dot-sep">·</span>}
+                                  <span title={`${op.label}: ${op.displayValue}`}>
+                                    {formatOperationalChip(op)}
+                                  </span>
+                                </Fragment>
+                              ))}
+                            </div>
+                          )}
+                          {suite.secondaryMetrics.length > 0 && (
+                            <div className="suite-pivot-chips" onClick={(e) => e.stopPropagation()}>
+                              <button
+                                type="button"
+                                className={`suite-pivot-chip${activePivotId === null ? " on" : ""}`}
+                                onClick={() =>
+                                  setActivePivotBySuite((prev) => ({ ...prev, [suite.suiteKey]: null }))
+                                }
+                              >
+                                {info?.metric ?? row.appearances[0]?.metricName ?? "Primary"}
+                              </button>
+                              {suite.secondaryMetrics.slice(0, 3).map((sec) => (
+                                <button
+                                  key={sec.metricId}
+                                  type="button"
+                                  className={`suite-pivot-chip${activePivotId === sec.metricId ? " on" : ""}`}
+                                  onClick={() =>
+                                    setActivePivotBySuite((prev) => ({
+                                      ...prev,
+                                      [suite.suiteKey]: prev[suite.suiteKey] === sec.metricId ? null : sec.metricId,
+                                    }))
+                                  }
+                                  title={`Pivot score cell to ${sec.label}`}
+                                >
+                                  {sec.label} {sec.displayValue}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                        <div className={`min-w-0 font-mono text-[12px] tabular-nums ${strongText}`}>
+                          <div className="suite-score-head">
+                            <span className="suite-score-val">{shownScoreText}</span>
+                            {suite.uncertainty && !activePivotReading && Number.isFinite(suite.uncertainty.value) && (
+                              <span className="suite-stderr">±{suite.uncertainty.displayValue}</span>
+                            )}
+                            {standing && !activePivotReading && (
+                              <span className={`text-[11px] ${standing.rank <= 3 ? "model-rank top" : "model-rank"}`}>
+                                #{standing.rank}
+                                <span>/{standing.total}</span>
+                              </span>
+                            )}
+                          </div>
+                          {(shownMetricSub || (hasNumber && !isSingle) || (hasNumber && parts)) && (
+                            <div className="suite-score-sub">
+                              {shownMetricSub}
+                              {hasNumber && !isSingle && !activePivotReading && (
+                                <span>
+                                  {shownMetricSub ? " · " : ""}
+                                  {fmt(row.min)}–{fmt(row.max)} ({row.appearances.length} src)
+                                </span>
+                              )}
+                              {hasNumber && parts && !activePivotReading && (
+                                <span>
+                                  {shownMetricSub ? " · " : ""}
+                                  {partsMeanLabel(parts.length)}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                        {!embedReportedMetricsOnly && (
+                          <div className="self-center">
+                            {info && fieldModelKey ? (
+                              <InlineField benchmark={info} modelKey={fieldModelKey} />
+                            ) : !standingsLoaded ? (
+                              <span className="mchart-plot inline loading" aria-label="Loading" />
+                            ) : (
+                              <span
+                                className="font-mono text-[10px] text-[color:var(--fg-subtle)]"
+                                title="This score is on a different metric from the benchmark's main leaderboard, or not on a 0–100% scale, so it cannot be placed among the other models."
+                              >
+                                not comparable on the main metric
+                              </span>
+                            )}
+                          </div>
+                        )}
+                        <div className="flex min-w-0 items-center justify-between gap-1.5">
+                          <span className="model-sources">
+                            {row.appearances.map((a, i) => {
+                              const rel = relationshipByEvalId.get(a.evalSummaryId)
+                              const kind = rel === "first_party" ? "lab" : rel === "third_party" ? "third" : "other"
+                              return (
+                                <span
+                                  key={`${a.familyKey}-${i}`}
+                                  className={`model-src ${kind}`}
+                                  title={`${a.familyName}: ${a.displayScore || "—"} · ${
+                                    kind === "lab" ? "the lab's own report" : kind === "third" ? "third party" : "relationship not stated"
+                                  }`}
+                                >
+                                  {a.familyName}
+                                </span>
+                              )
+                            })}
+                          </span>
+                          <ChevronDown
+                            className="h-3.5 w-3.5 shrink-0 text-[color:var(--fg-muted)] transition-transform"
+                            style={{ transform: isOpen ? "rotate(0deg)" : "rotate(-90deg)" }}
+                          />
+                        </div>
+                      </div>
+                      {isOpen && (
+                        <div
+                          className="bg-[color:var(--bg-warm)] px-3 py-2"
+                          style={{
+                            borderBottom: isLast ? "none" : "1px solid var(--border-soft)",
+                          }}
+                        >
+                          {info && !embedReportedMetricsOnly && (
+                            <div className="mb-1 flex justify-end">
+                              <EmbedButton
+                                embedPath={`/embed/eval/strip/${encodeURIComponent(info.id)}?model=${encodeURIComponent(routeIdToPath(standingsRouteId))}`}
+                                label={`${info.name} strip`}
+                                defaultHeight={190}
+                                size="sm"
+                              />
+                            </div>
+                          )}
+                          <div className="hidden grid-cols-[minmax(0,1.8fr)_minmax(0,0.9fr)_minmax(0,0.9fr)_minmax(0,0.9fr)_minmax(0,1.6fr)] items-center gap-3 px-1 py-1.5 font-mono text-[10px] uppercase tracking-[0.15em] text-[color:var(--fg-subtle)] sm:grid">
+                            <div>Source</div>
+                            <div>Score</div>
+                            <div>Temperature</div>
+                            <div>Max tokens</div>
+                            <div>Flags</div>
+                          </div>
+                          {row.appearances.map((app) => {
+                            const notReported = (
+                              <span className="text-[color:var(--fg-subtle)]">not reported</span>
+                            )
+                            const sourceNode =
+                              app.sourceKind === "comparison-index" && app.evalSummaryId ? (
+                                <Link
+                                  href={`/evals/${routeIdToPath(app.evalSummaryId)}?from=${encodeURIComponent(effectiveDetailHref)}${metricLinkSuffix}`}
+                                  prefetch={false}
+                                  className="ec-tag outline hover:border-[color:var(--accent)] hover:text-[color:var(--accent)] transition-colors"
+                                  style={{ fontSize: 10 }}
+                                  title={`${app.familyName} · ${app.metricName} — view eval`}
+                                >
+                                  {app.familyName}
+                                </Link>
+                              ) : (
+                                <span
+                                  className="text-[12px] text-[color:var(--fg-muted)]"
+                                  title={`${app.familyName} · ${app.metricName}`}
+                                >
+                                  {app.familyName}
+                                </span>
+                              )
+                            const scoreNode = Number.isFinite(app.score)
+                              ? fmt(app.score)
+                              : partsCountLabel(app.parts?.length ?? 0)
+                            const temperatureNode =
+                              app.temperature != null
+                                ? Number.isInteger(app.temperature)
+                                  ? app.temperature.toFixed(1)
+                                  : app.temperature
+                                : notReported
+                            const maxTokensNode =
+                              app.maxTokens != null ? app.maxTokens : notReported
+                            const flagsNode = (
+                              <RowFlagSquares annotations={app.annotations} />
+                            )
+                            return (
+                              <div
+                                key={`${row.rowKey}::${app.familyKey}::${app.evalSummaryId}`}
+                                className="border-t border-[color:var(--border-soft)]"
+                              >
+                                <div className="hidden grid-cols-[minmax(0,1.8fr)_minmax(0,0.9fr)_minmax(0,0.9fr)_minmax(0,0.9fr)_minmax(0,1.6fr)] items-center gap-3 px-1 py-2 sm:grid">
                                   <div className="min-w-0">{sourceNode}</div>
-                                  <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
+                                  <div className="font-mono text-[12px] tabular-nums text-[color:var(--fg)]">
+                                    {scoreNode}
+                                  </div>
+                                  <div className="font-mono text-[11px] tabular-nums text-[color:var(--fg-muted)]">
+                                    {temperatureNode}
+                                  </div>
+                                  <div className="font-mono text-[11px] tabular-nums text-[color:var(--fg-muted)]">
+                                    {maxTokensNode}
+                                  </div>
+                                  <div className="flex flex-wrap items-center gap-1">
                                     {flagsNode}
                                   </div>
                                 </div>
-                                <dl className="mt-1.5 grid grid-cols-[88px_minmax(0,1fr)] gap-x-3 gap-y-1">
-                                  <dt className="font-mono text-[10px] uppercase tracking-[0.15em] text-[color:var(--fg-subtle)]">
-                                    Score
-                                  </dt>
-                                  <dd className="font-mono text-[12px] tabular-nums text-[color:var(--fg)]">
-                                    {scoreNode}
-                                  </dd>
-                                  <dt className="font-mono text-[10px] uppercase tracking-[0.15em] text-[color:var(--fg-subtle)]">
-                                    Temperature
-                                  </dt>
-                                  <dd className="font-mono text-[11px] tabular-nums text-[color:var(--fg-muted)]">
-                                    {temperatureNode}
-                                  </dd>
-                                  <dt className="font-mono text-[10px] uppercase tracking-[0.15em] text-[color:var(--fg-subtle)]">
-                                    Max tokens
-                                  </dt>
-                                  <dd className="font-mono text-[11px] tabular-nums text-[color:var(--fg-muted)]">
-                                    {maxTokensNode}
-                                  </dd>
-                                </dl>
-                              </div>
-                              {(app.parts ?? app.ownEvalParts) && (() => {
-                                const partList = (app.parts ?? app.ownEvalParts)!
-                                const isPartsAverage = Boolean(app.parts)
-                                const partHeading = isPartsAverage
-                                  ? Number.isFinite(app.score)
-                                    ? `Component parts (${partList.length} · averaged into ${fmt(app.score)})`
+                                <div className="px-1 py-2 sm:hidden">
+                                  <div className="flex items-start justify-between gap-2">
+                                    <div className="min-w-0">{sourceNode}</div>
+                                    <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
+                                      {flagsNode}
+                                    </div>
+                                  </div>
+                                  <dl className="mt-1.5 grid grid-cols-[88px_minmax(0,1fr)] gap-x-3 gap-y-1">
+                                    <dt className="font-mono text-[10px] uppercase tracking-[0.15em] text-[color:var(--fg-subtle)]">
+                                      Score
+                                    </dt>
+                                    <dd className="font-mono text-[12px] tabular-nums text-[color:var(--fg)]">
+                                      {scoreNode}
+                                    </dd>
+                                    <dt className="font-mono text-[10px] uppercase tracking-[0.15em] text-[color:var(--fg-subtle)]">
+                                      Temperature
+                                    </dt>
+                                    <dd className="font-mono text-[11px] tabular-nums text-[color:var(--fg-muted)]">
+                                      {temperatureNode}
+                                    </dd>
+                                    <dt className="font-mono text-[10px] uppercase tracking-[0.15em] text-[color:var(--fg-subtle)]">
+                                      Max tokens
+                                    </dt>
+                                    <dd className="font-mono text-[11px] tabular-nums text-[color:var(--fg-muted)]">
+                                      {maxTokensNode}
+                                    </dd>
+                                  </dl>
+                                </div>
+                                {(app.parts ?? app.ownEvalParts) && (() => {
+                                  const partList = (app.parts ?? app.ownEvalParts)!
+                                  const isPartsAverage = Boolean(app.parts)
+                                  const partHeading = isPartsAverage
+                                    ? Number.isFinite(app.score)
+                                      ? `Component parts (${partList.length} · averaged into ${fmt(app.score)})`
+                                      : `Component parts (${partList.length})`
                                     : `Component parts (${partList.length})`
-                                  : `Component parts (${partList.length})`
-                                return (
-                                  <div
-                                    data-overlap-parts-panel=""
-                                    className="ml-3 mr-1 mb-2.5 mt-0.5 border border-[color:var(--border-soft)] border-l-2 border-l-[color:var(--border-strong)] bg-[color:var(--bg)] px-3 py-2"
-                                  >
-                                    <div className="mb-1.5 flex items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-[0.14em] text-[color:var(--fg-subtle)]">
-                                      <span>{partHeading}</span>
-                                    </div>
-                                    <div className="hidden grid-cols-[minmax(0,2fr)_minmax(0,1.1fr)_minmax(0,0.8fr)_minmax(0,0.8fr)] items-center gap-3 border-b border-[color:var(--border-soft)] pb-1 font-mono text-[9.5px] uppercase tracking-[0.14em] text-[color:var(--fg-subtle)] sm:grid">
-                                      <div>Part</div>
-                                      <div>Metric</div>
-                                      <div className="text-right">Score</div>
-                                      <div className="text-right">Rank</div>
-                                    </div>
-                                    <ul className="divide-y divide-[color:var(--border-soft)]">
-                                      {partList.map((part) => (
-                                        <li
-                                          key={part.evalSummaryId}
-                                          className="py-1.5 text-[12px]"
-                                        >
-                                          {/* Wide layout: aligned with inner Part / Metric / Score / Rank headers */}
-                                          <div className="hidden grid-cols-[minmax(0,2fr)_minmax(0,1.1fr)_minmax(0,0.8fr)_minmax(0,0.8fr)] items-baseline gap-3 sm:grid">
-                                            <Link
-                                              href={`/evals/${routeIdToPath(part.evalSummaryId)}?from=${encodeURIComponent(effectiveDetailHref)}${metricLinkSuffix}`}
-                                              className="truncate text-[color:var(--fg)] underline-offset-2 hover:text-[color:var(--accent)] hover:underline"
-                                            >
-                                              {part.name}
-                                            </Link>
-                                            <span className="truncate font-mono text-[11px] text-[color:var(--fg-muted)]">
-                                              {part.metricName}
-                                            </span>
-                                            <span className="text-right font-mono tabular-nums text-[color:var(--fg)]">
-                                              {part.displayScore}
-                                            </span>
-                                            <span className="text-right font-mono text-[11px] tabular-nums text-[color:var(--fg-muted)]">
-                                              {part.rank ? `#${part.rank.position}/${part.rank.total}` : "—"}
-                                            </span>
-                                          </div>
-                                          {/* Narrow layout */}
-                                          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 sm:hidden">
-                                            <Link
-                                              href={`/evals/${routeIdToPath(part.evalSummaryId)}?from=${encodeURIComponent(effectiveDetailHref)}${metricLinkSuffix}`}
-                                              className="min-w-0 truncate text-[color:var(--fg)] hover:text-[color:var(--accent)]"
-                                            >
-                                              {part.name}
-                                            </Link>
-                                            <span className="shrink-0 font-mono tabular-nums text-[color:var(--fg)]">
-                                              {part.displayScore}
-                                            </span>
-                                            <div className="flex w-full items-center justify-between font-mono text-[10.5px] text-[color:var(--fg-muted)]">
-                                              <span className="truncate">{part.metricName}</span>
-                                              <span className="shrink-0 tabular-nums">
+                                  return (
+                                    <div
+                                      data-overlap-parts-panel=""
+                                      className="ml-3 mr-1 mb-2.5 mt-0.5 border border-[color:var(--border-soft)] border-l-2 border-l-[color:var(--border-strong)] bg-[color:var(--bg)] px-3 py-2"
+                                    >
+                                      <div className="mb-1.5 flex items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-[0.14em] text-[color:var(--fg-subtle)]">
+                                        <span>{partHeading}</span>
+                                      </div>
+                                      <div className="hidden grid-cols-[minmax(0,2fr)_minmax(0,1.1fr)_minmax(0,0.8fr)_minmax(0,0.8fr)] items-center gap-3 border-b border-[color:var(--border-soft)] pb-1 font-mono text-[9.5px] uppercase tracking-[0.14em] text-[color:var(--fg-subtle)] sm:grid">
+                                        <div>Part</div>
+                                        <div>Metric</div>
+                                        <div className="text-right">Score</div>
+                                        <div className="text-right">Rank</div>
+                                      </div>
+                                      <ul className="divide-y divide-[color:var(--border-soft)]">
+                                        {partList.map((part) => (
+                                          <li
+                                            key={part.evalSummaryId}
+                                            className="py-1.5 text-[12px]"
+                                          >
+                                            <div className="hidden grid-cols-[minmax(0,2fr)_minmax(0,1.1fr)_minmax(0,0.8fr)_minmax(0,0.8fr)] items-baseline gap-3 sm:grid">
+                                              <Link
+                                                href={`/evals/${routeIdToPath(part.evalSummaryId)}?from=${encodeURIComponent(effectiveDetailHref)}${metricLinkSuffix}`}
+                                                prefetch={false}
+                                                className="truncate text-[color:var(--fg)] underline-offset-2 hover:text-[color:var(--accent)] hover:underline"
+                                              >
+                                                {part.name}
+                                              </Link>
+                                              <span className="truncate font-mono text-[11px] text-[color:var(--fg-muted)]">
+                                                {part.metricName}
+                                              </span>
+                                              <span className="text-right font-mono tabular-nums text-[color:var(--fg)]">
+                                                {part.displayScore}
+                                              </span>
+                                              <span className="text-right font-mono text-[11px] tabular-nums text-[color:var(--fg-muted)]">
                                                 {part.rank ? `#${part.rank.position}/${part.rank.total}` : "—"}
                                               </span>
                                             </div>
-                                          </div>
-                                        </li>
-                                      ))}
-                                    </ul>
-                                  </div>
-                                )
-                              })()}
-                              <RunProtocolSummary
-                                collectionId={app.collectionId}
-                                protocolCondition={app.protocolCondition}
-                                familyKey={
-                                  app.studyFamilyKey && topLevelFamilyKeys.has(app.studyFamilyKey)
-                                    ? app.studyFamilyKey
-                                    : null
-                                }
-                                evalSummaryId={app.evalSummaryId}
-                                collections={summary.collections}
-                              />
-                            </div>
-                          )
-                        })}
-                      </div>
-                    )}
-                  </Fragment>
-                )
-              })}
-            </div>
+                                            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 sm:hidden">
+                                              <Link
+                                                href={`/evals/${routeIdToPath(part.evalSummaryId)}?from=${encodeURIComponent(effectiveDetailHref)}${metricLinkSuffix}`}
+                                                prefetch={false}
+                                                className="min-w-0 truncate text-[color:var(--fg)] hover:text-[color:var(--accent)]"
+                                              >
+                                                {part.name}
+                                              </Link>
+                                              <span className="shrink-0 font-mono tabular-nums text-[color:var(--fg)]">
+                                                {part.displayScore}
+                                              </span>
+                                              <div className="flex w-full items-center justify-between font-mono text-[10.5px] text-[color:var(--fg-muted)]">
+                                                <span className="truncate">{part.metricName}</span>
+                                                <span className="shrink-0 tabular-nums">
+                                                  {part.rank ? `#${part.rank.position}/${part.rank.total}` : "—"}
+                                                </span>
+                                              </div>
+                                            </div>
+                                          </li>
+                                        ))}
+                                      </ul>
+                                    </div>
+                                  )
+                                })()}
+                                <RunProtocolSummary
+                                  collectionId={app.collectionId}
+                                  protocolCondition={app.protocolCondition}
+                                  familyKey={
+                                    app.studyFamilyKey && topLevelFamilyKeys.has(app.studyFamilyKey)
+                                      ? app.studyFamilyKey
+                                      : null
+                                  }
+                                  evalSummaryId={app.evalSummaryId}
+                                  collections={summary.collections}
+                                />
+                              </div>
+                            )
+                          })}
+                        </div>
+                      )}
+                    </Fragment>
+                  )
+                })}
+              </div>
+            </>
           )
         })() : filteredBenchmarkGroups.length === 0 ||
         (benchmarkViewMode === "grid" && plotboxUnits.length === 0) ? (
@@ -7730,6 +8528,7 @@ export function BenchmarkDeepDiveDialogPanel({
                   <Link
                     key={`${entry.canonicalDisplayName}::${app.evalSummaryId}`}
                     href={`/evals/${routeIdToPath(app.evalSummaryId)}${qs ? `?${qs}` : ""}`}
+                    prefetch={false}
                     className="flex items-center justify-between gap-4 border-r border-b border-[color:var(--border-soft)] px-3 py-2 transition-colors hover:bg-[color:var(--bg-warm)]"
                     style={{
                       background: app.isCurrent ? "var(--bg-warm)" : "var(--bg)",
@@ -8003,7 +8802,7 @@ export function BenchmarkDeepDiveDialogPanel({
         })()}
 
         <div className="flex justify-end border-t border-[color:var(--border-soft)] pt-4">
-          <Link href={group.evalDetailHref} className="btn-ec outline">
+          <Link href={group.evalDetailHref} prefetch={false} className="btn-ec outline">
             View full leaderboard
           </Link>
         </div>
