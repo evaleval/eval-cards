@@ -1,6 +1,6 @@
 "use client"
 
-import { useMemo, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 
 import { LabLogo } from "@/components/lab-logo"
@@ -162,10 +162,31 @@ type SortKey = "recent" | "first" | "models" | "status"
 
 const STATUS_ORDER: Record<LifecycleStatus, number> = { "In use": 0, Fading: 1, Dropped: 2 }
 const ROW_H = 54
+const DEFAULT_TRACK_WIDTH = 820
+export const REIGN_LOGO_MIN_PX = 24
+export const REIGN_LABEL_MIN_PX = 52
 
 function monthLabel(month: string): string {
   const d = new Date(`${month}-01T00:00:00Z`)
   return d.toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" })
+}
+
+function reignDatesLabel(months: readonly string[], reign: Reign): string {
+  const start = monthLabel(months[reign.start])
+  if (reign.end <= reign.start) return start
+  const end = reign.end === months.length - 1 ? "now" : monthLabel(months[reign.end])
+  return `${start} – ${end}`
+}
+
+function reignBestScore(row: LifecycleRow, reign: Reign): number | null {
+  let max: number | null = null
+  for (let i = reign.start; i <= reign.end; i++) {
+    const v = row.best[i]
+    if (typeof v === "number" && Number.isFinite(v) && (max == null || v > max)) {
+      max = v
+    }
+  }
+  return max
 }
 
 export interface Reign {
@@ -322,7 +343,23 @@ export function LifecycleChart({
   }, [rows, shownSet, headroomFilter, query])
   const [hoverMonth, setHoverMonth] = useState<number | null>(null)
   const [hoverRow, setHoverRow] = useState<string | null>(null)
+  const [hoverReign, setHoverReign] = useState<{ rowId: string; reign: Reign } | null>(null)
+  const [trackWidth, setTrackWidth] = useState<number>(DEFAULT_TRACK_WIDTH)
   const trackRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const el = trackRef.current
+    if (!el) return
+    const update = () => {
+      const width = el.getBoundingClientRect().width
+      if (width > 0) setTrackWidth(width)
+    }
+    update()
+    if (typeof ResizeObserver === "undefined") return
+    const observer = new ResizeObserver(update)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
 
   const visible = useMemo(() => {
     let list: LifecycleRow[]
@@ -487,6 +524,7 @@ export function LifecycleChart({
         onMouseLeave={() => {
           setHoverMonth(null)
           setHoverRow(null)
+          setHoverReign(null)
         }}
       >
         {/* Year axis + the shared track geometry every row lines up with. */}
@@ -537,7 +575,7 @@ export function LifecycleChart({
               <div
                 key={row.id}
                 className={`life-grid life-row${focused ? " focus" : ""}`}
-                style={{ height: measure === "best" ? ROW_H + 22 : ROW_H, animationDelay: `${Math.min(rowIndex, 20) * 18}ms` }}
+                style={{ height: measure === "best" ? ROW_H + 24 : ROW_H, animationDelay: `${Math.min(rowIndex, 20) * 18}ms` }}
                 onMouseEnter={() => setHoverRow(row.id)}
               >
                 <span className="life-label-wrap">
@@ -628,21 +666,59 @@ export function LifecycleChart({
                     // starts where a model beat the standing record.
                     <div className="life-reigns">
                       {reignsOf(row, leaderCatalog).map((reign, i) => {
+                        const reignMonths = reign.end - reign.start + 1
+                        const reignWidthPx =
+                          months.length > 0 ? (reignMonths / months.length) * trackWidth : 0
+                        const showLogo = reignWidthPx >= REIGN_LOGO_MIN_PX
+                        const showLabel = reignWidthPx >= REIGN_LABEL_MIN_PX
+                        const isDirectHover =
+                          hoverReign?.rowId === row.id &&
+                          hoverReign.reign.start === reign.start &&
+                          hoverReign.reign.end === reign.end
                         const current =
-                          hoverMonth != null && hoverMonth >= reign.start && hoverMonth <= reign.end
+                          isDirectHover ||
+                          (hoverReign == null &&
+                            hoverMonth != null &&
+                            hoverMonth >= reign.start &&
+                            hoverMonth <= reign.end)
+                        const bestScore = reignBestScore(row, reign)
+                        const dates = reignDatesLabel(months, reign)
+                        const tooltip = [
+                          reign.model,
+                          reign.developer,
+                          dates,
+                          bestScore != null ? `Best ${(bestScore * 100).toFixed(1)}%` : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")
                         return (
                           <span
                             key={`${reign.model}-${reign.start}`}
-                            className={`life-reign${i % 2 ? " alt" : ""}${current ? " on" : ""}`}
+                            className={`life-reign${i % 2 ? " alt" : ""}${current ? " on" : ""}${showLogo && !showLabel ? " icon-only" : ""}`}
                             style={{
                               left: `${(reign.start / months.length) * 100}%`,
-                              width: `${((reign.end - reign.start + 1) / months.length) * 100}%`,
+                              width: `${(reignMonths / months.length) * 100}%`,
                               ["--reign" as string]: color,
                             }}
-                            title={`${reign.model}${reign.developer ? ` (${reign.developer})` : ""} led from ${monthLabel(months[reign.start])}${reign.end > reign.start ? ` to ${reign.end === months.length - 1 ? "now" : monthLabel(months[reign.end])}` : ""}`}
+                            title={tooltip}
+                            onMouseEnter={() => {
+                              setHoverRow(row.id)
+                              setHoverReign({ rowId: row.id, reign })
+                            }}
+                            onMouseLeave={() => {
+                              setHoverReign((cur) =>
+                                cur?.rowId === row.id && cur.reign.start === reign.start ? null : cur,
+                              )
+                            }}
                           >
-                            <LabLogo developer={reign.developer} size={14} className="ml-1" />
-                            <span>{reign.model}</span>
+                            {showLogo && (
+                              <LabLogo
+                                developer={reign.developer}
+                                size={16}
+                                className={showLabel ? "ml-1" : undefined}
+                              />
+                            )}
+                            {showLabel && <span className="life-reign-label">{reign.model}</span>}
                           </span>
                         )
                       })}
@@ -691,40 +767,59 @@ export function LifecycleChart({
             <span className="area-dot" style={{ background: areaColor(focusRow.area) }} />
             <strong>{focusRow.name}</strong>
             <span>
-              {focusHeadroom ? focusHeadroom.badgeLabel : focusRow.status.toLowerCase()} · first used{" "}
-              {monthLabel(months[focusRow.firstMonth])} · {focusRow.totalModels.toLocaleString()} models all
-              time
-              {typeof focusRow.saturationIndex === "number"
-                ? ` · S ${Math.round(focusRow.saturationIndex * 100)}%`
-                : ""}
-              {focusRow.passed85 == null
-                ? " · no model has reached 85%"
-                : focusRow.passed85 < 0
-                  ? " · passed 85% before 2023"
-                  : ` · first 85% in ${monthLabel(months[focusRow.passed85])}${(() => {
-                      const leader85 = leaderAt(focusRow, focusRow.passed85, leaderCatalog)
-                      return leader85 ? ` by ${leader85.model}` : ""
-                    })()}`}
-              {hoverMonth != null && (() => {
-                const hoverLeader = leaderAt(focusRow, hoverMonth, leaderCatalog)
-                return (
-                  <>
-                    {" "}
-                    · {monthLabel(months[hoverMonth])}: {focusRow.models[hoverMonth]}{" "}
-                    {focusRow.models[hoverMonth] === 1 ? "model" : "models"}, best so far{" "}
-                    {focusRow.best[hoverMonth] != null
-                      ? `${(focusRow.best[hoverMonth]! * 100).toFixed(1)}%`
-                      : "—"}
-                    {hoverLeader && (
+              {hoverReign && hoverReign.rowId === focusRow.id ? (
+                (() => {
+                  const reign = hoverReign.reign
+                  const bestScore = reignBestScore(focusRow, reign)
+                  return (
+                    <>
+                      <strong>{reign.model}</strong>
+                      {reign.developer ? ` · ${reign.developer}` : ""} ·{" "}
+                      {reignDatesLabel(months, reign)}
+                      {bestScore != null ? ` · Best ${(bestScore * 100).toFixed(1)}%` : ""}
+                      {" · "}
+                      {focusHeadroom ? focusHeadroom.badgeLabel : focusRow.status.toLowerCase()}
+                    </>
+                  )
+                })()
+              ) : (
+                <>
+                  {focusHeadroom ? focusHeadroom.badgeLabel : focusRow.status.toLowerCase()} · first used{" "}
+                  {monthLabel(months[focusRow.firstMonth])} · {focusRow.totalModels.toLocaleString()} models all
+                  time
+                  {typeof focusRow.saturationIndex === "number"
+                    ? ` · S ${Math.round(focusRow.saturationIndex * 100)}%`
+                    : ""}
+                  {focusRow.passed85 == null
+                    ? " · no model has reached 85%"
+                    : focusRow.passed85 < 0
+                      ? " · passed 85% before 2023"
+                      : ` · first 85% in ${monthLabel(months[focusRow.passed85])}${(() => {
+                          const leader85 = leaderAt(focusRow, focusRow.passed85, leaderCatalog)
+                          return leader85 ? ` by ${leader85.model}` : ""
+                        })()}`}
+                  {hoverMonth != null && (() => {
+                    const hoverLeader = leaderAt(focusRow, hoverMonth, leaderCatalog)
+                    return (
                       <>
                         {" "}
-                        held by <strong>{hoverLeader.model}</strong>
-                        {hoverLeader.developer ? ` (${hoverLeader.developer})` : ""}
+                        · {monthLabel(months[hoverMonth])}: {focusRow.models[hoverMonth]}{" "}
+                        {focusRow.models[hoverMonth] === 1 ? "model" : "models"}, best so far{" "}
+                        {focusRow.best[hoverMonth] != null
+                          ? `${(focusRow.best[hoverMonth]! * 100).toFixed(1)}%`
+                          : "—"}
+                        {hoverLeader && (
+                          <>
+                            {" "}
+                            held by <strong>{hoverLeader.model}</strong>
+                            {hoverLeader.developer ? ` (${hoverLeader.developer})` : ""}
+                          </>
+                        )}
                       </>
-                    )}
-                  </>
-                )
-              })()}
+                    )
+                  })()}
+                </>
+              )}
             </span>
           </>
         ) : (

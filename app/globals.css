@@ -1958,16 +1958,65 @@
   );
 }
 
-/* Benchmark rows: comfortable 58-64px height with 3px area accent border. */
+/* Responsive table wrapper: zero overflow on desktop, smooth scroll on narrow viewports. */
+.ec-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Benchmark rows: fixed-layout table fitting 100% inside the viewport on desktop. */
+.bench-table {
+  table-layout: fixed;
+  width: 100%;
+}
+.bench-col-name { width: auto; }
+.bench-col-category { width: 14.5%; }
+.bench-col-sources { width: 19%; }
+.bench-col-models { width: 86px; }
+.bench-col-newest { width: 148px; }
+.bench-col-signals { width: 114px; }
+@media (max-width: 959px) {
+  .bench-table {
+    min-width: 720px;
+  }
+}
+@media (max-width: 767px) {
+  .bench-table {
+    min-width: 600px;
+  }
+  .bench-col-sources { width: 26%; }
+}
 .bench-table td {
   vertical-align: middle;
-  padding: 12px 16px;
+  padding: 12px 12px;
 }
 .bench-table th {
-  padding: 11px 16px;
+  padding: 11px 12px;
+  white-space: nowrap;
 }
-.bench-sources { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; }
-.bench-sources .bench-chip { max-width: 140px; flex: 0 1 auto; }
+.bench-table th:first-child,
+.bench-table td:first-child {
+  padding-left: 16px;
+}
+.bench-table th:last-child,
+.bench-table td:last-child {
+  padding-right: 16px;
+}
+.bench-sources {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+.bench-sources .bench-chip {
+  min-width: 0;
+  max-width: 100%;
+  flex: 0 1 auto;
+}
 .bench-sources .bench-chip.more { flex: none; }
 .bench-table tbody tr.bench-row {
   cursor: pointer;
@@ -1984,6 +2033,8 @@
   line-height: 1.35;
   color: var(--fg);
   text-decoration: none;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .bench-row:hover .bench-name { color: var(--accent-hover); }
 .bench-name:focus-visible {
@@ -2024,6 +2075,9 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   padding: 3px 9px;
   border: 1px solid color-mix(in srgb, var(--pill-area, var(--border)) 30%, var(--border));
   border-radius: 4px;
@@ -2085,7 +2139,8 @@
   margin-top: 5px;
   background: var(--bg-subtle);
   position: relative;
-  min-width: 56px;
+  width: 100%;
+  min-width: 0;
   border-radius: 2px;
   overflow: hidden;
 }
@@ -2252,6 +2307,9 @@
   color: var(--fg-muted);
   text-decoration: none;
   white-space: nowrap;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   transition: border-color 0.15s ease, color 0.15s ease;
 }
 .bench-version:hover { border-color: var(--accent); color: var(--fg); }
@@ -3246,7 +3304,7 @@
 .life-chart:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
 .life-grid {
   display: grid;
-  grid-template-columns: 220px minmax(0, 1fr) 156px;
+  grid-template-columns: 204px minmax(0, 1fr) 172px;
   gap: 16px;
 }
 .life-years { position: relative; height: 18px; border-bottom: 1px solid var(--border-strong); }
@@ -3272,33 +3330,52 @@
 .life-chart.best .life-row { margin-top: 8px; }
 .life-chart.best .life-row .life-track { height: 40px; }
 .life-chart.best .life-label,
-.life-chart.best .life-meta { padding-bottom: 24px; }
+.life-chart.best .life-meta { padding-bottom: 26px; }
 .life-trackwrap { display: flex; flex-direction: column; justify-content: flex-end; height: 100%; min-width: 0; }
 .life-chart.models .life-trackwrap .life-track { flex: 1; }
 /* Reign strip: who held the best score, and for how long. */
-.life-reigns { position: relative; height: 18px; margin-top: 3px; }
+.life-reigns { position: relative; height: 20px; margin-top: 3px; }
 .life-reign {
   position: absolute;
   top: 0;
   bottom: 0;
   display: flex;
   align-items: center;
+  min-width: 0;
   overflow: hidden;
   border-left: 2px solid var(--bg);
   background: color-mix(in srgb, var(--reign) 16%, var(--bg));
   cursor: help;
   transition: background 0.15s ease;
 }
+.life-reign.icon-only {
+  justify-content: center;
+  padding: 0;
+}
 .life-reign.alt { background: color-mix(in srgb, var(--reign) 30%, var(--bg)); }
 .life-reign.on { background: var(--reign); }
-.life-reign > span {
+.life-reign .lab-logo {
+  padding: 0;
+  flex-shrink: 0;
+}
+.life-reign .lab-logo img {
+  width: 12px;
+  height: 12px;
+  max-width: 86%;
+  max-height: 86%;
+}
+.life-reign-label {
+  min-width: 0;
+  flex: 1 1 auto;
   padding: 0 5px;
   font-size: 10.5px;
-  line-height: 18px;
+  line-height: 20px;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--fg);
 }
-.life-reign.on > span { color: #fff; font-weight: 600; }
+.life-reign.on .life-reign-label { color: #fff; font-weight: 600; }
 .life-chart.has-focus .life-row:not(.focus) { opacity: 0.32; }
 .life-row.focus { z-index: 3; position: relative; }
 .life-label {
@@ -3344,6 +3421,10 @@
   pointer-events: none;
 }
 .life-meta {
+  display: flex;
+  justify-content: flex-end;
+  align-items: flex-end;
+  min-width: 0;
   padding-bottom: 3px;
   font-family: var(--font-mono);
   font-size: 11px;
@@ -3417,8 +3498,9 @@
   .life-row { animation: none; transition: none; }
 }
 @media (max-width: 700px) {
-  .life-grid { grid-template-columns: 104px minmax(0, 1fr) 62px; gap: 8px; }
+  .life-grid { grid-template-columns: 110px minmax(0, 1fr) 128px; gap: 8px; }
   .life-label { font-size: 11px; }
+  .life-headroom-badge { font-size: 9.5px; padding: 2px 5px; }
 }
 
 /* Claims chart (components/claims-chart). */
