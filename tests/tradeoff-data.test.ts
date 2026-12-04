@@ -7,6 +7,9 @@ import { describe, expect, it } from "vitest"
 import {
   TradeoffScatterChart,
   computeDotHitRadius,
+  computeLogoBadgeRadius,
+  formatFrontierLabel,
+  layoutFrontierLabels,
   renderTradeoffDot,
 } from "@/components/charts/tradeoff-scatter-chart"
 import type { BenchmarkEvalSummary } from "@/lib/eval-processing"
@@ -682,7 +685,335 @@ describe("TradeoffScatterChart hover & tooltip ergonomics", () => {
 
     // Tooltip wrapper style must prevent pointer interception
     expect(src).toMatch(/TOOLTIP_WRAPPER_STYLE[^=]*=\s*\{\s*pointerEvents:\s*"none",\s*zIndex:\s*20\s*\}/)
-    // Pareto hull line must never block pointer events
+    // Pareto hull line and frontier direct labels must never block pointer events
     expect(src).toContain(".tradeoff-pareto-line, .tradeoff-pareto-line * { pointer-events: none !important; }")
+    expect(src).toContain(".tradeoff-frontier-labels, .tradeoff-frontier-labels * { pointer-events: none !important;")
+  })
+})
+
+describe("TradeoffScatterChart lab-logo badges, view switcher & frontier labels", () => {
+  const basePoint = {
+    modelId: "openai/gpt-5",
+    modelName: "OpenAI: GPT-5",
+    developer: "OpenAI",
+    openWeights: false,
+    paramsBillions: 400,
+    releaseDate: "2025-08-01",
+    x: 8.5,
+    xDisplay: "$8.50",
+    y: 0.84,
+    yRaw: 84,
+    ySe: 0.02,
+    yN: 100,
+    provenance: "third_party" as const,
+    sourceName: "Tau-Bench",
+    secondaryValues: [{ key: "pass-pow-4", label: "Pass^4", value: 0.62 }],
+    valuesByMetric: { "pass-at-1": 0.84, "pass-pow-4": 0.62 },
+  }
+
+  it("renders crisp circular white lab-logo badges with >=13px hit targets and provenance ring encoding", () => {
+    expect(
+      computeLogoBadgeRadius(basePoint, { isPareto: false, isHighlighted: false, sizeByParams: false }),
+    ).toBe(8.5)
+    expect(
+      computeLogoBadgeRadius(basePoint, { isPareto: true, isHighlighted: false, sizeByParams: false }),
+    ).toBe(11)
+    expect(
+      computeLogoBadgeRadius(basePoint, { isPareto: true, isHighlighted: true, sizeByParams: false }),
+    ).toBe(12.5)
+    expect(
+      computeLogoBadgeRadius(basePoint, {
+        isPareto: false,
+        isHighlighted: false,
+        sizeByParams: false,
+        compact: true,
+      }),
+    ).toBe(7)
+
+    // Frontier 3rd-party independent point: solid cerulean ring + real SVG logo
+    const frontierMarkup = renderToStaticMarkup(
+      createElement(
+        "svg",
+        null,
+        renderTradeoffDot({
+          cx: 120,
+          cy: 80,
+          payload: basePoint,
+          colorBy: "openness",
+          topDevelopers: ["OpenAI"],
+          sizeByParams: false,
+          activeModelId: null,
+          pinnedModelId: null,
+          highlightModelId: null,
+          paretoIds: new Set(["openai/gpt-5"]),
+          showSpreadWhiskers: false,
+          yDomain: [0, 1],
+          markerStyle: "logos",
+        }),
+      ),
+    )
+
+    const hitIdx = frontierMarkup.indexOf('r="15"')
+    const badgeIdx = frontierMarkup.indexOf('fill="#FFFFFF"')
+    expect(hitIdx).toBeGreaterThan(-1)
+    expect(badgeIdx).toBeGreaterThan(hitIdx)
+    expect(frontierMarkup).toContain('data-marker-style="logos"')
+    expect(frontierMarkup).toContain('href="/org-logos/lh-openai.svg"')
+    expect(frontierMarkup).toContain('preserveAspectRatio="xMidYMid meet"')
+    expect(frontierMarkup).toContain('stroke="var(--accent, #2A82C4)"')
+    expect(frontierMarkup).not.toContain('stroke-dasharray="2.5 2"')
+
+    // Lab self-reported interior point: compact badge + dashed provenance ring
+    const selfReportedMarkup = renderToStaticMarkup(
+      createElement(
+        "svg",
+        null,
+        renderTradeoffDot({
+          cx: 90,
+          cy: 110,
+          payload: {
+            ...basePoint,
+            modelId: "deepseek/r1",
+            developer: "DeepSeek",
+            provenance: "first_party",
+          },
+          colorBy: "openness",
+          topDevelopers: ["DeepSeek"],
+          sizeByParams: false,
+          activeModelId: null,
+          pinnedModelId: null,
+          highlightModelId: null,
+          paretoIds: new Set(),
+          showSpreadWhiskers: false,
+          yDomain: [0, 1],
+          markerStyle: "logos",
+        }),
+      ),
+    )
+
+    expect(selfReportedMarkup).toContain('r="13"')
+    expect(selfReportedMarkup).toContain('r="8.5"')
+    expect(selfReportedMarkup).toContain('href="/org-logos/si-deepseek.svg"')
+    expect(selfReportedMarkup).toContain('stroke-dasharray="2.5 2"')
+  })
+
+  it("falls back to crisp monogram for unmapped community orgs and subtle dot for Unknown", () => {
+    const communityMarkup = renderToStaticMarkup(
+      createElement(
+        "svg",
+        null,
+        renderTradeoffDot({
+          cx: 60,
+          cy: 60,
+          payload: {
+            ...basePoint,
+            modelId: "nebula/v1",
+            developer: "Nebula Research",
+          },
+          colorBy: "openness",
+          topDevelopers: [],
+          sizeByParams: false,
+          activeModelId: null,
+          pinnedModelId: null,
+          highlightModelId: null,
+          paretoIds: new Set(),
+          showSpreadWhiskers: false,
+          yDomain: [0, 1],
+          markerStyle: "logos",
+        }),
+      ),
+    )
+    expect(communityMarkup).not.toContain("<image")
+    expect(communityMarkup).toContain(">NE</text>")
+
+    const unknownMarkup = renderToStaticMarkup(
+      createElement(
+        "svg",
+        null,
+        renderTradeoffDot({
+          cx: 60,
+          cy: 60,
+          payload: {
+            ...basePoint,
+            modelId: "anon/v1",
+            developer: "Unknown",
+          },
+          colorBy: "openness",
+          topDevelopers: [],
+          sizeByParams: false,
+          activeModelId: null,
+          pinnedModelId: null,
+          highlightModelId: null,
+          paretoIds: new Set(),
+          showSpreadWhiskers: false,
+          yDomain: [0, 1],
+          markerStyle: "logos",
+        }),
+      ),
+    )
+    expect(unknownMarkup).not.toContain("<image")
+    expect(unknownMarkup).not.toContain("<text")
+    expect(unknownMarkup).toContain('fill="var(--fg-subtle, #686F7E)"')
+  })
+
+  it("strips developer prefixes for frontier labels and avoids bounding-box collisions", () => {
+    expect(formatFrontierLabel("OpenAI: GPT-5", "OpenAI")).toBe("GPT-5")
+    expect(formatFrontierLabel("Anthropic: Claude 4.5 Sonnet", "Anthropic")).toBe("Claude 4.5 Sonnet")
+    expect(formatFrontierLabel("Very Long Experimental Frontier Model Name v9", "Acme")).toMatch(/…$/)
+
+    const bounds = { x: 50, y: 20, width: 520, height: 260 }
+    // Mix of well-spaced endpoints + tightly clustered middle points
+    const projected = [
+      { modelId: "m1", label: "DeepSeek-R1", cx: 70, cy: 180, radius: 11, isHighlighted: false },
+      { modelId: "m2", label: "Claude 4.5", cx: 240, cy: 90, radius: 11, isHighlighted: false },
+      { modelId: "m3", label: "Claude 4.5 Mini", cx: 244, cy: 88, radius: 11, isHighlighted: false },
+      { modelId: "m4", label: "Gemini 2.5 Pro", cx: 246, cy: 87, radius: 11, isHighlighted: false },
+      { modelId: "m5", label: "GPT-5", cx: 520, cy: 40, radius: 11, isHighlighted: false },
+    ]
+
+    const placed = layoutFrontierLabels(projected, bounds, { xLowerIsBetter: true })
+    // Endpoints always placed
+    expect(placed.some((p) => p.modelId === "m1")).toBe(true)
+    expect(placed.some((p) => p.modelId === "m5")).toBe(true)
+    // Leftmost point shifts right so it doesn't clip left edge; rightmost shifts left
+    const leftPlaced = placed.find((p) => p.modelId === "m1")!
+    const rightPlaced = placed.find((p) => p.modelId === "m5")!
+    expect(leftPlaced.textAnchor).toBe("start")
+    expect(rightPlaced.textAnchor).toBe("end")
+
+    // Verify ZERO pairwise label bounding-box overlap
+    for (let i = 0; i < placed.length; i++) {
+      for (let j = i + 1; j < placed.length; j++) {
+        const a = placed[i].box
+        const b = placed[j].box
+        const overlaps = !(
+          a.right <= b.left ||
+          a.left >= b.right ||
+          a.bottom <= b.top ||
+          a.top >= b.bottom
+        )
+        expect(overlaps, `Labels ${placed[i].label} and ${placed[j].label} must not overlap`).toBe(
+          false,
+        )
+      }
+    }
+  })
+
+  it("defaults TradeoffScatterChart to Logos mode with Cost|Speed|Latency|Params|Date view pills", () => {
+    const summary: BenchmarkEvalSummary = {
+      evaluation_id: "tau-bench%2Ftau-bench",
+      evaluation_name: "Tau-Bench",
+      composite_benchmark_key: "tau-bench",
+      composite_benchmark_name: "Tau-Bench",
+      primary_metric_id: "pass-at-1",
+      metric_config: {
+        evaluation_description: "Pass@1",
+        lower_is_better: false,
+        score_type: "continuous",
+        min_score: 0,
+        max_score: 1,
+      },
+      leaderboard_metrics: [
+        {
+          column_key: "pass-at-1",
+          metric_id: "pass-at-1",
+          metric_summary_id: "pass-at-1",
+          metric_name: "Pass@1",
+          display_name: "Pass@1",
+          lower_is_better: false,
+          unit: "percent",
+          scope: "root",
+        },
+      ],
+      leaderboard_rows: [
+        {
+          model_info: {
+            id: "openai/gpt-5",
+            name: "OpenAI: GPT-5",
+            developer: "OpenAI",
+            open_weights: false,
+            release_date: "2025-08-01",
+            additional_details: { params_billions: 400 },
+          },
+          model_route_id: "openai%2Fgpt-5",
+          evaluation_timestamp: "2026-01-01T00:00:00Z",
+          source_metadata: {
+            source_name: "Tau-Bench",
+            source_type: "leaderboard",
+            source_organization_name: "Sierra",
+            evaluator_relationship: "third_party",
+          },
+          source_data: { dataset_name: "Tau-Bench" },
+          values: { "pass-at-1": 84 },
+          metrics_present: 1,
+        },
+        {
+          model_info: {
+            id: "anthropic/claude-4-5",
+            name: "Anthropic: Claude 4.5",
+            developer: "Anthropic",
+            open_weights: false,
+            release_date: "2025-10-01",
+            additional_details: { params_billions: 300 },
+          },
+          model_route_id: "anthropic%2Fclaude-4-5",
+          evaluation_timestamp: "2026-01-01T00:00:00Z",
+          source_metadata: {
+            source_name: "Anthropic",
+            source_type: "paper",
+            source_organization_name: "Anthropic",
+            evaluator_relationship: "first_party",
+          },
+          source_data: { dataset_name: "Tau-Bench" },
+          values: { "pass-at-1": 88 },
+          metrics_present: 1,
+        },
+      ],
+      model_results: [],
+      models_count: 2,
+      evaluator_names: ["Sierra"],
+      source_types: ["leaderboard"],
+      third_party_ratio: 0.5,
+      missing_generation_config_count: 0,
+      avg_score: 0.86,
+      avg_score_norm: 0.86,
+    } as unknown as BenchmarkEvalSummary
+
+    const { aaByModel } = sanitizeAaMetricsMap({
+      "openai%2Fgpt-5": { blendedPrice: 8.5, tokPerSec: 90, ttft: 0.5 },
+      "anthropic%2Fclaude-4-5": { blendedPrice: 12.0, tokPerSec: 75, ttft: 0.6 },
+    })
+
+    const defaultHtml = renderToStaticMarkup(
+      createElement(TradeoffScatterChart, { summary, meta: { aaByModel }, embedded: true }),
+    )
+    // Default marker style is Logos
+    expect(defaultHtml).toContain('aria-label="Marker style"')
+    expect(defaultHtml).toMatch(/aria-pressed="true"[^>]*>Logos<\/button>/)
+    expect(defaultHtml).toMatch(/aria-pressed="false"[^>]*>Dots<\/button>/)
+    // View switcher exposes all 5 canonical views
+    expect(defaultHtml).toContain('aria-label="X-axis view"')
+    for (const label of ["Cost", "Speed", "Latency", "Params", "Date"]) {
+      expect(defaultHtml).toContain(`<span>${label}</span>`)
+    }
+    // Logos legend shows solid vs dashed provenance ring
+    expect(defaultHtml).toContain("3rd-party (solid ring)")
+    expect(defaultHtml).toContain("Lab self-reported (dashed)")
+    // Clean --bg-surface canvas
+    expect(defaultHtml).toContain("background:var(--bg-surface, #FFFFFF)")
+
+    // Dots mode remains fully wired with Open/Closed, Top Developers, Provenance
+    const dotsHtml = renderToStaticMarkup(
+      createElement(TradeoffScatterChart, {
+        summary,
+        meta: { aaByModel },
+        initialMarkerStyle: "dots",
+        embedded: true,
+      }),
+    )
+    expect(dotsHtml).toMatch(/aria-pressed="true"[^>]*>Dots<\/button>/)
+    expect(dotsHtml).toContain("Open vs Closed")
+    expect(dotsHtml).toContain("Top Developers")
+    expect(dotsHtml).toContain("Provenance")
   })
 })
