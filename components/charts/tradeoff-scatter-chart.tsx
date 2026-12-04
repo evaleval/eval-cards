@@ -1,10 +1,8 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import {
   CartesianGrid,
-  ComposedChart,
-  Line,
   ResponsiveContainer,
   Scatter,
   ScatterChart,
@@ -55,11 +53,54 @@ export interface TradeoffScatterChartProps {
   height?: number
 }
 
+const MAIN_CHART_MARGIN = { top: 14, right: 20, bottom: 26, left: 10 }
+const FACET_CHART_MARGIN = { top: 8, right: 12, bottom: 18, left: 4 }
+const TOOLTIP_WRAPPER_STYLE: CSSProperties = { pointerEvents: "none", zIndex: 20 }
+const TOOLTIP_CURSOR = { stroke: "var(--border-strong)", strokeDasharray: "3 3" }
+const TOOLTIP_ALLOW_ESCAPE = { x: false, y: false }
+const MAIN_AXIS_TICK = { fontSize: 11, fill: "var(--fg-muted)", fontFamily: "var(--font-mono)" }
+const FACET_AXIS_TICK = { fontSize: 10, fill: "var(--fg-subtle)", fontFamily: "var(--font-mono)" }
+const EMPTY_PARETO_IDS = new Set<string>()
+const HOVER_CLEAR_DELAY_MS = 120
+
+export function computeDotHitRadius(visibleRadius: number): number {
+  return Math.max(visibleRadius + 8, 13)
+}
+
+function renderNoopShape() {
+  return <g pointerEvents="none" />
+}
+
+function renderParetoLine(props: {
+  points?: ReadonlyArray<{ x?: number | null; y?: number | null }>
+}) {
+  const pts = (props.points ?? []).filter(
+    (p): p is { x: number; y: number } =>
+      p.x != null && p.y != null && Number.isFinite(p.x) && Number.isFinite(p.y),
+  )
+  if (pts.length < 2) return <g pointerEvents="none" />
+  const d = pts.map((p, idx) => `${idx === 0 ? "M" : "L"}${p.x},${p.y}`).join(" ")
+  return (
+    <path
+      d={d}
+      fill="none"
+      stroke="var(--accent, #5bacd1)"
+      strokeWidth={2}
+      strokeLinejoin="round"
+      strokeLinecap="round"
+      pointerEvents="none"
+      style={{ pointerEvents: "none" }}
+    />
+  )
+}
+
 function SeriesPaletteStyle() {
   return (
     <style>{`
 .tradeoff-palette {${SERIES_LIGHT.map((c, i) => ` --td-c${i}: ${c};`).join("")} }
 .dark .tradeoff-palette {${SERIES_DARK.map((c, i) => ` --td-c${i}: ${c};`).join("")} }
+.tradeoff-pareto-line, .tradeoff-pareto-line * { pointer-events: none !important; }
+.tradeoff-readout-scroll::-webkit-scrollbar { display: none; }
 `}</style>
   )
 }
@@ -155,7 +196,7 @@ function formatTickY(value: number, metric: TradeoffYMetricOption): string {
   return value.toFixed(1)
 }
 
-interface CustomDotProps {
+export interface CustomDotProps {
   cx?: number
   cy?: number
   payload?: TradeoffPoint
@@ -163,16 +204,15 @@ interface CustomDotProps {
   topDevelopers: string[]
   sizeByParams: boolean
   activeModelId: string | null
+  pinnedModelId?: string | null
   highlightModelId: string | null
   paretoIds: Set<string>
   showSpreadWhiskers: boolean
   yDomain: [number, number]
   yAxisMap?: Record<string, { scale?: (v: number) => number }>
-  onHover: (id: string | null) => void
-  onSelect: (id: string) => void
 }
 
-function renderTradeoffDot(props: CustomDotProps) {
+export function renderTradeoffDot(props: CustomDotProps) {
   const {
     cx,
     cy,
@@ -181,26 +221,27 @@ function renderTradeoffDot(props: CustomDotProps) {
     topDevelopers,
     sizeByParams,
     activeModelId,
+    pinnedModelId = null,
     highlightModelId,
     paretoIds,
     showSpreadWhiskers,
     yAxisMap,
-    onHover,
-    onSelect,
   } = props
 
   if (cx == null || cy == null || !payload || !Number.isFinite(cx) || !Number.isFinite(cy)) {
-    return <g />
+    return <g pointerEvents="none" />
   }
 
+  const isPinned = payload.modelId === pinnedModelId
   const isHighlighted =
-    payload.modelId === activeModelId || payload.modelId === highlightModelId
+    payload.modelId === activeModelId || payload.modelId === highlightModelId || isPinned
   const hasFocus = activeModelId != null
   const dimmed = hasFocus && !isHighlighted
   const isPareto = paretoIds.has(payload.modelId)
   const color = colorForPoint(payload, colorBy, topDevelopers)
   const hollow = isHollowProvenance(payload.provenance)
   const r = radiusForPoint(payload, sizeByParams, isHighlighted)
+  const hitRadius = computeDotHitRadius(r)
 
   // Resolve pixel converter from Recharts yAxisMap when available (for ±1 SE & spread whiskers)
   const yScale = yAxisMap ? Object.values(yAxisMap)[0]?.scale : undefined
@@ -226,14 +267,23 @@ function renderTradeoffDot(props: CustomDotProps) {
 
   return (
     <g
-      style={{ cursor: "pointer", opacity: dimmed ? 0.22 : 1, transition: "opacity 120ms ease" }}
-      onMouseEnter={() => onHover(payload.modelId)}
-      onMouseLeave={() => onHover(null)}
-      onClick={() => onSelect(payload.modelId)}
+      data-model-id={payload.modelId}
+      style={{ cursor: "pointer", opacity: dimmed ? 0.22 : 1, transition: "opacity 100ms ease" }}
     >
+      {/* Generous transparent hit target behind visible dot so hovering locks cleanly */}
+      <circle
+        cx={cx}
+        cy={cy}
+        r={hitRadius}
+        fill="transparent"
+        stroke="none"
+        pointerEvents="all"
+        style={{ pointerEvents: "all" }}
+      />
+
       {/* ±1 SE vertical whisker */}
       {seTop != null && seBot != null && Number.isFinite(seTop) && Number.isFinite(seBot) && (
-        <g opacity={0.55}>
+        <g opacity={0.55} pointerEvents="none">
           <line x1={cx} y1={seTop} x2={cx} y2={seBot} stroke={color} strokeWidth={1.2} />
           <line x1={cx - 3} y1={seTop} x2={cx + 3} y2={seTop} stroke={color} strokeWidth={1.2} />
           <line x1={cx - 3} y1={seBot} x2={cx + 3} y2={seBot} stroke={color} strokeWidth={1.2} />
@@ -242,7 +292,7 @@ function renderTradeoffDot(props: CustomDotProps) {
 
       {/* Multi-metric Spread Overlay vertical dumbbell hairline + secondary ticks */}
       {spreadYs.length > 0 && (
-        <g>
+        <g pointerEvents="none">
           <line
             x1={cx}
             y1={minSpreadY}
@@ -277,6 +327,7 @@ function renderTradeoffDot(props: CustomDotProps) {
           strokeWidth={isHighlighted ? 1.6 : 1}
           strokeDasharray={isHighlighted ? undefined : "2 2"}
           opacity={isHighlighted ? 0.9 : 0.6}
+          pointerEvents="none"
         />
       )}
 
@@ -289,6 +340,7 @@ function renderTradeoffDot(props: CustomDotProps) {
         fillOpacity={hollow ? 1 : 0.88}
         stroke={color}
         strokeWidth={hollow ? 2 : isHighlighted ? 1.8 : 1}
+        pointerEvents="none"
       />
     </g>
   )
@@ -318,6 +370,50 @@ export function TradeoffScatterChart({
   const [sizeByParams, setSizeByParams] = useState(false)
   const [hoveredModelId, setHoveredModelId] = useState<string | null>(null)
   const [pinnedModelId, setPinnedModelId] = useState<string | null>(highlightModelId)
+  const hoverClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const cancelHoverClear = useCallback(() => {
+    if (hoverClearTimerRef.current != null) {
+      clearTimeout(hoverClearTimerRef.current)
+      hoverClearTimerRef.current = null
+    }
+  }, [])
+
+  const handleHoverEnter = useCallback(
+    (modelId: string) => {
+      cancelHoverClear()
+      setHoveredModelId((prev) => (prev === modelId ? prev : modelId))
+    },
+    [cancelHoverClear],
+  )
+
+  const handleHoverLeave = useCallback(() => {
+    cancelHoverClear()
+    hoverClearTimerRef.current = setTimeout(() => {
+      hoverClearTimerRef.current = null
+      setHoveredModelId(null)
+    }, HOVER_CLEAR_DELAY_MS)
+  }, [cancelHoverClear])
+
+  const handleChartLeave = useCallback(() => {
+    cancelHoverClear()
+    setHoveredModelId(null)
+  }, [cancelHoverClear])
+
+  useEffect(() => {
+    return () => {
+      cancelHoverClear()
+    }
+  }, [cancelHoverClear])
+
+  useEffect(() => {
+    if (!pinnedModelId || typeof window === "undefined") return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setPinnedModelId(null)
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [pinnedModelId])
 
   const effectiveMode: TradeoffViewMode = lockedMode ?? mode
 
@@ -411,9 +507,219 @@ export function TradeoffScatterChart({
     return [min - pad, max + pad]
   }, [activeYMetric, dataset.points, effectiveMode])
 
-  const togglePin = (id: string) => {
+  const togglePin = useCallback((id: string) => {
     setPinnedModelId((prev) => (prev === id ? null : id))
-  }
+  }, [])
+
+  const extractModelId = useCallback((entry: unknown): string | null => {
+    if (!entry || typeof entry !== "object") return null
+    const rec = entry as { payload?: Partial<TradeoffPoint>; modelId?: string }
+    return rec.payload?.modelId ?? rec.modelId ?? null
+  }, [])
+
+  const handleScatterMouseEnter = useCallback(
+    (entry: unknown) => {
+      const id = extractModelId(entry)
+      if (id) handleHoverEnter(id)
+    },
+    [extractModelId, handleHoverEnter],
+  )
+
+  const handleScatterMouseLeave = useCallback(() => {
+    handleHoverLeave()
+  }, [handleHoverLeave])
+
+  const handleScatterClick = useCallback(
+    (entry: unknown) => {
+      const id = extractModelId(entry)
+      if (id) togglePin(id)
+    },
+    [extractModelId, togglePin],
+  )
+
+  // Memoize Small-Multiples facet datasets, domains, tick formatters, and tooltip renderers
+  // so hover state changes never rebuild data references or re-layout Recharts axes.
+  const facetsData = useMemo(() => {
+    return facetMetrics.map((fm) => {
+      const facetPoints: TradeoffPoint[] = dataset.points
+        .filter((p) => p.valuesByMetric[fm.key] !== undefined)
+        .map((p) => ({
+          ...p,
+          y: p.valuesByMetric[fm.key],
+        }))
+      const ys = facetPoints.map((p) => p.y)
+      const fMin = ys.length ? Math.min(...ys) : 0
+      const fMax = ys.length ? Math.max(...ys) : 1
+      const span = fMax - fMin
+      const fDomain: [number, number] = fm.isNormalized01
+        ? [Math.max(0, Math.floor(fMin * 20) / 20), Math.min(1, Math.ceil(fMax * 20) / 20)]
+        : span === 0
+          ? [fMin - 0.5, fMax + 0.5]
+          : [fMin - span * 0.08, fMax + span * 0.08]
+      const facetYTickFormatter = (v: unknown) => formatTickY(Number(v), fm)
+      const renderFacetTooltip = ({
+        active,
+        payload,
+      }: {
+        active?: boolean
+        payload?: ReadonlyArray<{ payload?: unknown }>
+      }) => {
+        if (!active || !payload || payload.length === 0 || !activeAxis) return null
+        const pt = payload.find((p) =>
+          Boolean((p?.payload as TradeoffPoint | undefined)?.modelId),
+        )?.payload as TradeoffPoint | undefined
+        if (!pt) return null
+        return (
+          <div
+            className="rounded-sm border px-2.5 py-1.5 font-mono shadow-sm"
+            style={{
+              background: "var(--fg)",
+              color: "var(--bg)",
+              borderColor: "var(--fg)",
+              fontSize: 10,
+              maxWidth: 220,
+              pointerEvents: "none",
+            }}
+          >
+            <div
+              className="truncate font-semibold"
+              style={{ fontFamily: "var(--font-sans)", fontSize: 11 }}
+            >
+              {pt.modelName}
+            </div>
+            <div className="mt-0.5">
+              {fm.label}: <strong>{formatMetricScore(pt.y, fm.isNormalized01, fm.unit)}</strong>
+            </div>
+            <div style={{ opacity: 0.85 }}>
+              {activeAxis.label}: {pt.xDisplay}
+            </div>
+          </div>
+        )
+      }
+      return {
+        metric: fm,
+        points: facetPoints,
+        domain: fDomain,
+        yTickFormatter: facetYTickFormatter,
+        renderTooltip: renderFacetTooltip,
+      }
+    })
+  }, [facetMetrics, dataset.points, activeAxis])
+
+  const xTickFormatter = useCallback(
+    (v: unknown) => (activeAxis ? formatTickX(Number(v), activeAxis) : ""),
+    [activeAxis],
+  )
+
+  const yTickFormatter = useCallback(
+    (v: unknown) => (activeYMetric ? formatTickY(Number(v), activeYMetric) : ""),
+    [activeYMetric],
+  )
+
+  const xAxisLabel = useMemo(() => {
+    if (!activeAxis) return undefined
+    return {
+      value: `${activeAxis.label}${activeScale === "log" ? " (log)" : ""}`,
+      position: "insideBottom" as const,
+      offset: -16,
+      style: {
+        fontSize: 11,
+        fill: "var(--fg-muted)",
+        fontFamily: "var(--font-mono)",
+      },
+    }
+  }, [activeAxis, activeScale])
+
+  const mainDotShape = useCallback(
+    (shapeProps: unknown) => {
+      const sp = shapeProps as CustomDotProps
+      return renderTradeoffDot({
+        ...sp,
+        colorBy,
+        topDevelopers: dataset.topDevelopers,
+        sizeByParams,
+        activeModelId,
+        pinnedModelId,
+        highlightModelId,
+        paretoIds,
+        showSpreadWhiskers: effectiveMode === "spread",
+        yDomain,
+      })
+    },
+    [
+      colorBy,
+      dataset.topDevelopers,
+      sizeByParams,
+      activeModelId,
+      pinnedModelId,
+      highlightModelId,
+      paretoIds,
+      effectiveMode,
+      yDomain,
+    ],
+  )
+
+  const renderMainTooltip = useCallback(
+    ({ active, payload }: { active?: boolean; payload?: ReadonlyArray<{ payload?: unknown }> }) => {
+      if (!active || !payload || payload.length === 0 || !activeAxis || !activeYMetric) return null
+      const pt = payload.find((p) => Boolean((p?.payload as TradeoffPoint | undefined)?.modelId))
+        ?.payload as TradeoffPoint | undefined
+      if (!pt) return null
+      return (
+        <div
+          className="rounded-sm border px-3 py-2 font-mono shadow-sm"
+          style={{
+            background: "var(--fg)",
+            color: "var(--bg)",
+            borderColor: "var(--fg)",
+            fontSize: 11,
+            maxWidth: 300,
+            pointerEvents: "none",
+          }}
+        >
+          <div className="font-semibold" style={{ fontFamily: "var(--font-sans)" }}>
+            {pt.modelName}
+          </div>
+          <div style={{ opacity: 0.8, fontSize: 10 }}>
+            {pt.developer} · {provenanceLabel(pt.provenance)}
+          </div>
+          <div className="mt-1.5 space-y-0.5">
+            <div>
+              {activeYMetric.label}:{" "}
+              <strong>
+                {formatMetricScore(pt.y, activeYMetric.isNormalized01, activeYMetric.unit)}
+              </strong>
+              {pt.ySe != null && (
+                <span style={{ opacity: 0.75 }}>
+                  {" "}
+                  ± {formatMetricScore(pt.ySe, activeYMetric.isNormalized01, activeYMetric.unit)}
+                </span>
+              )}
+            </div>
+            <div>
+              {activeAxis.label}: <strong>{pt.xDisplay}</strong>
+            </div>
+            {pt.paramsBillions != null && (
+              <div>
+                Params: <strong>{pt.paramsBillions}B</strong>
+              </div>
+            )}
+            {effectiveMode === "spread" && pt.secondaryValues.length > 0 && (
+              <div className="mt-1 border-t pt-1" style={{ borderColor: "rgba(255,255,255,0.2)" }}>
+                {pt.secondaryValues.map((sv) => (
+                  <div key={sv.key} style={{ fontSize: 10 }}>
+                    {sv.label}:{" "}
+                    {formatMetricScore(sv.value, activeYMetric.isNormalized01, activeYMetric.unit)}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )
+    },
+    [activeAxis, activeYMetric, effectiveMode],
+  )
 
   // Declared-absence fallback (never blank!)
   if (!activeAxis || !activeYMetric || dataset.points.length < 2) {
@@ -704,73 +1010,122 @@ export function TradeoffScatterChart({
         </div>
       </div>
 
-      {/* Unified top readout strip (especially valuable in Small Multiples & pinned hover) */}
-      {activePoint && (
-        <div
-          className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-1.5 font-mono"
-          style={{
-            borderColor: "var(--border-soft)",
-            background: "var(--bg-subtle)",
-            fontSize: 11,
-          }}
-        >
-          <div className="flex flex-wrap items-center gap-2">
-            <a
-              href={`/models/${routeIdToPath(activePoint.modelId)}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="font-semibold hover:underline"
-              style={{ color: "var(--fg)" }}
+      {/* Always-mounted fixed-height top readout strip (zero layout shift on hover/pin!) */}
+      <div
+        className="flex items-center justify-between gap-2 border-b px-4 font-mono"
+        style={{
+          height: 36,
+          boxSizing: "border-box",
+          borderColor: "var(--border-soft)",
+          background: activePoint ? "var(--bg-subtle)" : "var(--bg)",
+          fontSize: 11,
+          overflow: "hidden",
+        }}
+      >
+        {activePoint ? (
+          <>
+            <div
+              className="tradeoff-readout-scroll flex min-w-0 flex-1 items-center gap-2 overflow-x-auto whitespace-nowrap"
+              style={{ scrollbarWidth: "none" }}
             >
-              {activePoint.modelName}
-            </a>
-            <span style={{ color: "var(--fg-muted)" }}>{activePoint.developer}</span>
-            <span style={{ color: "var(--fg-subtle)" }}>·</span>
-            <span>
-              {activeAxis.label}: <strong>{activePoint.xDisplay}</strong>
-            </span>
-            {effectiveMode === "multiples" ? (
-              facetMetrics.map((fm) => {
-                const v = activePoint.valuesByMetric[fm.key]
-                return (
-                  <span key={fm.key} style={{ color: "var(--fg-muted)" }}>
-                    · {fm.label}:{" "}
-                    <strong style={{ color: "var(--fg)" }}>
-                      {v != null ? formatMetricScore(v, fm.isNormalized01, fm.unit) : "—"}
-                    </strong>
-                  </span>
-                )
-              })
-            ) : (
-              <span>
-                · {activeYMetric.label}:{" "}
-                <strong>
-                  {formatMetricScore(activePoint.y, activeYMetric.isNormalized01, activeYMetric.unit)}
-                </strong>
-                {activePoint.ySe != null && (
-                  <span style={{ color: "var(--fg-subtle)" }}>
-                    {" "}
-                    ± {formatMetricScore(activePoint.ySe, activeYMetric.isNormalized01, activeYMetric.unit)}
-                  </span>
-                )}
+              {pinnedModelId === activePoint.modelId && (
+                <span
+                  className="shrink-0 rounded-sm px-1.5 py-0.5 uppercase"
+                  style={{
+                    fontSize: 9,
+                    letterSpacing: "0.08em",
+                    background: "var(--fg)",
+                    color: "var(--bg)",
+                  }}
+                >
+                  Pinned
+                </span>
+              )}
+              <a
+                href={`/models/${routeIdToPath(activePoint.modelId)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="shrink-0 font-semibold hover:underline"
+                style={{ color: "var(--fg)" }}
+              >
+                {activePoint.modelName}
+              </a>
+              <span className="shrink-0" style={{ color: "var(--fg-muted)" }}>
+                {activePoint.developer}
               </span>
-            )}
-            <span style={{ color: "var(--fg-subtle)" }}>
-              · {provenanceLabel(activePoint.provenance)}
+              <span className="shrink-0" style={{ color: "var(--fg-subtle)" }}>
+                ·
+              </span>
+              <span className="shrink-0">
+                {activeAxis.label}: <strong>{activePoint.xDisplay}</strong>
+              </span>
+              {effectiveMode === "multiples" ? (
+                facetMetrics.map((fm) => {
+                  const v = activePoint.valuesByMetric[fm.key]
+                  return (
+                    <span key={fm.key} className="shrink-0" style={{ color: "var(--fg-muted)" }}>
+                      · {fm.label}:{" "}
+                      <strong style={{ color: "var(--fg)" }}>
+                        {v != null ? formatMetricScore(v, fm.isNormalized01, fm.unit) : "—"}
+                      </strong>
+                    </span>
+                  )
+                })
+              ) : (
+                <span className="shrink-0">
+                  · {activeYMetric.label}:{" "}
+                  <strong>
+                    {formatMetricScore(
+                      activePoint.y,
+                      activeYMetric.isNormalized01,
+                      activeYMetric.unit,
+                    )}
+                  </strong>
+                  {activePoint.ySe != null && (
+                    <span style={{ color: "var(--fg-subtle)" }}>
+                      {" "}
+                      ±{" "}
+                      {formatMetricScore(
+                        activePoint.ySe,
+                        activeYMetric.isNormalized01,
+                        activeYMetric.unit,
+                      )}
+                    </span>
+                  )}
+                </span>
+              )}
+              <span className="shrink-0" style={{ color: "var(--fg-subtle)" }}>
+                · {provenanceLabel(activePoint.provenance)}
+              </span>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              {pinnedModelId ? (
+                <button
+                  type="button"
+                  onClick={() => setPinnedModelId(null)}
+                  className="cursor-pointer underline"
+                  style={{ fontSize: 10, color: "var(--fg-muted)" }}
+                >
+                  Clear pin
+                </button>
+              ) : (
+                <span style={{ fontSize: 10, color: "var(--fg-subtle)" }}>Click to pin</span>
+              )}
+            </div>
+          </>
+        ) : (
+          <>
+            <span className="truncate" style={{ fontSize: 10, color: "var(--fg-subtle)" }}>
+              Hover a model to inspect · Click any point to pin
             </span>
-          </div>
-          {pinnedModelId && (
-            <button
-              type="button"
-              onClick={() => setPinnedModelId(null)}
-              className="underline"
-              style={{ fontSize: 10, color: "var(--fg-muted)" }}
-            >
-              Clear pin
-            </button>
-          )}
-        </div>
-      )}
+            <span className="shrink-0" style={{ fontSize: 10, color: "var(--fg-subtle)" }}>
+              {effectiveMode === "pareto" && dataset.paretoFrontier.length >= 2
+                ? `${dataset.paretoFrontier.length} on frontier`
+                : `${dataset.points.length} models`}
+            </span>
+          </>
+        )}
+      </div>
 
       {/* Main Chart Body */}
       {effectiveMode === "multiples" ? (
@@ -780,88 +1135,97 @@ export function TradeoffScatterChart({
             gridTemplateColumns: `repeat(${Math.min(initialCols, Math.max(1, facetMetrics.length))}, minmax(0, 1fr))`,
             background: "var(--border-soft)",
           }}
+          onMouseLeave={handleChartLeave}
         >
-          {facetMetrics.map((fm) => {
-            const facetPoints: TradeoffPoint[] = dataset.points
-              .filter((p) => p.valuesByMetric[fm.key] !== undefined)
-              .map((p) => ({
-                ...p,
-                y: p.valuesByMetric[fm.key],
-              }))
-            const ys = facetPoints.map((p) => p.y)
-            const fMin = ys.length ? Math.min(...ys) : 0
-            const fMax = ys.length ? Math.max(...ys) : 1
-            const fDomain: [number, number] = fm.isNormalized01
-              ? [Math.max(0, Math.floor(fMin * 20) / 20), Math.min(1, Math.ceil(fMax * 20) / 20)]
-              : [fMin - (fMax - fMin) * 0.08, fMax + (fMax - fMin) * 0.08]
-            const facetParetoIds = new Set<string>()
-            return (
-              <div
-                key={fm.key}
-                className="p-3"
-                style={{ background: "var(--bg)" }}
-              >
-                <div className="mb-1.5 flex items-baseline justify-between gap-2">
-                  <span className="font-mono font-medium" style={{ fontSize: 11, color: "var(--fg)" }}>
-                    {fm.label}
-                  </span>
-                  <span className="font-mono" style={{ fontSize: 10, color: "var(--fg-subtle)" }}>
-                    n={facetPoints.length} · {fm.lowerIsBetter ? "lower better" : "higher better"}
-                  </span>
+          {facetsData.map(
+            ({
+              metric: fm,
+              points: facetPoints,
+              domain: fDomain,
+              yTickFormatter: facetYTickFormatter,
+              renderTooltip: renderFacetTooltip,
+            }) => {
+              return (
+                <div key={fm.key} className="p-3" style={{ background: "var(--bg)" }}>
+                  <div className="mb-1.5 flex items-baseline justify-between gap-2">
+                    <span
+                      className="font-mono font-medium"
+                      style={{ fontSize: 11, color: "var(--fg)" }}
+                    >
+                      {fm.label}
+                    </span>
+                    <span className="font-mono" style={{ fontSize: 10, color: "var(--fg-subtle)" }}>
+                      n={facetPoints.length} · {fm.lowerIsBetter ? "lower better" : "higher better"}
+                    </span>
+                  </div>
+                  <div style={{ width: "100%", height: Math.max(180, Math.round(height * 0.56)) }}>
+                    <ResponsiveContainer width="100%" height="100%">
+                      <ScatterChart margin={FACET_CHART_MARGIN}>
+                        <CartesianGrid strokeDasharray="2 3" stroke="var(--border-soft)" />
+                        <XAxis
+                          type="number"
+                          dataKey="x"
+                          scale={activeScale}
+                          domain={xDomain}
+                          allowDataOverflow
+                          tickFormatter={xTickFormatter}
+                          tick={FACET_AXIS_TICK}
+                          stroke="var(--border-soft)"
+                        />
+                        <YAxis
+                          type="number"
+                          dataKey="y"
+                          domain={fDomain}
+                          tickFormatter={facetYTickFormatter}
+                          tick={FACET_AXIS_TICK}
+                          stroke="var(--border-soft)"
+                          width={42}
+                        />
+                        <Tooltip
+                          cursor={TOOLTIP_CURSOR}
+                          isAnimationActive={false}
+                          allowEscapeViewBox={TOOLTIP_ALLOW_ESCAPE}
+                          wrapperStyle={TOOLTIP_WRAPPER_STYLE}
+                          content={renderFacetTooltip}
+                        />
+                        <Scatter
+                          data={facetPoints}
+                          isAnimationActive={false}
+                          onMouseEnter={handleScatterMouseEnter}
+                          onMouseLeave={handleScatterMouseLeave}
+                          onClick={handleScatterClick}
+                          shape={(shapeProps: unknown) => {
+                            const sp = shapeProps as CustomDotProps
+                            return renderTradeoffDot({
+                              ...sp,
+                              colorBy,
+                              topDevelopers: dataset.topDevelopers,
+                              sizeByParams,
+                              activeModelId,
+                              pinnedModelId,
+                              highlightModelId,
+                              paretoIds: EMPTY_PARETO_IDS,
+                              showSpreadWhiskers: false,
+                              yDomain: fDomain,
+                            })
+                          }}
+                        />
+                      </ScatterChart>
+                    </ResponsiveContainer>
+                  </div>
                 </div>
-                <div style={{ width: "100%", height: Math.max(180, Math.round(height * 0.56)) }}>
-                  <ResponsiveContainer width="100%" height="100%">
-                    <ScatterChart margin={{ top: 8, right: 12, bottom: 18, left: 4 }}>
-                      <CartesianGrid strokeDasharray="2 3" stroke="var(--border-soft)" />
-                      <XAxis
-                        type="number"
-                        dataKey="x"
-                        scale={activeScale}
-                        domain={xDomain}
-                        tickFormatter={(v) => formatTickX(Number(v), activeAxis)}
-                        tick={{ fontSize: 10, fill: "var(--fg-subtle)", fontFamily: "var(--font-mono)" }}
-                        stroke="var(--border-soft)"
-                      />
-                      <YAxis
-                        type="number"
-                        dataKey="y"
-                        domain={fDomain}
-                        tickFormatter={(v) => formatTickY(Number(v), fm)}
-                        tick={{ fontSize: 10, fill: "var(--fg-subtle)", fontFamily: "var(--font-mono)" }}
-                        stroke="var(--border-soft)"
-                        width={42}
-                      />
-                      <Scatter
-                        data={facetPoints}
-                        isAnimationActive={false}
-                        shape={(shapeProps: unknown) => {
-                          const sp = shapeProps as CustomDotProps
-                          return renderTradeoffDot({
-                            ...sp,
-                            colorBy,
-                            topDevelopers: dataset.topDevelopers,
-                            sizeByParams,
-                            activeModelId,
-                            highlightModelId,
-                            paretoIds: facetParetoIds,
-                            showSpreadWhiskers: false,
-                            yDomain: fDomain,
-                            onHover: setHoveredModelId,
-                            onSelect: togglePin,
-                          })
-                        }}
-                      />
-                    </ScatterChart>
-                  </ResponsiveContainer>
-                </div>
-              </div>
-            )
-          })}
+              )
+            },
+          )}
         </div>
       ) : (
-        <div className="px-3 pt-3 pb-1" style={{ width: "100%", height }}>
+        <div
+          className="px-3 pt-3 pb-1"
+          style={{ width: "100%", height }}
+          onMouseLeave={handleChartLeave}
+        >
           <ResponsiveContainer width="100%" height="100%">
-            <ComposedChart margin={{ top: 14, right: 20, bottom: 26, left: 10 }}>
+            <ScatterChart margin={MAIN_CHART_MARGIN}>
               <CartesianGrid strokeDasharray="2 3" stroke="var(--border-soft)" />
               <XAxis
                 type="number"
@@ -870,104 +1234,43 @@ export function TradeoffScatterChart({
                 scale={activeScale}
                 domain={xDomain}
                 allowDataOverflow
-                tickFormatter={(v) => formatTickX(Number(v), activeAxis)}
-                tick={{ fontSize: 11, fill: "var(--fg-muted)", fontFamily: "var(--font-mono)" }}
+                tickFormatter={xTickFormatter}
+                tick={MAIN_AXIS_TICK}
                 stroke="var(--border-soft)"
-                label={{
-                  value: `${activeAxis.label}${activeScale === "log" ? " (log)" : ""}`,
-                  position: "insideBottom",
-                  offset: -16,
-                  style: {
-                    fontSize: 11,
-                    fill: "var(--fg-muted)",
-                    fontFamily: "var(--font-mono)",
-                  },
-                }}
+                label={xAxisLabel}
               />
               <YAxis
                 type="number"
                 dataKey="y"
                 name={activeYMetric.label}
                 domain={yDomain}
-                tickFormatter={(v) => formatTickY(Number(v), activeYMetric)}
-                tick={{ fontSize: 11, fill: "var(--fg-muted)", fontFamily: "var(--font-mono)" }}
+                tickFormatter={yTickFormatter}
+                tick={MAIN_AXIS_TICK}
                 stroke="var(--border-soft)"
                 width={52}
               />
               <Tooltip
-                cursor={{ stroke: "var(--border-strong)", strokeDasharray: "3 3" }}
-                content={({ active, payload }) => {
-                  if (!active || !payload || payload.length === 0) return null
-                  const pt = payload.find((p) => (p.payload as TradeoffPoint)?.modelId)?.payload as
-                    | TradeoffPoint
-                    | undefined
-                  if (!pt) return null
-                  return (
-                    <div
-                      className="rounded-sm border px-3 py-2 font-mono shadow-sm"
-                      style={{
-                        background: "var(--fg)",
-                        color: "var(--bg)",
-                        borderColor: "var(--fg)",
-                        fontSize: 11,
-                        maxWidth: 300,
-                      }}
-                    >
-                      <div className="font-semibold" style={{ fontFamily: "var(--font-sans)" }}>
-                        {pt.modelName}
-                      </div>
-                      <div style={{ opacity: 0.8, fontSize: 10 }}>
-                        {pt.developer} · {provenanceLabel(pt.provenance)}
-                      </div>
-                      <div className="mt-1.5 space-y-0.5">
-                        <div>
-                          {activeYMetric.label}:{" "}
-                          <strong>
-                            {formatMetricScore(pt.y, activeYMetric.isNormalized01, activeYMetric.unit)}
-                          </strong>
-                          {pt.ySe != null && (
-                            <span style={{ opacity: 0.75 }}>
-                              {" "}
-                              ± {formatMetricScore(pt.ySe, activeYMetric.isNormalized01, activeYMetric.unit)}
-                            </span>
-                          )}
-                        </div>
-                        <div>
-                          {activeAxis.label}: <strong>{pt.xDisplay}</strong>
-                        </div>
-                        {pt.paramsBillions != null && (
-                          <div>
-                            Params: <strong>{pt.paramsBillions}B</strong>
-                          </div>
-                        )}
-                        {effectiveMode === "spread" && pt.secondaryValues.length > 0 && (
-                          <div className="mt-1 border-t pt-1" style={{ borderColor: "rgba(255,255,255,0.2)" }}>
-                            {pt.secondaryValues.map((sv) => (
-                              <div key={sv.key} style={{ fontSize: 10 }}>
-                                {sv.label}:{" "}
-                                {formatMetricScore(sv.value, activeYMetric.isNormalized01, activeYMetric.unit)}
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  )
-                }}
+                cursor={TOOLTIP_CURSOR}
+                isAnimationActive={false}
+                allowEscapeViewBox={TOOLTIP_ALLOW_ESCAPE}
+                wrapperStyle={TOOLTIP_WRAPPER_STYLE}
+                content={renderMainTooltip}
               />
 
-              {/* Step Pareto Frontier hull in --accent (#5bacd1) */}
+              {/* Step Pareto Frontier hull in --accent (#5bacd1), strictly non-interactive */}
               {effectiveMode === "pareto" && dataset.paretoStepPath.length >= 2 && (
-                <Line
-                  data={dataset.paretoStepPath}
-                  type="linear"
-                  dataKey="y"
-                  stroke="var(--accent, #5bacd1)"
-                  strokeWidth={2}
-                  dot={false}
-                  activeDot={false}
-                  isAnimationActive={false}
+                <Scatter
                   name="Pareto Frontier"
+                  data={dataset.paretoStepPath}
+                  line={renderParetoLine}
+                  lineType="joint"
+                  lineJointType="linear"
+                  shape={renderNoopShape}
+                  tooltipType="none"
+                  legendType="none"
+                  isAnimationActive={false}
+                  zIndex={500}
+                  className="tradeoff-pareto-line"
                 />
               )}
 
@@ -976,24 +1279,13 @@ export function TradeoffScatterChart({
                 name="Models"
                 data={dataset.points}
                 isAnimationActive={false}
-                shape={(shapeProps: unknown) => {
-                  const sp = shapeProps as CustomDotProps
-                  return renderTradeoffDot({
-                    ...sp,
-                    colorBy,
-                    topDevelopers: dataset.topDevelopers,
-                    sizeByParams,
-                    activeModelId,
-                    highlightModelId,
-                    paretoIds,
-                    showSpreadWhiskers: effectiveMode === "spread",
-                    yDomain,
-                    onHover: setHoveredModelId,
-                    onSelect: togglePin,
-                  })
-                }}
+                zIndex={600}
+                onMouseEnter={handleScatterMouseEnter}
+                onMouseLeave={handleScatterMouseLeave}
+                onClick={handleScatterClick}
+                shape={mainDotShape}
               />
-            </ComposedChart>
+            </ScatterChart>
           </ResponsiveContainer>
         </div>
       )}
