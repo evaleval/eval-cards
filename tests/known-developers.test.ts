@@ -120,4 +120,15 @@ describe("known-developers canonicalization and official lab status", () => {
     expect(isOfficialDeveloper("jaspionjader")).toBe(false)
     expect(isOfficialDeveloper("DreadPoor")).toBe(false)
   })
+
+  it("handles null, undefined, and blank developer names safely without throwing", () => {
+    expect(normalizeDeveloperName(null)).toBe("")
+    expect(normalizeDeveloperName(undefined)).toBe("")
+    expect(normalizeDeveloperName("")).toBe("")
+    expect(normalizeDeveloperName("   ")).toBe("")
+    expect(isOfficialDeveloper(null)).toBe(false)
+    expect(isOfficialDeveloper(undefined)).toBe(false)
+    expect(isOfficialDeveloper("")).toBe(false)
+    expect(isOfficialDeveloper("   ")).toBe(false)
+  })
 })

@@ -199,12 +199,16 @@ const TRIVIAL_METRIC_LABELS = new Set([
  * Extract a crisp 1–2 sentence benchmark description suitable for the masthead.
  * Rejects trivial metric labels ("Score", "Accuracy") and verbatim repeats of the
  * benchmark's own title.
+ *
+ * ALWAYS keeps complete full sentences — takes sentence 1 intact and appends
+ * sentence 2 only when the combined length stays within `maxTwoSentenceChars`.
+ * Never chops mid-sentence with an ellipsis.
  */
-function extractCrispDescription(
+export function extractCrispDescription(
   raw: string | null | undefined,
   titleToAvoid?: string | null,
   maxSentences = 2,
-  maxChars = 260,
+  maxTwoSentenceChars = 280,
 ): { short: string; full: string } | null {
   if (!raw) return null
   const full = raw.replace(/\s+/g, " ").trim()
@@ -219,15 +223,23 @@ function extractCrispDescription(
   // Ignore ultra-short 1–2 word codes without punctuation (e.g. "Pass@1", "ROUGE-L")
   if (full.split(/\s+/).length < 4 && !/[.!?]/.test(full)) return null
 
-  // Split into sentences conservatively (avoiding common abbreviations / decimals)
+  // Split into complete sentences conservatively (preserving decimals/abbreviations)
   const sentences = full
     .split(/(?<=[.!?])\s+(?=[A-Z0-9"'(])/)
     .map((s) => s.trim())
     .filter(Boolean)
 
-  let short = sentences.slice(0, maxSentences).join(" ").trim() || full
-  if (short.length > maxChars) {
-    short = `${short.slice(0, maxChars).replace(/\s+\S*$/, "").replace(/[,;:\s]+$/, "")}…`
+  if (sentences.length === 0) return { short: full, full }
+
+  // Always keep the entire first sentence intact — never chop mid-sentence!
+  let short = sentences[0]
+  for (let i = 1; i < Math.min(sentences.length, maxSentences); i++) {
+    const candidate = `${short} ${sentences[i]}`
+    if (candidate.length <= maxTwoSentenceChars) {
+      short = candidate
+    } else {
+      break
+    }
   }
   return { short, full }
 }
