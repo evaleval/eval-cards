@@ -3,11 +3,239 @@
 import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react"
 import { Check, Code2, Copy, ExternalLink, X } from "lucide-react"
 
+import { routeIdToPath } from "@/lib/utils"
+
 export function resolveEmbedUrl(embedPath: string): string {
   const embedOrigin =
     process.env.NEXT_PUBLIC_EMBED_SITE_URL?.trim().replace(/\/+$/, "") ||
     "https://evaleval-general-eval-card.hf.space"
   return embedPath ? new URL(embedPath, embedOrigin).toString() : embedPath
+}
+
+function withQueryParams(
+  basePath: string,
+  params: Record<string, string | number | boolean | null | undefined>,
+): string {
+  const qs = new URLSearchParams()
+  for (const [key, value] of Object.entries(params)) {
+    if (value === undefined || value === null || value === "") continue
+    qs.set(key, String(value))
+  }
+  const serialized = qs.toString()
+  return serialized ? `${basePath}?${serialized}` : basePath
+}
+
+export interface EvalTradeoffEmbedParams {
+  x?: "auto" | "cost" | "speed" | "latency" | "params" | "date"
+  metric?: string | null
+  mode?: "pareto" | "spread"
+  color?: "openness" | "developer" | "provenance"
+  scale?: "log" | "linear"
+  source?: string | null
+  slice?: string | null
+  highlight?: string | null
+  theme?: "light" | "dark"
+}
+
+export function buildEvalTradeoffEmbedPath(
+  evalId: string,
+  params: EvalTradeoffEmbedParams = {},
+): string {
+  return withQueryParams(`/embed/eval/tradeoff/${routeIdToPath(evalId)}`, {
+    x: params.x,
+    metric: params.metric,
+    mode: params.mode,
+    color: params.color,
+    scale: params.scale,
+    source: params.source,
+    slice: params.slice,
+    highlight: params.highlight,
+    theme: params.theme,
+  })
+}
+
+export interface EvalMultiMetricEmbedParams {
+  x?: "auto" | "cost" | "speed" | "latency" | "params" | "date"
+  metrics?: string[] | string | null
+  cols?: 2 | 3
+  source?: string | null
+  highlight?: string | null
+  theme?: "light" | "dark"
+}
+
+export function buildEvalMultiMetricEmbedPath(
+  evalId: string,
+  params: EvalMultiMetricEmbedParams = {},
+): string {
+  const metricsStr = Array.isArray(params.metrics)
+    ? params.metrics.filter(Boolean).slice(0, 4).join(",")
+    : params.metrics
+  return withQueryParams(`/embed/eval/multi-metric/${routeIdToPath(evalId)}`, {
+    x: params.x,
+    metrics: metricsStr,
+    cols: params.cols,
+    source: params.source,
+    highlight: params.highlight,
+    theme: params.theme,
+  })
+}
+
+export function buildEvalSignalsEmbedPath(
+  evalId: string,
+  params: { layout?: "row" | "compact"; source?: string | null; theme?: "light" | "dark" } = {},
+): string {
+  return withQueryParams(`/embed/eval/signals/${routeIdToPath(evalId)}`, {
+    layout: params.layout,
+    source: params.source,
+    theme: params.theme,
+  })
+}
+
+export function buildCorpusSignalsEmbedPath(
+  params: { layout?: "row" | "compact"; category?: string | null; theme?: "light" | "dark" } = {},
+): string {
+  return withQueryParams("/embed/signals", {
+    layout: params.layout,
+    category: params.category,
+    theme: params.theme,
+  })
+}
+
+export interface CoverageMatrixEmbedParams {
+  models?: string[] | string | null
+  top?: number
+  areas?: string[] | string | null
+  benchmarks?: string[] | string | null
+  provenance?: "all" | "third_party" | "first_party"
+  mode?: "research" | "policy"
+  theme?: "light" | "dark"
+}
+
+export function buildCoverageMatrixEmbedPath(params: CoverageMatrixEmbedParams = {}): string {
+  const joinCsv = (v: string[] | string | null | undefined) =>
+    Array.isArray(v) ? v.filter(Boolean).join(",") : v
+  return withQueryParams("/embed/insights/coverage-matrix", {
+    models: joinCsv(params.models),
+    top: params.top,
+    areas: joinCsv(params.areas),
+    benchmarks: joinCsv(params.benchmarks),
+    provenance: params.provenance,
+    mode: params.mode,
+    theme: params.theme,
+  })
+}
+
+export function buildCostFrontierEmbedPath(
+  params: {
+    benchmark?: string | null
+    tiers?: number[] | string | null
+    since?: string | null
+    source?: string | null
+    theme?: "light" | "dark"
+  } = {},
+): string {
+  const tiersStr = Array.isArray(params.tiers) ? params.tiers.join(",") : params.tiers
+  return withQueryParams("/embed/insights/cost-frontier", {
+    benchmark: params.benchmark,
+    tiers: tiersStr,
+    since: params.since,
+    source: params.source,
+    theme: params.theme,
+  })
+}
+
+export function buildReproducibilityEmbedPath(
+  params: { category?: string | null; benchmark?: string | null; theme?: "light" | "dark" } = {},
+): string {
+  return withQueryParams("/embed/insights/reproducibility", {
+    category: params.category,
+    benchmark: params.benchmark,
+    theme: params.theme,
+  })
+}
+
+export function buildClaimsEmbedPath(
+  params: {
+    benchmarks?: string[] | string | null
+    clip?: 15 | 30 | 60
+    model?: string | null
+    theme?: "light" | "dark"
+  } = {},
+): string {
+  const benchStr = Array.isArray(params.benchmarks)
+    ? params.benchmarks.filter(Boolean).join(",")
+    : params.benchmarks
+  return withQueryParams("/embed/insights/claims", {
+    benchmarks: benchStr,
+    clip: params.clip,
+    model: params.model,
+    theme: params.theme,
+  })
+}
+
+export function buildLifecycleEmbedPath(
+  params: {
+    benchmarks?: string[] | string | null
+    measure?: "best" | "models"
+    sort?: "first" | "recent" | "models" | "status"
+    theme?: "light" | "dark"
+  } = {},
+): string {
+  const benchStr = Array.isArray(params.benchmarks)
+    ? params.benchmarks.filter(Boolean).join(",")
+    : params.benchmarks
+  return withQueryParams("/embed/insights/lifecycle", {
+    benchmarks: benchStr,
+    measure: params.measure,
+    sort: params.sort,
+    theme: params.theme,
+  })
+}
+
+export function buildEvalChartEmbedVariants(
+  evalId: string,
+  opts: {
+    metricsCount?: number
+    source?: string | null
+    metric?: string | null
+    slice?: string | null
+  } = {},
+): EmbedVariant[] {
+  const pathId = routeIdToPath(evalId)
+  const shared = {
+    source: opts.source,
+    metric: opts.metric,
+    slice: opts.slice,
+  }
+  const variants: EmbedVariant[] = [
+    {
+      id: "distribution",
+      label: "Distribution",
+      embedPath: withQueryParams(`/embed/eval/distribution/${pathId}`, shared),
+      defaultHeight: 420,
+    },
+    {
+      id: "frontier",
+      label: "Frontier",
+      embedPath: withQueryParams(`/embed/eval/frontier/${pathId}`, shared),
+      defaultHeight: 420,
+    },
+    {
+      id: "tradeoff",
+      label: "Tradeoff",
+      embedPath: buildEvalTradeoffEmbedPath(evalId, shared),
+      defaultHeight: 460,
+    },
+  ]
+  if ((opts.metricsCount ?? 1) > 1) {
+    variants.push({
+      id: "multi-metric",
+      label: "Multi-metric grid",
+      embedPath: buildEvalMultiMetricEmbedPath(evalId, { source: opts.source }),
+      defaultHeight: 560,
+    })
+  }
+  return variants
 }
 
 export interface EmbedVariant {
@@ -16,6 +244,8 @@ export interface EmbedVariant {
   label: string
   /** Embed route for this variant. */
   embedPath: string
+  /** Optional recommended height when switching to this variant. */
+  defaultHeight?: number
 }
 
 interface EmbedButtonProps {
@@ -209,7 +439,10 @@ export function EmbedButton({
                   <button
                     key={v.id}
                     type="button"
-                    onClick={() => setActiveVariantId(v.id)}
+                    onClick={() => {
+                      setActiveVariantId(v.id)
+                      if (v.defaultHeight != null) setHeight(v.defaultHeight)
+                    }}
                     className="inline-flex items-center font-mono uppercase border"
                     style={{
                       fontSize: 10,
