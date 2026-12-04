@@ -1,11 +1,10 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useState } from "react"
+import dynamic from "next/dynamic"
 import { useParams, useRouter, useSearchParams } from "next/navigation"
 import { ArrowLeft } from "lucide-react"
 import { Navigation } from "@/components/navigation"
-import { EvalDetail } from "@/components/eval-detail"
-import { MergedBenchmarkView } from "@/components/merged-benchmark-view"
 import type { BenchmarkEvalSummary } from "@/lib/eval-processing"
 import {
   buildCrossSourceContext,
@@ -27,6 +26,28 @@ import {
 import { crossSuiteSiblingEvalIds } from "@/components/signals/benchmark-signals-strip"
 import { replaceUrlQueryParam } from "@/lib/metric-selection"
 import { useComparisonIndex } from "@/lib/use-comparison-index"
+
+const EvalDetail = dynamic(
+  () => import("@/components/eval-detail").then((mod) => mod.EvalDetail),
+  {
+    loading: () => (
+      <div className="flex items-center justify-center h-96">
+        <div className="kicker">Loading evaluation record…</div>
+      </div>
+    ),
+  },
+)
+
+const MergedBenchmarkView = dynamic(
+  () => import("@/components/merged-benchmark-view").then((mod) => mod.MergedBenchmarkView),
+  {
+    loading: () => (
+      <div className="flex items-center justify-center h-96">
+        <div className="kicker">Loading benchmark record…</div>
+      </div>
+    ),
+  },
+)
 
 function findBenchmarkSplitIds(hierarchy: EvalHierarchy | null, evalId: string): string[] {
   if (!hierarchy) return []
@@ -144,6 +165,8 @@ export default function EvalDetailPage() {
     }
     const load = async () => {
       try {
+        // Warm the EvalDetail chunk concurrently with the eval summary fetch.
+        void import("@/components/eval-detail")
         // The data is keyed by percent-encoded evaluation_ids (literal
         // `%2F` slug form, e.g. `llm-stats%2Fdrop`). The route is
         // catch-all so `params.id` arrives as a path segment array

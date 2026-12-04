@@ -1,12 +1,12 @@
 "use client"
 
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react"
+import dynamic from "next/dynamic"
 import { ArrowRightLeft, ChevronDown, Search, SlidersHorizontal, X } from "lucide-react"
 
 import { type BenchmarkEvaluationCardData } from "@/components/benchmark-evaluation-card"
 import { DeveloperTable, type DeveloperTableSortCol } from "@/components/developer-table"
 import { InfiniteScrollSentinel } from "@/components/infinite-scroll"
-import { ModelCompareDialog } from "@/components/model-compare-dialog"
 import { ModelTable, type ModelTableExtendedSortCol } from "@/components/model-table"
 import { Navigation } from "@/components/navigation"
 import { PageLoadingState, type PageLoadingStage } from "@/components/page-loading-state"
@@ -32,6 +32,11 @@ import {
   modelOpenness,
   type ModelOpenness,
 } from "@/lib/model-openness"
+
+const ModelCompareDialog = dynamic(
+  () => import("@/components/model-compare-dialog").then((mod) => mod.ModelCompareDialog),
+  { ssr: false },
+)
 
 const PAGE_SIZE = 50
 const MAX_COMPARE_MODELS = 4
@@ -106,6 +111,7 @@ export default function ModelsPage() {
   const [searchQuery, setSearchQuery] = useState("")
   const [selectedModelIds, setSelectedModelIds] = useState<string[]>([])
   const [compareOpen, setCompareOpen] = useState(false)
+  const [compareMounted, setCompareMounted] = useState(false)
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE)
 
   // Compact parameter filter: quick presets + custom dual-handle slider popover.
@@ -828,7 +834,10 @@ export default function ModelsPage() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setCompareOpen(true)}
+                    onClick={() => {
+                      setCompareMounted(true)
+                      setCompareOpen(true)
+                    }}
                     disabled={selectedModels.length < 2}
                     className="btn-ec disabled:opacity-50 disabled:cursor-not-allowed"
                   >
@@ -842,11 +851,13 @@ export default function ModelsPage() {
         )}
       </main>
 
-      <ModelCompareDialog
-        models={selectedModels}
-        open={compareOpen}
-        onOpenChange={setCompareOpen}
-      />
+      {(compareMounted || compareOpen) && (
+        <ModelCompareDialog
+          models={selectedModels}
+          open={compareOpen}
+          onOpenChange={setCompareOpen}
+        />
+      )}
     </div>
   )
 }

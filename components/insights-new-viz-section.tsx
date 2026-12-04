@@ -1,11 +1,57 @@
 "use client"
 
 import { useEffect, useState } from "react"
+import dynamic from "next/dynamic"
 
-import { CostAdjustedFrontierChart } from "@/components/charts/cost-adjusted-frontier"
-import { CoverageBlindSpotMatrix } from "@/components/charts/coverage-blindspot-matrix"
-import { ReproducibilityGapStrip } from "@/components/charts/reproducibility-gap-strip"
 import type { TradeoffMetaPayload } from "@/lib/tradeoff-data"
+
+function VizLoadingSkeleton({ label }: { label: string }) {
+  return (
+    <div
+      className="rounded-sm border p-6 font-mono text-xs"
+      style={{
+        background: "var(--bg-warm)",
+        borderColor: "var(--border-soft)",
+        color: "var(--fg-muted)",
+      }}
+    >
+      {label}
+    </div>
+  )
+}
+
+const CostAdjustedFrontierChart = dynamic(
+  () =>
+    import("@/components/charts/cost-adjusted-frontier").then(
+      (mod) => mod.CostAdjustedFrontierChart,
+    ),
+  {
+    ssr: false,
+    loading: () => <VizLoadingSkeleton label="Loading cost-adjusted frontier chart…" />,
+  },
+)
+
+const CoverageBlindSpotMatrix = dynamic(
+  () =>
+    import("@/components/charts/coverage-blindspot-matrix").then(
+      (mod) => mod.CoverageBlindSpotMatrix,
+    ),
+  {
+    ssr: false,
+    loading: () => <VizLoadingSkeleton label="Loading coverage & blind-spot matrix…" />,
+  },
+)
+
+const ReproducibilityGapStrip = dynamic(
+  () =>
+    import("@/components/charts/reproducibility-gap-strip").then(
+      (mod) => mod.ReproducibilityGapStrip,
+    ),
+  {
+    ssr: false,
+    loading: () => <VizLoadingSkeleton label="Loading reproducibility disclosure strip…" />,
+  },
+)
 
 export interface InsightsNewVizSectionProps {
   /** Optional server-prefetched payload; fetches `/api/tradeoff-meta` when omitted. */
