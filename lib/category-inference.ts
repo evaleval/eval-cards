@@ -50,6 +50,8 @@ const SOURCE_TAGS: Record<string, string[]> = {
   "lingoly-context": ["linguistic_core", "logical_reasoning"],
   "lingoly-nocontext": ["linguistic_core", "logical_reasoning"],
   "journalistic-bias": ["safety", "humanities_and_social_sciences"],
+  "ec2-bench-edge-only": ["agentic"],
+  "councilof-ai--gspc-peritem-rows": ["safety"],
 }
 
 /** Whole-token evidence. A name is split on every non-alphanumeric
@@ -98,8 +100,8 @@ const TOKEN_TAGS: Array<[tag: string, tokens: string[]]> = [
       "debugging", "debug", "kernel", "kernels", "kernelgen", "cuda", "gpu", "compiler",
       "programming", "programbench", "repository", "repo", "patchbench", "patch", "nanogpt",
       "posttrain", "pretrain", "finetune", "finetuning", "webdev", "fullstack", "sre", "ioi",
-      "ioi2024", "ioi2025", "lcb", "aethercode", "longcodebench", "cad", "cadgenbench",
-      "benchcad", "svg", "cobol", "qoder", "harness", "rsi", "migration", "leetcode", "codeforces",
+      "ioi2024", "ioi2025", "aethercode", "longcodebench", "cad", "cadgenbench",
+      "benchcad", "svg", "cobol", "qoder", "harness", "migration", "leetcode", "codeforces",
       "mirrorcode", "weirdml", "gso",
     ],
   ],
@@ -113,7 +115,7 @@ const TOKEN_TAGS: Array<[tag: string, tokens: string[]]> = [
       "robo", "robotwin", "robodojo", "robomme", "robospatial", "robomemarena", "rlbench",
       "maniskill2", "calvin", "aloha", "simplerenv", "navsim", "alfworld", "atari", "tool",
       "tools", "toolathlon", "toolbench", "toolhop", "restbench", "when2call", "connectors",
-      "cua", "gui", "webshop", "webclick", "webtailbench", "mind2web", "mobileworld",
+      "gui", "webshop", "webclick", "webtailbench", "mind2web", "mobileworld",
       "coworkbench", "workspace", "deepshop", "mcp", "deepresearch", "balrog", "spireclimb",
       "metr",
     ],
@@ -156,10 +158,10 @@ const TOKEN_TAGS: Array<[tag: string, tokens: string[]]> = [
   [
     "natural_sciences",
     [
-      "science", "sciences", "scientific", "physics", "phy", "phybench", "contphy", "phygenbench",
+      "science", "sciences", "scientific", "physics", "phybench", "contphy", "phygenbench",
       "hipho", "critpt", "chemistry", "chem", "chembench", "superchem", "medchembench", "biology",
       "bio", "bioreason", "bioasq", "latchbio", "singlecellbench", "medicine", "medical",
-      "medicinal", "med", "medqa", "medcode", "medscribe", "medexqa", "medcalc", "medagentbench",
+      "medicinal", "medqa", "medcode", "medscribe", "medexqa", "medcalc", "medagentbench",
       "pubmed", "pubmedqa", "nejm", "rctbench", "clinical", "radiology", "virology", "protein",
       "proteinlmbench", "foldbench", "healthbench", "mentalhealthbench", "lifesci", "lifescibench",
       "biomysterybench", "mysterymechanism", "weather", "biomedical", "health", "healthcare",
@@ -190,9 +192,9 @@ const TOKEN_TAGS: Array<[tag: string, tokens: string[]]> = [
   ],
   ["commonsense_reasoning", ["winogrande", "winograd", "commonsense", "opentom", "siqa", "storycloze", "piqa", "hellaswag", "simplebench"]],
   ["logical_reasoning", ["graphwalks", "logic", "logical", "logiqa", "mlogiqa", "logicvista", "sudoku", "automata", "chess", "puzzles"]],
-  ["applied_reasoning", ["bbeh", "acpbench", "multichallenge", "wildbench", "livebench", "tabarena", "gdpval", "etth1", "etth2", "ettm1", "ettm2", "forecasting", "mrcr", "hfe", "jobbench", "briefcase"]],
-  ["law", ["law", "legal", "echr", "harvey", "hlab", "a2j", "immigration", "jurisprudence", "contracts", "regulatory", "antitrust", "arbitration", "litigation", "bankruptcy"]],
-  ["finance", ["finance", "financial", "accounting", "banking", "banker", "bankertoolbench", "economics", "tax", "fabv2", "emb", "dcf", "lbo", "comps", "earnings", "finch", "spreadsheet", "spreadsheetbench", "fintabnet", "consulting"]],
+  ["applied_reasoning", ["bbeh", "acpbench", "multichallenge", "wildbench", "livebench", "tabarena", "gdpval", "etth1", "etth2", "ettm1", "ettm2", "electricity", "forecasting", "mrcr", "hfe", "jobbench", "briefcase", "multivariate"]],
+  ["law", ["law", "legal", "echr", "harvey", "hlab", "immigration", "jurisprudence", "contracts", "regulatory", "antitrust", "arbitration", "litigation", "bankruptcy"]],
+  ["finance", ["finance", "financial", "accounting", "banking", "banker", "bankertoolbench", "economics", "tax", "fabv2", "dcf", "lbo", "comps", "earnings", "finch", "spreadsheet", "spreadsheetbench", "fintabnet", "consulting"]],
   ["humanities_and_social_sciences", ["humanities", "history", "philosophy", "psychology", "sociology", "ethics", "culture", "cultural", "emobench", "moral", "moralbench", "blend", "polistemics", "journalistic", "artworks", "museum"]],
 ]
 

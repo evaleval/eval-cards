@@ -676,6 +676,7 @@ describe("cleanHierarchy", () => {
     expect(vals.standalone_benchmarks?.map((b) => b.key)).toEqual(["fabv2-1", "lcb"])
     const fab = vals.standalone_benchmarks!.find((b) => b.key === "fabv2-1")!
     expect(fab.display_name).toBe("FABv2-1")
+    expect(fab.benchmark_id).toBeNull()
     expect(fab.constituent_evaluation_ids).toEqual([
       "vals-ai%2Ffabv2-1%20overall",
       "vals-ai%2Ffabv2-1%20adjustments",

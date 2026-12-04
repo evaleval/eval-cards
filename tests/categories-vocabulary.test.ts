@@ -21,6 +21,25 @@ describe("data/benchmarks/categories.json", () => {
     expect(map["Common Voice 15"]).toEqual(["multimodal", "linguistic_core"])
     expect(map["OpenAI-MRCR: 2 needle 128k"]).toEqual(["linguistic_core", "applied_reasoning"])
   })
+
+  it("includes web-grounded domain classifications for opaque and frontier scientific benchmarks", () => {
+    const map = categories as Record<string, string[]>
+    expect(map["CritPt"]).toEqual(["natural_sciences", "applied_reasoning"])
+    expect(map["CMT-Benchmark"]).toEqual(["natural_sciences"])
+    expect(map["VPCT"]).toEqual(["natural_sciences", "multimodal"])
+    expect(map["VCT"]).toEqual(["natural_sciences", "safety", "multimodal"])
+    expect(map["FrontierVEP"]).toEqual(["natural_sciences"])
+    expect(map["Autoform Hard Overall"]).toEqual(["mathematics"])
+    expect(map["AMO-Bench"]).toEqual(["mathematics"])
+    expect(map["VCB-1-100-v1-1 Overall"]).toEqual(["software_engineering", "agentic"])
+    expect(map["Time Horizon Index"]).toEqual(["agentic"])
+    expect(map["Gray-Swan-IPI"]).toEqual(["safety", "agentic"])
+    expect(map["KoraBench"]).toEqual(["safety"])
+    expect(map["PLawBench"]).toEqual(["law"])
+    expect(map["OfficeQA"]).toEqual(["finance", "knowledge", "multimodal"])
+    expect(map["AMBER"]).toEqual(["hallucination", "multimodal"])
+    expect(map["Blueprint-Bench 2"]).toEqual(["multimodal", "applied_reasoning"])
+  })
 })
 
 describe("inferTagsFromBenchmark fallback stems", () => {

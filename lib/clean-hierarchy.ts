@@ -1242,7 +1242,10 @@ function collapseValsAiOverallSubtaskSuites(h: CleanableHierarchy) {
         const collapsed = {
           ...overall,
           key: prefix,
-          benchmark_id: prefix,
+          // Synthetic collapsed nodes carry no merged benchmark_id so links
+          // fall back to their real per-source evaluation_id (see
+          // HierarchyBenchmark.benchmark_id contract in lib/backend-artifacts.ts).
+          benchmark_id: null,
           display_name: suiteName,
           is_overall: true,
           constituent_evaluation_ids: [...allEvalIds],

@@ -2487,5 +2487,835 @@
   ],
   "Typed Decisions": [
     "applied_reasoning"
+  ],
+  "CMT-Benchmark": [
+    "natural_sciences"
+  ],
+  "Epoch-AI Vpct": [
+    "natural_sciences",
+    "multimodal"
+  ],
+  "VPCT": [
+    "natural_sciences",
+    "multimodal"
+  ],
+  "Epoch-AI Surface-Evolver-Bench": [
+    "natural_sciences",
+    "software_engineering"
+  ],
+  "FrontierVEP": [
+    "natural_sciences"
+  ],
+  "Nextbase": [
+    "natural_sciences"
+  ],
+  "VCT": [
+    "natural_sciences",
+    "safety",
+    "multimodal"
+  ],
+  "Protocols-Troubleshooting": [
+    "natural_sciences"
+  ],
+  "Protocols-Understanding-v2": [
+    "natural_sciences"
+  ],
+  "Lab-Bench-Practical": [
+    "natural_sciences"
+  ],
+  "SFE": [
+    "natural_sciences",
+    "multimodal"
+  ],
+  "SGI-Bench": [
+    "natural_sciences",
+    "applied_reasoning"
+  ],
+  "SLE Experiment Observation": [
+    "natural_sciences"
+  ],
+  "SLE Protocol Planning": [
+    "natural_sciences"
+  ],
+  "SLE Hypothesis Discovery": [
+    "natural_sciences"
+  ],
+  "TOMG-Bench": [
+    "natural_sciences"
+  ],
+  "PatchCamelyon": [
+    "natural_sciences",
+    "multimodal"
+  ],
+  "CMB": [
+    "natural_sciences",
+    "knowledge"
+  ],
+  "CMExam": [
+    "natural_sciences",
+    "knowledge"
+  ],
+  "ObsCrisis Bench": [
+    "natural_sciences",
+    "multimodal"
+  ],
+  "XLRS-Bench": [
+    "multimodal",
+    "natural_sciences"
+  ],
+  "XLRS Bench": [
+    "multimodal",
+    "natural_sciences"
+  ],
+  "Sequence Recovery": [
+    "natural_sciences"
+  ],
+  "Autoform Hard Overall": [
+    "mathematics"
+  ],
+  "AMO-Bench": [
+    "mathematics"
+  ],
+  "Epoch-AI Dtbench": [
+    "logical_reasoning",
+    "applied_reasoning"
+  ],
+  "Epoch-AI Lmca": [
+    "humanities_and_social_sciences",
+    "applied_reasoning"
+  ],
+  "Epoch-AI ARC-Ai2": [
+    "commonsense_reasoning",
+    "natural_sciences"
+  ],
+  "Councilof-AI ARC-30": [
+    "commonsense_reasoning",
+    "natural_sciences"
+  ],
+  "Epoch-AI Furniture-Assembly": [
+    "applied_reasoning"
+  ],
+  "JevBench": [
+    "applied_reasoning"
+  ],
+  "BOOM Benchmark": [
+    "applied_reasoning"
+  ],
+  "BOOMLET Benchmark": [
+    "applied_reasoning"
+  ],
+  "Quito Bench": [
+    "applied_reasoning"
+  ],
+  "ProfBench": [
+    "applied_reasoning"
+  ],
+  "Graph Coloring 8 Vertex": [
+    "logical_reasoning"
+  ],
+  "Graph Coloring 10 Vertex": [
+    "logical_reasoning"
+  ],
+  "N Queens 8x8": [
+    "logical_reasoning"
+  ],
+  "N Queens 10x10": [
+    "logical_reasoning"
+  ],
+  "OGBL Collab": [
+    "applied_reasoning"
+  ],
+  "UCI HAR": [
+    "applied_reasoning"
+  ],
+  "SAT": [
+    "applied_reasoning"
+  ],
+  "Cohere-Data-Analysis": [
+    "applied_reasoning"
+  ],
+  "Coarena": [
+    "agentic"
+  ],
+  "Foodtruck Bench": [
+    "agentic"
+  ],
+  "Epoch-AI Ebr-Bench": [
+    "agentic",
+    "applied_reasoning"
+  ],
+  "Epoch-AI Remote-Labor-Index": [
+    "agentic"
+  ],
+  "Time Horizon Index": [
+    "agentic"
+  ],
+  "OneMillion-Bench": [
+    "agentic",
+    "applied_reasoning"
+  ],
+  "LOCA-Bench-256K": [
+    "agentic"
+  ],
+  "WeaveBench": [
+    "agentic"
+  ],
+  "RecreationBench": [
+    "agentic",
+    "software_engineering"
+  ],
+  "EC2-Bench": [
+    "agentic"
+  ],
+  "YC-Bench": [
+    "agentic"
+  ],
+  "Deck-Bench": [
+    "agentic"
+  ],
+  "VLABench": [
+    "agentic",
+    "multimodal"
+  ],
+  "Showdown": [
+    "agentic",
+    "multimodal"
+  ],
+  "WBench Navigation Split": [
+    "multimodal",
+    "agentic"
+  ],
+  "Behavior 1K": [
+    "agentic",
+    "multimodal"
+  ],
+  "Push T": [
+    "agentic",
+    "multimodal"
+  ],
+  "Franka Kitchen": [
+    "agentic",
+    "multimodal"
+  ],
+  "SO100 Real World Pick Place Stacking Sorting": [
+    "agentic",
+    "multimodal"
+  ],
+  "SO101 Real World Pick Place Lego": [
+    "agentic",
+    "multimodal"
+  ],
+  "VCB-1-100-v1-1 Overall": [
+    "software_engineering",
+    "agentic"
+  ],
+  "DSBench-Hard": [
+    "software_engineering",
+    "applied_reasoning"
+  ],
+  "MLS-Bench-Lite": [
+    "software_engineering",
+    "applied_reasoning"
+  ],
+  "FrontierML": [
+    "software_engineering"
+  ],
+  "Web-Bench": [
+    "software_engineering",
+    "agentic"
+  ],
+  "GameCraft Bench": [
+    "software_engineering",
+    "agentic"
+  ],
+  "EEBench": [
+    "software_engineering",
+    "natural_sciences"
+  ],
+  "Qwen-React-Bench": [
+    "software_engineering"
+  ],
+  "TroubleshootingBench": [
+    "software_engineering"
+  ],
+  "The Last Ones": [
+    "safety",
+    "agentic"
+  ],
+  "Gray-Swan-IPI": [
+    "safety",
+    "agentic"
+  ],
+  "KoraBench": [
+    "safety"
+  ],
+  "Capture-The-Flag-Challenges": [
+    "safety"
+  ],
+  "VLMsAreBiased": [
+    "multimodal",
+    "safety"
+  ],
+  "XDailyBench": [
+    "robustness"
+  ],
+  "RAID": [
+    "robustness"
+  ],
+  "AMBER": [
+    "hallucination",
+    "multimodal"
+  ],
+  "PLawBench": [
+    "law"
+  ],
+  "OfficeQA": [
+    "finance",
+    "knowledge",
+    "multimodal"
+  ],
+  "OfficeQA Oracle Text": [
+    "finance",
+    "knowledge"
+  ],
+  "OfficeQA Pro Oracle Text": [
+    "finance",
+    "knowledge"
+  ],
+  "ChiKhaPo-Wt Heuristic-Correctness": [
+    "linguistic_core"
+  ],
+  "ChiKhaPo-Wtwc Heuristic-Correctness": [
+    "linguistic_core"
+  ],
+  "AdvancedIF": [
+    "linguistic_core",
+    "applied_reasoning"
+  ],
+  "SysBench ISR": [
+    "linguistic_core",
+    "applied_reasoning"
+  ],
+  "Doubao-Multi-Turn-Bench": [
+    "linguistic_core",
+    "applied_reasoning"
+  ],
+  "XChatBench": [
+    "linguistic_core"
+  ],
+  "FocusBench": [
+    "knowledge",
+    "linguistic_core"
+  ],
+  "BEAM-128K": [
+    "knowledge",
+    "linguistic_core"
+  ],
+  "LV-Eval": [
+    "linguistic_core",
+    "knowledge"
+  ],
+  "LV Eval": [
+    "linguistic_core",
+    "knowledge"
+  ],
+  "LMArena Document": [
+    "linguistic_core",
+    "multimodal"
+  ],
+  "LMArena Document Style Control": [
+    "linguistic_core",
+    "multimodal"
+  ],
+  "RealKIE-FCC": [
+    "multimodal",
+    "linguistic_core"
+  ],
+  "DUDE": [
+    "multimodal",
+    "linguistic_core"
+  ],
+  "CORD Entity Extraction": [
+    "multimodal",
+    "linguistic_core"
+  ],
+  "RVL-CDIP": [
+    "multimodal"
+  ],
+  "RVL CDIP": [
+    "multimodal"
+  ],
+  "WebSRC": [
+    "linguistic_core",
+    "knowledge"
+  ],
+  "SWDE": [
+    "linguistic_core"
+  ],
+  "Blueprint-Bench 2": [
+    "multimodal",
+    "applied_reasoning"
+  ],
+  "CVTG-2K": [
+    "multimodal"
+  ],
+  "CVTG 2K": [
+    "multimodal"
+  ],
+  "MDPBench": [
+    "multimodal",
+    "linguistic_core"
+  ],
+  "WISE": [
+    "multimodal",
+    "knowledge"
+  ],
+  "PulseBench Tab": [
+    "multimodal"
+  ],
+  "TIIF-Bench Mini": [
+    "multimodal"
+  ],
+  "TIIF Bench Mini": [
+    "multimodal"
+  ],
+  "RISEBench": [
+    "multimodal",
+    "applied_reasoning"
+  ],
+  "PRISM-Bench": [
+    "multimodal",
+    "logical_reasoning"
+  ],
+  "PRISM Bench Zh": [
+    "multimodal",
+    "logical_reasoning"
+  ],
+  "TOMATO": [
+    "multimodal"
+  ],
+  "KRIS-Bench": [
+    "multimodal",
+    "knowledge"
+  ],
+  "KRIS Bench": [
+    "multimodal",
+    "knowledge"
+  ],
+  "IVEBench Short": [
+    "multimodal"
+  ],
+  "IVEBench Long": [
+    "multimodal"
+  ],
+  "ICE-Bench Task1 31 Overall": [
+    "multimodal"
+  ],
+  "ICE Bench Task1 31 Overall": [
+    "multimodal"
+  ],
+  "OmniContext": [
+    "multimodal"
+  ],
+  "PicaBench": [
+    "multimodal",
+    "natural_sciences"
+  ],
+  "DreamGen Bench": [
+    "multimodal"
+  ],
+  "MindCube": [
+    "multimodal",
+    "applied_reasoning"
+  ],
+  "MeasureBench": [
+    "multimodal"
+  ],
+  "TreeBench": [
+    "multimodal"
+  ],
+  "CG-Bench": [
+    "multimodal"
+  ],
+  "CG Bench": [
+    "multimodal"
+  ],
+  "MAVERIX": [
+    "multimodal"
+  ],
+  "MEGA-Bench Macro": [
+    "multimodal"
+  ],
+  "MEGA Bench Macro": [
+    "multimodal"
+  ],
+  "StreamingBench": [
+    "multimodal"
+  ],
+  "TemporalBench MBA Short QA": [
+    "multimodal"
+  ],
+  "VinoGround": [
+    "multimodal"
+  ],
+  "DA-2K": [
+    "multimodal"
+  ],
+  "HR-Bench": [
+    "multimodal"
+  ],
+  "HR Bench": [
+    "multimodal"
+  ],
+  "HR-Bench-4K": [
+    "multimodal"
+  ],
+  "HR Bench 8K": [
+    "multimodal"
+  ],
+  "OpenEQA": [
+    "multimodal",
+    "agentic"
+  ],
+  "VLADBench": [
+    "multimodal",
+    "agentic"
+  ],
+  "PresentBench": [
+    "multimodal",
+    "applied_reasoning"
+  ],
+  "LiveSports-3K": [
+    "multimodal"
+  ],
+  "RealIR Bench 9 Task Average": [
+    "multimodal"
+  ],
+  "AIR Bench Chat": [
+    "multimodal"
+  ],
+  "AIR Bench Foundation": [
+    "multimodal"
+  ],
+  "CochlScene": [
+    "multimodal"
+  ],
+  "Clotho AQA": [
+    "multimodal"
+  ],
+  "ESC-50": [
+    "multimodal"
+  ],
+  "ESC 50": [
+    "multimodal"
+  ],
+  "LibriSQA": [
+    "multimodal"
+  ],
+  "MER2023 Semi 6 Class": [
+    "multimodal"
+  ],
+  "MER2024 Noise 6 Class": [
+    "multimodal"
+  ],
+  "SITW Core Core Dev": [
+    "multimodal"
+  ],
+  "SITW Core Core Eval": [
+    "multimodal"
+  ],
+  "A12D": [
+    "multimodal",
+    "knowledge"
+  ],
+  "NeXT QA": [
+    "multimodal"
+  ],
+  "ProactiveVideoQA": [
+    "multimodal"
+  ],
+  "Image2Floorplan": [
+    "multimodal"
+  ],
+  "HOST": [
+    "multimodal"
+  ],
+  "WOST": [
+    "multimodal"
+  ],
+  "IC13": [
+    "multimodal"
+  ],
+  "IC13 1015": [
+    "multimodal"
+  ],
+  "IC15": [
+    "multimodal"
+  ],
+  "IC15 2077": [
+    "multimodal"
+  ],
+  "IC19 Art": [
+    "multimodal"
+  ],
+  "Uber Text": [
+    "multimodal"
+  ],
+  "Union14M Benchmark": [
+    "multimodal"
+  ],
+  "Something Something v1": [
+    "multimodal"
+  ],
+  "Something Something v2": [
+    "multimodal"
+  ],
+  "Something Something v2 Zero Shot Action Classification": [
+    "multimodal"
+  ],
+  "Moments In Time": [
+    "multimodal"
+  ],
+  "Diving 48": [
+    "multimodal"
+  ],
+  "ReasonVOS": [
+    "multimodal"
+  ],
+  "SA-V Test": [
+    "multimodal"
+  ],
+  "SA V Test": [
+    "multimodal"
+  ],
+  "SA V Val": [
+    "multimodal"
+  ],
+  "RefCOCOg": [
+    "multimodal"
+  ],
+  "RefCOCOg Test": [
+    "multimodal"
+  ],
+  "RefCOCOg Val": [
+    "multimodal"
+  ],
+  "GOT-10k": [
+    "multimodal"
+  ],
+  "GOT 10k": [
+    "multimodal"
+  ],
+  "OTB99": [
+    "multimodal"
+  ],
+  "NC4K": [
+    "multimodal"
+  ],
+  "OVCamo": [
+    "multimodal"
+  ],
+  "CUHK Avenue Standard Frame Level": [
+    "multimodal"
+  ],
+  "YouHQ40": [
+    "multimodal"
+  ],
+  "KONIQ": [
+    "multimodal"
+  ],
+  "SPAQ": [
+    "multimodal"
+  ],
+  "LIVE-C": [
+    "multimodal"
+  ],
+  "Livec": [
+    "multimodal"
+  ],
+  "BID": [
+    "multimodal"
+  ],
+  "V HIM60 Hard": [
+    "multimodal"
+  ],
+  "HPS v2 1": [
+    "multimodal"
+  ],
+  "CLIP CC Bench": [
+    "multimodal"
+  ],
+  "FERV39k 7 Class Official Split": [
+    "multimodal"
+  ],
+  "BP4D": [
+    "multimodal"
+  ],
+  "DISFA": [
+    "multimodal"
+  ],
+  "RAF DB Basic 7 Class": [
+    "multimodal"
+  ],
+  "CFP FP": [
+    "multimodal"
+  ],
+  "Celeb DF Cross Dataset": [
+    "multimodal",
+    "safety"
+  ],
+  "DF40 Cross Domain Protocol": [
+    "multimodal",
+    "safety"
+  ],
+  "DRCT 2m": [
+    "multimodal",
+    "safety"
+  ],
+  "WildRF": [
+    "multimodal",
+    "safety"
+  ],
+  "FSC 147": [
+    "multimodal"
+  ],
+  "COIL 20": [
+    "multimodal"
+  ],
+  "COIN": [
+    "multimodal"
+  ],
+  "Fashion IQ": [
+    "multimodal"
+  ],
+  "Baidu Mall 10m": [
+    "multimodal"
+  ],
+  "HumanML3D": [
+    "multimodal"
+  ],
+  "MPI INF 3DHP": [
+    "multimodal"
+  ],
+  "Kubric3D": [
+    "multimodal"
+  ],
+  "NRGBD": [
+    "multimodal"
+  ],
+  "Humanise": [
+    "multimodal"
+  ],
+  "Places Lt": [
+    "multimodal"
+  ],
+  "JL1 CD": [
+    "multimodal"
+  ],
+  "LEVIR CD": [
+    "multimodal"
+  ],
+  "UC Merced 50 Percent Roma Fixed": [
+    "multimodal"
+  ],
+  "AID 50 Percent Roma Fixed Tag 0": [
+    "multimodal"
+  ],
+  "DriverGaze360 Panoramic Driver Attention": [
+    "multimodal"
+  ],
+  "OpenLane v2 Lane Segment v1 0": [
+    "multimodal",
+    "agentic"
+  ],
+  "Pittsburgh 30k Test": [
+    "multimodal"
+  ],
+  "Pittsburgh 250k Test": [
+    "multimodal"
+  ],
+  "Tokyo 24 7": [
+    "multimodal"
+  ],
+  "MSLS Validation": [
+    "multimodal"
+  ],
+  "MSLS Challenge": [
+    "multimodal"
+  ],
+  "SVOX Night": [
+    "multimodal"
+  ],
+  "SVOX Overcast": [
+    "multimodal"
+  ],
+  "SVOX Rain": [
+    "multimodal"
+  ],
+  "SVOX Sun": [
+    "multimodal"
+  ],
+  "SVOX Snow": [
+    "multimodal"
+  ],
+  "Nordland Winter Summer 27592 10 Frames": [
+    "multimodal"
+  ],
+  "Nordland Summer Winter 2760 1 Frame": [
+    "multimodal"
+  ],
+  "Eynsham": [
+    "multimodal"
+  ],
+  "SPED Test": [
+    "multimodal"
+  ],
+  "SF XL Test v1": [
+    "multimodal"
+  ],
+  "SF XL Test v2": [
+    "multimodal"
+  ],
+  "SF XL Night": [
+    "multimodal"
+  ],
+  "SF XL Occlusion": [
+    "multimodal"
+  ],
+  "St Lucia": [
+    "multimodal"
+  ],
+  "EMB-v1-1": [
+    "finance"
+  ],
+  "EMB-v1-1 Overall": [
+    "finance"
+  ],
+  "RSI-Index": [
+    "software_engineering"
+  ],
+  "RSI Index Overall": [
+    "software_engineering"
+  ],
+  "Frontier RSI": [
+    "software_engineering"
+  ],
+  "RSI Exam": [
+    "software_engineering"
+  ],
+  "RSI Infra Bench": [
+    "software_engineering"
+  ],
+  "RSI Inference Bench": [
+    "software_engineering"
+  ],
+  "RSI Inference Bench Model Support": [
+    "software_engineering"
+  ],
+  "RSI Inference Bench Optimization": [
+    "software_engineering"
+  ],
+  "A2J Overall": [
+    "law"
   ]
 }

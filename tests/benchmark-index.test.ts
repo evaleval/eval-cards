@@ -191,6 +191,9 @@ describe("inferCategoriesWithBasis", () => {
     expect(
       inferCategoriesWithBasis({ names: ["unknown-xyz"], sourceSlugs: [], metric: "Pass@1" }).tags,
     ).toEqual([])
+    // Ambiguous 3-letter acronyms like "emb" or "rsi" must not false-match unrelated benchmarks.
+    expect(inferCategoriesWithBasis({ names: ["Text-Emb-v1"], sourceSlugs: [] }).tags).toEqual([])
+    expect(inferCategoriesWithBasis({ names: ["RSI-Indicator-Eval"], sourceSlugs: [] }).tags).toEqual([])
   })
 
   it("uses single-subject source tags for ASR and cybersecurity suites", () => {
