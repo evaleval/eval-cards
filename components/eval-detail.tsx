@@ -23,6 +23,7 @@ import {
   buildEvalSignalsEmbedPath,
   type EmbedVariant,
 } from "@/components/embed-button"
+import { RawDataButton } from "@/components/raw-data-button"
 import type { TradeoffMetaPayload } from "@/lib/tradeoff-data"
 import { SCALE_HARMONIZED_MARK, scaleHarmonizedTitle } from "@/lib/merged-adapter"
 import {
@@ -1242,6 +1243,16 @@ export function EvalDetail({
   // selected, else the page-level summary). Hero / cards / signals continue to
   // read from `summary` so the rich info above the leaderboard stays stable.
   const lb = activeSummary ?? summary
+  const rawDataEvalSummary = useMemo<BenchmarkEvalSummary>(() => {
+    if (lb === summary) return lb
+    if (lb.benchmark_card != null || summary.benchmark_card == null) return lb
+    return {
+      ...lb,
+      benchmark_card: summary.benchmark_card,
+      benchmark_card_source_path:
+        lb.benchmark_card_source_path ?? summary.benchmark_card_source_path,
+    }
+  }, [lb, summary])
   // The index's tidied name ("HealthBench Professional"), falling back to
   // the raw one until it loads or when the index does not list this page.
   const indexName = useBenchmarkDisplayName(summary.is_slice ? null : summary.benchmark_id)
@@ -2999,6 +3010,7 @@ export function EvalDetail({
                 type="button"
                 className={`eval-card-trigger${benchmarkCardOpen ? " open" : ""}`}
                 aria-expanded={benchmarkCardOpen}
+                data-benchmark-card-trigger
                 onClick={() => setBenchmarkCardOpen((prev) => !prev)}
               >
                 <BookOpen className="h-3.5 w-3.5" />
@@ -3010,6 +3022,11 @@ export function EvalDetail({
                 )}
               </button>
             )}
+            <RawDataButton
+              evalSummary={rawDataEvalSummary}
+              constituentSources={mergedSources}
+              selectedMetricId={metricBarOverride?.value ?? selectedMetricId ?? null}
+            />
           </div>
         </div>
       </header>

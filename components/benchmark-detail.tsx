@@ -30,6 +30,7 @@ import Link from "next/link"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { useAudienceMode } from "@/components/audience-mode-provider"
 import { EmbedButton } from "@/components/embed-button"
+import { RawDataButton } from "@/components/raw-data-button"
 import { formatDateISO, humanizeBenchmarkName, humanizeEvaluationId, routeIdFromModelId, routeIdToPath } from "@/lib/utils"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
@@ -69,7 +70,11 @@ import type { BenchmarkCard, BenchmarkEvaluation, EvalTag, EvaluationResult } fr
 import { getTagColor as getCategoryTone, inferTagsFromBenchmark } from "@/lib/benchmark-schema"
 import { formatTagLabel } from "@/lib/benchmark-tags"
 import type { BenchmarkEvalSummary } from "@/lib/eval-processing"
-import type { ModelSummaryCore } from "@/lib/benchmark-schema"
+import type {
+  ModelEvaluationSummary,
+  ModelSummaryCore,
+  ModelVariantSummary,
+} from "@/lib/benchmark-schema"
 import { lookupBenchmarkCard } from "@/lib/benchmark-metadata-utils"
 import {
   averageReadings,
@@ -6087,6 +6092,26 @@ export function BenchmarkDetail({
     )
   }, [embedHistogramTarget])
 
+  const rawDataModelSummary = useMemo<ModelEvaluationSummary>(() => {
+    const asEval = summary as Partial<ModelEvaluationSummary> & Partial<ModelVariantSummary>
+    const resolvedRouteId =
+      asEval.model_route_id ||
+      (summary.model_info as { model_route_id?: string }).model_route_id ||
+      (asEval.family_id ? routeIdFromModelId(asEval.family_id) : undefined) ||
+      routeIdFromModelId(summary.model_info.id)
+    const resolvedGroupId =
+      asEval.model_group_id || asEval.family_id || summary.model_info.id
+    return {
+      ...summary,
+      model_group_id: resolvedGroupId,
+      model_route_id: resolvedRouteId,
+      model_family_name:
+        asEval.model_family_name || asEval.family_name || summary.model_info.name,
+      raw_model_ids: asEval.raw_model_ids ?? [summary.model_info.id],
+      variants: asEval.variants ?? [],
+    }
+  }, [summary])
+
   // Histogram embed renders just the matched plotbox tile and nothing
   // else — no header, no §1-4. We use a thin shell that keeps the
   // plotbox sized to fill the iframe.
@@ -6203,6 +6228,7 @@ export function BenchmarkDetail({
                   </a>
                 )
               })()}
+              <RawDataButton modelSummary={rawDataModelSummary} variantStyle="chip" />
             </div>
           </div>
 
@@ -7120,12 +7146,9 @@ export function BenchmarkDetail({
                             borderBottom: isLast && !isOpen ? "none" : "1px solid var(--border-soft)",
                           }}
                         >
-                          {/* Col 1: Chevron + Normalized Suite Name + Count Pill + Operational Strip */}
+                          {/* Col 1: Flush-left Normalized Suite Name + Subtasks Expand Pill + Operational Strip */}
                           <div className="min-w-0">
                             <div className="suite-title-line">
-                              <span className={`suite-chevron${isOpen ? " open" : ""}`} aria-hidden>
-                                <ChevronDown className="h-3.5 w-3.5 -rotate-90" />
-                              </span>
                               {suite.officialAggregate ? (
                                 <Link
                                   href={suite.officialAggregate.evalHref}
@@ -7140,13 +7163,27 @@ export function BenchmarkDetail({
                                   {suite.displayName}
                                 </span>
                               )}
-                              <span className="suite-count-pill">
-                                {suite.subtasks.length} {suite.subtasks.length === 1 ? "subtask" : "subtasks"}
-                                {totalMetricsCount > 1 ? ` · ${totalMetricsCount} metrics` : ""}
-                              </span>
+                              <button
+                                type="button"
+                                className={`suite-count-pill${isOpen ? " open" : ""}`}
+                                aria-expanded={isOpen}
+                                aria-label={`${isOpen ? "Collapse" : "Expand"} ${suite.displayName} subtasks`}
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  toggleOverlapRow(suite.openSlug)
+                                }}
+                              >
+                                <span>
+                                  {suite.subtasks.length} {suite.subtasks.length === 1 ? "subtask" : "subtasks"}
+                                  {totalMetricsCount > 1 ? ` · ${totalMetricsCount} metrics` : ""}
+                                </span>
+                                <span className={`suite-chevron${isOpen ? " open" : ""}`} aria-hidden>
+                                  <ChevronDown className="h-3 w-3 -rotate-90" />
+                                </span>
+                              </button>
                             </div>
                             {suite.operational.length > 0 && (
-                              <div className="suite-op-strip pl-5">
+                              <div className="suite-op-strip">
                                 {suite.operational.slice(0, 3).map((op, i) => (
                                   <Fragment key={`${op.metricId}-${i}`}>
                                     {i > 0 && <span className="dot-sep">·</span>}

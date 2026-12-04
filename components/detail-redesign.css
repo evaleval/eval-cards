@@ -89,11 +89,11 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 16px;
+  width: 12px;
+  height: 12px;
   flex-shrink: 0;
   color: var(--fg-muted);
-  transition: transform 0.14s ease;
+  transition: transform 0.14s ease, color 0.14s ease;
 }
 
 .suite-chevron.open {
@@ -104,7 +104,7 @@
 .suite-count-pill {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   padding: 1px 6px;
   border: 1px solid color-mix(in srgb, var(--suite-area, var(--accent)) 35%, var(--border-soft));
   background: color-mix(in srgb, var(--suite-area, var(--accent)) 10%, var(--bg));
@@ -114,6 +114,19 @@
   line-height: 1.45;
   white-space: nowrap;
   flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.suite-count-pill:hover,
+.suite-count-pill.open {
+  border-color: color-mix(in srgb, var(--suite-area, var(--accent)) 60%, var(--border-strong));
+  background: color-mix(in srgb, var(--suite-area, var(--accent)) 16%, var(--bg));
+}
+
+.suite-count-pill:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .suite-op-strip {
