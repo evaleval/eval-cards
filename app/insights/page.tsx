@@ -110,6 +110,13 @@ export default async function InsightsPage() {
     return idx
   }
 
+  const recentCutoff = (() => {
+    const cutoff = new Date(asOf.getTime())
+    if (Number.isNaN(cutoff.getTime())) return ""
+    cutoff.setUTCMonth(cutoff.getUTCMonth() - 3)
+    return cutoff.toISOString().slice(0, 10)
+  })()
+
   const preWindowMonths = monthRange("2018-01", asOf).filter((m) => m < months[0])
   const lifeRows: LifecycleRow[] = index.entries
     .filter((e) => lifeById.has(e.id) && e.modelsCount >= 20)
@@ -155,6 +162,25 @@ export default async function InsightsPage() {
       const models = months.map((m) => cells.get(m)?.models ?? 0)
       const recent = models.slice(-6).reduce((t, v) => t + v, 0)
       const lastYear = models.slice(-12).reduce((t, v) => t + v, 0)
+      const status = recent >= 2 ? "In use" : lastYear > 0 ? "Fading" : "Dropped"
+      const saturated = isSaturated(entry)
+      const latestBest =
+        typeof entry.topScore === "number" && Number.isFinite(entry.topScore)
+          ? entry.topScore
+          : running
+      const isNearCeiling = saturated || (latestBest != null && latestBest >= 0.85)
+      const isDormant = entry.activity === "dormant" || status === "Dropped"
+      const isStillMoving =
+        entry.activity === "active" &&
+        !isNearCeiling &&
+        (entry.newestModelDate ?? "") >= recentCutoff
+      const headroomState = isNearCeiling
+        ? "saturated"
+        : isStillMoving
+          ? "moving"
+          : isDormant
+            ? "dormant"
+            : "moving"
       return {
         id: entry.id,
         rank,
@@ -168,7 +194,13 @@ export default async function InsightsPage() {
         passed85,
         passed95,
         firstMonth: Math.max(0, models.findIndex((v) => v > 0)),
-        status: recent >= 2 ? "In use" : lastYear > 0 ? "Fading" : "Dropped",
+        status,
+        saturationIndex: entry.signals.saturation?.index ?? null,
+        saturated,
+        latestBest,
+        newestModelDate: entry.newestModelDate,
+        activity: entry.activity,
+        headroomState,
       }
     })
 
@@ -239,10 +271,11 @@ export default async function InsightsPage() {
             <Link href="/evals?sort=models" className="micro-meta-link">Most-reported benchmarks →</Link>
           </div>
           <p className="ins-note">
-The most widely reported benchmarks still in use, in the order they were first used; add any other benchmark with 20 or more models. Each curve is the best score any model
-            had reached by that month, and the strip beneath names the model holding it: a new
-            name starts where a model beat the standing record. Move across the chart to see who
-            led every benchmark at one moment, or switch to how many models were reported.
+            The most widely reported benchmarks still in use, in the order they were first used;
+            filter by headroom (Still moving, Running out of headroom, Dormant) or add any other
+            benchmark with 20 or more models. Each curve is the best score any model had reached by
+            that month, and the strip beneath names the model holding it: a new name starts where a
+            model beat the standing record.
           </p>
           <LifecycleChart months={months} rows={lifeRows} leaderCatalog={leaderCatalog} />
           <p className="ins-note mt-2">

@@ -5,9 +5,10 @@
 
 /* ============================================================
    EvalEval Coalition — Brand Design Tokens (Light & Dark).
-   Source of truth: EvalEval official light & dark brand specimens.
-   Fonts (--font-sans-face: Plus Jakarta Sans, --font-mono-face:
-   Geist Mono) are loaded via next/font/google in app/layout.tsx.
+   Source of truth: EvalEval official light & dark brand specimens and
+   https://evalevalai.com/ (sans-serif: Inter).
+   Fonts (--font-sans-face: Inter, --font-mono-face: Geist Mono)
+   are loaded via next/font/google in app/layout.tsx.
    ============================================================ */
 
 :root {
@@ -112,7 +113,7 @@
   --area-work: #c87c33;
   --area-other: #b4b2ac;
 
-  --font-sans: var(--font-sans-face), 'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-sans: var(--font-sans-face), 'Inter', ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-mono: var(--font-mono-face), 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
   --font-heading: var(--font-sans);
 }
@@ -268,7 +269,7 @@
 
 @layer components {
 
-  /* Kicker — editorial eyebrow label in Plus Jakarta Sans */
+  /* Kicker — editorial eyebrow label in Inter */
   .kicker {
     font-family: var(--font-sans);
     font-size: 0.75rem;
@@ -2871,11 +2872,99 @@
 }
 .area-share-readout {
   border-left: 1px solid var(--border-soft);
-  padding-left: 20px;
+  padding-left: 18px;
+}
+.area-share-corpus {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-soft);
+}
+.area-share-corpus-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-bottom: 10px;
+}
+.area-share-corpus-title {
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--fg);
+}
+.area-share-corpus-sub {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  color: var(--fg-subtle);
+}
+.area-share-corpus-bar {
+  display: flex;
+  height: 8px;
+  gap: 2px;
+  border-radius: 3px;
+  overflow: hidden;
+  margin-bottom: 12px;
+}
+.area-share-corpus-bar > span {
+  min-width: 3px;
+  height: 100%;
+}
+.area-share-corpus-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: 6px 14px;
+}
+.area-share-corpus-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: var(--bg-warm);
+  text-decoration: none;
+  color: inherit;
+  transition: border-color 140ms ease, background-color 140ms ease;
+  min-width: 0;
+}
+.area-share-corpus-item:hover {
+  border-color: var(--accent);
+  background: var(--bg-ice);
+}
+.area-share-corpus-item-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--fg);
+}
+.area-share-corpus-item-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.area-share-corpus-item-meta {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  color: var(--fg-muted);
+  white-space: nowrap;
+  flex: none;
+}
+.area-share-corpus-item-meta strong {
+  color: var(--fg);
+  font-weight: 600;
 }
 @media (max-width: 700px) {
   .area-share-x { font-size: 8px; }
   .area-share-readout { border-left: 0; padding-left: 0; }
+  .area-share-corpus-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 /* EvalEval sticker on an empty state: the one place its joke matches
@@ -3099,15 +3188,66 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px 20px;
+  gap: 10px 16px;
+  margin-bottom: 12px;
+}
+.life-filter-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
   margin-bottom: 14px;
 }
+.life-filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--fg-muted);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+.life-filter-pill:hover {
+  border-color: var(--border-strong);
+  color: var(--fg);
+  background: var(--bg-warm);
+}
+.life-filter-pill.on {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg-surface));
+  color: var(--fg);
+  font-weight: 600;
+}
+.life-filter-pill-count {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  color: var(--fg-subtle);
+}
+.life-filter-pill.on .life-filter-pill-count {
+  color: var(--accent);
+}
+.life-filter-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex: none;
+}
+.life-filter-dot.moving { background: var(--accent); }
+.life-filter-dot.saturated { background: var(--accent-ochre); }
+.life-filter-dot.dormant { background: var(--fg-subtle); }
 .life-sort { display: inline-flex; align-items: center; gap: 8px; font-family: var(--font-sans); font-size: 12px; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--fg-subtle); }
 .life-chart { outline: none; }
 .life-chart:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
 .life-grid {
   display: grid;
-  grid-template-columns: 220px minmax(0, 1fr) 132px;
+  grid-template-columns: 220px minmax(0, 1fr) 156px;
   gap: 16px;
 }
 .life-years { position: relative; height: 18px; border-bottom: 1px solid var(--border-strong); }
@@ -3215,6 +3355,35 @@
 }
 .life-meta.in-use { color: var(--fg); }
 .life-meta.dropped { color: var(--fg-subtle); }
+.life-headroom-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+.life-headroom-badge.is-moving {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.life-headroom-badge.is-saturated {
+  color: #9A6700;
+  background: color-mix(in srgb, var(--accent-ochre) 18%, transparent);
+}
+.dark .life-headroom-badge.is-saturated {
+  color: var(--accent-ochre);
+  background: color-mix(in srgb, var(--accent-ochre) 16%, transparent);
+}
+.life-headroom-badge.is-dormant {
+  color: var(--fg-subtle);
+  background: var(--bg-warm);
+}
 .life-cross-layer { position: absolute; inset: 0; pointer-events: none; z-index: 4; }
 .life-cross { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--fg); opacity: 0.45; }
 .life-cross-label {
