@@ -1,18 +1,20 @@
 import type React from "react"
 import type { Metadata } from "next"
-import { IBM_Plex_Mono, Inter } from "next/font/google"
+import { Geist_Mono, Plus_Jakarta_Sans } from "next/font/google"
 import "./globals.css"
 
-const inter = Inter({
+const plusJakartaSans = Plus_Jakarta_Sans({
   subsets: ["latin"],
-  variable: "--font-inter",
+  weight: ["400", "500", "600", "700", "800"],
+  style: ["normal", "italic"],
+  variable: "--font-sans-face",
   display: "swap",
 })
 
-const ibmPlexMono = IBM_Plex_Mono({
+const geistMono = Geist_Mono({
   subsets: ["latin"],
   weight: ["400", "500", "600"],
-  variable: "--font-ibm-plex-mono",
+  variable: "--font-mono-face",
   display: "swap",
 })
 import { AudienceModeProvider } from "@/components/audience-mode-provider"
@@ -87,7 +89,7 @@ export default async function RootLayout({
   return (
     <html
       lang="en"
-      className={`${inter.variable} ${ibmPlexMono.variable} antialiased`}
+      className={`${plusJakartaSans.variable} ${geistMono.variable} antialiased`}
       suppressHydrationWarning
     >
       <body className="font-sans">
