@@ -9,6 +9,7 @@ import { DeveloperTable, type DeveloperTableSortCol } from "@/components/develop
 import { InfiniteScrollSentinel } from "@/components/infinite-scroll"
 import { ModelTable, type ModelTableExtendedSortCol } from "@/components/model-table"
 import { Navigation } from "@/components/navigation"
+import { PageHeader, type PageHeaderMetaItem } from "@/components/page-header"
 import { PageLoadingState, type PageLoadingStage } from "@/components/page-loading-state"
 import { ParamRangePicker } from "@/components/param-range-picker"
 import {
@@ -498,51 +499,45 @@ export default function ModelsPage() {
     setDeveloperScope("official")
   }, [])
 
+  const headerMetaItems = useMemo<PageHeaderMetaItem[]>(() => {
+    const items: PageHeaderMetaItem[] = [
+      {
+        value: totalCount,
+        label: groupByDeveloper ? "developers" : "models",
+      },
+    ]
+    if (!groupByDeveloper) {
+      items.push(
+        { value: totalResults, label: "results" },
+        { value: developerCount, label: "developers", className: "hidden sm:inline-flex" },
+      )
+      if (selectedModels.length > 0) {
+        items.push({
+          value: `${selectedModels.length}/${MAX_COMPARE_MODELS}`,
+          label: "compare",
+          accent: true,
+        })
+      }
+    }
+    return items
+  }, [totalCount, groupByDeveloper, totalResults, developerCount, selectedModels.length])
+
   return (
     <div className="min-h-screen bg-background">
       <Navigation />
 
-      <main className="mx-auto w-full max-w-[96rem] px-4 pt-3 pb-20 sm:px-8">
-        {/* COMPACT EDITORIAL HEADER BAND ---------------------------- */}
-        <header className="ec-dir-header">
-          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 min-w-0">
-            <h1 className="ec-dir-h1">{groupByDeveloper ? "Model developers" : "Models"}</h1>
-            <p className="ec-dir-sub hidden md:block">
-              {groupByDeveloper
-                ? "Reporting organizations and the breadth of evaluations they ship."
-                : "Capability coverage across seven areas, independent verification share, and setup disclosure."}
-            </p>
-          </div>
-          <div className="ec-dir-kpis">
-            <span className="ec-dir-kpi">
-              <strong>{totalCount.toLocaleString()}</strong>
-              {groupByDeveloper ? "developers" : "models"}
-            </span>
-            {!groupByDeveloper && (
-              <>
-                <span className="ec-dir-kpi">
-                  <strong>{totalResults.toLocaleString()}</strong>
-                  results
-                </span>
-                <span className="ec-dir-kpi hidden sm:inline-flex">
-                  <strong>{developerCount.toLocaleString()}</strong>
-                  developers
-                </span>
-              </>
-            )}
-            {!groupByDeveloper && selectedModels.length > 0 && (
-              <span
-                className="ec-dir-kpi"
-                style={{ borderColor: "var(--accent)", background: "var(--bg-ice)" }}
-              >
-                <strong>
-                  {selectedModels.length}/{MAX_COMPARE_MODELS}
-                </strong>
-                compare
-              </span>
-            )}
-          </div>
-        </header>
+      <main className="ee-page-shell">
+        <PageHeader
+          variant="compact"
+          eyebrow={groupByDeveloper ? "Directory · Developer index" : "Directory · Model index"}
+          title={groupByDeveloper ? "Model developers" : "Models"}
+          description={
+            groupByDeveloper
+              ? "Reporting organizations and the breadth of evaluations they ship."
+              : "Capability coverage across seven areas, independent verification share, and setup disclosure."
+          }
+          metaItems={headerMetaItems}
+        />
 
         {/* SINGLE STICKY TOOLBAR ------------------------------------ */}
         <div className="ec-dir-toolbar">
@@ -746,7 +741,7 @@ export default function ModelsPage() {
             className="py-14"
           />
         ) : totalCount === 0 ? (
-          <div className="py-16 text-center border border-dashed border-[color:var(--border-soft)] bg-[color:var(--bg-warm)]">
+          <div className="rounded-[6px] py-16 text-center border border-dashed border-[color:var(--border-soft)] bg-[color:var(--bg-warm)]">
             <p className="mb-4 text-base text-[color:var(--fg-muted)]">
               {groupByDeveloper
                 ? "No developers found matching your filters."

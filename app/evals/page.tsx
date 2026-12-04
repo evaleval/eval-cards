@@ -8,6 +8,7 @@ import { BenchmarkTable, categoryLabel, type BenchmarkSection } from "@/componen
 import { EvaluatorTable, type EvaluatorTableSortCol } from "@/components/evaluator-table"
 import { InfiniteScrollSentinel } from "@/components/infinite-scroll"
 import { Navigation } from "@/components/navigation"
+import { PageHeader, type PageHeaderMetaItem } from "@/components/page-header"
 import { PageLoadingState, type PageLoadingStage } from "@/components/page-loading-state"
 import { AREAS, areaColor, areaOf, type AreaId } from "@/lib/benchmark-areas"
 import {
@@ -380,65 +381,82 @@ function EvalsPageInner() {
   const sourceName = sourceOptions.find((s) => s.slug === source)?.name
   const sortLabel = BENCHMARK_SORTS.find((s) => s.id === sort)?.label ?? ""
 
+  const headerMetaItems = useMemo<PageHeaderMetaItem[]>(() => {
+    if (tab === "benchmarks" && entries) {
+      return [
+        {
+          value: filtered.length,
+          label:
+            filtered.length !== all.length
+              ? `of ${all.length.toLocaleString()} benchmarks`
+              : "benchmarks",
+          suffix:
+            rowCount !== filtered.length ? `· ${rowCount.toLocaleString()} rows` : undefined,
+        },
+      ]
+    }
+    if (tab === "evaluators" && evaluatorGroups) {
+      return [
+        {
+          value: filteredEvaluators.length,
+          label: "evaluators",
+        },
+      ]
+    }
+    return []
+  }, [tab, entries, filtered.length, all.length, rowCount, evaluatorGroups, filteredEvaluators.length])
+
   return (
     <div className="min-h-screen bg-background">
       <Navigation />
 
-      <main className="mx-auto w-full max-w-[96rem] px-4 pt-3 pb-20 sm:px-8">
-        {/* SINGLE-LINE COMPACT HEADER BAND -------------------------- */}
-        <header className="ec-dir-header">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 min-w-0">
-            <h1 className="ec-dir-h1">Benchmarks</h1>
-            <div className="ec-mode-toggle" role="tablist" aria-label="Index view">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === "benchmarks"}
-                className={tab === "benchmarks" ? "on" : ""}
-                onClick={() => setTab("benchmarks")}
-              >
-                Benchmarks
-                {entries && <span className="ml-1.5 opacity-75">{entries.length.toLocaleString()}</span>}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === "evaluators"}
-                className={tab === "evaluators" ? "on" : ""}
-                onClick={() => setTab("evaluators")}
-              >
-                Evaluators
-                {evaluatorGroups && <span className="ml-1.5 opacity-75">{evaluatorGroups.length.toLocaleString()}</span>}
-              </button>
-            </div>
-            <p className="ec-dir-sub hidden xl:block">
-              {tab === "evaluators"
-                ? "Organizations that ran or published evaluations."
-                : "Every benchmark combined across sources on one leaderboard."}
-            </p>
+      <main className="ee-page-shell">
+        <PageHeader
+          variant="compact"
+          eyebrow={
+            tab === "evaluators"
+              ? "Directory · Reporting organizations"
+              : "Directory · Benchmark index"
+          }
+          title={tab === "evaluators" ? "Evaluators" : "Benchmarks"}
+          description={
+            tab === "evaluators"
+              ? "Organizations that ran or published evaluations across the corpus."
+              : "Every benchmark combined across sources on one comparable leaderboard."
+          }
+          metaItems={headerMetaItems}
+        >
+          <div className="ec-mode-toggle" role="tablist" aria-label="Index view">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "benchmarks"}
+              className={tab === "benchmarks" ? "on" : ""}
+              onClick={() => setTab("benchmarks")}
+            >
+              Benchmarks
+              {entries && (
+                <span className="ml-1.5 font-mono text-[11px] tabular-nums opacity-75">
+                  {entries.length.toLocaleString()}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "evaluators"}
+              className={tab === "evaluators" ? "on" : ""}
+              onClick={() => setTab("evaluators")}
+            >
+              Evaluators
+              {evaluatorGroups && (
+                <span className="ml-1.5 font-mono text-[11px] tabular-nums opacity-75">
+                  {evaluatorGroups.length.toLocaleString()}
+                </span>
+              )}
+            </button>
           </div>
-
-          <div className="ec-dir-kpis">
-            {tab === "benchmarks" && entries && (
-              <span className="ec-dir-kpi">
-                <strong>{filtered.length.toLocaleString()}</strong>
-                {filtered.length !== all.length && <>of {all.length.toLocaleString()} </>}
-                benchmarks
-                {rowCount !== filtered.length && (
-                  <span className="text-[color:var(--fg-subtle)]">
-                    · {rowCount.toLocaleString()} rows
-                  </span>
-                )}
-              </span>
-            )}
-            {tab === "evaluators" && evaluatorGroups && (
-              <span className="ec-dir-kpi">
-                <strong>{filteredEvaluators.length.toLocaleString()}</strong>
-                evaluators
-              </span>
-            )}
-          </div>
-        </header>
+        </PageHeader>
 
         {/* 1-ROW HORIZONTAL AREA QUICK-FILTER PILL BAR -------------- */}
         {tab === "benchmarks" && (
@@ -685,7 +703,7 @@ function EvalsPageInner() {
 
         {/* TABLE ---------------------------------------------------- */}
         {loadError && tab === "benchmarks" ? (
-          <div className="border border-dashed border-[color:var(--border-soft)] bg-[color:var(--bg-warm)] py-16 text-center">
+          <div className="rounded-[6px] border border-dashed border-[color:var(--border-soft)] bg-[color:var(--bg-warm)] py-16 text-center">
             <p className="text-base text-[color:var(--fg-muted)]">
               The benchmark index could not be loaded. Reload the page to try again.
             </p>
@@ -698,7 +716,7 @@ function EvalsPageInner() {
             className="py-14"
           />
         ) : totalRows === 0 ? (
-          <div className="border border-dashed border-[color:var(--border-soft)] bg-[color:var(--bg-warm)] py-12 text-center">
+          <div className="rounded-[6px] border border-dashed border-[color:var(--border-soft)] bg-[color:var(--bg-warm)] py-12 text-center">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/branding/show_me_the_traces.svg" alt="" aria-hidden className="ec-empty-sticker" />
             <p className="mb-4 text-base text-[color:var(--fg-muted)]">

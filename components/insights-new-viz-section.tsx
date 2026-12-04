@@ -8,7 +8,7 @@ import type { TradeoffMetaPayload } from "@/lib/tradeoff-data"
 function VizLoadingSkeleton({ label }: { label: string }) {
   return (
     <div
-      className="rounded-sm border p-6 font-mono text-xs"
+      className="rounded-[6px] border p-6 font-mono text-xs"
       style={{
         background: "var(--bg-warm)",
         borderColor: "var(--border-soft)",
@@ -98,9 +98,9 @@ export function InsightsNewVizSection({ initialData = null }: InsightsNewVizSect
 
   if (loading) {
     return (
-      <section className="mt-14 space-y-6" aria-label="Additional corpus visualizations">
+      <section className="ins-section" aria-label="Additional corpus visualizations">
         <div
-          className="rounded-sm border p-6 font-mono text-xs"
+          className="rounded-[6px] border p-6 font-mono text-xs"
           style={{
             background: "var(--bg-warm)",
             borderColor: "var(--border-soft)",
@@ -115,9 +115,9 @@ export function InsightsNewVizSection({ initialData = null }: InsightsNewVizSect
 
   if (error) {
     return (
-      <section className="mt-14" aria-label="Additional corpus visualizations">
+      <section className="ins-section" aria-label="Additional corpus visualizations">
         <div
-          className="rounded-sm border p-5 text-sm"
+          className="rounded-[6px] border p-5 text-sm"
           style={{
             background: "var(--bg-warm)",
             borderColor: "var(--border-soft)",
@@ -131,44 +131,44 @@ export function InsightsNewVizSection({ initialData = null }: InsightsNewVizSect
   }
 
   return (
-    <section className="mt-16 space-y-14" aria-label="Coverage, cost frontier, and reproducibility">
-      <div>
-        <div className="kicker">Coverage & Blind Spots</div>
-        <h2 className="mt-1 text-xl font-semibold tracking-tight" style={{ color: "var(--fg)" }}>
-          Where frontier testing is concentrated — and what goes unreported
-        </h2>
-        <p className="mt-1.5 mb-5 max-w-3xl text-sm" style={{ color: "var(--fg-muted)" }}>
+    <div aria-label="Coverage, cost frontier, and reproducibility">
+      <section className="ins-section">
+        <div className="section-head">
+          <h2>Where frontier testing is concentrated — and what goes unreported</h2>
+          <span className="ee-section-tag">Coverage &amp; blind spots</span>
+        </div>
+        <p className="ins-note">
           Leaderboards show scores that exist; they hide the empty cells. Each hatched square marks
           a flagship benchmark where a frontier model has no published result, while solid vs hollow
           dots distinguish independent third-party runs from lab self-reports.
         </p>
         <CoverageBlindSpotMatrix data={data?.coverageMatrix ?? null} />
-      </div>
+      </section>
 
-      <div>
-        <div className="kicker">Cost-Adjusted Frontier</div>
-        <h2 className="mt-1 text-xl font-semibold tracking-tight" style={{ color: "var(--fg)" }}>
-          How fast capability becomes affordable
-        </h2>
-        <p className="mt-1.5 mb-5 max-w-3xl text-sm" style={{ color: "var(--fg-muted)" }}>
+      <section className="ins-section">
+        <div className="section-head">
+          <h2>How fast capability becomes affordable</h2>
+          <span className="ee-section-tag">Cost-adjusted frontier</span>
+        </div>
+        <p className="ins-note">
           Best score achieved by models released up to each month under fixed Artificial Analysis
           blended token-price ceilings (&lt;$1, &lt;$5, &lt;$20 per 1M tokens) compared against the
           unconstrained frontier.
         </p>
         <CostAdjustedFrontierChart data={data?.costFrontier ?? null} />
-      </div>
+      </section>
 
-      <div>
-        <div className="kicker">Reproducibility Gap</div>
-        <h2 className="mt-1 text-xl font-semibold tracking-tight" style={{ color: "var(--fg)" }}>
-          Which evaluation setup details are missing most often
-        </h2>
-        <p className="mt-1.5 mb-5 max-w-3xl text-sm" style={{ color: "var(--fg-muted)" }}>
+      <section className="ins-section">
+        <div className="section-head">
+          <h2>Which evaluation setup details are missing most often</h2>
+          <span className="ee-section-tag">Reproducibility gap</span>
+        </div>
+        <p className="ins-note">
           Across the corpus, disclosure drops sharply on decoding parameters, output limits, harness
           versions, and exact test-set splits — the details required for independent replication.
         </p>
         <ReproducibilityGapStrip data={data?.reproducibility ?? null} />
-      </div>
-    </section>
+      </section>
+    </div>
   )
 }

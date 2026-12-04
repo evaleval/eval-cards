@@ -10,6 +10,7 @@ import {
 import { HomeBenchmarkTabs } from "@/components/home-benchmark-tabs"
 import { LabLogo } from "@/components/lab-logo"
 import { Navigation } from "@/components/navigation"
+import { PageHeader } from "@/components/page-header"
 import {
   computeCorpusSaturationRollup,
   CorpusSignalsStrip,
@@ -224,28 +225,28 @@ export default async function HomePage() {
     <div className="min-h-screen bg-background">
       <Navigation />
 
-      <main className="hp-main">
-        {/* BAND 1 — CALM EDITORIAL HERO (<= 260px) ------------------------- */}
-        <section className="hp-hero">
-          <div>
-            <div className="hp-eyebrow">
-              <span className="hp-eyebrow-dot" aria-hidden />
-              <span>
-                EvalEval Coalition
-                {generatedAt ? ` · Corpus snapshot ${generatedAt}` : " · Evaluation Almanac"}
-              </span>
-            </div>
-
-            <h1 className="hp-h1">
+      <main className="ee-page-shell">
+        {/* BAND 1 — CALM EDITORIAL HERO (unified PageHeader hero variant) --- */}
+        <PageHeader
+          variant="hero"
+          eyebrow={
+            generatedAt
+              ? `EvalEval Coalition · Corpus snapshot ${generatedAt}`
+              : "EvalEval Coalition · Evaluation Almanac"
+          }
+          title={
+            <>
               Every reported AI benchmark result,{" "}
               <span className="hp-h1-accent">in one place.</span>
-            </h1>
-
-            <p className="hp-lede">
+            </>
+          }
+          description={
+            <>
               <strong>Evaluation Cards</strong> brings scores from labs, leaderboards, and papers
               onto one comparable record—and shows how far each number can be trusted.
-            </p>
-
+            </>
+          }
+          actions={
             <div className="hp-cta-row">
               <Link href="/models" className="hp-cta-primary">
                 Explore models
@@ -259,112 +260,114 @@ export default async function HomePage() {
                 How to read this
               </Link>
             </div>
-          </div>
-
-          {/* Borderless bold KPIs + 10×5 Cerulean/Ochre Reproducibility Waffle */}
-          <div className="hp-snapshot">
-            <div className="hp-kpi-row">
-              <Link href="/evals" className="hp-kpi">
-                <div className="hp-kpi-val">{n(entries.length)}</div>
-                <div className="hp-kpi-label">Benchmarks</div>
-                <div className="hp-kpi-sub">{n(multiSource.length)} by 2+ sources</div>
-              </Link>
-              <Link href="/models" className="hp-kpi">
-                <div className="hp-kpi-val">{n(manifest?.model_count)}</div>
-                <div className="hp-kpi-label">Models</div>
-                <div className="hp-kpi-sub">from {n(developers.length)} developers</div>
-              </Link>
-              <div className="hp-kpi">
-                <div className="hp-kpi-val">{n(totalTriples || null)}</div>
-                <div className="hp-kpi-label">Reported results</div>
-                <div className="hp-kpi-sub">{n(aggregates?.reporting_org_count ?? orgRollup.totalOrgs)} reporting orgs</div>
-              </div>
-            </div>
-
-            <div className="hp-waffle-block">
-              <div
-                className="hp-waffle-grid"
-                role="img"
-                aria-label={
-                  hasReproSplit
-                    ? `Reproducibility waffle: ${reproDocumentedPct}% of reported results disclose all applicable setup items, ${reproGapPct}% leave at least one setup item undisclosed`
-                    : hasProvenanceSplit
-                      ? `Evaluation provenance waffle: ${thirdPartyPct}% independent third-party, ${firstPartyPct}% lab self-reported`
-                      : `Corpus currency waffle: ${pct(active.length, entries.length)}% active, ${pct(dormant.length, entries.length)}% dormant`
-                }
-              >
-                {waffleCells.map((kind, i) => (
-                  <span key={i} className={`hp-waffle-cell is-${kind}`} aria-hidden />
-                ))}
+          }
+          aside={
+            <div className="hp-snapshot">
+              <div className="hp-kpi-row">
+                <Link href="/evals" className="hp-kpi">
+                  <div className="hp-kpi-val">{n(entries.length)}</div>
+                  <div className="hp-kpi-label">Benchmarks</div>
+                  <div className="hp-kpi-sub">{n(multiSource.length)} by 2+ sources</div>
+                </Link>
+                <Link href="/models" className="hp-kpi">
+                  <div className="hp-kpi-val">{n(manifest?.model_count)}</div>
+                  <div className="hp-kpi-label">Models</div>
+                  <div className="hp-kpi-sub">from {n(developers.length)} developers</div>
+                </Link>
+                <div className="hp-kpi">
+                  <div className="hp-kpi-val">{n(totalTriples || null)}</div>
+                  <div className="hp-kpi-label">Reported results</div>
+                  <div className="hp-kpi-sub">
+                    {n(aggregates?.reporting_org_count ?? orgRollup.totalOrgs)} reporting orgs
+                  </div>
+                </div>
               </div>
 
-              <div className="hp-waffle-meta">
-                <h2 className="hp-waffle-title">
-                  {hasReproSplit
-                    ? "How much reported evidence is reproducible"
-                    : hasProvenanceSplit
-                      ? "Who reports the scores"
-                      : "Corpus benchmark currency"}
-                </h2>
-                <p className="hp-waffle-caption">
-                  {hasReproSplit
-                    ? "Each square represents 2% of scored model–benchmark results."
-                    : hasProvenanceSplit
-                      ? "Each square represents 2% of all reported model–benchmark results."
-                      : `Each square represents 2% of benchmarks (active within ${DORMANT_AFTER_MONTHS} months).`}
-                </p>
-                <div className="hp-waffle-legend">
-                  {hasReproSplit ? (
-                    <>
-                      <span className="hp-waffle-legend-item">
-                        <span
-                          className="hp-waffle-swatch"
-                          style={{ background: "var(--accent, #2A82C4)" }}
-                          aria-hidden
-                        />
-                        Setup disclosed <strong>{reproDocumentedPct}%</strong>
-                      </span>
-                      <span className="hp-waffle-legend-item">
-                        <span className="hp-waffle-swatch hp-waffle-swatch-ochre" aria-hidden />
-                        Setup gap <strong>{reproGapPct}%</strong>
-                      </span>
-                    </>
-                  ) : hasProvenanceSplit ? (
-                    <>
-                      <span className="hp-waffle-legend-item">
-                        <span
-                          className="hp-waffle-swatch"
-                          style={{ background: "var(--accent, #2A82C4)" }}
-                          aria-hidden
-                        />
-                        Third-party <strong>{thirdPartyPct}%</strong>
-                      </span>
-                      <span className="hp-waffle-legend-item">
-                        <span className="hp-waffle-swatch hp-waffle-swatch-ochre" aria-hidden />
-                        Lab-reported <strong>{firstPartyPct}%</strong>
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <span className="hp-waffle-legend-item">
-                        <span
-                          className="hp-waffle-swatch"
-                          style={{ background: "var(--accent, #2A82C4)" }}
-                          aria-hidden
-                        />
-                        Active <strong>{pct(active.length, entries.length)}%</strong>
-                      </span>
-                      <span className="hp-waffle-legend-item">
-                        <span className="hp-waffle-swatch hp-waffle-swatch-ochre" aria-hidden />
-                        Dormant <strong>{pct(dormant.length, entries.length)}%</strong>
-                      </span>
-                    </>
-                  )}
+              <div className="hp-waffle-block">
+                <div
+                  className="hp-waffle-grid"
+                  role="img"
+                  aria-label={
+                    hasReproSplit
+                      ? `Reproducibility waffle: ${reproDocumentedPct}% of reported results disclose all applicable setup items, ${reproGapPct}% leave at least one setup item undisclosed`
+                      : hasProvenanceSplit
+                        ? `Evaluation provenance waffle: ${thirdPartyPct}% independent third-party, ${firstPartyPct}% lab self-reported`
+                        : `Corpus currency waffle: ${pct(active.length, entries.length)}% active, ${pct(dormant.length, entries.length)}% dormant`
+                  }
+                >
+                  {waffleCells.map((kind, i) => (
+                    <span key={i} className={`hp-waffle-cell is-${kind}`} aria-hidden />
+                  ))}
+                </div>
+
+                <div className="hp-waffle-meta">
+                  <h2 className="hp-waffle-title">
+                    {hasReproSplit
+                      ? "How much reported evidence is reproducible"
+                      : hasProvenanceSplit
+                        ? "Who reports the scores"
+                        : "Corpus benchmark currency"}
+                  </h2>
+                  <p className="hp-waffle-caption">
+                    {hasReproSplit
+                      ? "Each square represents 2% of scored model–benchmark results."
+                      : hasProvenanceSplit
+                        ? "Each square represents 2% of all reported model–benchmark results."
+                        : `Each square represents 2% of benchmarks (active within ${DORMANT_AFTER_MONTHS} months).`}
+                  </p>
+                  <div className="hp-waffle-legend">
+                    {hasReproSplit ? (
+                      <>
+                        <span className="hp-waffle-legend-item">
+                          <span
+                            className="hp-waffle-swatch"
+                            style={{ background: "var(--accent, #2A82C4)" }}
+                            aria-hidden
+                          />
+                          Setup disclosed <strong>{reproDocumentedPct}%</strong>
+                        </span>
+                        <span className="hp-waffle-legend-item">
+                          <span className="hp-waffle-swatch hp-waffle-swatch-ochre" aria-hidden />
+                          Setup gap <strong>{reproGapPct}%</strong>
+                        </span>
+                      </>
+                    ) : hasProvenanceSplit ? (
+                      <>
+                        <span className="hp-waffle-legend-item">
+                          <span
+                            className="hp-waffle-swatch"
+                            style={{ background: "var(--accent, #2A82C4)" }}
+                            aria-hidden
+                          />
+                          Third-party <strong>{thirdPartyPct}%</strong>
+                        </span>
+                        <span className="hp-waffle-legend-item">
+                          <span className="hp-waffle-swatch hp-waffle-swatch-ochre" aria-hidden />
+                          Lab-reported <strong>{firstPartyPct}%</strong>
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="hp-waffle-legend-item">
+                          <span
+                            className="hp-waffle-swatch"
+                            style={{ background: "var(--accent, #2A82C4)" }}
+                            aria-hidden
+                          />
+                          Active <strong>{pct(active.length, entries.length)}%</strong>
+                        </span>
+                        <span className="hp-waffle-legend-item">
+                          <span className="hp-waffle-swatch hp-waffle-swatch-ochre" aria-hidden />
+                          Dormant <strong>{pct(dormant.length, entries.length)}%</strong>
+                        </span>
+                      </>
+                    )}
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
-        </section>
+          }
+        />
 
         {/* BAND 2 — INTERESTING PLOTS FIRST (60% AreaShare + 40% Spotlight) */}
         <section className="hp-feature-band" aria-label="Evaluation trends and benchmark spotlight">

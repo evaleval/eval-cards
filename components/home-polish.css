@@ -7,73 +7,12 @@
    ========================================================================== */
 
 /* --------------------------------------------------------------------------
-   1. Band 1 — Calm Editorial Hero (compact <= 260px on desktop)
+   1. Band 1 — Calm Editorial Hero (extends unified .ee-page-shell / .ee-page-head)
    -------------------------------------------------------------------------- */
-
-.hp-main {
-  max-width: 96rem;
-  margin: 0 auto;
-  width: 100%;
-  padding: 24px 32px 80px;
-}
-
-.hp-hero {
-  display: grid;
-  grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
-  gap: 40px;
-  align-items: center;
-  padding-bottom: 26px;
-  margin-bottom: 32px;
-  border-bottom: 1px solid var(--border-soft);
-}
-
-.hp-eyebrow {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-family: var(--font-sans);
-  font-size: 12px;
-  font-weight: 500;
-  letter-spacing: 0.01em;
-  color: var(--fg-muted);
-  margin-bottom: 10px;
-}
-
-.hp-eyebrow-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 999px;
-  background: var(--accent, #2A82C4);
-  flex: none;
-}
-
-.hp-h1 {
-  font-family: var(--font-sans);
-  font-size: clamp(28px, 2.85vw, 40px);
-  line-height: 1.08;
-  letter-spacing: -0.028em;
-  font-weight: 700;
-  color: var(--fg);
-  margin: 0 0 10px;
-}
 
 .hp-h1-accent {
   color: var(--accent, #2A82C4);
   font-weight: 700;
-}
-
-.hp-lede {
-  font-family: var(--font-sans);
-  font-size: 14.5px;
-  line-height: 1.55;
-  color: var(--fg-muted);
-  margin: 0 0 18px;
-  max-width: 56ch;
-}
-
-.hp-lede strong {
-  color: var(--fg);
-  font-weight: 600;
 }
 
 .hp-cta-row {
@@ -308,7 +247,7 @@ a.hp-kpi:hover .hp-kpi-label {
    -------------------------------------------------------------------------- */
 
 .hp-section {
-  margin-bottom: 48px;
+  margin-bottom: 44px;
 }
 
 .hp-section-head {
@@ -318,7 +257,7 @@ a.hp-kpi:hover .hp-kpi-label {
   gap: 16px;
   padding-bottom: 10px;
   margin-bottom: 20px;
-  border-bottom: 1px solid var(--border-strong);
+  border-bottom: 1px solid var(--border);
 }
 
 .hp-section-head h2 {
@@ -352,7 +291,7 @@ a.hp-kpi:hover .hp-kpi-label {
   grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
   gap: 20px;
   align-items: stretch;
-  margin-bottom: 48px;
+  margin-bottom: 44px;
 }
 
 .hp-card {
@@ -587,9 +526,9 @@ a.hp-kpi:hover .hp-kpi-label {
    -------------------------------------------------------------------------- */
 
 .hp-signals-section {
-  border-top: 1px solid var(--border-strong);
-  padding-top: 36px;
-  margin-bottom: 48px;
+  border-top: 1px solid var(--border);
+  padding-top: 32px;
+  margin-bottom: 44px;
 }
 
 .hp-signals-h2 {
@@ -972,19 +911,12 @@ a.hp-kpi:hover .hp-kpi-label {
 }
 
 @media (max-width: 1024px) {
-  .hp-hero {
-    grid-template-columns: 1fr;
-    gap: 24px;
-  }
   .hp-split-section {
     grid-template-columns: 1fr;
   }
 }
 
 @media (max-width: 760px) {
-  .hp-main {
-    padding: 18px 16px 60px;
-  }
   .hp-kpi-row {
     gap: 14px;
   }
