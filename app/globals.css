@@ -1974,8 +1974,7 @@
   height: 60px;
 }
 .bench-table tbody tr.bench-row > td:first-child {
-  box-shadow: inset 3px 0 0 var(--row-area, var(--border-soft));
-  padding-left: 18px;
+  padding-left: 16px;
 }
 .bench-table tbody tr.bench-row.quiet .bench-name,
 .bench-table tbody tr.bench-row.quiet .bench-models { color: var(--fg-muted); }

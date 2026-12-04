@@ -32,6 +32,23 @@ const GLYPHS = ["R", "S", "P", "C", "X"]
 
 export { categoryLabel }
 
+/**
+ * Clean label for an inline variant pill inside a grouped benchmark row:
+ * when a member's label merely repeats the parent group title verbatim
+ * (e.g. "Humanity's Last Exam" next to "Humanity's Last Exam", or "CritPt"
+ * next to "CritPt"), shorten the pill to "Base" to avoid visual duplication.
+ */
+export function formatGroupMemberPillLabel(
+  memberLabel: string,
+  groupTitle: string,
+): string {
+  const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ")
+  if (memberLabel.trim() && norm(memberLabel) === norm(groupTitle)) {
+    return "Base"
+  }
+  return memberLabel
+}
+
 function formatMonth(date: string | null): string | null {
   if (!date) return null
   const parsed = new Date(`${date.slice(0, 10)}T00:00:00Z`)
@@ -48,7 +65,8 @@ export interface BenchmarkSection {
 }
 
 /**
- * The flat benchmark list: compact 52–58px rows with a 3px area accent border,
+ * The flat benchmark list: compact 52–58px rows with clean left alignment
+ * (no redundant left color stripe since Category already carries the area badge),
  * max 2 inline version chips + drawer toggle, capability pills, soft area-tinted
  * sentence-case category pill, single-line sources, and color-coded R·S·P·C·X squares.
  */
@@ -188,6 +206,12 @@ function BenchmarkRowView({
   const extraTags = entry.tags.slice(1)
   const primaryTagArea = areaOf(primaryTag)
   const primaryTagOn = Boolean(highlightTags?.has(primaryTag))
+  const displayTitle =
+    isMember && entry.group
+      ? formatGroupMemberPillLabel(entry.group.memberLabel, entry.group.label)
+      : isGroup && entry.group
+        ? entry.group.label
+        : entry.name
 
   const opLabel =
     entry.hasCostMetric && entry.hasLatencyMetric
@@ -201,7 +225,6 @@ function BenchmarkRowView({
   return (
     <tr
       className={`bench-row${dormant || saturated ? " quiet" : ""}${isMember ? " variant" : ""}`}
-      style={{ "--row-area": rowArea === "other" ? "var(--border-strong)" : areaColor(rowArea) } as CSSProperties}
       onClick={(event) => {
         if ((event.target as HTMLElement).closest("a, button, [role='listitem']")) return
         router.push(entry.href)
@@ -220,26 +243,26 @@ function BenchmarkRowView({
             className="bench-name"
             title={isMember ? entry.name : undefined}
           >
-            {isMember && entry.group
-              ? entry.group.memberLabel
-              : isGroup && entry.group
-                ? entry.group.label
-                : entry.name}
+            {displayTitle}
           </Link>
 
           {isGroup && (
             <span className="inline-flex items-center gap-1 align-middle">
-              {members.slice(0, MEMBERS_INLINE).map((member, index) => (
-                <Link
-                  key={member.id}
-                  href={member.href}
-                  prefetch={false}
-                  className={`bench-version${index === 0 ? " on" : ""}`}
-                  title={`${member.name} · ${member.modelsCount.toLocaleString()} models${index === 0 ? " · shown on this row" : ""}`}
-                >
-                  {member.group?.memberLabel ?? member.name}
-                </Link>
-              ))}
+              {members.slice(0, MEMBERS_INLINE).map((member, index) => {
+                const rawPill = member.group?.memberLabel ?? member.name
+                const pillLabel = formatGroupMemberPillLabel(rawPill, displayTitle)
+                return (
+                  <Link
+                    key={member.id}
+                    href={member.href}
+                    prefetch={false}
+                    className={`bench-version${index === 0 ? " on" : ""}`}
+                    title={`${member.name} · ${member.modelsCount.toLocaleString()} models${index === 0 ? " · shown on this row" : ""}`}
+                  >
+                    {pillLabel}
+                  </Link>
+                )
+              })}
               <button
                 type="button"
                 className="bench-variants-toggle"
