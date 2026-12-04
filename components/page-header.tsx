@@ -64,7 +64,7 @@ export function PageHeader({
 }: PageHeaderProps) {
   const hasAside = Boolean(aside || children || metaItems.length > 0)
 
-  const titleBlock = (
+  const bodyBlock = (
     <>
       {eyebrow && (
         <div className="ee-page-eyebrow">
@@ -73,6 +73,8 @@ export function PageHeader({
         </div>
       )}
       <h1 className="ee-page-h1">{title}</h1>
+      {description && <p className="ee-page-lede">{description}</p>}
+      {actions && <div className="ee-page-actions">{actions}</div>}
     </>
   )
 
@@ -86,17 +88,15 @@ export function PageHeader({
         className,
       )}
     >
-      <div className="ee-page-head-main">
+      <div className={cn("ee-page-head-main", leading && "has-leading")}>
         {leading ? (
-          <div className="ee-page-head-lockup">
+          <>
             <div className="ee-page-head-leading">{leading}</div>
-            <div className="ee-page-head-titles">{titleBlock}</div>
-          </div>
+            <div className="ee-page-head-copy">{bodyBlock}</div>
+          </>
         ) : (
-          titleBlock
+          bodyBlock
         )}
-        {description && <p className="ee-page-lede">{description}</p>}
-        {actions && <div className="ee-page-actions">{actions}</div>}
       </div>
 
       {hasAside && (

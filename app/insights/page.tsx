@@ -218,7 +218,6 @@ export default async function InsightsPage() {
       <Navigation />
       <main className="ee-page-shell">
         <PageHeader
-          eyebrow="Corpus analysis · 7 readings"
           title="What the evaluation record shows"
           description="Seven readings of the whole corpus — from lab vs. third-party verification and benchmark lifecycles to coverage blind spots, cost-adjusted frontiers, and setup disclosure. Scores are compared only where every source states them on the same 0–1 scale, and each chart says what it leaves out."
           metaItems={[

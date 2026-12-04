@@ -62,16 +62,17 @@ describe("Shared PageHeader component", () => {
           alt: "Eval Cards mascot",
           className: "hp-hero-avatar",
         }),
-        eyebrow: "EvalEval Coalition",
         title: "Every reported AI benchmark result",
         actions: createElement("a", { href: "/models" }, "Explore models"),
         aside: createElement("div", { className: "hp-snapshot" }, "Snapshot"),
       }),
     )
     expect(heroHtml).toContain("ee-page-head--hero")
-    expect(heroHtml).toContain("ee-page-head-lockup")
+    expect(heroHtml).toContain("ee-page-head-main has-leading")
     expect(heroHtml).toContain("ee-page-head-leading")
+    expect(heroHtml).toContain("ee-page-head-copy")
     expect(heroHtml).toContain("/branding/evalcards-avatar.svg")
+    expect(heroHtml).not.toContain("ee-page-eyebrow")
     expect(heroHtml).toContain("ee-page-actions")
     expect(heroHtml).toContain("hp-snapshot")
 
@@ -138,6 +139,10 @@ describe("Top-level navigation & 5-tab header/shell unification", () => {
       expect(src, `${page.route} must not hardcode oversized 56px inline h1`).not.toContain(
         "clamp(40px, 5.2vw, 56px)",
       )
+      // Top-level tabs open cleanly with their Inter H1 without redundant uppercase eyebrow kickers
+      expect(src, `${page.route} should omit redundant PageHeader eyebrow prop`).not.toMatch(
+        /<PageHeader[\s\S]*?\beyebrow=/,
+      )
     }
   })
 
@@ -161,7 +166,7 @@ describe("Top-level navigation & 5-tab header/shell unification", () => {
     expect(css).toMatch(/\.ee-card\s*\{[^}]*border-radius:\s*6px/)
   })
 
-  it("renders the clean transparent EvalCards mascot SVG in the homepage hero without text or white frame", () => {
+  it("renders the clean transparent EvalCards mascot SVG in the homepage hero and EvalEval mark SVG across site chrome", () => {
     const homeSrc = readProjectFile("app/page.tsx")
     expect(homeSrc).toContain("/branding/evalcards-avatar.svg")
     expect(homeSrc).toContain("hp-hero-avatar")
@@ -173,5 +178,12 @@ describe("Top-level navigation & 5-tab header/shell unification", () => {
     expect(avatarSvg).not.toContain("<image")
     expect(avatarSvg).not.toContain("#FFFFFF")
     expect(avatarSvg).not.toContain("rgb(100%, 100%, 100%)")
+
+    const markSvg = readProjectFile("public/branding/evaleval-mark.svg")
+    expect(markSvg).toContain("<svg ")
+    expect(markSvg).toContain('viewBox="0 0 100 100"')
+    expect(markSvg).not.toContain("<text")
+    expect(markSvg).not.toContain("<image")
+    expect(markSvg).not.toContain("#FFFFFF")
   })
 })

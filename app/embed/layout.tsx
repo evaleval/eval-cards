@@ -44,11 +44,11 @@ export default function EmbedLayout({
         title="Open Evaluation Cards"
       >
         <img
-          src="/logo-square.png"
+          src="/branding/evaleval-mark.svg"
           alt=""
           width={20}
           height={20}
-          style={{ display: "block", borderRadius: 3 }}
+          style={{ display: "block" }}
         />
         <span style={{ fontWeight: 600 }}>Evaluation Cards</span>
         <span

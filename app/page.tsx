@@ -29,13 +29,6 @@ import { rollupReportingOrgs } from "@/lib/evaluator-rollup"
 import { fetchBackendManifest, fetchCorpusAggregates } from "@/lib/hf-data"
 import { isOfficialDeveloper } from "@/lib/known-developers"
 
-function formatGeneratedAt(value: string | null | undefined) {
-  if (!value) return null
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return value
-  return date.toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" })
-}
-
 function n(value: number | undefined | null): string {
   if (value == null || !Number.isFinite(value)) return "—"
   return value.toLocaleString("en-US")
@@ -77,7 +70,6 @@ export default async function HomePage() {
   ])
 
   const entries = index.entries
-  const generatedAt = formatGeneratedAt(manifest?.generated_at)
   const corpusSaturation = computeCorpusSaturationRollup(entries, spreads)
 
   // ---- Canonical reporting organizations (unified aiXamine, filtered single-model runs) ----
@@ -234,15 +226,10 @@ export default async function HomePage() {
             <img
               src="/branding/evalcards-avatar.svg"
               alt="Eval Cards mascot"
-              width={78}
-              height={104}
+              width={146}
+              height={196}
               className="hp-hero-avatar"
             />
-          }
-          eyebrow={
-            generatedAt
-              ? `EvalEval Coalition · Corpus snapshot ${generatedAt}`
-              : "EvalEval Coalition · Evaluation Almanac"
           }
           title={
             <>

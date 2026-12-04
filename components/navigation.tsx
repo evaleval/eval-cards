@@ -56,7 +56,7 @@ export function Navigation() {
         <div className="ec-topbar-inner">
           <Link href="/" className="ec-brand">
             <img
-              src="/logo-square.png"
+              src="/branding/evaleval-mark.svg"
               alt=""
               className="ec-brand-mark-img h-7 w-7 shrink-0"
               width={28}

@@ -52,7 +52,10 @@ export const metadata: Metadata = {
   creator: "EvalEval Coalition",
   publisher: "EvalEval Coalition",
   icons: {
-    icon: "/logo-square.png",
+    icon: [
+      { url: "/branding/evaleval-mark.svg", type: "image/svg+xml" },
+      { url: "/logo-square.png", type: "image/png" },
+    ],
     shortcut: "/logo-square.png",
     apple: "/logo-square.png",
   },

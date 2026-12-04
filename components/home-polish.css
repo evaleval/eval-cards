@@ -17,7 +17,7 @@
 
 .hp-hero-avatar {
   display: block;
-  height: 104px;
+  height: 196px;
   width: auto;
   max-width: 100%;
   object-fit: contain;
@@ -912,6 +912,9 @@ a.hp-kpi:hover .hp-kpi-label {
    -------------------------------------------------------------------------- */
 
 @media (max-width: 1180px) {
+  .hp-hero-avatar {
+    height: 176px;
+  }
   .hp-feature-band {
     grid-template-columns: 1fr;
   }
@@ -928,7 +931,7 @@ a.hp-kpi:hover .hp-kpi-label {
 
 @media (max-width: 760px) {
   .hp-hero-avatar {
-    height: 82px;
+    height: 136px;
   }
   .hp-kpi-row {
     gap: 14px;
@@ -945,8 +948,8 @@ a.hp-kpi:hover .hp-kpi-label {
   }
 }
 
-@media (max-width: 480px) {
+@media (max-width: 520px) {
   .hp-hero-avatar {
-    height: 68px;
+    height: 116px;
   }
 }
