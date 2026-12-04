@@ -3,7 +3,11 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
 
 import { AudienceModeProvider } from "@/components/audience-mode-provider"
-import { EvalDetail, partitionSparseProtocolColumns } from "@/components/eval-detail"
+import {
+  buildAdditionalDetailsItems,
+  EvalDetail,
+  partitionSparseProtocolColumns,
+} from "@/components/eval-detail"
 import type { BenchmarkEvalSummary, ModelResultForBenchmark } from "@/lib/eval-processing"
 
 import { setSearchParams } from "./next-navigation-stub"
@@ -549,18 +553,18 @@ describe("EvalDetail leaderboard — folded model rows", () => {
     expect(html).not.toMatch(/<td[^>]*ec-axis[^>]*>[^<]*<span[^>]*>Not applicable<\/span>/)
   })
 
-  it("hides sparse (<15% populated) protocol columns by default on merged pages and offers an expand toggle", () => {
+  it("combines >=2 sparse (<15% populated) protocol columns into 'Additional details', omits 0%-empty columns, and keeps expand toggle", () => {
     // 20 merged rows: only 2 come from the protocol study (10% fill < 15% threshold).
     const studyRows = [
       run(0.92, { feedback: "none", reasoning_effort: "high", reasoning_tokens: 32000, compaction: true }, {
         is_headline: true,
-        model_info: { name: "Claude Opus 4.6", id: "anthropic/claude-opus-4.6" },
+        model_info: { name: "Claude Opus 4.6", id: "anthropic/claude-opus-4.6", developer: "Anthropic" },
         model_route_id: "anthropic%2Fclaude-opus-4.6",
         collection_id: "uk-aisi-inference-scaling",
       }),
       run(0.88, { feedback: "none", reasoning_effort: "xhigh", reasoning_tokens: 64000, compaction: false }, {
         is_headline: true,
-        model_info: { name: "GPT-5.4", id: "openai/gpt-5.4" },
+        model_info: { name: "GPT-5.4", id: "openai/gpt-5.4", developer: "OpenAI" },
         model_route_id: "openai%2Fgpt-5.4",
         collection_id: "uk-aisi-inference-scaling",
       }),
@@ -583,19 +587,28 @@ describe("EvalDetail leaderboard — folded model rows", () => {
     } as unknown as BenchmarkEvalSummary
 
     const html = render(merged)
-    // Sparse columns hidden from the table header by default
+    // Individual sparse column headers are collapsed by default
     expect(html).not.toContain('aria-sort="none"><button type="button" class="inline-flex items-center gap-1 uppercase" title="Protocol axis &quot;token_limit&quot;')
-    // Compact "+N sparse columns" pill rendered in the toolbar listing hidden column names in title
+    // Single combined "Additional details" column header & cells render instead
+    expect(html).toContain("data-additional-details-header")
+    expect(html).toContain(">Additional details<")
+    expect(html).toContain("data-additional-details-cell")
+    expect(html).toContain("ec-detail-chip")
+    expect(html).toContain("Token budget:")
+    expect(html).toContain("10M tokens")
+    expect(html).toContain("Thinking tokens:")
+    expect(html).toContain("32k tokens")
+    expect(html).toContain("Effort:")
+    expect(html).toContain("X-high")
+    // Compact "+N sparse columns" pill still lets users expand into individual columns
     expect(html).toContain("data-sparse-columns-toggle")
     expect(html).toMatch(/\+\d+ sparse columns/)
-    expect(html).toContain("Token budget")
-    expect(html).toContain("Thinking tokens")
-    expect(html).toContain("Effort")
 
-    // Direct helper check: 10% fill -> sparse; 50% fill -> visible
+    // Direct helper checks: 0% fill -> empty (excluded); 10% fill -> sparse; 50% fill -> visible
     const mockCols = [
       { key: "token_limit", label: "Token budget", type: "int", unit: "tokens", quantitative: true },
       { key: "reasoning_effort", label: "Effort", type: "categorical", quantitative: false },
+      { key: "unused_axis", label: "Unused", type: "categorical", quantitative: false },
     ]
     const mockRows = Array.from({ length: 20 }, (_, i) => ({
       modelResult: result({
@@ -616,5 +629,20 @@ describe("EvalDetail leaderboard — folded model rows", () => {
     )
     expect(part.visible.map((c) => c.key)).toEqual(["reasoning_effort"])
     expect(part.sparse.map((c) => c.key)).toEqual(["token_limit"])
+    expect(part.empty.map((c) => c.key)).toEqual(["unused_axis"])
+
+    // buildAdditionalDetailsItems collects only populated key/value pairs in column order
+    const items = buildAdditionalDetailsItems(
+      [mockCols[0], mockCols[1]],
+      (col) => (col.key === "token_limit" ? { text: "10M tokens" } : null),
+    )
+    expect(items).toEqual([
+      {
+        key: "token_limit",
+        label: "Token budget",
+        value: "10M tokens",
+        title: "Token budget: 10M tokens",
+      },
+    ])
   })
 })
