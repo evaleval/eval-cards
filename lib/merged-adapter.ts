@@ -19,7 +19,11 @@ import type {
   MergedBenchmarkSummary,
   MergedObservationRow,
 } from "@/lib/eval-processing"
-import { isAssistedResult, isHeadlineResult } from "@/lib/eval-processing"
+import {
+  isAssistedResult,
+  isHeadlineResult,
+  normalizeBenchmarkEvalSummary,
+} from "@/lib/eval-processing"
 import { gapFromItemStates } from "@/lib/setup-items"
 import type { ProtocolAxesByCollection, StudyRef } from "@/lib/collections"
 import type { MetricConfig, SourceData } from "@/lib/benchmark-schema"
@@ -473,7 +477,7 @@ export function mergedSummaryToEvalSummary(merged: MergedBenchmarkSummary): Benc
     ? { name: rows[0].model_info.name, score: rows[0].score_canonical as number }
     : null
 
-  return {
+  return normalizeBenchmarkEvalSummary({
     evaluation_id: merged.evaluation_id,
     snapshot_id: merged.snapshot_id,
     evaluation_name: merged.display_name,
@@ -529,5 +533,5 @@ export function mergedSummaryToEvalSummary(merged: MergedBenchmarkSummary): Benc
       },
     ],
     leaderboard_rows,
-  }
+  })
 }

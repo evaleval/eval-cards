@@ -8,7 +8,15 @@ import {
   EvalDetail,
   partitionSparseProtocolColumns,
 } from "@/components/eval-detail"
-import type { BenchmarkEvalSummary, ModelResultForBenchmark } from "@/lib/eval-processing"
+import { formatFrontierLabel } from "@/components/charts/tradeoff-scatter-chart"
+import type {
+  BenchmarkEvalSummary,
+  MergedBenchmarkSummary,
+  MergedObservationRow,
+  ModelResultForBenchmark,
+} from "@/lib/eval-processing"
+import { mergedSummaryToEvalSummary } from "@/lib/merged-adapter"
+import { buildTradeoffDataset } from "@/lib/tradeoff-data"
 
 import { setSearchParams } from "./next-navigation-stub"
 
@@ -644,5 +652,239 @@ describe("EvalDetail leaderboard — folded model rows", () => {
         title: "Token budget: 10M tokens",
       },
     ])
+  })
+
+  it("normalizes HLE-style raw `-w-tools` slugs, keeps them distinct from no-tools runs, and surfaces Scaffold: with tools in Additional details without triggering study cautions", () => {
+    const hleRow = (
+      overrides: Partial<MergedObservationRow>,
+    ): MergedObservationRow => ({
+      model_info: { name: "Claude Fable 5.2", id: "anthropic/claude-fable-5.2", developer: "Anthropic" },
+      model_route_id: "anthropic%2Fclaude-fable-5.2",
+      evaluation_id: "papers-with-code%2Fhle",
+      composite_slug: "papers-with-code",
+      composite_display_name: "Papers with Code",
+      score: 0.74,
+      score_canonical: 0.74,
+      scale_conversion: "none",
+      evaluation_timestamp: "2026-11-15T00:00:00Z",
+      source_metadata: {
+        source_name: "Papers with Code",
+        source_type: "leaderboard",
+        source_organization_name: "Papers with Code",
+        evaluator_relationship: "third_party",
+      },
+      ...overrides,
+    })
+
+    // 40 total rows: 7 raw `-w-tools` slugs (7/40 = 17.5% if all kept, or <15% with 50 rows)
+    // Make 50 rows so `Scaffold` is sparse (7/50 = 14% < 15%) and renders in `Additional details`.
+    const toolRows: MergedObservationRow[] = [
+      hleRow({
+        model_info: { name: "claude-fable-5.2-w-tools", id: "anthropic/claude-fable-5.2-w-tools", developer: "Anthropic" },
+        model_route_id: "anthropic%2Fclaude-fable-5.2-w-tools",
+        score: 0.74,
+        score_canonical: 0.74,
+      }),
+      hleRow({
+        model_info: { name: "kimi-k3.1-pro-max-w-tools", id: "moonshot/kimi-k3.1-pro-max-w-tools", developer: "Moonshot AI" },
+        model_route_id: "moonshot%2Fkimi-k3.1-pro-max-w-tools",
+        score: 0.70,
+        score_canonical: 0.70,
+      }),
+      hleRow({
+        model_info: { name: "claude-opus-5.5-w-tools", id: "anthropic/claude-opus-5.5-w-tools", developer: "Anthropic" },
+        model_route_id: "anthropic%2Fclaude-opus-5.5-w-tools",
+        score: 0.68,
+        score_canonical: 0.68,
+      }),
+      hleRow({
+        model_info: { name: "claude-fable-5.1-w-tools", id: "anthropic/claude-fable-5.1-w-tools", developer: "Anthropic" },
+        model_route_id: "anthropic%2Fclaude-fable-5.1-w-tools",
+        score: 0.65,
+        score_canonical: 0.65,
+      }),
+      hleRow({
+        model_info: { name: "claude-opus-5-w-tools", id: "anthropic/claude-opus-5-w-tools", developer: "Anthropic" },
+        model_route_id: "anthropic%2Fclaude-opus-5-w-tools",
+        score: 0.65,
+        score_canonical: 0.65,
+      }),
+      hleRow({
+        model_info: { name: "claude-mythos-5-w-tools", id: "anthropic/claude-mythos-5-w-tools", developer: "Anthropic" },
+        model_route_id: "anthropic%2Fclaude-mythos-5-w-tools",
+        score: 0.65,
+        score_canonical: 0.65,
+      }),
+      hleRow({
+        model_info: { name: "claude-sonnet-5.5-w-tools", id: "anthropic/claude-sonnet-5.5-w-tools", developer: "Anthropic" },
+        model_route_id: "anthropic%2Fclaude-sonnet-5.5-w-tools",
+        score: 0.65,
+        score_canonical: 0.65,
+      }),
+    ]
+
+    const cleanRows: MergedObservationRow[] = [
+      hleRow({
+        model_info: { name: "Claude Fable 5.2", id: "anthropic/claude-fable-5.2", developer: "Anthropic" },
+        model_route_id: "anthropic%2Fclaude-fable-5.2",
+        composite_slug: "artificial-analysis",
+        composite_display_name: "Artificial Analysis",
+        score: 0.74,
+        score_canonical: 0.74,
+      }),
+      hleRow({
+        model_info: { name: "Claude Mythos Preview", id: "anthropic/claude-mythos-preview", developer: "Anthropic" },
+        model_route_id: "anthropic%2Fclaude-mythos-preview",
+        composite_slug: "llm-stats",
+        composite_display_name: "LLM Stats",
+        score: 0.65,
+        score_canonical: 0.65,
+      }),
+      hleRow({
+        model_info: { name: "DeepSeek V4 Pro 0813", id: "deepseek/deepseek-v4-pro-0813", developer: "DeepSeek" },
+        model_route_id: "deepseek%2Fdeepseek-v4-pro-0813",
+        composite_slug: "llm-stats",
+        composite_display_name: "LLM Stats",
+        score: 0.60,
+        score_canonical: 0.60,
+      }),
+      hleRow({
+        model_info: { name: "GPT-6.2 Astra", id: "openai/gpt-6.2-astra", developer: "OpenAI" },
+        model_route_id: "openai%2Fgpt-6.2-astra",
+        composite_slug: "artificial-analysis",
+        composite_display_name: "Artificial Analysis",
+        score: 0.58,
+        score_canonical: 0.58,
+      }),
+      ...Array.from({ length: 42 }, (_, i) =>
+        hleRow({
+          model_info: { name: `Claude Model ${i + 1}`, id: `anthropic/claude-model-${i + 1}`, developer: "Anthropic" },
+          model_route_id: `anthropic%2Fclaude-model-${i + 1}`,
+          composite_slug: "artificial-analysis",
+          composite_display_name: "Artificial Analysis",
+          score: Math.max(0.05, 0.55 - i * 0.01),
+          score_canonical: Math.max(0.05, 0.55 - i * 0.01),
+        }),
+      ),
+    ]
+
+    const allRows = [...toolRows, ...cleanRows]
+    const mergedPayload: MergedBenchmarkSummary = {
+      merged: true,
+      evaluation_id: "hle",
+      benchmark_id: "hle",
+      display_name: "Humanity's Last Exam",
+      grain: "benchmark",
+      preferred_metric_id: "accuracy",
+      preferred_metric_display_name: "Accuracy",
+      preferred_from_registry: true,
+      lower_is_better: false,
+      sources_count: 3,
+      all_sources_count: 3,
+      results_count: allRows.length,
+      models_count: allRows.length,
+      best_result: null,
+      aggregate_sources: [
+        { evaluation_id: "papers-with-code%2Fhle", composite_slug: "papers-with-code", composite_display_name: "Papers with Code", models_count: 7, results_count: 7, reports_preferred: true, slice_only: false },
+        { evaluation_id: "artificial-analysis%2Fhle", composite_slug: "artificial-analysis", composite_display_name: "Artificial Analysis", models_count: 44, results_count: 44, reports_preferred: true, slice_only: false },
+        { evaluation_id: "llm-stats%2Fhle", composite_slug: "llm-stats", composite_display_name: "LLM Stats", models_count: 2, results_count: 2, reports_preferred: true, slice_only: false },
+      ],
+      metrics: [
+        { metric_id: "accuracy", display_name: "Accuracy", results_count: allRows.length, models_count: allRows.length, sources_count: 3, lower_is_better: false },
+      ],
+      slices: null,
+      selected_metric_id: "accuracy",
+      selected_lower_is_better: false,
+      selected_slice_id: null,
+      results: allRows,
+    }
+
+    const adapted = mergedSummaryToEvalSummary(mergedPayload)
+    const html = renderToStaticMarkup(
+      createElement(
+        AudienceModeProvider,
+        null,
+        createElement(EvalDetail, {
+          summary: adapted,
+          mergedSources: [
+            { slug: "artificial-analysis", name: "Artificial Analysis", models: 44 },
+            { slug: "papers-with-code", name: "Papers with Code", models: 7 },
+            { slug: "llm-stats", name: "LLM Stats", models: 2 },
+          ],
+        }),
+      ),
+    )
+
+    // Clean normalized display names appear for every HLE example
+    for (const cleanName of [
+      "Claude Fable 5.2",
+      "Kimi K3.1 Pro Max",
+      "Claude Opus 5.5",
+      "Claude Fable 5.1",
+      "Claude Opus 5",
+      "Claude Mythos 5",
+      "Claude Sonnet 5.5",
+      "Claude Mythos Preview",
+      "DeepSeek V4 Pro 0813",
+      "GPT-6.2 Astra",
+    ]) {
+      expect(html, `expected normalized name ${cleanName}`).toContain(`>${cleanName}<`)
+    }
+
+    // Raw hyphenated `-w-tools` slugs never leak into visible link labels
+    for (const rawSlug of [
+      "claude-fable-5.2-w-tools",
+      "kimi-k3.1-pro-max-w-tools",
+      "claude-opus-5.5-w-tools",
+      "claude-fable-5.1-w-tools",
+      "claude-opus-5-w-tools",
+      "claude-mythos-5-w-tools",
+      "claude-sonnet-5.5-w-tools",
+    ]) {
+      expect(html, `raw slug ${rawSlug} must not appear as visible display text`).not.toContain(`>${rawSlug}<`)
+    }
+
+    // Scientific honesty: `-w-tools` run and no-tools run stay distinct rows (both render on desktop)
+    expect(html.match(/id="row-anthropic%2Fclaude-fable-5\.2-w-tools"/g) ?? []).toHaveLength(1)
+    expect(html.match(/id="row-anthropic%2Fclaude-fable-5\.2"/g) ?? []).toHaveLength(1)
+
+    // Stripped scaffold qualifier surfaces in the Additional details column
+    expect(html).toContain("data-additional-details-header")
+    expect(html).toContain(">Additional details<")
+    expect(html).toContain("Scaffold:")
+    expect(html).toContain("with tools")
+
+    // Slug-parsed scaffold does NOT falsely fire the study-specific inference-budget banner
+    expect(html).not.toContain("Study-specific protocol.")
+
+    // Tradeoff scatter chart labels & dataset also receive clean normalized names
+    expect(formatFrontierLabel("claude-fable-5.2-w-tools", "Anthropic")).toBe("Claude Fable 5.2")
+    expect(formatFrontierLabel("kimi-k3.1-pro-max-w-tools", "Moonshot AI")).toBe("Kimi K3.1 Pro Max")
+    const ds = buildTradeoffDataset(adapted, {
+      meta: {
+        modelMeta: {
+          "anthropic/claude-fable-5.2-w-tools": {
+            name: "claude-fable-5.2-w-tools",
+            developer: "Anthropic",
+            openWeights: false,
+            paramsBillions: 100,
+            releaseDate: "2026-11-01",
+          },
+          "moonshot/kimi-k3.1-pro-max-w-tools": {
+            name: "kimi-k3.1-pro-max-w-tools",
+            developer: "Moonshot AI",
+            openWeights: true,
+            paramsBillions: 200,
+            releaseDate: "2026-10-15",
+          },
+        },
+      },
+      requestedX: "params",
+    })
+    const plottedNames = ds.points.map((p) => p.modelName)
+    expect(plottedNames).toContain("Claude Fable 5.2")
+    expect(plottedNames).toContain("Kimi K3.1 Pro Max")
+    expect(plottedNames).not.toContain("claude-fable-5.2-w-tools")
+    expect(plottedNames).not.toContain("kimi-k3.1-pro-max-w-tools")
   })
 })

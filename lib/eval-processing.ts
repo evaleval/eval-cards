@@ -31,6 +31,11 @@ import type {
   ProtocolAxesByCollection,
   StudyRef,
 } from './collections'
+import {
+  formatNormalizedLeaderboardName,
+  mergeProtocolConditionFields,
+  normalizeLeaderboardModelRows,
+} from './model-variant-parser'
 
 export type { BenchmarkCard }
 export type { ModelEvaluationSummary }
@@ -287,10 +292,26 @@ export function observationKey(result: ModelResultForBenchmark): string {
     result.model_route_id ?? result.model_info?.id ?? result.model_info?.name ?? "",
     result.merged_source_slug ?? result.source_metadata?.source_name ?? "",
     result.collection_id ?? "",
-    result.protocol_condition ?? "",
+    effectiveProtocolCondition(result) ?? "",
     result.judge_condition ?? "",
     result.metric_source_label ?? "",
   ].join("|")
+}
+
+/**
+ * Effective protocol condition for leaderboard display, sorting, and filtering:
+ * merges source-reported `protocol_condition` with any qualifiers parsed from
+ * raw model slugs (`inferred_protocol_condition`), never overwriting a non-null
+ * key already set by the source.
+ */
+export function effectiveProtocolCondition(result: {
+  protocol_condition?: string | null
+  inferred_protocol_condition?: string | null
+}): string | null {
+  return mergeProtocolConditionFields(
+    result.protocol_condition,
+    result.inferred_protocol_condition,
+  )
 }
 
 /**
@@ -393,6 +414,13 @@ export interface ModelResultForBenchmark {
    *  whose reserved `feedback` key is `answer_feedback` are
    *  shown-but-not-ranked (backend already emits NULL position for them). */
   protocol_condition?: string | null
+  /** Original raw model name before leaderboard display normalization, when changed. */
+  raw_model_name?: string
+  /** Canonical sorted-key JSON of operational/scaffold/effort/thinking/precision
+   *  qualifiers extracted from a raw model slug (e.g. `claude-fable-5.2-w-tools`
+   *  -> `{"scaffold":"with tools"}`). Kept separate from source `protocol_condition`
+   *  so study-protocol cautions never fire falsely on ordinary leaderboard rows. */
+  inferred_protocol_condition?: string | null
   /** Canonical `{"judges":[...],"label":"..."}` JSON for a
    *  judged result; absent/null when the source disclosed no judge. */
   judge_condition?: string | null
@@ -601,6 +629,10 @@ export interface BenchmarkLeaderboardRow {
   model_route_id?: string
   /** model-resolution-rework: server group id, routing fallback. */
   model_group_id?: string
+  /** Original raw model name before leaderboard display normalization, when changed. */
+  raw_model_name?: string
+  /** Slug-inferred protocol qualifiers (keeps distinct scaffold conditions separate). */
+  inferred_protocol_condition?: string | null
   evaluation_timestamp: string
   source_metadata: SourceMetadata
   source_data: BenchmarkEvaluation["source_data"]
@@ -717,6 +749,13 @@ export interface MergedObservationRow {
   /** Protocol point (canonical sorted-key JSON) for protocol-varied
    *  collections; absent/null for ordinary observations. */
   protocol_condition?: string | null
+  /** Original raw model name before leaderboard display normalization, when changed. */
+  raw_model_name?: string
+  /** Canonical sorted-key JSON of operational/scaffold/effort/thinking/precision
+   *  qualifiers extracted from a raw model slug (e.g. `claude-fable-5.2-w-tools`
+   *  -> `{"scaffold":"with tools"}`). Kept separate from source `protocol_condition`
+   *  so study-protocol cautions never fire falsely on ordinary leaderboard rows. */
+  inferred_protocol_condition?: string | null
   /** Same meanings as on ModelResultForBenchmark. Merged pages
    *  pool one observation per (model, source), so only headline rows
    *  belong in the pool (see lib/merged-adapter). */
@@ -817,9 +856,12 @@ export function dedupeLeaderboardRowsByModelIdentity(
   for (const row of rows) {
     const name = (row.model_info?.name ?? "").trim().toLowerCase()
     if (!name) continue
-    const bucket = groups.get(name)
+    const key = row.inferred_protocol_condition
+      ? `${name}::${row.inferred_protocol_condition}`
+      : name
+    const bucket = groups.get(key)
     if (bucket) bucket.push(row)
-    else groups.set(name, [row])
+    else groups.set(key, [row])
   }
 
   const result: BenchmarkLeaderboardRow[] = []
@@ -827,7 +869,12 @@ export function dedupeLeaderboardRowsByModelIdentity(
   for (const row of rows) {
     if (consumed.has(row)) continue
     const name = (row.model_info?.name ?? "").trim().toLowerCase()
-    const bucket = name ? groups.get(name) : null
+    const key = name
+      ? row.inferred_protocol_condition
+        ? `${name}::${row.inferred_protocol_condition}`
+        : name
+      : ""
+    const bucket = key ? groups.get(key) : null
     if (!bucket || bucket.length < 2) {
       result.push(row)
       continue
@@ -895,4 +942,122 @@ export function dedupeLeaderboardRowsByModelIdentity(
     consumed.add(canonical)
   }
   return result
+}
+
+/**
+ * Pure, idempotent normalization pass over a `BenchmarkEvalSummary`:
+ * - Resolves raw/slugged model names across `model_results`, `leaderboard_rows`,
+ *   and `best_model` (inheriting curated sibling display names on the same
+ *   leaderboard first, else humanizing cleanly, leaving already-clean display
+ *   names completely untouched).
+ * - Preserves scientific honesty by surfacing stripped runtime qualifiers
+ *   (`-w-tools`, `-no-tools`, `-w-python`, `-web-search`, `-high`, `-max-effort`,
+ *   `-no-thinking`, `-bf16`, etc.) in `inferred_protocol_condition` without
+ *   silently merging rows or mutating source `protocol_condition` / routes.
+ */
+export function normalizeBenchmarkEvalSummary(
+  summary: BenchmarkEvalSummary,
+): BenchmarkEvalSummary {
+  const modelResults = summary.model_results ?? []
+  const leaderboardRows = summary.leaderboard_rows
+  const combined: Array<{
+    name: string
+    developer?: string | null
+    id?: string | null
+  }> = [
+    ...modelResults.map((r) => ({
+      name: r.model_info?.name ?? "",
+      developer: r.model_info?.developer,
+      id: r.model_info?.id ?? r.model_route_id,
+    })),
+    ...(leaderboardRows ?? []).map((r) => ({
+      name: r.model_info?.name ?? "",
+      developer: r.model_info?.developer,
+      id: r.model_info?.id ?? r.model_route_id,
+    })),
+  ]
+
+  if (combined.length === 0) {
+    if (!summary.best_model?.name) return summary
+    const cleanBest = formatNormalizedLeaderboardName(summary.best_model.name)
+    return cleanBest !== summary.best_model.name
+      ? { ...summary, best_model: { ...summary.best_model, name: cleanBest } }
+      : summary
+  }
+
+  const normalizedAll = normalizeLeaderboardModelRows(combined, {
+    getModelName: (item) => item.name,
+    getDeveloper: (item) => item.developer,
+    getModelId: (item) => item.id,
+  })
+
+  let anyResultChanged = false
+  const nextModelResults = modelResults.map((row, idx) => {
+    const info = normalizedAll[idx]
+    const rawName = row.model_info?.name ?? ""
+    const nextName = info.displayName || rawName
+    const nextInferred = mergeProtocolConditionFields(
+      row.inferred_protocol_condition,
+      info.inferredProtocolCondition,
+    )
+    const nameChanged = nextName !== rawName
+    const inferredChanged = (nextInferred ?? null) !== (row.inferred_protocol_condition ?? null)
+    if (!nameChanged && !inferredChanged) return row
+    anyResultChanged = true
+    return {
+      ...row,
+      model_info: nameChanged ? { ...row.model_info, name: nextName } : row.model_info,
+      ...(nameChanged && !row.raw_model_name ? { raw_model_name: rawName } : {}),
+      ...(nextInferred ? { inferred_protocol_condition: nextInferred } : {}),
+    }
+  })
+
+  let anyLbRowChanged = false
+  const lbOffset = modelResults.length
+  const nextLeaderboardRows = leaderboardRows?.map((row, idx) => {
+    const info = normalizedAll[lbOffset + idx]
+    const rawName = row.model_info?.name ?? ""
+    const nextName = info.displayName || rawName
+    const nextInferred = mergeProtocolConditionFields(
+      row.inferred_protocol_condition,
+      info.inferredProtocolCondition,
+    )
+    const nameChanged = nextName !== rawName
+    const inferredChanged = (nextInferred ?? null) !== (row.inferred_protocol_condition ?? null)
+    if (!nameChanged && !inferredChanged) return row
+    anyLbRowChanged = true
+    return {
+      ...row,
+      model_info: nameChanged ? { ...row.model_info, name: nextName } : row.model_info,
+      ...(nameChanged && !row.raw_model_name ? { raw_model_name: rawName } : {}),
+      ...(nextInferred ? { inferred_protocol_condition: nextInferred } : {}),
+    }
+  })
+
+  let nextBestModel = summary.best_model
+  let bestChanged = false
+  if (summary.best_model?.name) {
+    const matchIdx = modelResults.findIndex((r) => r.model_info?.name === summary.best_model?.name)
+    const resolvedBestName =
+      matchIdx >= 0
+        ? normalizedAll[matchIdx].displayName || summary.best_model.name
+        : formatNormalizedLeaderboardName(summary.best_model.name)
+    if (resolvedBestName && resolvedBestName !== summary.best_model.name) {
+      nextBestModel = { ...summary.best_model, name: resolvedBestName }
+      bestChanged = true
+    }
+  }
+
+  if (!anyResultChanged && !anyLbRowChanged && !bestChanged) {
+    return summary
+  }
+
+  return {
+    ...summary,
+    model_results: anyResultChanged ? nextModelResults : modelResults,
+    ...(leaderboardRows !== undefined
+      ? { leaderboard_rows: anyLbRowChanged ? nextLeaderboardRows : leaderboardRows }
+      : {}),
+    best_model: nextBestModel,
+  }
 }
