@@ -71,7 +71,7 @@ export function Navigation() {
               height={355}
               className="ec-brand-logo hidden dark:block"
             />
-            <span className="ec-brand-sub hidden lg:inline">Beta · EvalEval</span>
+            <span className="ee-footer-badge">Beta</span>
           </Link>
 
           <nav className="ec-nav-links hidden lg:flex">

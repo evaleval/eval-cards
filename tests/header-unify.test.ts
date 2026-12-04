@@ -111,6 +111,9 @@ describe("Top-level navigation & 5-tab header/shell unification", () => {
     const labels = [...navSrc.matchAll(/label:\s*"([^"]+)"/g)].map((m) => m[1])
     expect(labels).toEqual(["Overview", "Models", "Benchmarks", "Insights", "About"])
     expect(navSrc).not.toContain('href: "/feedback"')
+    expect(navSrc).toContain('<span className="ee-footer-badge">Beta</span>')
+    expect(navSrc).not.toContain("Beta · EvalEval")
+    expect(navSrc).not.toContain("ec-brand-sub")
   })
 
   it("redirects /feedback to /about#feedback and embeds the #feedback section cleanly inside /about", () => {
@@ -216,6 +219,9 @@ describe("Refreshed EvalEval editorial SiteFooter", () => {
     expect(html).toContain("/branding/evalcards-logo-light.png")
     expect(html).toContain("/branding/evalcards-logo-dark.png")
     expect(html).toContain('alt="Eval Cards"')
+    expect(html).toContain(
+      "Evaluation Cards is a public reporting layer for AI model and benchmark evaluations",
+    )
     expect(html).toContain("EvalEval Coalition")
     expect(html).toContain("Explore")
     expect(html).toContain("Open Data &amp; Docs")
