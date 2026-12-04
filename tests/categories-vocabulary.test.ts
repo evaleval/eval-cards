@@ -11,6 +11,16 @@ describe("data/benchmarks/categories.json", () => {
       .map(([name]) => name)
     expect(bad).toEqual([])
   })
+
+  it("keeps regression fixes for previously misclassified curated benchmarks", () => {
+    const map = categories as Record<string, string[]>
+    expect(map["Claw-Eval"]).toEqual(["agentic"])
+    expect(map["ZClawBench"]).toEqual(["agentic"])
+    expect(map["Finance Agent"]).toEqual(["finance", "agentic"])
+    expect(map["FLEURS"]).toEqual(["multimodal", "linguistic_core"])
+    expect(map["Common Voice 15"]).toEqual(["multimodal", "linguistic_core"])
+    expect(map["OpenAI-MRCR: 2 needle 128k"]).toEqual(["linguistic_core", "applied_reasoning"])
+  })
 })
 
 describe("inferTagsFromBenchmark fallback stems", () => {
@@ -22,6 +32,12 @@ describe("inferTagsFromBenchmark fallback stems", () => {
     expect(inferTagsFromBenchmark("Reagents Chemistry QA")).not.toContain("agentic")
     expect(inferTagsFromBenchmark("T2I-FactualBench")).toEqual(["hallucination"])
     expect(inferTagsFromBenchmark("corrupted_weather_records")).toEqual(["robustness"])
+  })
+
+  it("handles snake_case slugs and routes winogrande/logiqa to the right reasoning tags", () => {
+    expect(inferTagsFromBenchmark("mmlu_clinical_knowledge_am")).toEqual(["knowledge"])
+    expect(inferTagsFromBenchmark("winogrande_af")).toEqual(["commonsense_reasoning"])
+    expect(inferTagsFromBenchmark("mlogiqa")).toEqual(["logical_reasoning"])
   })
 
   it("takes the first matching rule, like the producer", () => {
