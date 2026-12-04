@@ -1,28 +1,29 @@
 /* ==========================================================================
    EvalEval Homepage & Editorial Polish Styles
-   Dedicated stylesheet imported by app/page.tsx (and reproducibility card).
-   Uses CSS custom properties so it pairs seamlessly with EvalEval's alabaster
-   / deep-slate brand theme without touching app/globals.css.
+   Publication-First Editorial Landing Architecture.
+   Aligned with https://evalevalai.com/ (Inter sans-serif) and EvalEval's
+   alabaster/slate + cerulean (#2A82C4) / sky (#89D0F0) / ochre (#E0A526)
+   specimen palette.
    ========================================================================== */
 
 /* --------------------------------------------------------------------------
-   1. Hero: Calm Editorial Framing + Borderless KPIs + 10×5 Waffle Grid
+   1. Band 1 — Calm Editorial Hero (compact <= 260px on desktop)
    -------------------------------------------------------------------------- */
 
 .hp-main {
   max-width: 96rem;
   margin: 0 auto;
   width: 100%;
-  padding: 32px 32px 88px;
+  padding: 24px 32px 80px;
 }
 
 .hp-hero {
   display: grid;
-  grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
-  gap: 48px;
-  align-items: start;
-  padding-bottom: 44px;
-  margin-bottom: 48px;
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+  gap: 40px;
+  align-items: center;
+  padding-bottom: 26px;
+  margin-bottom: 32px;
   border-bottom: 1px solid var(--border-soft);
 }
 
@@ -31,11 +32,11 @@
   align-items: center;
   gap: 8px;
   font-family: var(--font-sans);
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
   letter-spacing: 0.01em;
   color: var(--fg-muted);
-  margin-bottom: 14px;
+  margin-bottom: 10px;
 }
 
 .hp-eyebrow-dot {
@@ -48,12 +49,12 @@
 
 .hp-h1 {
   font-family: var(--font-sans);
-  font-size: clamp(34px, 3.6vw, 48px);
+  font-size: clamp(28px, 2.85vw, 40px);
   line-height: 1.08;
   letter-spacing: -0.028em;
   font-weight: 700;
   color: var(--fg);
-  margin: 0 0 16px;
+  margin: 0 0 10px;
 }
 
 .hp-h1-accent {
@@ -63,11 +64,11 @@
 
 .hp-lede {
   font-family: var(--font-sans);
-  font-size: 15.5px;
-  line-height: 1.62;
+  font-size: 14.5px;
+  line-height: 1.55;
   color: var(--fg-muted);
-  margin: 0 0 24px;
-  max-width: 54ch;
+  margin: 0 0 18px;
+  max-width: 56ch;
 }
 
 .hp-lede strong {
@@ -75,76 +76,54 @@
   font-weight: 600;
 }
 
-.hp-search {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  max-width: 540px;
-  padding: 5px 5px 5px 15px;
-  border: 1px solid var(--border-strong);
-  border-radius: 6px;
-  background: var(--card, var(--bg));
-  transition: border-color 150ms ease, box-shadow 150ms ease;
-}
-
-.hp-search:focus-within {
-  border-color: var(--accent, #2A82C4);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent, #2A82C4) 16%, transparent);
-}
-
-.hp-search input {
-  flex: 1;
-  min-width: 0;
-  padding: 9px 0;
-  border: 0;
-  outline: none;
-  background: transparent;
-  font-family: var(--font-sans);
-  font-size: 14.5px;
-  color: var(--fg);
-}
-
-.hp-search input::placeholder {
-  color: var(--fg-subtle);
-}
-
-.hp-search-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 9px 18px;
-  border-radius: 4px;
-  border: 0;
-  background: var(--fg);
-  color: var(--bg);
-  font-family: var(--font-sans);
-  font-size: 13.5px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background-color 150ms ease, opacity 150ms ease;
-}
-
-.hp-search-btn:hover {
-  background: var(--accent, #2A82C4);
-  color: #ffffff;
-}
-
-.hp-actions {
-  margin-top: 18px;
+.hp-cta-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
 }
 
-.hp-action-link {
+.hp-cta-primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 18px;
+  border-radius: 5px;
+  border: 1px solid var(--accent-ink);
+  background: var(--accent-ink);
+  color: #ffffff;
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+
+.hp-cta-primary:hover {
+  background: var(--accent, #2A82C4);
+  border-color: var(--accent, #2A82C4);
+  color: #ffffff;
+}
+
+.dark .hp-cta-primary {
+  background: var(--accent, #7AC5EC);
+  border-color: var(--accent, #7AC5EC);
+  color: var(--accent-fg, #111419);
+}
+
+.dark .hp-cta-primary:hover {
+  background: var(--accent-hover, #99D5F3);
+  border-color: var(--accent-hover, #99D5F3);
+}
+
+.hp-cta-secondary {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 8px 14px;
+  padding: 9px 16px;
   border-radius: 5px;
-  border: 1px solid var(--border-soft);
-  background: var(--card, var(--bg));
+  border: 1px solid var(--border-strong);
+  background: var(--card, var(--bg-surface));
   color: var(--fg);
   font-family: var(--font-sans);
   font-size: 13.5px;
@@ -153,62 +132,41 @@
   transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease;
 }
 
-.hp-action-link:hover {
+.hp-cta-secondary:hover {
   border-color: var(--accent, #2A82C4);
   background: var(--bg-ice);
   color: var(--fg);
 }
 
-.hp-action-ghost {
+.hp-cta-ghost {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   padding: 8px 10px;
   color: var(--fg-muted);
   font-family: var(--font-sans);
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 500;
   text-decoration: none;
   transition: color 150ms ease;
 }
 
-.hp-action-ghost:hover {
+.hp-cta-ghost:hover {
   color: var(--accent, #2A82C4);
 }
 
-/* Pull-quote with crisp left cerulean rule (EvalEval specimen) */
-.hp-pullquote {
-  margin-top: 26px;
-  padding: 2px 0 2px 16px;
-  border-left: 2px solid var(--accent, #2A82C4);
-  max-width: 52ch;
-}
-
-.hp-pullquote p {
-  margin: 0;
-  font-family: var(--font-sans);
-  font-size: 13.5px;
-  line-height: 1.58;
-  color: var(--fg-muted);
-}
-
-.hp-pullquote strong {
-  color: var(--fg);
-  font-weight: 600;
-}
-
-/* Right hero column: Borderless bold KPIs + 10×5 Unit Waffle + 2-col hairline summary */
+/* Right hero column: Borderless bold KPIs + 10×5 Cerulean/Ochre Waffle */
 .hp-snapshot {
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  gap: 18px;
 }
 
 .hp-kpi-row {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 20px;
-  padding-bottom: 20px;
+  gap: 18px;
+  padding-bottom: 16px;
   border-bottom: 1px solid var(--border-soft);
 }
 
@@ -221,7 +179,7 @@
 .hp-kpi-val {
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
-  font-size: clamp(26px, 2.2vw, 32px);
+  font-size: clamp(24px, 2vw, 30px);
   font-weight: 700;
   letter-spacing: -0.03em;
   line-height: 1.05;
@@ -229,9 +187,9 @@
 }
 
 .hp-kpi-label {
-  margin-top: 5px;
+  margin-top: 4px;
   font-family: var(--font-sans);
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
   color: var(--fg);
   transition: color 140ms ease;
@@ -242,9 +200,9 @@ a.hp-kpi:hover .hp-kpi-label {
 }
 
 .hp-kpi-sub {
-  margin-top: 2px;
+  margin-top: 1px;
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--fg-subtle);
 }
 
@@ -252,33 +210,33 @@ a.hp-kpi:hover .hp-kpi-label {
 .hp-waffle-block {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  gap: 20px 24px;
+  gap: 16px 22px;
   align-items: center;
 }
 
 .hp-waffle-grid {
   display: grid;
-  grid-template-columns: repeat(10, 14px);
-  grid-template-rows: repeat(5, 14px);
-  gap: 4px;
-  padding: 2px 0;
+  grid-template-columns: repeat(10, 13px);
+  grid-template-rows: repeat(5, 13px);
+  gap: 3.5px;
+  padding: 1px 0;
 }
 
 .hp-waffle-cell {
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
   border-radius: 2px;
 }
 
-.hp-waffle-cell.is-third-party {
+.hp-waffle-cell.is-primary {
   background: var(--accent, #2A82C4);
 }
 
-.hp-waffle-cell.is-first-party {
+.hp-waffle-cell.is-secondary {
   background: var(--accent-ochre, #E0A526);
 }
 
-.dark .hp-waffle-cell.is-first-party {
+.dark .hp-waffle-cell.is-secondary {
   background: var(--accent-ochre, #F4CB63);
 }
 
@@ -293,24 +251,24 @@ a.hp-kpi:hover .hp-kpi-label {
 
 .hp-waffle-title {
   font-family: var(--font-sans);
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--fg);
-  margin: 0 0 4px;
+  margin: 0 0 3px;
 }
 
 .hp-waffle-caption {
   font-family: var(--font-sans);
-  font-size: 12.5px;
-  line-height: 1.5;
+  font-size: 12px;
+  line-height: 1.45;
   color: var(--fg-muted);
-  margin: 0 0 10px;
+  margin: 0 0 8px;
 }
 
 .hp-waffle-legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 14px;
+  gap: 5px 14px;
   font-family: var(--font-sans);
   font-size: 12px;
   color: var(--fg-muted);
@@ -337,50 +295,20 @@ a.hp-kpi:hover .hp-kpi-label {
   flex: none;
 }
 
-/* Hairline 2-column corpus summary table */
-.hp-summary-table {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0 28px;
-  border-top: 1px solid var(--border-soft);
+.hp-waffle-swatch-ochre {
+  background: var(--accent-ochre, #E0A526);
 }
 
-.hp-summary-row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 9px 0;
-  border-bottom: 1px solid var(--border-soft);
-  text-decoration: none;
-  color: inherit;
-  font-family: var(--font-sans);
-  font-size: 13px;
-}
-
-a.hp-summary-row:hover .hp-summary-k {
-  color: var(--accent, #2A82C4);
-}
-
-.hp-summary-k {
-  color: var(--fg-muted);
-  transition: color 140ms ease;
-}
-
-.hp-summary-v {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--fg);
+.dark .hp-waffle-swatch-ochre {
+  background: var(--accent-ochre, #F4CB63);
 }
 
 /* --------------------------------------------------------------------------
-   2. Calm Editorial Sections (Sentence-Case Headings, Generous Rhythm)
+   2. Calm Editorial Sections & Band 2 (Asymmetric 60/40 Feature Band)
    -------------------------------------------------------------------------- */
 
 .hp-section {
-  margin-bottom: 56px;
+  margin-bottom: 48px;
 }
 
 .hp-section-head {
@@ -388,14 +316,14 @@ a.hp-summary-row:hover .hp-summary-k {
   align-items: baseline;
   justify-content: space-between;
   gap: 16px;
-  padding-bottom: 12px;
-  margin-bottom: 24px;
+  padding-bottom: 10px;
+  margin-bottom: 20px;
   border-bottom: 1px solid var(--border-strong);
 }
 
 .hp-section-head h2 {
   font-family: var(--font-sans);
-  font-size: 20px;
+  font-size: 19px;
   font-weight: 700;
   letter-spacing: -0.02em;
   color: var(--fg);
@@ -418,29 +346,24 @@ a.hp-summary-row:hover .hp-summary-k {
   color: var(--accent, #2A82C4);
 }
 
-/* --------------------------------------------------------------------------
-   3. "Where the evidence is" — Varied, De-Striped Editorial Cards
-   -------------------------------------------------------------------------- */
-
-.hp-evidence-grid {
+/* Band 2: Left ~60% AreaShareChart + Right ~40% Tabbed Benchmark Spotlight */
+.hp-feature-band {
   display: grid;
-  grid-template-columns: repeat(12, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
   gap: 20px;
+  align-items: stretch;
+  margin-bottom: 48px;
 }
 
 .hp-card {
   display: flex;
   flex-direction: column;
-  background: var(--card, var(--bg));
+  background: var(--card, var(--bg-surface));
   border: 1px solid var(--border-soft);
   border-radius: 6px;
-  padding: 22px 24px 20px;
+  padding: 20px 22px 18px;
   min-width: 0;
 }
-
-.hp-card-span-12 { grid-column: span 12; }
-.hp-card-span-6 { grid-column: span 6; }
-.hp-card-span-4 { grid-column: span 4; }
 
 .hp-card-head {
   display: flex;
@@ -462,17 +385,17 @@ a.hp-summary-row:hover .hp-summary-k {
 .hp-card-count {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--fg-subtle);
   white-space: nowrap;
 }
 
 .hp-card-desc {
   font-family: var(--font-sans);
-  font-size: 13.5px;
-  line-height: 1.55;
+  font-size: 13px;
+  line-height: 1.52;
   color: var(--fg-muted);
-  margin: 0 0 18px;
+  margin: 0 0 14px;
 }
 
 .hp-card-body {
@@ -481,15 +404,15 @@ a.hp-summary-row:hover .hp-summary-k {
 }
 
 .hp-card-note {
-  margin: 12px 0 0;
+  margin: 10px 0 0;
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.45;
   color: var(--fg-subtle);
 }
 
 .hp-card-foot {
-  margin-top: 16px;
+  margin-top: 14px;
   padding-top: 12px;
   border-top: 1px solid var(--border-soft);
   display: flex;
@@ -515,86 +438,46 @@ a.hp-summary-row:hover .hp-summary-k {
   text-underline-offset: 3px;
 }
 
-/* Segmented 100% proportional composition bar (ONE on the homepage for areas) */
-.hp-comp-strip {
+/* Tabbed Benchmark Spotlight pills */
+.hp-tab-pills {
   display: flex;
-  height: 10px;
-  gap: 2px;
-  border-radius: 3px;
-  overflow: hidden;
-  margin-bottom: 18px;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 4px 0 12px;
 }
 
-.hp-comp-strip > span {
-  min-width: 3px;
-  height: 100%;
-}
-
-/* Clean 2-column capability area list (bar-free) */
-.hp-area-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0 32px;
-}
-
-.hp-area-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 9px 0;
-  border-bottom: 1px solid var(--border-soft);
-  text-decoration: none;
-  color: inherit;
-  transition: color 140ms ease;
-}
-
-.hp-area-row:hover .hp-area-name {
-  color: var(--accent, #2A82C4);
-}
-
-.hp-area-left {
+.hp-tab-pill {
   display: inline-flex;
   align-items: center;
-  gap: 9px;
-  min-width: 0;
-}
-
-.hp-area-dot {
-  width: 8px;
-  height: 8px;
+  padding: 5px 11px;
   border-radius: 999px;
-  flex: none;
-}
-
-.hp-area-name {
+  border: 1px solid var(--border);
+  background: var(--bg-warm);
+  color: var(--fg-muted);
   font-family: var(--font-sans);
-  font-size: 13.5px;
-  font-weight: 500;
-  color: var(--fg);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  transition: color 140ms ease;
-}
-
-.hp-area-meta {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 8px;
-  flex: none;
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
   font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.hp-tab-pill:hover {
+  border-color: var(--border-strong);
   color: var(--fg);
 }
 
-.hp-area-share {
-  font-size: 11.5px;
-  color: var(--fg-subtle);
+.hp-tab-pill.is-active {
+  border-color: var(--accent, #2A82C4);
+  background: var(--accent, #2A82C4);
+  color: #ffffff;
+  font-weight: 600;
 }
 
-/* Editorial leaderboard list (Top benchmarks, Corroboration, Disagreement, Moving/Headroom) */
+.dark .hp-tab-pill.is-active {
+  color: var(--accent-fg, #111419);
+}
+
+/* Editorial leaderboard list (Spotlight & Who runs evaluations) */
 .hp-list {
   display: flex;
   flex-direction: column;
@@ -622,10 +505,17 @@ a.hp-summary-row:hover .hp-summary-k {
   min-width: 0;
 }
 
+.hp-area-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex: none;
+}
+
 .hp-rank {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 11.5px;
+  font-size: 11px;
   color: var(--fg-subtle);
   width: 18px;
   flex: none;
@@ -672,7 +562,7 @@ a.hp-summary-row:hover .hp-summary-k {
   border-radius: 4px;
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--destructive);
   background: color-mix(in srgb, var(--destructive) 10%, transparent);
@@ -692,65 +582,125 @@ a.hp-summary-row:hover .hp-summary-k {
   border: 1px solid var(--border-soft);
 }
 
-/* Compact, bar-free Corpus Currency inline ribbon */
-.hp-currency-strip {
-  margin-top: 16px;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px 22px;
-  padding: 12px 18px;
-  border: 1px solid var(--border-soft);
-  border-radius: 6px;
-  background: var(--bg-warm);
+/* --------------------------------------------------------------------------
+   3. Band 3 — 5-Card R · S · P · C · X Trust Strip
+   -------------------------------------------------------------------------- */
+
+.hp-signals-section {
+  border-top: 1px solid var(--border-strong);
+  padding-top: 36px;
+  margin-bottom: 48px;
 }
 
-.hp-currency-label {
+.hp-signals-h2 {
   font-family: var(--font-sans);
-  font-size: 13px;
-  font-weight: 600;
+  font-size: clamp(24px, 2.4vw, 30px);
+  line-height: 1.15;
+  letter-spacing: -0.025em;
+  font-weight: 700;
   color: var(--fg);
+  margin: 0 0 8px;
 }
 
-.hp-currency-items {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 20px;
+.hp-signals-lede {
+  font-family: var(--font-sans);
+  font-size: 14.5px;
+  line-height: 1.58;
+  color: var(--fg-muted);
+  max-width: 68ch;
+  margin: 0 0 24px;
+}
+
+.hp-signals-lede em {
+  color: var(--fg);
+  font-style: normal;
+  font-weight: 600;
+}
+
+/* Calm, breathable 5-column trust strip — subtle 2px top accent, NO progress bars */
+.signals-grid.signals-grid-clean {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 14px;
+  border: 0;
+}
+
+.signals-grid.signals-grid-clean .sig-tile {
+  border: 1px solid var(--border-soft);
+  border-top: 2px solid var(--sig-color);
+  border-radius: 6px;
+  background: var(--card, var(--bg-surface));
+  padding: 18px 18px 18px;
+  gap: 11px;
+  transition: border-color 160ms ease, background-color 160ms ease;
+}
+
+.signals-grid.signals-grid-clean a.sig-tile:hover {
+  border-color: color-mix(in srgb, var(--sig-color) 45%, var(--border-soft));
+  background: color-mix(in srgb, var(--sig-color) 4%, var(--card, var(--bg-surface)));
+}
+
+.signals-grid.signals-grid-clean .sig-tile-name {
   font-family: var(--font-sans);
   font-size: 13px;
+  letter-spacing: -0.005em;
+  text-transform: none;
+  font-weight: 600;
+}
+
+.signals-grid.signals-grid-clean .sig-tile-num {
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  font-size: 38px;
+  font-weight: 700;
+  letter-spacing: -0.035em;
+}
+
+.signals-grid.signals-grid-clean .sig-tile-unit {
+  font-family: var(--font-sans);
+  font-size: 16px;
+  font-weight: 500;
+}
+
+.signals-grid.signals-grid-clean .sig-tile-headline {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.signals-grid.signals-grid-clean .sig-tile-detail {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 1.48;
+}
+
+.signals-grid.signals-grid-clean .sig-tile-asks {
+  border-top: 1px solid var(--border-soft);
+  padding-top: 10px;
+}
+
+.signals-grid.signals-grid-clean .sig-tile-asks-label {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--fg-subtle);
+}
+
+.signals-grid.signals-grid-clean .sig-tile-asks-text {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 1.45;
   color: var(--fg-muted);
 }
 
-.hp-currency-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-}
-
-.hp-currency-item strong {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--fg);
-}
-
-.hp-currency-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 999px;
-  flex: none;
-}
-
 /* --------------------------------------------------------------------------
-   4. Who Builds & Who Evaluates (Logo-Forward Developers + Split Ratio Evaluators)
+   4. Band 4 — Compact Ecosystem (Developers + Evaluators) + Currency + Insights CTA
    -------------------------------------------------------------------------- */
 
 .hp-split-section {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 24px;
+  gap: 20px;
 }
 
 .hp-dev-grid {
@@ -763,7 +713,7 @@ a.hp-summary-row:hover .hp-summary-k {
   display: flex;
   align-items: center;
   gap: 11px;
-  padding: 12px 14px;
+  padding: 11px 13px;
   border: 1px solid var(--border-soft);
   border-radius: 6px;
   background: var(--bg-warm);
@@ -804,10 +754,10 @@ a.hp-summary-row:hover .hp-summary-k {
   text-overflow: ellipsis;
 }
 
-/* Split 3rd-party vs lab ratio bar (2nd and final proportional strip on homepage) */
+/* Split 3rd-party vs lab ratio bar */
 .hp-ratio-wrap {
-  margin-bottom: 16px;
-  padding-bottom: 14px;
+  margin-bottom: 14px;
+  padding-bottom: 12px;
   border-bottom: 1px solid var(--border-soft);
 }
 
@@ -817,7 +767,7 @@ a.hp-summary-row:hover .hp-summary-k {
   gap: 2px;
   border-radius: 3px;
   overflow: hidden;
-  margin-bottom: 9px;
+  margin-bottom: 8px;
 }
 
 .hp-ratio-bar > span {
@@ -855,14 +805,6 @@ a.hp-summary-row:hover .hp-summary-k {
   background: #8c95a6;
 }
 
-.hp-waffle-swatch-ochre {
-  background: var(--accent-ochre, #E0A526);
-}
-
-.dark .hp-waffle-swatch-ochre {
-  background: var(--accent-ochre, #F4CB63);
-}
-
 .hp-org-mark {
   display: inline-flex;
   flex: none;
@@ -887,122 +829,143 @@ a.hp-summary-row:hover .hp-summary-k {
   object-fit: contain;
 }
 
-/* --------------------------------------------------------------------------
-   5. De-striped 5-Card R · S · P · C · X Trust Strip Overrides
-   -------------------------------------------------------------------------- */
-
-.hp-signals-section {
-  border-top: 1px solid var(--border-strong);
-  padding-top: 40px;
-  margin-bottom: 24px;
-}
-
-.hp-signals-h2 {
-  font-family: var(--font-sans);
-  font-size: clamp(26px, 2.6vw, 34px);
-  line-height: 1.15;
-  letter-spacing: -0.025em;
-  font-weight: 700;
-  color: var(--fg);
-  margin: 0 0 10px;
-}
-
-.hp-signals-lede {
-  font-family: var(--font-sans);
-  font-size: 15px;
-  line-height: 1.6;
-  color: var(--fg-muted);
-  max-width: 68ch;
-  margin: 0 0 28px;
-}
-
-.hp-signals-lede em {
-  color: var(--fg);
-  font-style: normal;
-  font-weight: 600;
-}
-
-/* Calm, breathable 5-column trust strip — subtle 2px top accent, NO progress bars */
-.signals-grid.signals-grid-clean {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 14px;
-  border: 0;
-}
-
-.signals-grid.signals-grid-clean .sig-tile {
-  border: 1px solid var(--border-soft);
-  border-top: 2px solid var(--sig-color);
-  border-radius: 6px;
-  background: var(--card, var(--bg));
-  padding: 18px 18px 20px;
-  gap: 12px;
-  transition: border-color 160ms ease, background-color 160ms ease;
-}
-
-.signals-grid.signals-grid-clean a.sig-tile:hover {
-  border-color: color-mix(in srgb, var(--sig-color) 45%, var(--border-soft));
-  background: color-mix(in srgb, var(--sig-color) 4%, var(--card, var(--bg)));
-}
-
-.signals-grid.signals-grid-clean .sig-tile-name {
-  font-family: var(--font-sans);
-  font-size: 13px;
-  letter-spacing: -0.005em;
-  text-transform: none;
-  font-weight: 600;
-}
-
-.signals-grid.signals-grid-clean .sig-tile-num {
-  font-family: var(--font-sans);
-  font-variant-numeric: tabular-nums;
-  font-size: 40px;
-  font-weight: 700;
-  letter-spacing: -0.035em;
-}
-
-.signals-grid.signals-grid-clean .sig-tile-unit {
-  font-family: var(--font-sans);
-  font-size: 17px;
-  font-weight: 500;
-}
-
-.signals-grid.signals-grid-clean .sig-tile-headline {
-  font-family: var(--font-sans);
-  font-size: 13px;
-  line-height: 1.5;
-}
-
-.signals-grid.signals-grid-clean .sig-tile-detail {
-  font-family: var(--font-sans);
-  font-size: 12px;
-  line-height: 1.48;
-}
-
-.signals-grid.signals-grid-clean .sig-tile-asks {
-  border-top: 1px solid var(--border-soft);
-  padding-top: 12px;
-}
-
-.signals-grid.signals-grid-clean .sig-tile-asks-label {
+.hp-suite-tag {
   font-family: var(--font-sans);
   font-size: 11px;
-  font-weight: 600;
   color: var(--fg-subtle);
+  white-space: nowrap;
 }
 
-.signals-grid.signals-grid-clean .sig-tile-asks-text {
+/* Subtle inline Corpus Currency ribbon */
+.hp-currency-strip {
+  margin-top: 18px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 22px;
+  padding: 11px 18px;
+  border: 1px solid var(--border-soft);
+  border-radius: 6px;
+  background: var(--bg-warm);
+}
+
+.hp-currency-label {
   font-family: var(--font-sans);
-  font-size: 12px;
-  line-height: 1.45;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.hp-currency-items {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 20px;
+  font-family: var(--font-sans);
+  font-size: 12.5px;
   color: var(--fg-muted);
 }
 
+.hp-currency-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.hp-currency-item strong {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.hp-currency-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex: none;
+}
+
+/* Crisp sky-blue (#89D0F0 light / elevated cerulean dark) /insights Brand CTA */
+.hp-insights-cta {
+  margin-top: 16px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
+  padding: 18px 24px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--accent-sky, #89D0F0) 75%, var(--accent, #2A82C4));
+  background: var(--accent-sky, #89D0F0);
+  color: #111419;
+  text-decoration: none;
+  transition: transform 150ms ease, filter 150ms ease, border-color 150ms ease;
+}
+
+.hp-insights-cta:hover {
+  filter: brightness(0.97);
+  border-color: var(--accent, #2A82C4);
+}
+
+.dark .hp-insights-cta {
+  background: #1B3648;
+  border-color: color-mix(in srgb, var(--accent, #7AC5EC) 45%, var(--border));
+  color: #F2F3F5;
+}
+
+.dark .hp-insights-cta:hover {
+  background: #214258;
+  border-color: var(--accent, #7AC5EC);
+  filter: none;
+}
+
+.hp-insights-cta-eyebrow {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  opacity: 0.78;
+  margin-bottom: 3px;
+}
+
+.hp-insights-cta-title {
+  font-family: var(--font-sans);
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+
+.hp-insights-cta-arrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: 5px;
+  background: #111419;
+  color: #ffffff;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.dark .hp-insights-cta-arrow {
+  background: var(--accent, #7AC5EC);
+  color: #111419;
+}
+
 /* --------------------------------------------------------------------------
-   6. Responsive Breakpoints
+   5. Responsive Breakpoints
    -------------------------------------------------------------------------- */
 
 @media (max-width: 1180px) {
+  .hp-feature-band {
+    grid-template-columns: 1fr;
+  }
   .signals-grid.signals-grid-clean {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
@@ -1011,10 +974,7 @@ a.hp-summary-row:hover .hp-summary-k {
 @media (max-width: 1024px) {
   .hp-hero {
     grid-template-columns: 1fr;
-    gap: 32px;
-  }
-  .hp-card-span-4 {
-    grid-column: span 6;
+    gap: 24px;
   }
   .hp-split-section {
     grid-template-columns: 1fr;
@@ -1023,29 +983,19 @@ a.hp-summary-row:hover .hp-summary-k {
 
 @media (max-width: 760px) {
   .hp-main {
-    padding: 20px 16px 64px;
+    padding: 18px 16px 60px;
   }
   .hp-kpi-row {
     gap: 14px;
   }
   .hp-waffle-block {
     grid-template-columns: 1fr;
-    gap: 14px;
+    gap: 12px;
   }
-  .hp-summary-table,
-  .hp-area-grid,
   .hp-dev-grid {
     grid-template-columns: 1fr;
   }
-  .hp-card-span-4,
-  .hp-card-span-6,
-  .hp-card-span-12 {
-    grid-column: span 12;
-  }
   .signals-grid.signals-grid-clean {
     grid-template-columns: 1fr;
-  }
-  .hp-search {
-    max-width: none;
   }
 }
