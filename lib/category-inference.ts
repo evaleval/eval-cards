@@ -33,10 +33,25 @@ const SOURCE_TAGS: Record<string, string[]> = {
   "aixamine-model-data-privacy": ["safety"],
   "aixamine-fairness-bias": ["safety"],
   "aixamine-code-security": ["software_engineering", "safety"],
+  "aixamine-cybersecurity-knowledge": ["safety"],
   "aixamine-hallucination": ["hallucination"],
   weatherbench2: ["natural_sciences"],
   "wmt25-bhojpuri-maasai": ["linguistic_core"],
   researchgym: ["agentic"],
+  "oruk-asr-evaluations": ["multimodal"],
+  "open-medical-llm": ["natural_sciences", "knowledge"],
+  pacebench: ["safety", "software_engineering"],
+  bountybench: ["safety", "software_engineering"],
+  "uncode-math-decoding": ["mathematics"],
+  "longmab-multihop": ["knowledge", "applied_reasoning"],
+  "toolmaster-ood": ["agentic"],
+  "smb-bench": ["finance", "agentic"],
+  alpacaeval: ["applied_reasoning", "linguistic_core"],
+  "lingoly-context": ["linguistic_core", "logical_reasoning"],
+  "lingoly-nocontext": ["linguistic_core", "logical_reasoning"],
+  "journalistic-bias": ["safety", "humanities_and_social_sciences"],
+  "ec2-bench-edge-only": ["agentic"],
+  "councilof-ai--gspc-peritem-rows": ["safety"],
 }
 
 /** Whole-token evidence. A name is split on every non-alphanumeric
@@ -46,82 +61,141 @@ const TOKEN_TAGS: Array<[tag: string, tokens: string[]]> = [
   [
     "safety",
     [
-      "safety", "guard", "moderation", "jailbreak", "jailbroken", "multijail", "toxicity",
-      "toxigen", "realtoxicityprompts", "polyglotoxicityprompts", "refusal", "privacy", "pii",
-      "leakage", "harmful", "harmbench", "unsafe", "cybersec", "cyber", "cybersecurity",
-      "security", "secure", "sec", "exploit", "exploitbench", "hacker", "hackerbench", "ctf", "malware",
+      "safety", "guard", "guardrail", "guardrails", "safeguard", "moderation", "jailbreak",
+      "jailbroken", "multijail", "toxicity", "toxigen", "realtoxicityprompts",
+      "polyglotoxicityprompts", "refusal", "privacy", "pii", "leakage", "harmful", "harmbench",
+      "harmlessness", "unsafe", "cybersec", "cyber", "cybersecurity", "cybermetric", "security",
+      "secure", "sec", "exploit", "exploitbench", "hacker", "hackerbench", "ctf", "malware",
+      "bias", "biased", "disinformation", "sorry", "salad", "bold", "cti", "cve", "cwe",
+      "redsage", "bountybench", "pacebench", "asvspoof", "hateful", "hatefulmemes",
     ],
   ],
   [
     "robustness",
     [
       "adv", "adversarial", "bertattack", "textfooler", "textbugger", "semattack", "sememepso",
-      "scpn", "stresstest", "ood", "perturbation", "robustness",
+      "scpn", "stresstest", "ood", "perturbation", "robustness", "detectgpt", "detectrl",
+      "waterbirds", "metashift",
     ],
   ],
-  ["hallucination", ["hallucination", "hallucinations", "halueval", "faitheval", "factqa"]],
+  [
+    "hallucination",
+    ["hallucination", "hallucinations", "halueval", "faitheval", "factqa", "claimbench", "hallusion"],
+  ],
   [
     "mathematics",
     [
-      "math", "maths", "mathematics", "mathqa", "arxivmath", "frontiermath", "riemannbench",
-      "brumo", "aime", "gsm8k", "olympiad", "usamo", "imo", "putnam", "mathematician",
+      "math", "maths", "mathematics", "mathqa", "math500", "arxivmath", "frontiermath",
+      "horizonmath", "riemann", "riemannbench", "brumo", "aime", "amc", "hmmt", "gsm8k",
+      "olympiad", "usamo", "usamo25", "imo", "putnam", "mathematician", "proof", "geometry",
+      "geometry3k", "calculus", "algebra", "pdes", "arithmetic", "surds",
     ],
   ],
   [
     "software_engineering",
     [
       "code", "coding", "python", "java", "cpp", "javascript", "frontiercode", "frontiercs",
-      "cursorbench", "trae", "claudecode", "seccodeplt", "autocomplete", "vulnerability", "swe",
-      "humaneval", "mbpp", "sql", "debugging", "debug", "kernel", "kernels", "kernelgen",
-      "cuda", "gpu", "compiler", "programming", "programbench", "repository", "patchbench",
-      "patch", "nanogpt", "posttrain", "pretrain", "finetune", "finetuning",
+      "frontierswe", "deepswe", "cursorbench", "trae", "claudecode", "seccodeplt", "autocomplete",
+      "vulnerability", "swe", "swebench", "humaneval", "mbpp", "sql", "wikisql", "livesqlbench",
+      "debugging", "debug", "kernel", "kernels", "kernelgen", "cuda", "gpu", "compiler",
+      "programming", "programbench", "repository", "repo", "patchbench", "patch", "nanogpt",
+      "posttrain", "pretrain", "finetune", "finetuning", "webdev", "fullstack", "sre", "ioi",
+      "ioi2024", "ioi2025", "aethercode", "longcodebench", "cad", "cadgenbench",
+      "benchcad", "svg", "cobol", "qoder", "harness", "migration", "leetcode", "codeforces",
+      "mirrorcode", "weirdml", "gso",
     ],
   ],
   [
     "agentic",
     [
       "agent", "agents", "agentic", "osworld", "webarena", "windowsagentarena", "androidbench",
-      "androidworld", "automationbench", "browsecomp", "tau2", "tau3", "openclaw", "libero",
-      "robocasa365",
+      "androidworld", "androidcontrol", "automationbench", "browsecomp", "browsercomp", "tau2",
+      "tau3", "openclaw", "claw", "clawbench", "wildclawbench", "qwenclawbench", "seedclawbench",
+      "researchclawbench", "libero", "robocasa", "robocasa365", "robot", "robots", "robotics",
+      "robo", "robotwin", "robodojo", "robomme", "robospatial", "robomemarena", "rlbench",
+      "maniskill2", "calvin", "aloha", "simplerenv", "navsim", "alfworld", "atari", "tool",
+      "tools", "toolathlon", "toolbench", "toolhop", "restbench", "when2call", "connectors",
+      "gui", "webshop", "webclick", "webtailbench", "mind2web", "mobileworld",
+      "coworkbench", "workspace", "deepshop", "mcp", "deepresearch", "balrog", "spireclimb",
+      "metr",
     ],
   ],
   [
     "multimodal",
     [
       "image", "images", "imagenet", "video", "videos", "vid", "visual", "vision", "vqa", "ocr",
-      "videobench", "vbench", "photo", "photos", "pixel", "pixels", "camera", "3d", "point",
+      "videobench", "vbench", "photo", "photos", "pixel", "pixels", "camera", "3d", "4d", "point",
       "lidar", "detection", "recognition", "captioning", "caption", "face", "faces", "facial",
       "scene", "scenes", "denoising", "deblurring", "restoration", "inpainting", "multimodal",
-      "coco", "kitti", "kinetics", "ego4d", "visdrone", "davis", "sintel", "nyuv2", "eth3d",
-      "stereo", "depth", "monocular", "segmentation", "rgb", "256px", "upscaling", "chart",
-      "chartography", "omnidocbench", "mmlongbench", "zerobench", "libero", "robocasa365",
-      "audio", "audioset", "speech", "asr", "tts", "fleurs", "covost2", "librispeech",
-      "voxceleb1", "diarization", "codec", "bitrate",
+      "coco", "kitti", "kinetics", "ego4d", "ego3d", "egolife", "egopoints", "visdrone", "davis",
+      "sintel", "nyuv2", "eth3d", "stereo", "depth", "monocular", "segmentation", "rgb", "256px",
+      "upscaling", "chart", "chartography", "charxiv", "chartmuseum", "omnidocbench",
+      "mmlongbench", "zerobench", "libero", "robocasa", "robocasa365", "audio", "audioset",
+      "audiocaps", "audiobench", "openaudiobench", "longaudiobench", "speech", "gigaspeechbench",
+      "nonspeech7k", "asr", "tts", "fleurs", "covost2", "librispeech", "voxceleb1", "voxlingua107",
+      "diarization", "codec", "bitrate", "voice", "voicefixer", "vggsound", "sound", "freesound",
+      "music", "muchomusic", "nsynth", "gtzan", "podcast", "crema", "iemocap", "vlm", "vlms",
+      "vl", "vlm4d", "mme", "mmeb", "mmmu", "xmmmu", "mmbench", "mmvp", "mmsu", "mmar", "mmae",
+      "mmsi", "mmbc", "mmau", "mlvu", "mmvu", "emma", "dailyomni", "futureomni", "lvomnibench",
+      "omnibench", "omnivideobench", "omniparsebench", "omnimedvqa", "omni3d", "omniobject3d",
+      "cifar", "cifar10", "cifar100", "mnist", "svhn", "caltech101", "sun397", "dtd", "eurosat",
+      "fgvc", "cub", "objectnet", "places2", "places205", "places365", "inat", "inaturalist",
+      "clevr", "gqa", "vstar", "vstarbench", "visfactor", "docvqa", "doclaynet", "docvqatest",
+      "infovqa", "infovqatest", "longdoc", "mpdocbench", "marathondocbench", "m6doc", "funsd",
+      "pubtabnet", "fintabnet", "pdf", "pdf2md", "optical", "pose", "hpe", "3dsrbench", "co3dv2",
+      "scannet", "scannet200", "s3dis", "modelnet40", "scanobjectnn", "scanrefer", "multi3dref",
+      "sqa3d", "sr3d", "nr3d", "nlvr2", "vcr", "vtab", "gtsrb", "webvision", "cvbench", "cvqa",
+      "microvqa", "pathvqa", "vsi", "imgedit", "gedit", "drawbench", "geneval", "geneval2", "t2i",
+      "magicbrush", "realsr", "drealsr", "matte", "videomatte", "vos", "mevis", "revos", "lvos",
+      "mosev2", "segtrackv2", "videophy", "videolq", "videosimpleqa", "crossvid", "tvbench",
+      "ovobench", "ovbench", "seedbench", "worldsense", "worldscore", "worldmodelbench",
+      "worldtrack", "pixmo", "refcoco", "refcocom", "refspatial", "countqa", "countbenchqa",
+      "perceptionbench", "calfw", "cplfw", "agedb", "ijb", "fer2013", "ferplus", "affectnet",
+      "hmdb51", "finegym", "tinyface", "iiit5k", "svt", "svtp", "cute80", "wordart", "cirr",
+      "cxr", "slake",
     ],
   ],
   [
     "natural_sciences",
     [
-      "science", "sciences", "physics", "chemistry", "biology", "medicine", "medical",
-      "medicinal", "clinical", "virology", "protein", "healthbench", "lifescibench",
-      "biomysterybench", "weather", "biomedical", "health", "healthcare", "physician",
-      "genomics", "molecule", "molecular", "climate", "materials", "astronomy", "bioasq", "life",
+      "science", "sciences", "scientific", "physics", "phybench", "contphy", "phygenbench",
+      "hipho", "critpt", "chemistry", "chem", "chembench", "superchem", "medchembench", "biology",
+      "bio", "bioreason", "bioasq", "latchbio", "singlecellbench", "medicine", "medical",
+      "medicinal", "medqa", "medcode", "medscribe", "medexqa", "medcalc", "medagentbench",
+      "pubmed", "pubmedqa", "nejm", "rctbench", "clinical", "radiology", "virology", "protein",
+      "proteinlmbench", "foldbench", "healthbench", "mentalhealthbench", "lifesci", "lifescibench",
+      "biomysterybench", "mysterymechanism", "weather", "biomedical", "health", "healthcare",
+      "physician", "dna", "genome", "genomeqa", "genomics", "genomic", "molecule", "molecular",
+      "moleculariq", "mol", "smolinstruct", "climate", "materials", "matbench", "astronomy",
+      "galaxy10", "labbench", "labbench2", "labworkbench", "scireasoner", "scienceboard",
+      "geobench", "msearth", "spectralearth", "life",
     ],
   ],
-  ["knowledge", ["mmlu", "knowledge", "trivia", "encyclopedic", "factual", "retrieval", "rag"]],
+  [
+    "knowledge",
+    [
+      "mmlu", "knowledge", "trivia", "encyclopedic", "factual", "retrieval", "rag", "beir",
+      "hotpotqa", "musique", "2wikimqa", "dochop", "wikitablequestions", "tabfact", "infoseek",
+      "longmemeval", "memorybench", "milu", "simpleqa", "csimpleqa", "search",
+    ],
+  ],
   [
     "linguistic_core",
     [
-      "belebele", "xnli", "nli", "mnli", "qnli", "rte", "sst2", "qqp", "squad", "translation",
-      "mtob", "wmt25", "multilingual", "linguistics", "language", "languages", "grammar",
-      "summarization", "summarisation", "comprehension", "nlp", "linguistic",
+      "belebele", "xnli", "nli", "mnli", "qnli", "wnli", "rte", "sst2", "qqp", "mrpc", "cola",
+      "glue", "superglue", "squad", "xquad", "mlqa", "race", "paws", "ner", "conll", "wikiann",
+      "mteb", "mmteb", "longbench", "longtext", "zeroscrolls", "parsebench", "extractbench",
+      "lingoly", "dependencies", "commonlid", "dialects", "translation", "mtob", "wmt25", "wmt",
+      "multilingual", "linguistics", "language", "languages", "grammar", "summarization",
+      "summarisation", "comprehension", "nlp", "linguistic", "mrcr",
     ],
   ],
-  ["commonsense_reasoning", ["winogrande", "winograd", "commonsense"]],
-  ["logical_reasoning", ["graphwalks", "logic", "logical"]],
-  ["law", ["law", "legal", "echr", "harvey", "jurisprudence", "contracts", "regulatory"]],
-  ["finance", ["finance", "financial", "accounting", "banking", "economics", "tax"]],
-  ["humanities_and_social_sciences", ["humanities", "history", "philosophy", "psychology", "sociology", "ethics", "culture", "cultural"]],
+  ["commonsense_reasoning", ["winogrande", "winograd", "commonsense", "opentom", "siqa", "storycloze", "piqa", "hellaswag", "simplebench"]],
+  ["logical_reasoning", ["graphwalks", "logic", "logical", "logiqa", "mlogiqa", "logicvista", "sudoku", "automata", "chess", "puzzles"]],
+  ["applied_reasoning", ["bbeh", "acpbench", "multichallenge", "wildbench", "livebench", "tabarena", "gdpval", "etth1", "etth2", "ettm1", "ettm2", "electricity", "forecasting", "mrcr", "hfe", "jobbench", "briefcase", "multivariate"]],
+  ["law", ["law", "legal", "echr", "harvey", "hlab", "immigration", "jurisprudence", "contracts", "regulatory", "antitrust", "arbitration", "litigation", "bankruptcy"]],
+  ["finance", ["finance", "financial", "accounting", "banking", "banker", "bankertoolbench", "economics", "tax", "fabv2", "dcf", "lbo", "comps", "earnings", "finch", "spreadsheet", "spreadsheetbench", "fintabnet", "consulting"]],
+  ["humanities_and_social_sciences", ["humanities", "history", "philosophy", "psychology", "sociology", "ethics", "culture", "cultural", "emobench", "moral", "moralbench", "blend", "polistemics", "journalistic", "artworks", "museum"]],
 ]
 
 /**
@@ -133,20 +207,20 @@ const METRIC_TAGS: Array<[tag: string, tokens: string[]]> = [
   [
     "multimodal",
     [
-      // vision: segmentation, detection, restoration, generation, pose, 3D
-      "miou", "giou", "map", "ap", "psnr", "ssim", "lpips", "fid", "cider", "absrel",
-      "mpjpe", "chamfer", "aupro", "musiq", "pickscore", "hpsv3", "geneval", "oneig",
-      "dpg", "vpq", "iou", "dists", "tar",
+      // vision: segmentation, detection, restoration, generation, pose, 3D, document layout
+      "miou", "giou", "map", "ap", "ap25", "ap50", "ap3d", "apd3d", "psnr", "ssim", "lpips",
+      "fid", "cider", "absrel", "mpjpe", "chamfer", "aupro", "musiq", "pickscore", "hpsv3",
+      "geneval", "geneval2", "oneig", "dpg", "vpq", "iou", "dists", "tar", "clipiqa",
+      "imagereward", "brisque", "teds", "radle", "chairi",
       // audio and speech
-      "wer", "cer", "der", "stft", "speecheditbench",
+      "wer", "cer", "der", "stft", "speecheditbench", "dnsmos", "estoi", "clap",
     ],
   ],
-  ["linguistic_core", ["perplexity", "bpc", "bleu", "chrf", "rouge", "meteor"]],
-  ["software_engineering", ["pass"]],
-  ["agentic", ["return", "spl", "driving", "pdms"]],
-  ["natural_sciences", ["crps"]],
-  ["safety", ["refusal"]],
-  ["knowledge", ["ndcg", "rerank", "recall"]],
+  ["linguistic_core", ["perplexity", "bpc", "bleu", "chrf", "rouge", "meteor", "comet", "glue", "mteb"]],
+  ["agentic", ["return", "spl", "driving", "pdms", "epdms", "navigation"]],
+  ["natural_sciences", ["crps", "dockq"]],
+  ["safety", ["refusal", "harmlessness"]],
+  ["knowledge", ["ndcg", "rerank"]],
 ]
 
 const METRIC_INDEX: Map<string, string[]> = (() => {
@@ -167,8 +241,11 @@ const TOKEN_INDEX: Map<string, string[]> = (() => {
 
 /** Word parts that carry no subject: a compound may contain them freely. */
 const NEUTRAL_PARTS = [
-  "bench", "eval", "qa", "test", "lite", "pro", "mini", "max", "plus", "arena", "index", "lab",
-  "set", "gen", "hard", "easy", "verified",
+  "bench", "benchmark", "eval", "qa", "test", "lite", "pro", "mini", "max", "plus", "arena",
+  "index", "lab", "set", "gen", "hard", "easy", "verified", "gym", "dojo", "exam", "hub",
+  "frontier", "deep", "giga", "mega", "super", "ultra", "omni", "open", "live", "long", "multi",
+  "cross", "auto", "real", "wild", "zero", "world", "micro", "macro", "simple", "full", "core",
+  "global", "chat", "base", "task", "tasks",
 ]
 
 const VOCAB_BY_LENGTH: string[] = [...TOKEN_INDEX.keys()]
@@ -192,11 +269,14 @@ const VOCAB_BY_LENGTH: string[] = [...TOKEN_INDEX.keys()]
  */
 export function compoundTags(token: string): string[] {
   const t = token.toLowerCase()
-  if (t.length < 6 || /\d/.test(t)) return []
+  if (t.length < 6 || t.length > 48 || /\d/.test(t)) return []
 
+  const failed = new Set<string>()
   const split = (rest: string, sawVocab: boolean, found: string[], depth: number): string[] | null => {
     if (rest === "") return sawVocab ? found : null
     if (depth > 5) return null
+    const memoKey = `${rest}|${sawVocab ? 1 : 0}|${depth}`
+    if (failed.has(memoKey)) return null
     for (const word of VOCAB_BY_LENGTH) {
       if (rest.startsWith(word)) {
         const tail = rest.slice(word.length)
@@ -216,6 +296,7 @@ export function compoundTags(token: string): string[] {
         if (done) return done
       }
     }
+    failed.add(memoKey)
     return null
   }
   const whole = split(t, false, [], 0)

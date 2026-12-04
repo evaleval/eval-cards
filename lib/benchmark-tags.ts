@@ -21,6 +21,7 @@ import type {
   HierarchySlice,
 } from "@/lib/backend-artifacts"
 import { inferTagsFromBenchmark } from "@/lib/benchmark-schema"
+import { inferCategories } from "@/lib/category-inference"
 
 const REF: Record<string, string[]> = categoriesJson as Record<string, string[]>
 
@@ -62,41 +63,69 @@ for (const [name, tags] of Object.entries(REF)) {
 }
 
 /**
+ * Resolve one or more candidate names strictly against data/benchmarks/categories.json
+ * (loose → tight → paren-stripped loose/tight). Returns null when no candidate is
+ * curated, or when the curated entry is only the catch-all ["general"] and
+ * `allowGeneral` is false.
+ */
+export function getCuratedTags(
+  candidates: Array<string | null | undefined>,
+  options?: { allowGeneral?: boolean },
+): string[] | null {
+  const allowGeneral = options?.allowGeneral ?? true
+  const names = candidates.filter((n): n is string => typeof n === "string" && n.trim().length > 0)
+  const accept = (tags: string[] | undefined) => {
+    if (!tags || tags.length === 0) return null
+    if (!allowGeneral && tags.every((t) => t === "general")) return null
+    return tags
+  }
+  for (const name of names) {
+    const loose = accept(NORMALIZED_LOOSE.get(normalizeLoose(name)))
+    if (loose) return loose
+    const tight = accept(NORMALIZED_TIGHT.get(normalizeTight(name)))
+    if (tight) return tight
+    const stripped = stripParenSuffix(name)
+    if (stripped && stripped !== name) {
+      const loose2 = accept(NORMALIZED_LOOSE.get(normalizeLoose(stripped)))
+      if (loose2) return loose2
+      const tight2 = accept(NORMALIZED_TIGHT.get(normalizeTight(stripped)))
+      if (tight2) return tight2
+    }
+  }
+  return null
+}
+
+/**
  * Resolve one or more candidate names to a tag list. Match priority,
  * tried for each candidate in order:
  *   1. loose match (case-insensitive, whitespace-collapsed)
  *   2. tight match (alphanumeric-only)
- *   3. strip trailing "(suffix)" segments and retry loose match
- * If nothing matches, inherits `parentTags` (when non-empty) so a
- * child benchmark of a curated family does not get a noisy regex
- * fallback. Final fallback is `inferCategoryFromBenchmark` projected
- * into the ref vocabulary.
+ *   3. strip trailing "(suffix)" segments and retry loose/tight match
+ * If nothing matches, inherits `parentTags` (when non-empty and more
+ * specific than ["general"]) so a child benchmark of a curated family
+ * does not get a noisy regex fallback. Final fallback tries token-based
+ * category inference and then `inferTagsFromBenchmark`.
  */
 export function getBenchmarkTags(
   parentTags: string[] | null | undefined,
   ...candidates: Array<string | null | undefined>
 ): string[] {
   const names = candidates.filter((n): n is string => typeof n === "string" && n.trim().length > 0)
-  for (const name of names) {
-    const loose = NORMALIZED_LOOSE.get(normalizeLoose(name))
-    if (loose) return loose
-    const tight = NORMALIZED_TIGHT.get(normalizeTight(name))
-    if (tight) return tight
-    const stripped = stripParenSuffix(name)
-    if (stripped && stripped !== name) {
-      const loose2 = NORMALIZED_LOOSE.get(normalizeLoose(stripped))
-      if (loose2) return loose2
-      const tight2 = NORMALIZED_TIGHT.get(normalizeTight(stripped))
-      if (tight2) return tight2
-    }
-  }
-  // No own match. Prefer inheriting from a curated parent over the
-  // regex fallback — trusts the curator's chosen tags rather than
-  // injecting whatever the regex's substring matcher happens to
-  // catch on the child name.
-  if (parentTags && parentTags.length > 0) return parentTags
+  const curated = getCuratedTags(names, { allowGeneral: true })
+  if (curated) return curated
+  // No own match. Prefer inheriting from a curated parent (when more
+  // specific than bare "general") over heuristic inference.
+  const specificParent = parentTags?.filter((t) => t && t !== "general") ?? []
+  if (specificParent.length > 0) return parentTags!
+  // Next: whole-token / compound category inference across all candidates.
+  const inferred = inferCategories({ names, sourceSlugs: [] })
+  if (inferred.length > 0) return inferred
   // Final fallback: regex-based tag inference (17-tag vocabulary).
-  return inferTagsFromBenchmark(names[0] ?? "")
+  for (const name of names) {
+    const hit = inferTagsFromBenchmark(name)
+    if (hit.length > 0 && !(hit.length === 1 && hit[0] === "general")) return hit
+  }
+  return parentTags && parentTags.length > 0 ? parentTags : ["general"]
 }
 
 /**

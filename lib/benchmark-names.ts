@@ -14,11 +14,17 @@
 //      different versions of a benchmark are not comparable.
 
 const ACRONYMS = new Set([
-  "ai", "api", "asr", "tts", "qa", "vqa", "ocr", "nli", "mnli", "qnli", "xnli", "rte", "qqp",
-  "sst2", "glue", "mmlu", "hle", "aime", "coco", "kitti", "llm", "llms", "sql", "ctf", "pii",
-  "ner", "crps", "rgb", "gdm", "swe", "arc", "agi", "mrcr", "bfs", "elo", "nlq", "uav", "ood",
-  "cot", "sota", "auc", "wmt", "mteb", "mmteb", "csv", "aa", "bfcl", "ioi", "usamo", "ipho",
-  "mmeb", "cwe", "cad", "fgvc", "gdpval",
+  "ai", "api", "asr", "tts", "qa", "vqa", "ocr", "nli", "mnli", "qnli", "xnli", "wnli", "rte",
+  "qqp", "mrpc", "sts", "sst2", "glue", "mmlu", "cmmlu", "mmmlu", "hle", "aime", "amc", "hmmt",
+  "imo", "usamo", "usaco", "ioi", "ipho", "coco", "kitti", "llm", "llms", "vlm", "vlms", "sql",
+  "ctf", "cve", "cwe", "pii", "ner", "crps", "rgb", "gdm", "swe", "arc", "agi", "mrcr", "bfs",
+  "nlq", "uav", "ood", "cot", "sota", "auc", "wmt", "mteb", "mmteb", "mmeb", "csv", "aa", "bfcl",
+  "cad", "fgvc", "gdpval", "cli", "gui", "pdf", "svg", "cpp", "js", "ts", "wer", "cer", "hpe",
+  "rl", "ml", "cv", "nlp", "ui", "os", "mcq", "bbh", "bbeh", "mbpp", "paws", "piqa", "siqa",
+  "copa", "xcopa", "beir", "mnist", "svhn", "dtd", "gqa", "clevr", "lfw", "ijb", "s3dis", "vtab",
+  "gtsrb", "cxr", "hlab", "emb", "rsi", "sre", "lcb", "dcf", "lbo", "esg", "a2j", "cua", "mcp",
+  "mle", "pmc", "wmdp", "lsat", "coraal", "sifo", "crux", "erqa", "mlqa", "mlvu", "mtvqa", "vcr",
+  "vatex", "udpos", "cnmo", "cluewsc", "milu", "nejm", "rct", "mmmu", "mme", "mmau",
 ])
 
 /** Names with a spelling of their own that title-casing would get wrong. */
@@ -26,11 +32,25 @@ const PROPER: Record<string, string> = {
   openai: "OpenAI", lmarena: "LMArena", osworld: "OSWorld", webarena: "WebArena",
   imagenet: "ImageNet", librispeech: "LibriSpeech", browsecomp: "BrowseComp",
   livebench: "LiveBench", livecodebench: "LiveCodeBench", healthbench: "HealthBench",
-  frontiermath: "FrontierMath", gsm8k: "GSM8K", covost2: "CoVoST 2", fleurs: "FLEURS",
-  youtube: "YouTube", libero: "LIBERO", factqa: "FactQA", trustllm: "TrustLLM",
-  cybersec: "CyberSec", seccodeplt: "SecCodePLT", graphwalks: "GraphWalks",
-  humaneval: "HumanEval", truthfulqa: "TruthfulQA", wildguard: "WildGuard",
-  androidworld: "AndroidWorld", squad: "SQuAD", gpqa: "GPQA", bbh: "BBH", ifeval: "IFEval",
+  frontiermath: "FrontierMath", frontierswe: "FrontierSWE", gsm8k: "GSM8K",
+  covost2: "CoVoST 2", fleurs: "FLEURS", youtube: "YouTube", libero: "LIBERO",
+  factqa: "FactQA", trustllm: "TrustLLM", cybersec: "CyberSec", seccodeplt: "SecCodePLT",
+  cyberseceval: "CyberSecEval", graphwalks: "GraphWalks", humaneval: "HumanEval",
+  truthfulqa: "TruthfulQA", wildguard: "WildGuard", androidworld: "AndroidWorld",
+  squad: "SQuAD", gpqa: "GPQA", bbh: "BBH", ifeval: "IFEval", swebench: "SWE-bench",
+  terminalbench: "TerminalBench", longmemeval: "LongMemEval", claimbench: "ClaimBench",
+  musique: "MuSiQue", charxiv: "CharXiv", biomysterybench: "BioMysteryBench",
+  gdpval: "GDPval", fabv2: "FABv2", elo: "Elo", pdes: "PDEs", aethercode: "AetherCode",
+  longcodebench: "LongCodeBench", pubmedqa: "PubMedQA", hotpotqa: "HotpotQA",
+  medqa: "MedQA", medcode: "MedCode", chembench: "ChemBench", mathvista: "MathVista",
+  docvqa: "DocVQA", chartqa: "ChartQA", textvqa: "TextVQA", infovqa: "InfoVQA",
+  pathvqa: "PathVQA", omnimedvqa: "OmniMedVQA", opentom: "OpenToM", emobench: "EmoBench",
+  hellaswag: "HellaSwag", winogrande: "WinoGrande", boolq: "BoolQ", musr: "MuSR",
+  bigcodebench: "BigCodeBench", wildbench: "WildBench", alpacaeval: "AlpacaEval",
+  rewardbench: "RewardBench", harmbench: "HarmBench", legalbench: "LegalBench",
+  omnidocbench: "OmniDocBench", omniparsebench: "OmniParseBench",
+  omnivideobench: "OmniVideoBench", gigaspeechbench: "GigaSpeechBench",
+  audiobench: "AudioBench", evalplus: "EvalPlus", deepmind: "DeepMind", deepseek: "DeepSeek",
 }
 
 /** A name with no capital letter anywhere is a slug nobody styled. */
@@ -66,18 +86,38 @@ const capitalCount = (value: string) => (value.match(/[A-Z]/g) ?? []).length
  *  slug, so it is not evidence of a spelling. */
 const isNaiveCapital = (word: string) =>
   word.length > 1 && /^[A-Z][a-z0-9+]*$/.test(word)
-/** Ordinary words that some sources shout ("ZERO SHOT", "TEST"); their
- *  capitals are emphasis, not a spelling, so they are never learned. */
+/** Ordinary words that some sources shout ("ZERO SHOT", "TEST", "LAW", "OR");
+ *  their capitals are emphasis or split codes, not a spelling, so they are never learned. */
 const SHOUTED_WORDS = new Set([
   "zero", "shot", "few", "one", "two", "five", "test", "dev", "val", "full", "base", "chat",
   "hard", "easy", "mini", "lite", "pro", "plus", "long", "short", "raw", "all", "and", "the",
   "with", "for", "real", "data", "task", "tasks", "only", "no", "tools", "text", "overall",
   "normal", "augmented", "average", "avg", "main", "public", "private", "verified",
+  // Common English words/prepositions & split labels that appear in ALL-CAPS in
+  // some datasets (e.g. "OR-Bench", "LAW-EN", "Moments IN Time", "adult EDUCATION").
+  "in", "or", "of", "to", "at", "by", "on", "as", "an", "is", "be", "so", "we", "he", "us",
+  "it", "up", "if", "law", "fin", "art", "big", "core", "head", "mask", "music", "prism",
+  "frames", "frame", "math", "age", "sex", "education", "bible", "romantic", "child", "old",
+  "sea", "van", "spark", "tiger", "wise", "race", "bold", "drop", "sorry", "salad", "ruler",
+  "pope", "blink", "apex", "nova", "sage", "mega", "augment", "checklist", "stresstest",
+  "lifestyle", "ideology", "workhours", "worktype", "tweet", "python", "java", "javascript",
+  "php", "csharp", "shake", "pie", "elo",
 ])
 const isStyledWord = (word: string) =>
   capitalCount(word) > 0 &&
   !isNaiveCapital(word) &&
   !(word === word.toUpperCase() && SHOUTED_WORDS.has(word.toLowerCase()))
+
+/** True for a hyphenated word whose parts are only lowercase or naive Title Case
+ *  (e.g. "Pii-Bench", "Osworld-2.0", "Llm-Judge", "Ioi-v1", "Fabv2-1"). Machine
+ *  title-casers emit these from slugs; they should be styled part-by-part while
+ *  preserving hyphens, unlike genuinely human-styled tokens ("MMLU-Pro", "SWE-bench"). */
+function isMachineTitledHyphenated(word: string): boolean {
+  if (!/[-_]/.test(word)) return false
+  const parts = word.split(/[-_]+/).filter(Boolean)
+  if (parts.length < 2) return false
+  return parts.every((p) => p === p.toLowerCase() || isNaiveCapital(p))
+}
 
 export function buildLexicon(
   names: Iterable<string>,
@@ -123,11 +163,16 @@ const SUFFIXES: Array<[string, string]> = [
   ["llm", "LLM"],
 ]
 
-function styleToken(token: string, lexicon?: NameLexicon): string {
+function styleToken(token: string, lexicon?: NameLexicon, fromTitleCase = false): string {
   const lower = token.toLowerCase()
   if (PROPER[lower]) return PROPER[lower]
   const learned = lexicon?.words.get(lower)
-  if (learned) return learned
+  // When restyling an already Title-Cased word (e.g. "Law" in "Case Law v2"),
+  // only accept mixed-case CamelCase spellings from the corpus lexicon (like
+  // "HealthBench" or "MuSiQue") — never random ALL-CAPS codes scraped from splits.
+  if (learned && (!fromTitleCase || (/[a-z]/.test(learned) && /[A-Z]/.test(learned)))) {
+    return learned
+  }
   if (ACRONYMS.has(lower)) return lower.toUpperCase()
   if (/^\d+d$/.test(lower)) return lower.toUpperCase() // 3d → 3D
   // A token with a digit in it is an identifier (128k, 850hpa, lead7d,
@@ -150,9 +195,10 @@ function styleToken(token: string, lexicon?: NameLexicon): string {
  * If someone, somewhere in the corpus, already wrote this exact name with
  * proper styling, that spelling is used. Otherwise the name is styled
  * word by word: a word a person styled ("MMLU-Pro", "SWE-bench", "CSE")
- * is left exactly as written; a lowercase or machine-capitalised word is
- * a slug, so its hyphens and underscores become spaces and each part
- * takes its learned spelling, a known acronym, or title case.
+ * is left exactly as written; a lowercase slug turns hyphens/underscores
+ * into spaces and styles each part; a machine-title-cased hyphenated token
+ * ("Pii-Bench", "Osworld-2.0", "Llm-Judge") styles each part while keeping
+ * its hyphens.
  */
 export function displayName(name: string, lexicon?: NameLexicon): string {
   const trimmed = name.replace(/\s+/g, " ").trim()
@@ -162,11 +208,31 @@ export function displayName(name: string, lexicon?: NameLexicon): string {
     if (known) return known
   }
   return words
-    .map((word) =>
-      isStyledWord(word) || !/[A-Za-z]/.test(word)
-        ? word
-        : word.split(/[-_]+/).filter(Boolean).map((part) => styleToken(part, lexicon)).join(" "),
-    )
+    .map((word) => {
+      if (!/[A-Za-z]/.test(word)) return word
+      if (isMachineTitledHyphenated(word)) {
+        // Pure lowercase slugs still expand separators to spaces; mixed-case
+        // hyphenated words like "Pii-Bench" or "Osworld-2.0" preserve "-".
+        if (word === word.toLowerCase()) {
+          return word.split(/[-_]+/).filter(Boolean).map((part) => styleToken(part, lexicon, false)).join(" ")
+        }
+        return word
+          .split(/([-_]+)/)
+          .map((seg) =>
+            /^[-_]+$/.test(seg) || !seg
+              ? seg
+              : styleToken(seg, lexicon, isNaiveCapital(seg)),
+          )
+          .join("")
+      }
+      if (isStyledWord(word)) return word
+      const fromTitle = isNaiveCapital(word)
+      return word
+        .split(/[-_]+/)
+        .filter(Boolean)
+        .map((part) => styleToken(part, lexicon, fromTitle))
+        .join(" ")
+    })
     .join(" ")
 }
 
@@ -217,6 +283,11 @@ export function parseVersion(name: string): ParsedVersion | null {
   if (/^v?\d+(\.\d+)+$/i.test(last)) {
     parts = last.replace(/^v/i, "").split(".").map(Number)
     label = last.replace(/^v/i, "")
+  } else if (/^v\d+$/i.test(prev) && /^\d+$/.test(last) && tokens.length >= 3) {
+    // Slugged v-prefixed dotted version: "Dota v1 5" → 1.5, "Hps v2 1" → 2.1
+    parts = [Number(prev.slice(1)), Number(last)]
+    label = `v${prev.slice(1)}.${last}`
+    consumed = 2
   } else if (/^v\d+$/i.test(last)) {
     parts = [Number(last.slice(1))]
     label = `v${last.slice(1)}`
@@ -356,25 +427,54 @@ export function nameTokens(name: string): string[] {
  *  words are too often shared by unrelated names (Arc vs ARC-AGI). */
 const MIN_SINGLE_TOKEN_STEM = 4
 
+/** Evaluator / publisher prefixes that prepend unrelated benchmarks and must
+ *  never anchor a benchmark group on their own (deeper shared stems still
+ *  qualify, e.g. "epoch ai cl bench"). */
+const NON_GROUPING_STEMS = new Set([
+  "epoch ai",
+  "councilof ai",
+  "inference provider",
+])
+
+/** Generic leading words that should never form a single-token benchmark group
+ *  without a second distinguishing token. */
+const GENERIC_SINGLE_TOKEN_STEMS = new Set([
+  "open", "real", "code", "multi", "visual", "image", "video", "audio", "speech",
+  "text", "agent", "world", "human", "global", "deep", "super", "long", "zero", "cross",
+  "bench", "eval", "test", "medical", "legal", "finance", "financial", "science", "chinese",
+  "english", "general", "simple", "public", "private", "local", "national", "clinical",
+  "natural", "social", "large", "small", "fast", "auto", "self", "free", "high", "low",
+  "hard", "easy", "fine", "full", "best", "next", "last", "first", "model", "data", "task",
+  "base", "chat", "common", "standard", "basic", "smart", "clean", "blind", "short",
+])
+
+/** Second tokens that unambiguously denote a version, split, month, or size edition
+ *  of a single-word benchmark stem ("GLUE Dev"/"GLUE Test", "Kinetics 400/600/700",
+ *  "HMMT 2025"/"HMMT November 2025"). */
+const VERSION_OR_SPLIT_TOKEN =
+  /^(?:v?\d+(?:\.\d+)?|dev|test|val|valid|validation|lite|pro|mini|plus|hard|easy|\+|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|january|february|march|april|june|july|august|september|october|november|december)$/
+
 /**
  * Group benchmarks by shared name stem.
  *
- * Every name becomes a token sequence ("ARC-AGI 2 Public Eval" → arc, agi,
- * 2, public, eval) and the sequences form a prefix tree. A benchmark
- * joins the group of the SHORTEST stem on its path that qualifies:
+ * Every name becomes a normalized token sequence ("ARC-AGI 2 Public Eval" →
+ * arc, agi, 2, public, eval) and the sequences form a prefix tree. Corpus-
+ * attested compound splits ("terminalbench" ↔ "terminal bench", "swebench" ↔
+ * "swe bench") and trailing version/plus attachments ("HumanEval+" ↔ "HumanEval",
+ * "Gaia2" ↔ "GAIA", "Hmmt25" ↔ "HMMT 2025") are aligned before tree construction
+ * so spelling variants land in one group rather than fragmenting.
  *
- *   - at least two benchmarks share the stem; and
+ * A benchmark joins the group of the SHORTEST stem on its path that qualifies:
+ *
+ *   - at least two benchmarks share the stem;
+ *   - the stem is not an evaluator/source prefix (`NON_GROUPING_STEMS`); and
  *   - the stem is specific enough to be a name rather than a common first
- *     word: two or more tokens ("arc agi", "llama guard", "terminal
- *     bench"), or one token of four or more letters that is itself a
- *     benchmark in the corpus ("mmlu", "aime", "livebench").
- *
- * That one rule covers versions (ARC-AGI 1/2/3, Terminal-Bench 2.0/2.1),
- * editions (AIME 2024/2025), sub-scores (Llama Guard 2 CSE) and subsets
- * (SWE-bench Verified), without a rule per case. Version series whose
- * stem is a single word that is not a benchmark by itself (AlpacaEval
- * 1.0/2.0) are picked up from `detectSeries`, which demands explicit
- * version syntax.
+ *     word: two or more tokens ("arc agi", "llama guard", "terminal bench"),
+ *     or one non-generic token of four or more letters that is itself a
+ *     benchmark ("mmlu", "aime"), has an explicit "<stem> overall" member
+ *     ("claimbench", "immigration"), anchors a detected version series
+ *     ("dota"), or whose members differ only by version/split/size tokens
+ *     ("glue dev/test", "kinetics 400/600/700").
  *
  * Grouping is for navigation only. Members keep their own leaderboards;
  * nothing is merged or averaged across a group.
@@ -383,13 +483,83 @@ export function assignGroups(
   items: ReadonlyArray<{ id: string; name: string }>,
   lexicon?: NameLexicon,
 ): Map<string, GroupMembership> {
+  // Pass 1: discover corpus-attested 2-token stems and alpha single-token stems
+  // so compound spellings ("TerminalBench Hard" vs "Terminal-Bench 2.0") and
+  // attached digits/plus ("HumanEval+", "Gaia2", "Hmmt25") align cleanly.
+  const rawTokensById = new Map<string, string[]>()
+  const pairCandidates = new Map<string, Set<string>>()
+  const firstAlphaStems = new Set<string>()
+  for (const item of items) {
+    const raw = nameTokens(item.name)
+    rawTokensById.set(item.id, raw)
+    if (raw.length >= 1 && /^[a-z]{4,}$/.test(raw[0])) {
+      firstAlphaStems.add(raw[0])
+    }
+    if (raw.length >= 2 && /^[a-z]{2,}$/.test(raw[0]) && /^[a-z]{3,}$/.test(raw[1])) {
+      const joined = raw[0] + raw[1]
+      const splits = pairCandidates.get(joined) ?? new Set<string>()
+      splits.add(`${raw[0]} ${raw[1]}`)
+      pairCandidates.set(joined, splits)
+    }
+  }
+  const compoundSplits = new Map<string, [string, string]>()
+  for (const [joined, splits] of pairCandidates) {
+    if (splits.size === 1) {
+      const [a, b] = [...splits][0].split(" ")
+      compoundSplits.set(joined, [a, b])
+    }
+  }
+
+  const normalizeForGrouping = (raw: string[]): string[] => {
+    if (raw.length === 0) return raw
+    const out: string[] = []
+    for (let i = 0; i < raw.length; i++) {
+      const tok = raw[i]
+      if (i === 0) {
+        const split = compoundSplits.get(tok)
+        if (split) {
+          out.push(split[0], split[1])
+          continue
+        }
+        // Single trailing "+" (e.g. HumanEval+, MBPP+) aligns with its base stem
+        // when the base exists; double "++" (ScanNet++) stays distinct.
+        if (tok.endsWith("+") && !tok.endsWith("++")) {
+          const base = tok.slice(0, -1)
+          if (base.length >= MIN_SINGLE_TOKEN_STEM && firstAlphaStems.has(base)) {
+            out.push(base, "+")
+            continue
+          }
+        }
+        // Attached trailing digits (e.g. Gaia2, GenEval2, Hmmt25, Usamo25, Cifar100)
+        // align with an attested alpha stem of >= 4 letters.
+        const digitMatch = tok.match(/^([a-z]{4,})(\d{1,3})$/)
+        if (digitMatch && firstAlphaStems.has(digitMatch[1])) {
+          out.push(digitMatch[1], digitMatch[2])
+          continue
+        }
+      }
+      out.push(tok)
+    }
+    return out
+  }
+
   const paths = new Map<string, string[]>()
   const count = new Map<string, number>()
   const isName = new Set<string>()
+  const secondTokensByFirst = new Map<string, Set<string>>()
   for (const item of items) {
-    const tokens = nameTokens(item.name)
+    const tokens = normalizeForGrouping(rawTokensById.get(item.id) ?? [])
     paths.set(item.id, tokens)
     isName.add(tokens.join(" "))
+    if (tokens.length >= 2) {
+      const set = secondTokensByFirst.get(tokens[0]) ?? new Set<string>()
+      set.add(tokens[1])
+      secondTokensByFirst.set(tokens[0], set)
+    } else if (tokens.length === 1) {
+      const set = secondTokensByFirst.get(tokens[0]) ?? new Set<string>()
+      set.add("")
+      secondTokensByFirst.set(tokens[0], set)
+    }
     for (let k = 1; k <= tokens.length; k++) {
       const prefix = tokens.slice(0, k).join(" ")
       count.set(prefix, (count.get(prefix) ?? 0) + 1)
@@ -397,6 +567,24 @@ export function assignGroups(
   }
 
   const series = detectSeries(items)
+  const seriesStems = new Set<string>()
+  for (const m of series.values()) seriesStems.add(m.key)
+
+  const qualifiesSingleToken = (t0: string): boolean => {
+    if (t0.length < MIN_SINGLE_TOKEN_STEM || GENERIC_SINGLE_TOKEN_STEMS.has(t0)) return false
+    if (isName.has(t0)) return true
+    if (isName.has(`${t0} overall`)) return true
+    if (seriesStems.has(t0)) return true
+    const seconds = secondTokensByFirst.get(t0)
+    if (seconds && seconds.size >= 2) {
+      const nonEmpty = [...seconds].filter(Boolean)
+      if (nonEmpty.length >= 2 && nonEmpty.every((tok) => VERSION_OR_SPLIT_TOKEN.test(tok))) {
+        return true
+      }
+    }
+    return false
+  }
+
   const keyOf = new Map<string, { key: string; depth: number }>()
   for (const item of items) {
     const tokens = paths.get(item.id) ?? []
@@ -404,8 +592,8 @@ export function assignGroups(
     for (let k = 1; k <= tokens.length; k++) {
       const prefix = tokens.slice(0, k).join(" ")
       if ((count.get(prefix) ?? 0) < 2) break
-      const specific =
-        k >= 2 || (tokens[0].length >= MIN_SINGLE_TOKEN_STEM && isName.has(prefix))
+      if (NON_GROUPING_STEMS.has(prefix)) continue
+      const specific = k >= 2 || qualifiesSingleToken(tokens[0])
       if (specific) {
         chosen = { key: prefix, depth: k }
         break
@@ -441,16 +629,46 @@ export function assignGroups(
     }
     // A version series shares its stem but not its version token.
     const labelDepth = Math.max(shared, key.startsWith("series:") ? 1 : keyOf.get(group[0].id)!.depth)
-    // Written the way the best-styled member writes those words.
-    const styled = group.find((m) => !isRawSlug(m.name)) ?? group[0]
-    const label = leadingWords(displayName(styled.name, lexicon), labelDepth)
+    // Written the way the best-styled member (whose raw tokenization matches
+    // the normalized prefix) writes those words.
+    const matchingStyled = group.find(
+      (m) => !isRawSlug(m.name) && (rawTokensById.get(m.id)?.length ?? 0) === (paths.get(m.id)?.length ?? 0),
+    )
+    const styled = matchingStyled ?? group.find((m) => !isRawSlug(m.name)) ?? group[0]
+    const label = leadingWordsByPrefix(displayName(styled.name, lexicon), tokenLists[0].slice(0, labelDepth))
+    const prefixTokens = tokenLists[0].slice(0, labelDepth)
     for (const member of group) {
       const shown = displayName(member.name, lexicon)
-      const rest = shown.slice(leadingWords(shown, labelDepth).length).replace(/^[\s\-_:./]+/, "")
+      const leadPart = leadingWordsByPrefix(shown, prefixTokens)
+      const rest = shown.slice(leadPart.length).replace(/^[\s\-_:./]+/, "")
       out.set(member.id, { key, label, memberLabel: rest || shown })
     }
   }
   return out
+}
+
+/**
+ * The leading part of `name` that matches `prefixTokens` ignoring separators
+ * (handles both "Terminal-Bench 2.0" and "TerminalBench Hard" against
+ * ["terminal", "bench"], and "HumanEval+" against ["humaneval"]).
+ */
+function leadingWordsByPrefix(name: string, prefixTokens: readonly string[]): string {
+  const target = prefixTokens.join("")
+  if (!target) return ""
+  let matched = 0
+  let i = 0
+  while (i < name.length && matched < target.length) {
+    const ch = name[i].toLowerCase()
+    if (/[a-z0-9+]/.test(ch)) {
+      if (ch !== target[matched]) {
+        // Fallback to token-count slicing if spelling diverged unexpectedly.
+        return leadingWords(name, prefixTokens.length)
+      }
+      matched += 1
+    }
+    i += 1
+  }
+  return name.slice(0, i).replace(/[\s\-_:./(]+$/, "")
 }
 
 /** The leading part of `name` that spans its first `tokenCount` tokens. */
