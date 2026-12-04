@@ -300,95 +300,103 @@ function ComparisonBarCard({
       data-comparison-card={item.key}
       style={{ ["--card-area" as string]: areaHex } as CSSProperties}
     >
-      {resolvedEmbedPath && (
-        <div className="mbar-embed-wrap">
-          <EmbedButton
-            embedPath={resolvedEmbedPath}
-            label={`${item.benchmarkName} histogram`}
-            defaultHeight={320}
-            size="sm"
-          />
+      <header className="mbar-header">
+        <div className="mbar-header-main">
+          <Link href={item.href} prefetch={false} className="mbar-title" title={item.benchmarkName}>
+            <span className="mbar-area-dot" style={{ background: areaHex }} aria-hidden />
+            <span className="mbar-title-text">{item.benchmarkName}</span>
+          </Link>
+
+          {(effectiveRank || (item.subtaskCount != null && item.subtaskCount > 0)) && (
+            <div className="mbar-meta">
+              {effectiveRank && (
+                <span className={`mbar-rank${effectiveRank.position === 1 ? " top" : ""}`}>
+                  #{effectiveRank.position}/{effectiveRank.total}
+                </span>
+              )}
+              {item.subtaskCount != null && item.subtaskCount > 0 && (
+                <span className="mbar-subtasks">+{item.subtaskCount} subtasks</span>
+              )}
+            </div>
+          )}
         </div>
-      )}
-      <div
-        className={`mbar-stage${!hasPeers ? " is-single" : ""}`}
-        role="img"
-        aria-label={`${item.benchmarkName}: ${focalShortName} scored ${item.displayScore}${
-          hasPeers ? ` compared against ${bars.length - 1} top peer models` : ""
-        }`}
-      >
-        {bars.length > 0 ? (
-          bars.map((bar) => {
-            const ratio = maxScore > 0 ? Math.max(0, Math.min(1, bar.score / maxScore)) : 0
-            const barPx = bar.score > 0 ? Math.max(10, Math.round(ratio * BAR_TRACK_PX)) : 4
-            const scoreLabel = formatBarScore(
-              bar.score,
-              isProportion,
-              bar.isFocal ? item.displayScore : undefined,
-            )
-            const insideFocalLabel = bar.isFocal && barPx >= 28
 
-            return (
-              <div
-                key={bar.key}
-                className={`mbar-col${bar.isFocal ? " is-focal" : " is-peer"}`}
-                title={`${bar.modelName}${bar.developer ? ` (${bar.developer})` : ""} · ${
-                  isProportion ? `${(bar.score * 100).toFixed(1)}%` : scoreLabel
-                }${bar.rank ? ` · #${bar.rank}` : ""}`}
-              >
-                <div className="mbar-head">
-                  <div className="mbar-logo-slot">
-                    {bar.developer ? <LabLogo developer={bar.developer} size={15} /> : null}
-                  </div>
-                  <span className="mbar-model">{bar.shortName}</span>
-                </div>
-
-                <div className="mbar-track" style={{ height: BAR_TRACK_PX }}>
-                  {!insideFocalLabel && (
-                    <span className={`mbar-val${bar.isFocal ? " is-focal" : ""}`}>
-                      {scoreLabel}
-                    </span>
-                  )}
-                  <div
-                    className={`mbar-fill ${bar.isFocal ? "focal" : "peer"}`}
-                    style={{ height: barPx }}
-                  >
-                    {insideFocalLabel && (
-                      <span className="mbar-val-inside">{scoreLabel}</span>
-                    )}
-                  </div>
-                </div>
-              </div>
-            )
-          })
-        ) : (
-          <div className="mbar-empty">
-            <span className="mbar-empty-score">{item.displayScore}</span>
-            <span className="mbar-empty-note">No peer ranking yet</span>
+        {resolvedEmbedPath && (
+          <div className="mbar-embed-wrap">
+            <EmbedButton
+              embedPath={resolvedEmbedPath}
+              label={`${item.benchmarkName} histogram`}
+              defaultHeight={320}
+              size="sm"
+              triggerVariant="ghost"
+            />
           </div>
         )}
-      </div>
+      </header>
 
-      {!hasPeers && bars.length > 0 && (
-        <div className="mbar-single-note">No comparable peer spread</div>
-      )}
+      <div className="mbar-body">
+        <div
+          className={`mbar-stage${!hasPeers ? " is-single" : ""}`}
+          role="img"
+          aria-label={`${item.benchmarkName}: ${focalShortName} scored ${item.displayScore}${
+            hasPeers ? ` compared against ${bars.length - 1} top peer models` : ""
+          }`}
+        >
+          {bars.length > 0 ? (
+            bars.map((bar) => {
+              const ratio = maxScore > 0 ? Math.max(0, Math.min(1, bar.score / maxScore)) : 0
+              const barPx = bar.score > 0 ? Math.max(10, Math.round(ratio * BAR_TRACK_PX)) : 4
+              const scoreLabel = formatBarScore(
+                bar.score,
+                isProportion,
+                bar.isFocal ? item.displayScore : undefined,
+              )
+              const insideFocalLabel = bar.isFocal && barPx >= 28
 
-      <div className="mbar-footer">
-        <Link href={item.href} prefetch={false} className="mbar-title" title={item.benchmarkName}>
-          <span className="mbar-area-dot" style={{ background: areaHex }} aria-hidden />
-          <span className="mbar-title-text">{item.benchmarkName}</span>
-        </Link>
+              return (
+                <div
+                  key={bar.key}
+                  className={`mbar-col${bar.isFocal ? " is-focal" : " is-peer"}`}
+                  title={`${bar.modelName}${bar.developer ? ` (${bar.developer})` : ""} · ${
+                    isProportion ? `${(bar.score * 100).toFixed(1)}%` : scoreLabel
+                  }${bar.rank ? ` · #${bar.rank}` : ""}`}
+                >
+                  <div className="mbar-head">
+                    <div className="mbar-logo-slot">
+                      {bar.developer ? <LabLogo developer={bar.developer} size={15} /> : null}
+                    </div>
+                    <span className="mbar-model">{bar.shortName}</span>
+                  </div>
 
-        <div className="mbar-meta">
-          {effectiveRank && (
-            <span className={`mbar-rank${effectiveRank.position === 1 ? " top" : ""}`}>
-              #{effectiveRank.position}/{effectiveRank.total}
-            </span>
-          )}
-          {item.subtaskCount != null && item.subtaskCount > 0 && (
-            <span className="mbar-subtasks">+{item.subtaskCount} subtasks</span>
+                  <div className="mbar-track" style={{ height: BAR_TRACK_PX }}>
+                    {!insideFocalLabel && (
+                      <span className={`mbar-val${bar.isFocal ? " is-focal" : ""}`}>
+                        {scoreLabel}
+                      </span>
+                    )}
+                    <div
+                      className={`mbar-fill ${bar.isFocal ? "focal" : "peer"}`}
+                      style={{ height: barPx }}
+                    >
+                      {insideFocalLabel && (
+                        <span className="mbar-val-inside">{scoreLabel}</span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )
+            })
+          ) : (
+            <div className="mbar-empty">
+              <span className="mbar-empty-score">{item.displayScore}</span>
+              <span className="mbar-empty-note">No peer ranking yet</span>
+            </div>
           )}
         </div>
+
+        {!hasPeers && bars.length > 0 && (
+          <div className="mbar-single-note">No comparable peer spread</div>
+        )}
       </div>
     </article>
   )

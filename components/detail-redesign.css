@@ -986,10 +986,11 @@
   display: flex;
   flex-direction: column;
   justify-content: space-between;
+  gap: 10px;
   background: var(--bg-surface);
   border: 1px solid var(--border-soft);
   border-radius: 6px;
-  padding: 14px 12px 12px;
+  padding: 12px 12px 14px;
   transition: border-color 0.14s ease, box-shadow 0.14s ease;
   min-width: 0;
 }
@@ -998,18 +999,46 @@
   border-color: var(--border-strong);
 }
 
+.mbar-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.mbar-header-main {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
 .mbar-embed-wrap {
-  position: absolute;
-  top: 6px;
-  right: 6px;
-  z-index: 6;
-  opacity: 0.45;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  margin-top: -2px;
+  margin-right: -2px;
+  opacity: 0.55;
   transition: opacity 0.14s ease;
 }
 
 .mbar-card:hover .mbar-embed-wrap,
-.mbar-card:focus-within .mbar-embed-wrap {
+.mbar-card:focus-within .mbar-embed-wrap,
+.mbar-embed-wrap:hover {
   opacity: 1;
+}
+
+.mbar-body {
+  display: flex;
+  flex-direction: column;
+  margin-top: auto;
+  min-width: 0;
 }
 
 .mbar-stage {
@@ -1167,20 +1196,10 @@
   margin-top: 5px;
 }
 
-.mbar-footer {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  padding-top: 9px;
-  text-align: center;
-  min-width: 0;
-}
-
 .mbar-title {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 6px;
   max-width: 100%;
   font-family: var(--font-sans);
@@ -1213,7 +1232,7 @@
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 6px;
   font-family: var(--font-mono);
   font-size: 10.5px;

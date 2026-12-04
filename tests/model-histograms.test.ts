@@ -761,13 +761,18 @@ describe("ModelComparisonBarGrid — 4-column small-multiples vertical compariso
     expect(html).toContain(">Claude Opus 4.6<")
     expect(html).toContain(">GPT-5.2<")
     expect(html).not.toContain(">Anthropic: Claude Opus 4.6<")
-    // Card footer link, rank pill, subtask pill, single-bar fallback, and subtle embed affordance
+    // Card header link, rank pill, subtask pill, single-bar fallback, and subtle header-row ghost embed affordance
     expect(html).toContain('href="/evals/swe-bench"')
     expect(html).toContain("#3/47")
     expect(html).toContain("+4 subtasks")
     expect(html).toContain("No comparable peer spread")
     expect(html).toContain("No peer ranking yet")
     expect(html).not.toContain("Summary reading")
+    expect(html).toContain("mbar-header")
     expect(html).toContain("mbar-embed-wrap")
+    expect(html).toContain("embed-btn is-sm is-ghost")
+    // Header (with title + embed button) precedes the bar stage so the trigger never overlaps logos/bars
+    expect(html.indexOf('class="mbar-header"')).toBeLessThan(html.indexOf('class="mbar-stage"'))
+    expect(html.indexOf('class="mbar-embed-wrap"')).toBeLessThan(html.indexOf('class="mbar-stage"'))
   })
 })
