@@ -42,6 +42,7 @@ export const LOGO_FILES: Readonly<Record<string, string>> = {
   xai: "lh-xai.svg",
   "x-ai": "lh-xai.svg",
   "xai-org": "lh-xai.svg",
+  spacexai: "lh-xai.svg",
 
   deepseek: "si-deepseek.svg",
   "deepseek-ai": "si-deepseek.svg",
@@ -249,6 +250,7 @@ export const LOGO_FILES: Readonly<Record<string, string>> = {
   sensellm: "org-sensetime.svg",
 
   "shanghai ai laboratory": "org-shanghai-ai.svg",
+  "shanghai-ai-laboratory": "org-shanghai-ai.svg",
   "shanghai-ai-lab": "org-shanghai-ai.svg",
   internlm: "org-shanghai-ai.svg",
   opengvlab: "org-shanghai-ai.svg",
@@ -272,6 +274,7 @@ export const LOGO_FILES: Readonly<Record<string, string>> = {
 
   princeton: "org-princeton.svg",
   "princeton-nlp": "org-princeton.svg",
+  "princeton nlp": "org-princeton.svg",
 
   thinkingmachines: "org-thinkingmachines.svg",
   "thinking-machines": "org-thinkingmachines.svg",
@@ -311,6 +314,36 @@ export const LOGO_FILES: Readonly<Record<string, string>> = {
   mbzuai: "org-mbzuai.svg",
   deepcogito: "org-deepcogito.svg",
 
+  // InceptionAI (G42 / Core42 Jais) — distinct from Inception Labs (Mercury)
+  inceptionai: "org-inceptionai.svg",
+  "inception-ai": "org-inceptionai.svg",
+  inception42: "org-inceptionai.svg",
+
+  eurollm: "org-eurollm.svg",
+  "utter-project": "org-eurollm.svg",
+
+  llm360: "org-llm360.svg",
+  ifm: "org-llm360.svg",
+  "institute-of-foundation-models": "org-llm360.svg",
+
+  humain: "org-humain.svg",
+  "humain-ai": "org-humain.svg",
+  "allam-ai": "org-humain.svg",
+
+  "ant group": "org-antgroup.svg",
+  "ant-group": "org-antgroup.svg",
+  antgroup: "org-antgroup.svg",
+  ant: "org-antgroup.svg",
+  inclusionai: "org-antgroup.svg",
+
+  "essential ai": "org-essentialai.svg",
+  "essential-ai": "org-essentialai.svg",
+  essentialai: "org-essentialai.svg",
+
+  "contextual ai": "org-contextualai.svg",
+  "contextual-ai": "org-contextualai.svg",
+  contextualai: "org-contextualai.svg",
+
   // --- Academic & benchmark / evaluation organizations ---
   "uc berkeley": "org-berkeley.svg",
   uc_berkeley: "org-berkeley.svg",
@@ -349,6 +382,7 @@ export const LOGO_FILES: Readonly<Record<string, string>> = {
 
   vectara: "org-vectara.svg",
   "tiger-lab": "org-tigerlab.svg",
+  tigerlab: "org-tigerlab.svg",
 
   kaggle: "si-kaggle.svg",
   "artificial analysis": "artificial-analysis.svg",
