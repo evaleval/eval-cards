@@ -2973,13 +2973,12 @@ export function EvalDetail({
         <div className="eval-masthead-main">
           {evaluatorList.length > 0 && (
             <div className="eval-masthead-kicker">
-              <span style={{ color: "var(--fg-muted)" }}>Reported by</span>
+              <span>Reported by</span>
               <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                 {evaluatorList.slice(0, 2).map((name, i) => {
                   const logoSrc = resolveEvalSourceLogoSrc(name, orgMeta)
                   return (
                     <span key={name} className="eval-reported-org" style={{ color: "var(--fg)" }}>
-                      {i > 0 ? <span style={{ color: "var(--fg-subtle)" }}>,</span> : null}
                       <EvalSourceLogo src={logoSrc} size={14} />
                       <EvaluatorName display={name} linkName={resolveEvaluatorName(name)} />
                       <VerifiedBadge
@@ -2988,11 +2987,14 @@ export function EvalDetail({
                         size="sm"
                         className="align-middle"
                       />
+                      {i < Math.min(evaluatorList.length, 2) - 1 ? (
+                        <span style={{ color: "var(--fg-subtle)", marginLeft: -3 }}>,</span>
+                      ) : null}
                     </span>
                   )
                 })}
                 {evaluatorList.length > 2 ? (
-                  <span style={{ color: "var(--fg)" }}>+{evaluatorList.length - 2} more</span>
+                  <span>+{evaluatorList.length - 2} more</span>
                 ) : null}
               </span>
             </div>
@@ -3037,20 +3039,20 @@ export function EvalDetail({
               studyAttributions.map((study) => {
                 const listingHref = studyListingHref(study)
                 return (
-                  <span key={study.collection_id} className="normal-case tracking-normal text-[12px]">
-                    <span style={{ color: "var(--fg-subtle)" }} className="mr-1.5">·</span>
+                  <span key={study.collection_id} className="eval-masthead-study">
+                    <span style={{ color: "var(--fg-subtle)" }} className="mr-2">·</span>
                     Part of{" "}
                     {listingHref ? (
                       <Link
                         href={listingHref}
                         prefetch={false}
                         className="underline underline-offset-2 hover:text-[color:var(--accent)]"
-                        style={{ fontWeight: 600, color: "var(--fg)" }}
+                        style={{ fontWeight: 500, color: "var(--fg)" }}
                       >
                         {study.name}
                       </Link>
                     ) : (
-                      <span style={{ fontWeight: 600, color: "var(--fg)" }}>{study.name}</span>
+                      <span style={{ fontWeight: 500, color: "var(--fg)" }}>{study.name}</span>
                     )}
                     {study.url && (
                       <>
@@ -3088,7 +3090,7 @@ export function EvalDetail({
                   <select
                     aria-label="Filter by source"
                     className="ec-select max-w-full min-w-0"
-                    style={{ fontSize: 11, height: 29, padding: "2px 24px 2px 8px" }}
+                    style={{ fontSize: 12.5, height: 30, padding: "2px 24px 2px 10px", maxWidth: 220 }}
                     value={sourceSelection.length === 1 ? sourceSelection[0] : "__all__"}
                     onChange={(e) => {
                       const val = e.target.value

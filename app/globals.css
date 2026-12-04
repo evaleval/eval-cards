@@ -4308,12 +4308,10 @@
 .glance {
   display: flex;
   flex-direction: column;
-  gap: 24px;
-  padding: 28px 30px 26px;
-  border: 1px solid var(--border);
-  border-top: 2px solid var(--accent);
-  border-radius: 6px;
-  background: var(--bg-surface);
+  gap: 22px;
+  /* Flat on the paper ground, like every other section of a detail page:
+     hairline rules carry the structure, not a boxed card. */
+  padding: 10px 0 4px;
   animation: glance-in 0.45s var(--ease-out-quart) both;
 }
 @keyframes glance-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
@@ -4321,23 +4319,23 @@
 .glance-finding {
   max-width: 34ch;
   margin: 0;
-  font-size: clamp(22px, 2.3vw, 30px);
-  line-height: 1.22;
+  font-size: clamp(20px, 1.9vw, 26px);
+  line-height: 1.25;
   letter-spacing: -0.025em;
   font-weight: 500;
   color: var(--fg-muted);
   text-wrap: balance;
 }
-.glance-finding strong { color: var(--fg); font-weight: 700; }
+.glance-finding strong { color: var(--fg); font-weight: 650; }
 .glance-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .glance-chip {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 10px;
+  padding: 3px 9px;
   border: 1px solid var(--border);
   border-radius: 4px;
-  background: var(--bg-warm);
+  background: var(--bg-surface);
   font-family: var(--font-sans);
   font-size: 11.5px;
   font-weight: 500;
@@ -4345,27 +4343,27 @@
   text-transform: none;
   color: var(--fg);
 }
-.glance-chip.dormant, .glance-chip.unknown { color: var(--fg-subtle); border-style: solid; border-color: var(--border); background: var(--bg-warm); }
+.glance-chip.dormant, .glance-chip.unknown { color: var(--fg-subtle); background: transparent; }
 .glance-chip.warn { color: var(--destructive); border-color: var(--destructive); }
 .glance-related { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 6px; }
 .glance-related .kicker { margin-right: 6px; }
-.glance-related .bench-version { font-size: 11px; line-height: 20px; padding: 0 7px; }
+.glance-related .bench-version { font-size: 11px; line-height: 20px; padding: 0 7px; max-width: 240px; }
+.glance-filters { display: flex; flex-direction: column; gap: 10px; }
 .glance-more { font-family: var(--font-mono); font-size: 11px; color: var(--fg-subtle); }
 .glance-tiles {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  border-top: 1px solid var(--border);
-  border-left: 1px solid var(--border);
-  border-radius: 4px;
-  overflow: hidden;
-  background: var(--bg);
+  /* A ruled stat row rather than a box of boxes. */
+  border-top: 1px solid var(--border-strong);
+  border-bottom: 1px solid var(--border);
 }
-.glance-tile { padding: 16px 18px; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); background: var(--bg-surface); min-width: 0; }
-.glance-tile .v { font-family: var(--font-heading); font-variant-numeric: tabular-nums; font-size: 26px; font-weight: 700; letter-spacing: -0.025em; line-height: 1.1; color: var(--fg); }
-.glance-tile .l { margin-top: 6px; font-size: 12.5px; font-weight: 600; color: var(--fg); }
+.glance-tile { padding: 14px 20px 15px; border-left: 1px solid var(--border-soft); min-width: 0; }
+.glance-tile:first-child { padding-left: 0; border-left: 0; }
+.glance-tile .v { font-family: var(--font-heading); font-variant-numeric: tabular-nums; font-size: 22px; font-weight: 650; letter-spacing: -0.02em; line-height: 1.15; color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.glance-tile .l { margin-top: 5px; font-size: 12.5px; font-weight: 500; color: var(--fg-muted); }
 .glance-tile .d { margin-top: 2px; font-size: 11.5px; color: var(--fg-subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .glance-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 36px; }
-.glance-h3 { margin: 0 0 12px; font-size: 14.5px; font-weight: 700; letter-spacing: -0.015em; color: var(--fg); padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+.glance-h3 { margin: 0 0 12px; font-size: 14px; font-weight: 600; letter-spacing: -0.015em; color: var(--fg); padding-bottom: 8px; border-bottom: 1px solid var(--border); }
 .glance-note { margin: 8px 0 0; font-size: 12.5px; line-height: 1.55; color: var(--fg-muted); }
 .glance-note strong { color: var(--fg); font-weight: 600; }
 .glance-top { margin: 0; padding: 0; list-style: none; }
@@ -4403,7 +4401,7 @@
 .glance-frontier .y85 { top: 15%; }
 .glance-frontier .y0 { top: 100%; }
 .glance-frontier .axis { display: flex; justify-content: space-between; margin: 6px 0 0 34px; padding-top: 4px; border-top: 1px solid var(--border-strong); font-family: var(--font-mono); font-size: 10px; color: var(--fg-subtle); }
-.glance-claims { margin: 0; padding-top: 16px; border-top: 1px solid var(--border); font-size: 13.5px; line-height: 1.6; color: var(--fg-muted); max-width: 90ch; }
+.glance-claims { margin: 0; padding: 12px 0 14px; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); font-size: 13px; line-height: 1.6; color: var(--fg-muted); }
 .glance-claims strong { color: var(--fg); font-weight: 600; }
 .glance-area { display: grid; grid-template-columns: 190px minmax(0, 1fr) 84px; gap: 14px; align-items: center; border-top: 1px solid var(--border-soft); }
 .glance-area.axis { border-top: 0; }
@@ -4424,9 +4422,10 @@
 .glance-area .dot:hover, .glance-area .dot:focus-visible { transform: scale(1.6); opacity: 1; z-index: 2; outline: none; }
 .glance-area .meta { font-family: var(--font-mono); font-size: 11px; color: var(--fg-muted); text-align: right; white-space: nowrap; }
 @media (max-width: 900px) {
-  .glance { padding: 20px 16px; }
   .glance-cols { grid-template-columns: minmax(0, 1fr); gap: 24px; }
   .glance-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .glance-tile:nth-child(odd) { padding-left: 0; border-left: 0; }
+  .glance-tile:nth-child(n + 3) { border-top: 1px solid var(--border-soft); }
   .glance-area { grid-template-columns: 110px minmax(0, 1fr) 58px; gap: 8px; }
 }
 @media (prefers-reduced-motion: reduce) { .glance { animation: none; } }

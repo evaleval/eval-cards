@@ -257,6 +257,8 @@ export function BenchmarkGlanceBand({
         </div>
       </div>
 
+      {(showMetricSwitcher || g.related.length > 1) && (
+      <div className="glance-filters">
       {showMetricSwitcher && metricSwitcher && (
         <div
           className="glance-metric-bar"
@@ -264,7 +266,7 @@ export function BenchmarkGlanceBand({
           role="group"
           aria-label="Switch benchmark metric"
         >
-          <span className="kicker mr-1">Metric</span>
+          <span className="kicker">Metric</span>
           {metricSwitcher.items.slice(0, 6).map((item) => {
             const isActive =
               metricSwitcher.activeKey === item.key ||
@@ -312,6 +314,8 @@ export function BenchmarkGlanceBand({
           )}
           {g.related.length > 14 && <span className="glance-more">+{g.related.length - 14} more</span>}
         </div>
+      )}
+      </div>
       )}
 
       <div className="glance-tiles">
