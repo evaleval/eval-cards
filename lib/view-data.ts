@@ -3,7 +3,10 @@ import "server-only"
 import fs from "node:fs"
 import path from "node:path"
 import { getConnection, serialized } from "@/lib/duckdb"
-import { fetchCollectionContext, fetchCollections, fetchHeadline } from "@/lib/sidecars"
+import { fetchCollectionContext, fetchCollections, fetchHeadline, fetchOrganizations } from "@/lib/sidecars"
+import { groupEvalsByEvaluator, type EvaluatorGroup } from "@/lib/evaluators"
+import { KNOWN_DEVELOPER_NAMES, normalizeDeveloperName } from "@/lib/known-developers"
+import { isMergedEvalId } from "@/lib/utils"
 import { harmonizeUnboundedScales, PUBLISHED_TOTAL_MAX } from "@/lib/merged-adapter"
 import { readingUnit } from "@/lib/headline-readings"
 import { buildBenchmarkIndex, type BenchmarkIndexPayload } from "@/lib/benchmark-index"
@@ -88,6 +91,22 @@ const MODEL_CARD_COLUMNS = `
   model_url, release_date,
   architecture, params, inference_engine, inference_platform,
   open_weights
+`
+
+// Lightweight projection for `/api/model-cards-lite` (/models index & model
+// detail pickers): drops bloated per-model arrays (`top_scores`,
+// `benchmark_names`, `source_urls`, `detail_urls`, `evaluator_names`,
+// `eval_libraries`) and unused detail metadata while keeping every column read
+// by the directory table, filters, and coverage/signal visualizers.
+const MODEL_CARD_LITE_COLUMNS = `
+  id, model_key, route_id, model_name, model_id, canonical_model_name, developer,
+  evaluations_count, benchmarks_count, variant_count,
+  derived_tags AS tags, tag_stats, latest_timestamp,
+  evaluator_count, source_types,
+  evidence_count, third_party_eval_count, independent_verification_ratio,
+  reproducibility_status, latest_source_name,
+  params_billions, params, release_date, open_weights,
+  reproducibility_summary, comparability_summary
 `
 
 // The composite/family/slice taxonomy replaced the legacy
@@ -255,7 +274,7 @@ function queryLogSnippet(sql: string) {
 }
 
 function shouldLogQuery(sql: string) {
-  return sql.includes("eval_results_view")
+  return process.env.DEBUG_DUCKDB_SQL === "1" && sql.includes("eval_results_view")
 }
 
 function normalizeDuckDBValue(value: unknown): unknown {
@@ -511,6 +530,19 @@ function finalizeModelCard(row: Row): EvaluationCardData {
     tags: coerceTags(row.tags),
     tag_stats: coerceTagStats(row.tag_stats),
   } as EvaluationCardData
+}
+
+function finalizeModelCardLite(row: Row): EvaluationCardData {
+  return {
+    ...row,
+    tags: coerceTags(row.tags),
+    tag_stats: coerceTagStats(row.tag_stats),
+    // Keep required array slots present as empty arrays so legacy consumers
+    // (e.g. ModelCompareDialog iterating `model.top_scores`) never throw.
+    top_scores: [],
+    source_urls: [],
+    detail_urls: [],
+  } as unknown as EvaluationCardData
 }
 
 function sourceMetadataFromRow(row: Row): SourceMetadata {
@@ -1248,11 +1280,11 @@ export async function getModelCards(): Promise<EvaluationCardData[]> {
 
 export async function getModelCardsLite(): Promise<EvaluationCardData[]> {
   const rows = await readRows<Row>(
-    `SELECT ${MODEL_CARD_COLUMNS}
+    `SELECT ${MODEL_CARD_LITE_COLUMNS}
      FROM models_view
      ORDER BY benchmarks_count DESC NULLS LAST, evaluations_count DESC NULLS LAST, model_name ASC`
   )
-  return rows.map(finalizeModelCard)
+  return rows.map(finalizeModelCardLite)
 }
 
 export async function getEvalListData(): Promise<{
@@ -1336,6 +1368,154 @@ export async function getEvaluatorNameIndex(): Promise<string[]> {
     })
   }
   return evaluatorNameIndexCache
+}
+
+/**
+ * Lightweight evaluator rollups computed directly from the 3 minimal
+ * `evals_view` columns (`is_slice`, `evaluator_names`,
+ * `verified_evaluator_names`) + `organizations.json` sidecar, avoiding the
+ * 17+ MB `eval-list-lite` payload when rendering the Evaluators tab.
+ */
+export async function getEvaluatorRollups(opts?: {
+  verifiedOnly?: boolean
+}): Promise<EvaluatorGroup[]> {
+  const [rows, orgMeta] = await Promise.all([
+    readRows<Row>(
+      `SELECT is_slice,
+              CAST(to_json(evaluator_names) AS VARCHAR) AS evaluator_names,
+              CAST(to_json(verified_evaluator_names) AS VARCHAR) AS verified_evaluator_names
+       FROM evals_view
+       WHERE evaluator_names IS NOT NULL`,
+      [],
+      { contextLabel: "evaluator_rollups" },
+    ),
+    fetchOrganizations().catch(() => ({})),
+  ])
+
+  const minimalEvals = rows.map((row) => ({
+    is_slice: Boolean(row.is_slice),
+    evaluator_names: asArray<unknown>(parseMaybeJson(row.evaluator_names)).filter(
+      (v): v is string => typeof v === "string",
+    ),
+    verified_evaluator_names: asArray<unknown>(
+      parseMaybeJson(row.verified_evaluator_names),
+    ).filter((v): v is string => typeof v === "string"),
+  })) as unknown as BenchmarkEvalListItem[]
+
+  return groupEvalsByEvaluator(minimalEvals, {
+    verifiedOnly: opts?.verifiedOnly ?? false,
+    orgMeta,
+  })
+}
+
+export interface ModelPageMetadata {
+  name: string
+  developer: string | null
+}
+
+/**
+ * Lightweight metadata-only lookup for `app/models/[...id]/layout.tsx`
+ * `generateMetadata` — reads only name + developer from `models_view` without
+ * scanning `eval_results_view` or loading sidecars.
+ */
+export async function getModelMetadataById(
+  routeId: string,
+): Promise<ModelPageMetadata | null> {
+  const dunder = routeId.includes("__") ? routeId.replace(/__/g, "/") : routeId
+  const cols = "model_name, model_family_name, model_id, model_key, developer"
+  const rows = await readRows<Row>(
+    `SELECT ${cols}
+     FROM models_view
+     WHERE model_key = ? OR route_id = ? OR model_route_id = ? OR model_group_id = ? OR model_id = ?
+        OR model_key = ? OR model_id = ?
+     LIMIT 1`,
+    [routeId, routeId, routeId, routeId, routeId, dunder, dunder],
+    { contextLabel: `model_meta=${routeId}` },
+  )
+  let modelRow = rows[0]
+  if (!modelRow) {
+    const decoded = decodeLoose(routeId)
+    const decodedDunder = decoded.includes("__") ? decoded.replace(/__/g, "/") : decoded
+    const candidates = [...new Set([decoded, decodedDunder, routeId, dunder])]
+    const byRaw = await readRows<Row>(
+      `SELECT ${cols}
+       FROM models_view
+       WHERE ${candidates
+         .map(() => "list_contains(list_transform(raw_model_ids, x -> lower(x)), lower(?))")
+         .join(" OR ")}
+       LIMIT 1`,
+      candidates,
+      { contextLabel: `model_meta_raw=${routeId}` },
+    )
+    modelRow = byRaw[0]
+  }
+  if (!modelRow) return null
+  return {
+    name: asString(
+      modelRow.model_name ?? modelRow.model_family_name ?? modelRow.model_id ?? modelRow.model_key,
+      "Model",
+    ),
+    developer: optionalString(modelRow.developer) ?? null,
+  }
+}
+
+export interface EvalPageMetadata {
+  name: string
+  category: string | null
+  modelsCount: number | null
+}
+
+/**
+ * Lightweight metadata-only lookup for `app/evals/[...id]/layout.tsx`
+ * `generateMetadata` — reads only identity + count from `merged_evals_view` or
+ * `evals_view` without scanning `eval_results_view` or reading eval matrices.
+ */
+export async function getEvalMetadataById(
+  routeId: string,
+): Promise<EvalPageMetadata | null> {
+  if (!routeId) return null
+
+  if (isMergedEvalId(routeId) && (await hasMergedEvalsView())) {
+    const decoded = decodeLoose(routeId)
+    const mergedRows = await readRows<Row>(
+      `SELECT display_name, benchmark_id, models_count
+       FROM merged_evals_view
+       WHERE benchmark_id = ? OR evaluation_id = ?
+       LIMIT 1`,
+      [decoded, routeId],
+      { contextLabel: `eval_meta_merged=${routeId}` },
+    )
+    const row = mergedRows[0]
+    if (row) {
+      return {
+        name: asString(row.display_name, asString(row.benchmark_id, "Benchmark")),
+        category: null,
+        modelsCount: optionalNumber(row.models_count) ?? null,
+      }
+    }
+  }
+
+  const evalRows = await readRows<Row>(
+    `SELECT canonical_display_name, evaluation_name, composite_display_name, derived_tags, models_count
+     FROM evals_view
+     WHERE evaluation_id = ?
+     LIMIT 1`,
+    [routeId],
+    { contextLabel: `eval_meta=${routeId}` },
+  )
+  const evalRow = evalRows[0]
+  if (!evalRow) return null
+  const tags = coerceTags(evalRow.derived_tags)
+  return {
+    name: asString(
+      evalRow.canonical_display_name ??
+        evalRow.evaluation_name ??
+        evalRow.composite_display_name,
+      "Benchmark",
+    ),
+    category: tags[0] ?? null,
+    modelsCount: optionalNumber(evalRow.models_count) ?? null,
+  }
 }
 
 export async function getEvalList() {
@@ -1465,18 +1645,19 @@ type MatrixEntry = {
   subtask_metrics: Array<Record<string, unknown>>
 }
 
-let evalMatrixCache: Record<string, MatrixEntry> | null | undefined
-function loadEvalMatrices(): Record<string, MatrixEntry> | null {
-  if (evalMatrixCache !== undefined) return evalMatrixCache
-  try {
+let evalMatrixPromise: Promise<Record<string, MatrixEntry> | null> | undefined
+async function loadEvalMatrices(): Promise<Record<string, MatrixEntry> | null> {
+  if (!evalMatrixPromise) {
     const matrixPath = path.join(process.cwd(), "data", "eval-matrices.json")
-    const text = fs.readFileSync(matrixPath, "utf8")
-    const parsed = JSON.parse(text) as { evals?: Record<string, MatrixEntry> }
-    evalMatrixCache = parsed.evals ?? {}
-  } catch {
-    evalMatrixCache = null
+    evalMatrixPromise = fs.promises
+      .readFile(matrixPath, "utf8")
+      .then((text) => {
+        const parsed = JSON.parse(text) as { evals?: Record<string, MatrixEntry> }
+        return parsed.evals ?? {}
+      })
+      .catch(() => null)
   }
-  return evalMatrixCache
+  return evalMatrixPromise
 }
 
 export function pivotMultiMetricLeaderboardRows(
@@ -1660,11 +1841,12 @@ export async function getEvalSummaryById(evalId: string): Promise<BenchmarkEvalS
     )
   }
 
-  // The matrix is read before the summary is assembled because the judge
-  // ids it names have to reach the display-name lookup: a judge that only
-  // ever graded a non-primary metric appears nowhere in `cellRows`, and its
-  // matrix cell would then label itself with a raw model id.
-  const matrix = loadEvalMatrices()?.[evalId]
+  // The matrix is read asynchronously (cached in memory after first read)
+  // before the summary is assembled because the judge ids it names have to
+  // reach the display-name lookup: a judge that only ever graded a
+  // non-primary metric appears nowhere in `cellRows`, and its matrix cell
+  // would then label itself with a raw model id.
+  const matrix = (await loadEvalMatrices())?.[evalId]
   const matrixJudgeRows: Row[] = []
   for (const row of matrix?.leaderboard_rows ?? []) {
     for (const condition of Object.values(row.judge_condition ?? {})) {
@@ -2321,9 +2503,110 @@ export async function getEvalRowReproducibility(
   }
 }
 
+export interface AggregatedDeveloperGroup {
+  entry: DeveloperListEntry
+  rawNames: string[]
+  rawRouteIds: string[]
+}
+
+/**
+ * Normalize and aggregate duplicate developer entries (e.g. `Meta` +
+ * `meta-llama`, `Z.AI` + `zai-org` + `zhipu-ai`) under their canonical
+ * `normalizeDeveloperName()` identity while retaining all raw names & route
+ * slugs so existing `/developers/<old-slug>` URLs continue to resolve.
+ */
+export function aggregateDeveloperEntries(
+  rawEntries: readonly DeveloperListEntry[],
+): AggregatedDeveloperGroup[] {
+  type Bucket = {
+    canonical: string
+    preferredRouteId: string | null
+    rawNames: Set<string>
+    rawRouteIds: Set<string>
+    modelCount: number
+    maxBenchmarkCount: number
+    evaluationCount: number
+    popularByBenchmark: Map<string, number>
+    maxPopularLen: number
+  }
+
+  const buckets = new Map<string, Bucket>()
+
+  for (const item of rawEntries) {
+    const rawDev = (item.developer ?? "").trim()
+    if (!rawDev) continue
+    const canonical = normalizeDeveloperName(rawDev)
+    const key = canonical.toLowerCase()
+    let bucket = buckets.get(key)
+    if (!bucket) {
+      bucket = {
+        canonical,
+        preferredRouteId: null,
+        rawNames: new Set(),
+        rawRouteIds: new Set(),
+        modelCount: 0,
+        maxBenchmarkCount: 0,
+        evaluationCount: 0,
+        popularByBenchmark: new Map(),
+        maxPopularLen: 5,
+      }
+      buckets.set(key, bucket)
+    }
+
+    // Prefer exact canonical casing if a later entry matches it.
+    if (rawDev === canonical && bucket.preferredRouteId == null) {
+      bucket.canonical = canonical
+      bucket.preferredRouteId = item.route_id
+    }
+
+    bucket.rawNames.add(rawDev)
+    if (item.route_id) {
+      bucket.rawRouteIds.add(item.route_id)
+      bucket.rawRouteIds.add(decodeLoose(item.route_id))
+    }
+    bucket.modelCount += asNumber(item.model_count)
+    bucket.maxBenchmarkCount = Math.max(bucket.maxBenchmarkCount, asNumber(item.benchmark_count))
+    bucket.evaluationCount += asNumber(item.evaluation_count)
+    const popular = Array.isArray(item.popular_evals) ? item.popular_evals : []
+    if (popular.length > bucket.maxPopularLen) bucket.maxPopularLen = popular.length
+    for (const ev of popular) {
+      if (!ev?.benchmark) continue
+      bucket.popularByBenchmark.set(
+        ev.benchmark,
+        (bucket.popularByBenchmark.get(ev.benchmark) ?? 0) + asNumber(ev.model_count),
+      )
+    }
+  }
+
+  const groups: AggregatedDeveloperGroup[] = []
+  for (const bucket of buckets.values()) {
+    const routeId = bucket.preferredRouteId ?? encodeURIComponent(bucket.canonical)
+    bucket.rawRouteIds.add(routeId)
+    bucket.rawRouteIds.add(bucket.canonical)
+    const popularEvals = [...bucket.popularByBenchmark.entries()]
+      .map(([benchmark, model_count]) => ({ benchmark, model_count }))
+      .sort((a, b) => b.model_count - a.model_count || a.benchmark.localeCompare(b.benchmark))
+      .slice(0, bucket.maxPopularLen)
+    groups.push({
+      entry: {
+        developer: bucket.canonical,
+        route_id: routeId,
+        model_count: bucket.modelCount,
+        benchmark_count: Math.max(bucket.maxBenchmarkCount, bucket.popularByBenchmark.size),
+        evaluation_count: bucket.evaluationCount,
+        popular_evals: popularEvals,
+      },
+      rawNames: [...bucket.rawNames],
+      rawRouteIds: [...bucket.rawRouteIds],
+    })
+  }
+
+  return groups.sort((a, b) => a.entry.developer.localeCompare(b.entry.developer))
+}
+
 export async function getDeveloperList(): Promise<DeveloperListEntry[]> {
   const headline = await fetchHeadline()
-  return [...(headline.developers ?? [])].sort((a, b) => a.developer.localeCompare(b.developer))
+  return aggregateDeveloperEntries(headline.developers ?? []).map((g) => g.entry)
 }
 
 function decodeLoose(value: string): string {
@@ -2335,28 +2618,51 @@ function decodeLoose(value: string): string {
 }
 
 export async function getDeveloperSummaryById(routeId: string) {
-  const developers = await getDeveloperList()
+  const headline = await fetchHeadline()
+  const groups = aggregateDeveloperEntries(headline.developers ?? [])
   // `route_id` is stored pre-percent-encoded for names with spaces/parens
   // (e.g. "Mistral AI" -> "Mistral%20AI"), but the incoming routeId arrives
-  // already decoded (routeIdFromSegments only round-trips %2F). Compare on the
-  // decoded form so those developers' detail pages resolve. Exact match is
-  // tried first as a fast path.
+  // already decoded (routeIdFromSegments only round-trips %2F). Match both
+  // canonical route_ids and every merged raw alias slug so legacy
+  // `/developers/<old-slug>` URLs (e.g. `/developers/meta-llama`) resolve.
   const target = decodeLoose(routeId)
-  const developer =
-    developers.find((entry) => entry.route_id === routeId) ??
-    developers.find((entry) => decodeLoose(entry.route_id) === target)
-  if (!developer) return null
+  const targetLower = target.trim().toLowerCase()
+  const targetNormalizedLower = normalizeDeveloperName(target).toLowerCase()
+
+  const group =
+    groups.find((g) => g.entry.route_id === routeId) ??
+    groups.find((g) => decodeLoose(g.entry.route_id) === target) ??
+    groups.find((g) => g.rawRouteIds.includes(routeId) || g.rawRouteIds.includes(target)) ??
+    groups.find(
+      (g) =>
+        g.entry.developer.toLowerCase() === targetLower ||
+        g.rawNames.some((n) => n.toLowerCase() === targetLower) ||
+        g.entry.developer.toLowerCase() === targetNormalizedLower,
+    )
+  if (!group) return null
+
+  const aliasSet = new Set<string>([
+    group.entry.developer.trim().toLowerCase(),
+    ...group.rawNames.map((n) => n.trim().toLowerCase()),
+  ])
+  for (const [aliasKey, canonicalName] of Object.entries(KNOWN_DEVELOPER_NAMES)) {
+    if (canonicalName.toLowerCase() === group.entry.developer.toLowerCase()) {
+      aliasSet.add(aliasKey.trim().toLowerCase())
+    }
+  }
+  const aliases = [...aliasSet].filter((a) => a.length > 0)
+  const placeholders = aliases.map(() => "?").join(", ")
 
   const modelRows = await readRows<Row>(
     `SELECT ${MODEL_CARD_COLUMNS}
      FROM models_view
-     WHERE developer = ?
+     WHERE lower(trim(developer)) IN (${placeholders})
      ORDER BY benchmarks_count DESC NULLS LAST, evaluations_count DESC NULLS LAST, model_name ASC`,
-    [developer.developer]
+    aliases
   )
 
   return {
-    ...developer,
+    ...group.entry,
     models: modelRows.map(finalizeModelCard),
   }
 }
@@ -2612,6 +2918,7 @@ export async function getBenchmarkIndex(): Promise<BenchmarkIndexPayload> {
 async function loadBenchmarkIndex(): Promise<BenchmarkIndexPayload> {
   const hasMerged = await hasMergedEvalsView()
   const caps = await evalResultsViewCapabilities()
+  const evalCols = await evalsViewColumns()
   // The headline rule keeps a model's losing judge panels and secondary
   // protocol arms out of the model counts and the saturation top five.
   // (A snapshot too old to carry `is_headline` is counted unfiltered: its
@@ -2622,6 +2929,12 @@ async function loadBenchmarkIndex(): Promise<BenchmarkIndexPayload> {
     `SELECT evaluation_id, composite_slug, composite_display_name, benchmark_id,
             is_slice, parent_benchmark_id, evaluation_name, canonical_display_name,
             derived_tags, models_count,
+            ${evalCols.has("metrics_count") ? "metrics_count" : "CAST(NULL AS INTEGER) AS metrics_count"},
+            ${evalCols.has("metric_names") ? "CAST(to_json(metric_names) AS VARCHAR) AS metric_names" : "CAST(NULL AS VARCHAR) AS metric_names"},
+            ${evalCols.has("top_score") ? "top_score" : "CAST(NULL AS DOUBLE) AS top_score"},
+            metric_config.min_score AS metric_min_score,
+            metric_config.max_score AS metric_max_score,
+            metric_config.lower_is_better AS metric_lower_is_better,
             CAST(to_json(evaluator_names) AS VARCHAR) AS evaluator_names,
             CAST(to_json(verified_evaluator_names) AS VARCHAR) AS verified_evaluator_names,
             json_extract_string(to_json(metric_config), '$.evaluation_description') AS metric_name,
@@ -2668,6 +2981,17 @@ async function loadBenchmarkIndex(): Promise<BenchmarkIndexPayload> {
     `SELECT COALESCE(r.parent_benchmark_id, r.benchmark_id) AS benchmark_id,
             COUNT(DISTINCT COALESCE(r.model_route_id, r.model_key)) AS models,
             COUNT(*) AS results,
+            COUNT(DISTINCT r.metric_id) AS distinct_metrics,
+            bool_or(regexp_matches(
+              COALESCE(r.metric_id, '') || ' ' || COALESCE(r.metric_display_name, '') || ' ' || COALESCE(r.metric_unit, ''),
+              '(cost|price|usd|[$]|dollar)',
+              'i'
+            )) AS has_cost_metric,
+            bool_or(regexp_matches(
+              COALESCE(r.metric_id, '') || ' ' || COALESCE(r.metric_display_name, '') || ' ' || COALESCE(r.metric_unit, ''),
+              '(latency|ttft|time[_ -]?to[_ -]?first|tokens?[_ -]?per[_ -]?second|tok/s|throughput|duration|(^|[^a-z])(ms|seconds?)([^a-z]|$))',
+              'i'
+            )) AS has_latency_metric,
             -- Release dates arrive as YYYY-MM-DD or as YYYY-MM.
             CAST(MAX(COALESCE(TRY_CAST(r.model_info.release_date AS DATE), TRY_CAST(r.model_info.release_date || '-01' AS DATE))) AS VARCHAR) AS newest_model_date,
             arg_max(r.model_info.name, COALESCE(TRY_CAST(r.model_info.release_date AS DATE), TRY_CAST(r.model_info.release_date || '-01' AS DATE))) AS newest_model_name,
@@ -2768,7 +3092,85 @@ async function loadBenchmarkIndex(): Promise<BenchmarkIndexPayload> {
   const strings = (value: unknown) =>
     asArray<unknown>(parseMaybeJson(value)).filter((v): v is string => typeof v === "string" && v.length > 0)
 
-  return buildBenchmarkIndex({
+  const costPattern = /(cost|price|usd|\$|dollar)/i
+  const latencyPattern =
+    /(latency|ttft|time[_ -]?to[_ -]?first|tokens?[_ -]?per[_ -]?second|tok\/s|throughput|duration|(?:^|[^a-z])(?:ms|seconds?)(?:[^a-z]|$))/i
+
+  const extraByBenchmark = new Map<
+    string,
+    {
+      metricsCount: number
+      hasCostMetric: boolean
+      hasLatencyMetric: boolean
+      topScore: number | null
+    }
+  >()
+
+  for (const row of resultRows) {
+    const id = asString(row.benchmark_id)
+    if (!id) continue
+    extraByBenchmark.set(id, {
+      metricsCount: asNumber(row.distinct_metrics, 0),
+      hasCostMetric: Boolean(row.has_cost_metric),
+      hasLatencyMetric: Boolean(row.has_latency_metric),
+      topScore: null,
+    })
+  }
+
+  for (const row of evalRows) {
+    if (row.is_slice) continue
+    const id = asString(row.benchmark_id)
+    if (!id) continue
+    const cur = extraByBenchmark.get(id) ?? {
+      metricsCount: 0,
+      hasCostMetric: false,
+      hasLatencyMetric: false,
+      topScore: null,
+    }
+    const evalMetricsCount = asNumber(row.metrics_count, 0)
+    if (evalMetricsCount > cur.metricsCount) cur.metricsCount = evalMetricsCount
+    const metricNames = strings(row.metric_names)
+    if (!cur.hasCostMetric && metricNames.some((n) => costPattern.test(n))) {
+      cur.hasCostMetric = true
+    }
+    if (!cur.hasLatencyMetric && metricNames.some((n) => latencyPattern.test(n))) {
+      cur.hasLatencyMetric = true
+    }
+    const minScore = optionalNumber(row.metric_min_score)
+    const maxScore = optionalNumber(row.metric_max_score)
+    const lowerIsBetter = Boolean(row.metric_lower_is_better)
+    const rawTop = optionalNumber(row.top_score)
+    if (
+      minScore === 0 &&
+      maxScore === 1 &&
+      !lowerIsBetter &&
+      rawTop != null &&
+      rawTop >= 0 &&
+      rawTop <= 1
+    ) {
+      cur.topScore = cur.topScore == null ? rawTop : Math.max(cur.topScore, rawTop)
+    }
+    extraByBenchmark.set(id, cur)
+  }
+
+  for (const row of saturationRows) {
+    const id = asString(row.benchmark_id)
+    const top = asArray<unknown>(parseMaybeJson(row.top)).filter(
+      (v): v is number => typeof v === "number" && Number.isFinite(v),
+    )
+    if (id && top.length > 0 && top[0] >= 0 && top[0] <= 1) {
+      const cur = extraByBenchmark.get(id) ?? {
+        metricsCount: 1,
+        hasCostMetric: false,
+        hasLatencyMetric: false,
+        topScore: null,
+      }
+      cur.topScore = top[0]
+      extraByBenchmark.set(id, cur)
+    }
+  }
+
+  const payload = buildBenchmarkIndex({
     asOf: await evalResultsSnapshotId(),
     evals: evalRows.map((row) => ({
       evaluation_id: asString(row.evaluation_id),
@@ -2837,6 +3239,21 @@ async function loadBenchmarkIndex(): Promise<BenchmarkIndexPayload> {
       size_from_card: Boolean(row.size_from_card),
     })),
   })
+
+  // Attach additive metric-capability & top-score hints onto each entry while
+  // staying strictly compatible with `BenchmarkIndexEntry`.
+  for (const entry of payload.entries) {
+    const extra = extraByBenchmark.get(entry.id)
+    if (!extra) continue
+    Object.assign(entry, {
+      metricsCount: Math.max(1, extra.metricsCount),
+      hasCostMetric: extra.hasCostMetric,
+      hasLatencyMetric: extra.hasLatencyMetric,
+      topScore: extra.topScore,
+    })
+  }
+
+  return payload
 }
 
 /**

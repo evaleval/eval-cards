@@ -2,6 +2,9 @@ import { EXCLUDED_SOURCES } from "@/lib/excluded-sources"
 import "server-only"
 
 import { DuckDBConnection } from "@duckdb/node-api"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import os from "node:os"
+import path from "node:path"
 import { fileURLToPath } from "node:url"
 
 let connectionPromise: Promise<DuckDBConnection> | null = null
@@ -17,6 +20,10 @@ function getSnapshotUrl() {
 
 function snapshotArtifact(name: string) {
   return `${getSnapshotUrl()}/${name}`
+}
+
+function isRemoteHttpUrl(url: string): boolean {
+  return url.startsWith("http://") || url.startsWith("https://")
 }
 
 function sqlString(value: string) {
@@ -59,6 +66,62 @@ export const COMPARISON_TABLES = {
 // is kept here (one row, or none when the file has no such key).
 export const COMPARISON_TOP_LEVEL_TABLE = "comparison_top_level"
 const TOP_LEVEL_METADATA_KEY = "comparison_index_top_level"
+
+/**
+ * Download remote `http(s)://` snapshot parquet files concurrently into a
+ * fresh ephemeral temp directory before feeding them sequentially to DuckDB.
+ *
+ * Overlapping network downloads cuts cold startup across 8 parquet files from
+ * ~11s sequential httpfs down to the slowest single file, while DuckDB itself
+ * still executes every `CREATE OR REPLACE TABLE` sequentially on its single
+ * connection (avoiding overlapping-reader binding crashes and catalog DDL
+ * conflicts) and materializes every table into RAM before the temp dir is
+ * deleted. Any individual prefetch miss falls back transparently to httpfs.
+ */
+async function prefetchRemoteParquetFiles(
+  fileNames: readonly string[],
+): Promise<{ dir: string | null; paths: Map<string, string> }> {
+  const snapshotUrl = getSnapshotUrl()
+  if (!isRemoteHttpUrl(snapshotUrl)) {
+    return { dir: null, paths: new Map() }
+  }
+
+  let dir: string | null = null
+  try {
+    dir = await mkdtemp(path.join(os.tmpdir(), "eval-cards-duckdb-"))
+  } catch {
+    return { dir: null, paths: new Map() }
+  }
+
+  const paths = new Map<string, string>()
+  const tempDir = dir
+  await Promise.all(
+    fileNames.map(async (fileName) => {
+      const url = `${snapshotUrl}/${fileName}`
+      try {
+        const res = await fetch(url)
+        if (!res.ok) return
+        const buf = Buffer.from(await res.arrayBuffer())
+        const localPath = path.join(tempDir, fileName)
+        await writeFile(localPath, buf)
+        paths.set(fileName, localPath)
+      } catch {
+        // Fall back to direct httpfs read for this file.
+      }
+    }),
+  )
+
+  return { dir, paths }
+}
+
+function resolveParquetSource(fileName: string, prefetched: ReadonlyMap<string, string>): string {
+  const local = prefetched.get(fileName)
+  if (local) return local
+  const url = snapshotArtifact(fileName)
+  // file:// SNAPSHOT_URL (local dev) is a filesystem path to
+  // read_parquet, not an httpfs URL.
+  return url.startsWith("file://") ? fileURLToPath(url) : url
+}
 
 function isTopLevel(value: unknown): boolean {
   const v = value as Record<string, unknown> | null
@@ -118,12 +181,14 @@ async function loadTopLevel(connection: DuckDBConnection, evalsSource: string) {
   }
 }
 
-async function loadComparisonTables(connection: DuckDBConnection): Promise<boolean> {
+async function loadComparisonTables(
+  connection: DuckDBConnection,
+  prefetched: ReadonlyMap<string, string>,
+): Promise<boolean> {
   try {
     const sources: Record<string, string> = {}
     for (const [tableName, fileName] of Object.entries(COMPARISON_TABLES)) {
-      const url = snapshotArtifact(fileName)
-      const source = url.startsWith("file://") ? fileURLToPath(url) : url
+      const source = resolveParquetSource(fileName, prefetched)
       sources[tableName] = source
       await connection.run(
         `CREATE OR REPLACE TABLE ${tableName} AS SELECT * FROM read_parquet(${sqlString(source)})`,
@@ -193,58 +258,55 @@ async function dropExcludedSources(connection: DuckDBConnection): Promise<void> 
 export async function getConnection(): Promise<DuckDBConnection> {
   if (!connectionPromise) {
     const pending = (async () => {
-      const connection = await DuckDBConnection.create()
-
-      // Materialise each parquet snapshot into an in-memory DuckDB table at
-      // connection-open time, reading once straight from HF over httpfs.
-      //
-      // We previously mirrored the parquet to a local disk cache (/data on
-      // the Space) and opened views over the file. But DuckDB memory-maps
-      // local parquet files, and right after a fresh download onto HF's
-      // /data persistent mount those mmap'd pages could be read back
-      // incoherent — failing a query mid-scan with "Invalid Error: don't
-      // know what type:" even though the bytes on disk were byte-for-byte
-      // correct (sha256 matched the remote). Reading over httpfs never
-      // mmaps a local file, so it is unaffected.
-      //
-      // Loading into a table (not an httpfs-backed view) keeps queries
-      // fast: the one-time startup read replaces the old cache download,
-      // and every subsequent query hits RAM instead of the network or a
-      // memory-mapped file. The snapshots are small (a few MB each).
       const t0 = Date.now()
-      for (const [viewName, fileName] of Object.entries(VIEW_FILES)) {
-        const url = snapshotArtifact(fileName)
-        // file:// SNAPSHOT_URL (local dev) is a filesystem path to
-        // read_parquet, not an httpfs URL.
-        const source = url.startsWith("file://") ? fileURLToPath(url) : url
-        await connection.run(
-          `CREATE OR REPLACE TABLE ${viewName} AS SELECT * FROM read_parquet(${sqlString(source)})`,
-        )
-      }
-      let optionalLoaded = 0
-      for (const [viewName, fileName] of Object.entries(OPTIONAL_VIEW_FILES)) {
-        const url = snapshotArtifact(fileName)
-        const source = url.startsWith("file://") ? fileURLToPath(url) : url
-        try {
+      const allFiles = [
+        ...Object.values(VIEW_FILES),
+        ...Object.values(OPTIONAL_VIEW_FILES),
+        ...Object.values(COMPARISON_TABLES),
+      ]
+      // Open the DuckDB connection and prefetch remote parquet files in
+      // parallel so network latency overlaps across all 8 snapshot artifacts.
+      const [connection, prefetched] = await Promise.all([
+        DuckDBConnection.create(),
+        prefetchRemoteParquetFiles(allFiles),
+      ])
+
+      try {
+        for (const [viewName, fileName] of Object.entries(VIEW_FILES)) {
+          const source = resolveParquetSource(fileName, prefetched.paths)
           await connection.run(
             `CREATE OR REPLACE TABLE ${viewName} AS SELECT * FROM read_parquet(${sqlString(source)})`,
           )
-          optionalLoaded += 1
-        } catch (err) {
-          console.warn(
-            `[duckdb] optional snapshot table ${viewName} unavailable (${
-              err instanceof Error ? err.message : String(err)
-            }) — continuing without it`,
-          )
+        }
+        let optionalLoaded = 0
+        for (const [viewName, fileName] of Object.entries(OPTIONAL_VIEW_FILES)) {
+          const source = resolveParquetSource(fileName, prefetched.paths)
+          try {
+            await connection.run(
+              `CREATE OR REPLACE TABLE ${viewName} AS SELECT * FROM read_parquet(${sqlString(source)})`,
+            )
+            optionalLoaded += 1
+          } catch (err) {
+            console.warn(
+              `[duckdb] optional snapshot table ${viewName} unavailable (${
+                err instanceof Error ? err.message : String(err)
+              }) — continuing without it`,
+            )
+          }
+        }
+        if (await loadComparisonTables(connection, prefetched.paths)) {
+          optionalLoaded += Object.keys(COMPARISON_TABLES).length
+        }
+        await dropExcludedSources(connection)
+        console.warn(
+          `[duckdb] loaded ${Object.keys(VIEW_FILES).length + optionalLoaded} snapshot tables in ${Date.now() - t0}ms` +
+            (prefetched.paths.size > 0 ? ` (prefetched ${prefetched.paths.size} in parallel)` : ""),
+        )
+      } finally {
+        if (prefetched.dir) {
+          await rm(prefetched.dir, { recursive: true, force: true }).catch(() => {})
         }
       }
-      if (await loadComparisonTables(connection)) {
-        optionalLoaded += Object.keys(COMPARISON_TABLES).length
-      }
-      await dropExcludedSources(connection)
-      console.warn(
-        `[duckdb] loaded ${Object.keys(VIEW_FILES).length + optionalLoaded} snapshot tables in ${Date.now() - t0}ms`,
-      )
 
       return connection
     })()

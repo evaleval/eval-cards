@@ -8,6 +8,14 @@ import { areaColor, type AreaId } from "@/lib/benchmark-areas"
 
 export type LifecycleStatus = "In use" | "Fading" | "Dropped"
 
+export interface LifecycleLeader {
+  model: string
+  developer: string | null
+}
+
+/** Compact run-length encoded leader stretch: `[startMonth, endMonth, leaderCatalogIndex]`. */
+export type LifecycleLeaderRun = [start: number, end: number, leaderIndex: number]
+
 export interface LifecycleRow {
   id: string
   /** Position in the default order: newest models first, then popularity. */
@@ -22,8 +30,13 @@ export interface LifecycleRow {
   /** Per month: best score any model released up to then reached (0–1);
    *  null before the first report. */
   best: Array<number | null>
-  /** Per month: the model holding that best score, and who made it. */
-  leaders: Array<{ model: string; developer: string | null } | null>
+  /** Per month: the model holding that best score, and who made it.
+   *  Optional when `leaderRuns` (+ `leaderCatalog`) or `reigns` is provided. */
+  leaders?: Array<LifecycleLeader | null>
+  /** Deduplicated run-length encoded leader stretches indexing `leaderCatalog`. */
+  leaderRuns?: LifecycleLeaderRun[]
+  /** Inline run-length encoded leader stretches. */
+  reigns?: Reign[]
   /** Month index a model first reached 85% / 95%; -1 = before the chart
    *  starts; null = never. */
   passed85: number | null
@@ -43,7 +56,7 @@ function monthLabel(month: string): string {
   return d.toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" })
 }
 
-interface Reign {
+export interface Reign {
   start: number
   end: number
   model: string
@@ -51,15 +64,54 @@ interface Reign {
 }
 
 /** Stretches of months one model stayed on top. */
-function reignsOf(row: LifecycleRow): Reign[] {
+export function reignsOf(row: LifecycleRow, leaderCatalog?: readonly LifecycleLeader[]): Reign[] {
+  if (row.leaderRuns && leaderCatalog) {
+    const out: Reign[] = []
+    for (const [start, end, idx] of row.leaderRuns) {
+      const leader = leaderCatalog[idx]
+      if (!leader) continue
+      out.push({ start, end, model: leader.model, developer: leader.developer })
+    }
+    return out
+  }
+  if (row.reigns) {
+    return row.reigns
+  }
   const out: Reign[] = []
-  row.leaders.forEach((leader, i) => {
+  ;(row.leaders ?? []).forEach((leader, i) => {
     if (!leader) return
     const last = out[out.length - 1]
     if (last && last.model === leader.model) last.end = i
     else out.push({ start: i, end: i, model: leader.model, developer: leader.developer })
   })
   return out
+}
+
+/** Leader at a specific month index, supporting both compact runs and legacy `leaders`. */
+export function leaderAt(
+  row: LifecycleRow,
+  monthIndex: number,
+  leaderCatalog?: readonly LifecycleLeader[],
+): LifecycleLeader | null {
+  if (row.leaders) {
+    return row.leaders[monthIndex] ?? null
+  }
+  if (row.leaderRuns && leaderCatalog) {
+    for (const [start, end, idx] of row.leaderRuns) {
+      if (monthIndex >= start && monthIndex <= end) {
+        return leaderCatalog[idx] ?? null
+      }
+    }
+    return null
+  }
+  if (row.reigns) {
+    for (const reign of row.reigns) {
+      if (monthIndex >= reign.start && monthIndex <= reign.end) {
+        return { model: reign.model, developer: reign.developer }
+      }
+    }
+  }
+  return null
 }
 
 /** How many benchmarks the chart opens with. */
@@ -93,7 +145,15 @@ function ridgePath(values: number[]): { area: string; line: string } {
  * a shared crosshair that reads every row at the hovered month, and
  * controls for what the height means, which rows show and their order.
  */
-export function LifecycleChart({ months, rows }: { months: string[]; rows: LifecycleRow[] }) {
+export function LifecycleChart({
+  months,
+  rows,
+  leaderCatalog,
+}: {
+  months: string[]
+  rows: LifecycleRow[]
+  leaderCatalog?: LifecycleLeader[]
+}) {
   const [measure, setMeasure] = useState<Measure>("best")
   const [sort, setSort] = useState<SortKey>("first")
   // The chart opens on a curated set and the reader adds to it, rather
@@ -321,16 +381,22 @@ export function LifecycleChart({ months, rows }: { months: string[]; rows: Lifec
                     <path d={line} fill="none" stroke={color} strokeWidth="1.5" vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
                   </svg>
 
-                  {row.passed85 != null && row.passed85 >= 0 && (
-                    <span className="life-mark" style={{ left: `${xPct(row.passed85)}%`, bottom: `${markY(row, row.passed85)}%` }} title={`First 85%: ${monthLabel(months[row.passed85])}${row.leaders[row.passed85] ? `, by ${row.leaders[row.passed85]!.model}` : ""}`}>
-                      85
-                    </span>
-                  )}
-                  {row.passed95 != null && row.passed95 >= 0 && row.passed95 !== row.passed85 && (
-                    <span className="life-mark hi" style={{ left: `${xPct(row.passed95)}%`, bottom: `${markY(row, row.passed95)}%` }} title={`First 95%: ${monthLabel(months[row.passed95])}${row.leaders[row.passed95] ? `, by ${row.leaders[row.passed95]!.model}` : ""}`}>
-                      95
-                    </span>
-                  )}
+                  {row.passed85 != null && row.passed85 >= 0 && (() => {
+                    const leader85 = leaderAt(row, row.passed85, leaderCatalog)
+                    return (
+                      <span className="life-mark" style={{ left: `${xPct(row.passed85)}%`, bottom: `${markY(row, row.passed85)}%` }} title={`First 85%: ${monthLabel(months[row.passed85])}${leader85 ? `, by ${leader85.model}` : ""}`}>
+                        85
+                      </span>
+                    )
+                  })()}
+                  {row.passed95 != null && row.passed95 >= 0 && row.passed95 !== row.passed85 && (() => {
+                    const leader95 = leaderAt(row, row.passed95, leaderCatalog)
+                    return (
+                      <span className="life-mark hi" style={{ left: `${xPct(row.passed95)}%`, bottom: `${markY(row, row.passed95)}%` }} title={`First 95%: ${monthLabel(months[row.passed95])}${leader95 ? `, by ${leader95.model}` : ""}`}>
+                        95
+                      </span>
+                    )
+                  })()}
                   {hoverMonth != null && hv != null && (row.models[hoverMonth] > 0 || measure === "best") && (
                     <span
                       className="life-point"
@@ -342,7 +408,7 @@ export function LifecycleChart({ months, rows }: { months: string[]; rows: Lifec
                   // Who held the best score, and for how long. A new name
                   // starts where a model beat the standing record.
                   <div className="life-reigns">
-                    {reignsOf(row).map((reign, i) => {
+                    {reignsOf(row, leaderCatalog).map((reign, i) => {
                       const current = hoverMonth != null && hoverMonth >= reign.start && hoverMonth <= reign.end
                       return (
                         <span
@@ -396,20 +462,26 @@ export function LifecycleChart({ months, rows }: { months: string[]; rows: Lifec
                 ? " · no model has reached 85%"
                 : focusRow.passed85 < 0
                   ? " · passed 85% before 2023"
-                  : ` · first 85% in ${monthLabel(months[focusRow.passed85])}${focusRow.leaders[focusRow.passed85] ? ` by ${focusRow.leaders[focusRow.passed85]!.model}` : ""}`}
-              {hoverMonth != null && (
-                <>
-                  {" "}· {monthLabel(months[hoverMonth])}: {focusRow.models[hoverMonth]}{" "}
-                  {focusRow.models[hoverMonth] === 1 ? "model" : "models"}, best so far{" "}
-                  {focusRow.best[hoverMonth] != null ? `${(focusRow.best[hoverMonth]! * 100).toFixed(1)}%` : "—"}
-                  {focusRow.leaders[hoverMonth] && (
-                    <>
-                      {" "}held by <strong>{focusRow.leaders[hoverMonth]!.model}</strong>
-                      {focusRow.leaders[hoverMonth]!.developer ? ` (${focusRow.leaders[hoverMonth]!.developer})` : ""}
-                    </>
-                  )}
-                </>
-              )}
+                  : ` · first 85% in ${monthLabel(months[focusRow.passed85])}${(() => {
+                      const leader85 = leaderAt(focusRow, focusRow.passed85, leaderCatalog)
+                      return leader85 ? ` by ${leader85.model}` : ""
+                    })()}`}
+              {hoverMonth != null && (() => {
+                const hoverLeader = leaderAt(focusRow, hoverMonth, leaderCatalog)
+                return (
+                  <>
+                    {" "}· {monthLabel(months[hoverMonth])}: {focusRow.models[hoverMonth]}{" "}
+                    {focusRow.models[hoverMonth] === 1 ? "model" : "models"}, best so far{" "}
+                    {focusRow.best[hoverMonth] != null ? `${(focusRow.best[hoverMonth]! * 100).toFixed(1)}%` : "—"}
+                    {hoverLeader && (
+                      <>
+                        {" "}held by <strong>{hoverLeader.model}</strong>
+                        {hoverLeader.developer ? ` (${hoverLeader.developer})` : ""}
+                      </>
+                    )}
+                  </>
+                )
+              })()}
             </span>
           </>
         ) : (

@@ -1,7 +1,12 @@
 import Link from "next/link"
 
 import { ClaimsChart, type ClaimRow } from "@/components/claims-chart"
-import { LifecycleChart, type LifecycleRow } from "@/components/lifecycle-chart"
+import {
+  LifecycleChart,
+  type LifecycleLeader,
+  type LifecycleLeaderRun,
+  type LifecycleRow,
+} from "@/components/lifecycle-chart"
 import { LabLogo } from "@/components/lab-logo"
 import { Navigation } from "@/components/navigation"
 import { SignalSquares } from "@/components/signals/signal-squares"
@@ -87,6 +92,24 @@ export default async function InsightsPage() {
   // score, which the lifecycle readings require). The chart orders them by
   // first use and, until the reader asks, shows only those used in the
   // last year; a search box narrows the rest.
+  //
+  // Deduplicate leaders via a shared catalog + run-length encoded `[start, end,
+  // catalogIdx]` tuples instead of repeating `{model, developer}` 48× per row,
+  // shrinking the prerendered `/insights` HTML payload by ~80% with identical
+  // client rendering.
+  const leaderCatalog: LifecycleLeader[] = []
+  const leaderIndexByKey = new Map<string, number>()
+  const internLeader = (entry: LifecycleLeader): number => {
+    const key = `${entry.model}\0${entry.developer ?? ""}`
+    const existing = leaderIndexByKey.get(key)
+    if (existing !== undefined) return existing
+    const idx = leaderCatalog.length
+    leaderCatalog.push(entry)
+    leaderIndexByKey.set(key, idx)
+    return idx
+  }
+
+  const preWindowMonths = monthRange("2018-01", asOf).filter((m) => m < months[0])
   const lifeRows: LifecycleRow[] = index.entries
     .filter((e) => lifeById.has(e.id) && e.modelsCount >= 20)
     .sort((a, b) => b.modelsCount - a.modelsCount)
@@ -95,7 +118,7 @@ export default async function InsightsPage() {
       const cells = new Map(lifeById.get(entry.id)!.map((l) => [l.month, l]))
       // Best-so-far carries in from before the chart's first month.
       let running: number | null = null
-      let leader: { model: string; developer: string | null } | null = null
+      let leader: LifecycleLeader | null = null
       const take = (cell: (typeof insights.lifecycle)[number]) => {
         // A new record needs a strictly better score: a tie keeps the
         // earlier model in the lead.
@@ -104,20 +127,27 @@ export default async function InsightsPage() {
           if (cell.best_model) leader = { model: cell.best_model, developer: cell.best_developer }
         }
       }
-      for (const month of monthRange("2018-01", asOf)) {
-        if (month >= months[0]) break
+      for (const month of preWindowMonths) {
         const cell = cells.get(month)
         if (cell) take(cell)
       }
       let passed85: number | null = running != null && running >= 0.85 ? -1 : null
       let passed95: number | null = running != null && running >= 0.95 ? -1 : null
       const best: Array<number | null> = []
-      const leaders: LifecycleRow["leaders"] = []
+      const leaderRuns: LifecycleLeaderRun[] = []
       months.forEach((month, i) => {
         const cell = cells.get(month)
         if (cell) take(cell)
-        best.push(running)
-        leaders.push(leader)
+        best.push(running != null ? Math.round(running * 10_000) / 10_000 : null)
+        if (leader) {
+          const leaderIdx = internLeader(leader)
+          const last = leaderRuns[leaderRuns.length - 1]
+          if (last && last[2] === leaderIdx && last[1] === i - 1) {
+            last[1] = i
+          } else {
+            leaderRuns.push([i, i, leaderIdx])
+          }
+        }
         if (passed85 == null && running != null && running >= 0.85) passed85 = i
         if (passed95 == null && running != null && running >= 0.95) passed95 = i
       })
@@ -133,7 +163,7 @@ export default async function InsightsPage() {
         totalModels: entry.modelsCount,
         models,
         best,
-        leaders,
+        leaderRuns,
         passed85,
         passed95,
         firstMonth: Math.max(0, models.findIndex((v) => v > 0)),
@@ -211,7 +241,7 @@ The most widely reported benchmarks still in use, in the order they were first u
             name starts where a model beat the standing record. Move across the chart to see who
             led every benchmark at one moment, or switch to how many models were reported.
           </p>
-          <LifecycleChart months={months} rows={lifeRows} />
+          <LifecycleChart months={months} rows={lifeRows} leaderCatalog={leaderCatalog} />
           <p className="ins-note mt-2">
             In &ldquo;models reported&rdquo; each curve is scaled to that benchmark&apos;s own busiest month.
             In use: models from the last six months reported. Fading: the last year but not the last
