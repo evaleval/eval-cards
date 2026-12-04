@@ -57,7 +57,6 @@ export default function AboutPage() {
 
       <main className="ee-page-shell">
         <PageHeader
-          eyebrow="About & documentation"
           title="A reporting layer for AI evaluations"
           description={
             <>

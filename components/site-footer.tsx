@@ -10,7 +10,15 @@ export function SiteFooter() {
   return (
     <footer className="border-t border-[color:var(--border-soft)] bg-[color:var(--bg-warm)]">
       <div className="mx-auto flex w-full max-w-[96rem] flex-col gap-3 px-4 py-6 sm:flex-row sm:items-center sm:justify-between sm:px-8">
-        <span className="font-mono text-[11px] uppercase tracking-[0.12em] text-[color:var(--fg-subtle)]">
+        <span className="inline-flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.12em] text-[color:var(--fg-subtle)]">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/branding/evaleval-mark.svg"
+            alt=""
+            width={18}
+            height={18}
+            className="h-[18px] w-[18px] shrink-0"
+          />
           Evaluation Cards · EvalEval Coalition
         </span>
         <nav className="flex flex-wrap items-center gap-x-5 gap-y-2 font-mono text-[11px] uppercase tracking-[0.12em] text-[color:var(--fg-muted)]">

@@ -529,7 +529,6 @@ export default function ModelsPage() {
       <main className="ee-page-shell">
         <PageHeader
           variant="compact"
-          eyebrow={groupByDeveloper ? "Directory · Developer index" : "Directory · Model index"}
           title={groupByDeveloper ? "Model developers" : "Models"}
           description={
             groupByDeveloper

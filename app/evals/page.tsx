@@ -413,11 +413,6 @@ function EvalsPageInner() {
       <main className="ee-page-shell">
         <PageHeader
           variant="compact"
-          eyebrow={
-            tab === "evaluators"
-              ? "Directory · Reporting organizations"
-              : "Directory · Benchmark index"
-          }
           title={tab === "evaluators" ? "Evaluators" : "Benchmarks"}
           description={
             tab === "evaluators"
