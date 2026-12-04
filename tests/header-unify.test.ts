@@ -2,9 +2,18 @@ import fs from "node:fs"
 import path from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
+
+let mockPathname = "/"
+
+vi.mock("next/navigation", async () => ({
+  ...(await import("./next-navigation-stub")),
+  usePathname: () => mockPathname,
+}))
 
 import { PageHeader } from "@/components/page-header"
+import { QuickStartProvider } from "@/components/quick-start"
+import { SiteFooter } from "@/components/site-footer"
 
 const ROOT = process.cwd()
 
@@ -185,5 +194,82 @@ describe("Top-level navigation & 5-tab header/shell unification", () => {
     expect(markSvg).not.toContain("<text")
     expect(markSvg).not.toContain("<image")
     expect(markSvg).not.toContain("#FFFFFF")
+  })
+})
+
+describe("Refreshed EvalEval editorial SiteFooter", () => {
+  afterEach(() => {
+    mockPathname = "/"
+  })
+
+  it("renders the editorial brand column, 3 structured link columns, and compact provenance bottom bar", () => {
+    mockPathname = "/"
+    const html = renderToStaticMarkup(
+      createElement(QuickStartProvider, null, createElement(SiteFooter)),
+    )
+
+    expect(html).toContain('class="ee-footer"')
+    expect(html).toContain('class="ee-footer-inner"')
+    expect(html).toContain('class="ee-footer-main"')
+    expect(html).toContain('class="ee-footer-columns"')
+    expect(html).toContain('class="ee-footer-bottom"')
+    expect(html).toContain("/branding/evalcards-logo-light.png")
+    expect(html).toContain("/branding/evalcards-logo-dark.png")
+    expect(html).toContain('alt="Eval Cards"')
+    expect(html).toContain("EvalEval Coalition")
+    expect(html).toContain("Explore")
+    expect(html).toContain("Open Data &amp; Docs")
+    expect(html).toContain("Community")
+
+    // Every original link and action is preserved
+    for (const href of [
+      "/",
+      "/models",
+      "/evals",
+      "/insights",
+      "/about",
+      "/about#guides",
+      "/about#how-to-contribute",
+      "/about#how-to-cite",
+      "/about#feedback",
+      "/help/how-signals-are-computed",
+      "https://evalevalai.com/",
+      "https://evalevalai.com/every_eval_ever/",
+      "https://huggingface.co/datasets/evaleval/EEE_datastore",
+      "https://huggingface.co/datasets/evaleval/card_backend",
+      "https://arxiv.org/abs/2606.09809",
+      "https://github.com/evaleval/eval-cards",
+      "https://github.com/evaleval/every_eval_ever",
+      "https://changemap.co/evaleval/evalcards/",
+    ]) {
+      expect(html, `footer should link to ${href}`).toContain(`href="${href}"`)
+    }
+    expect(html).toContain("Replay intro")
+
+    // Every external anchor opens safely in a new tab
+    const externalAnchors = html.match(/<a\b[^>]*href="https:\/\/[^"]*"[^>]*>/g) ?? []
+    expect(externalAnchors.length).toBeGreaterThanOrEqual(8)
+    for (const tag of externalAnchors) {
+      expect(tag).toContain('target="_blank"')
+      expect(tag).toContain('rel="noopener noreferrer"')
+    }
+  })
+
+  it("does not render the full site footer on /embed/* routes", () => {
+    for (const embedPath of ["/embed/signals", "/embed/insights/cost-frontier", "/embed/eval/distribution/hle"]) {
+      mockPathname = embedPath
+      const html = renderToStaticMarkup(
+        createElement(QuickStartProvider, null, createElement(SiteFooter)),
+      )
+      expect(html, `SiteFooter should suppress itself on ${embedPath}`).toBe("")
+    }
+  })
+
+  it("defines aligned .ee-footer* styles in app/globals.css on the 96rem shell", () => {
+    const css = readProjectFile("app/globals.css")
+    expect(css).toMatch(/\.ee-footer\s*\{[^}]*background:\s*var\(--bg-surface\)/)
+    expect(css).toMatch(/\.ee-footer-inner\s*\{[^}]*max-width:\s*96rem/)
+    expect(css).toMatch(/\.ee-footer-columns\s*\{[^}]*minmax\(0,\s*1fr\)/)
+    expect(css).toMatch(/\.ee-footer-bottom\s*\{[^}]*border-top:\s*1px solid var\(--border-soft\)/)
   })
 })

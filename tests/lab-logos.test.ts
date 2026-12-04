@@ -199,7 +199,10 @@ describe("organization & lab logo registry", () => {
     expect(monogramFor("CapArena")).toBe("CA")
   })
 
-  it("uses local /branding/evaleval-mark.svg and /logo-square.png for nav, footer, embed, and favicon instead of external evalevalai.com image URLs", () => {
+  it("uses local Eval Cards light/dark lockups across nav, footer, and embed plus local square mark/favicon without hotlinking evalevalai.com", () => {
+    expect(existsSync(join(ROOT, "public", "branding", "evalcards-logo-light.png"))).toBe(true)
+    expect(existsSync(join(ROOT, "public", "branding", "evalcards-logo-dark.png"))).toBe(true)
+    expect(existsSync(join(ROOT, "public", "logo-horizontal.png"))).toBe(true)
     expect(existsSync(join(ROOT, "public", "branding", "evaleval-mark.svg"))).toBe(true)
     expect(existsSync(join(ROOT, "public", "logo-square.png"))).toBe(true)
 
@@ -207,11 +210,13 @@ describe("organization & lab logo registry", () => {
       "components/navigation.tsx",
       "components/site-footer.tsx",
       "app/embed/layout.tsx",
-      "app/layout.tsx",
     ]) {
       const content = readFileSync(join(ROOT, relPath), "utf8")
-      expect(content, `${relPath} should reference /branding/evaleval-mark.svg`).toContain(
-        "/branding/evaleval-mark.svg",
+      expect(content, `${relPath} should reference /branding/evalcards-logo-light.png`).toContain(
+        "/branding/evalcards-logo-light.png",
+      )
+      expect(content, `${relPath} should reference /branding/evalcards-logo-dark.png`).toContain(
+        "/branding/evalcards-logo-dark.png",
       )
       expect(content, `${relPath} should not hotlink external evalevalai.com logo-square.png`).not.toContain(
         "https://evalevalai.com/assets/img/logo-square.png",
@@ -219,6 +224,8 @@ describe("organization & lab logo registry", () => {
     }
 
     const layoutContent = readFileSync(join(ROOT, "app/layout.tsx"), "utf8")
+    expect(layoutContent).toContain("/branding/evaleval-mark.svg")
     expect(layoutContent).toContain("/logo-square.png")
+    expect(layoutContent).not.toContain("https://evalevalai.com/assets/img/logo-square.png")
   })
 })

@@ -54,15 +54,23 @@ export function Navigation() {
     <>
       <header className="ec-topbar motion-academic-enter-soft">
         <div className="ec-topbar-inner">
-          <Link href="/" className="ec-brand">
+          <Link href="/" className="ec-brand" aria-label="Eval Cards home">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
-              src="/branding/evaleval-mark.svg"
-              alt=""
-              className="ec-brand-mark-img h-7 w-7 shrink-0"
-              width={28}
-              height={28}
+              src="/branding/evalcards-logo-light.png"
+              alt="Eval Cards"
+              width={864}
+              height={355}
+              className="ec-brand-logo block dark:hidden"
             />
-            <span>Evaluation Cards</span>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/branding/evalcards-logo-dark.png"
+              alt="Eval Cards"
+              width={864}
+              height={355}
+              className="ec-brand-logo hidden dark:block"
+            />
             <span className="ec-brand-sub hidden lg:inline">Beta · EvalEval</span>
           </Link>
 
