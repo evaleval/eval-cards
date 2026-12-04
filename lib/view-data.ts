@@ -7,6 +7,7 @@ import { fetchCollectionContext, fetchCollections, fetchHeadline, fetchOrganizat
 import { groupEvalsByEvaluator, type EvaluatorGroup } from "@/lib/evaluators"
 import { KNOWN_DEVELOPER_NAMES, normalizeDeveloperName } from "@/lib/known-developers"
 import { cleanModelDisplayName, inferMissingDeveloper } from "@/lib/model-display-name"
+import { resolveOpenModelParamsBillions } from "@/lib/model-params"
 import { isMergedEvalId } from "@/lib/utils"
 import { harmonizeUnboundedScales, PUBLISHED_TOTAL_MAX } from "@/lib/merged-adapter"
 import {
@@ -541,11 +542,20 @@ function finalizeModelCard(row: Row): EvaluationCardData {
   const cleanedName = rawName ? cleanModelDisplayName(rawName, developer) : row.model_name
   const rawCanonical = optionalString(row.canonical_model_name)
   const cleanedCanonical = rawCanonical ? cleanModelDisplayName(rawCanonical, developer) : row.canonical_model_name
+  const resolvedParams = resolveOpenModelParamsBillions({
+    paramsBillions: row.params_billions,
+    openWeights: row.open_weights,
+    modelId: optionalString(row.model_id),
+    modelKey: modelKeyOrId,
+    modelName: rawName,
+    canonicalModelName: rawCanonical,
+  })
   return {
     ...row,
     ...(developer !== undefined ? { developer } : {}),
     ...(cleanedName !== undefined ? { model_name: cleanedName } : {}),
     ...(cleanedCanonical !== undefined ? { canonical_model_name: cleanedCanonical } : {}),
+    ...(resolvedParams !== null && row.params_billions == null ? { params_billions: resolvedParams } : {}),
     tags: coerceTags(row.tags),
     tag_stats: coerceTagStats(row.tag_stats),
   } as EvaluationCardData
@@ -558,11 +568,20 @@ function finalizeModelCardLite(row: Row): EvaluationCardData {
   const cleanedName = rawName ? cleanModelDisplayName(rawName, developer) : row.model_name
   const rawCanonical = optionalString(row.canonical_model_name)
   const cleanedCanonical = rawCanonical ? cleanModelDisplayName(rawCanonical, developer) : row.canonical_model_name
+  const resolvedParams = resolveOpenModelParamsBillions({
+    paramsBillions: row.params_billions,
+    openWeights: row.open_weights,
+    modelId: optionalString(row.model_id),
+    modelKey: modelKeyOrId,
+    modelName: rawName,
+    canonicalModelName: rawCanonical,
+  })
   return {
     ...row,
     ...(developer !== undefined ? { developer } : {}),
     ...(cleanedName !== undefined ? { model_name: cleanedName } : {}),
     ...(cleanedCanonical !== undefined ? { canonical_model_name: cleanedCanonical } : {}),
+    ...(resolvedParams !== null && row.params_billions == null ? { params_billions: resolvedParams } : {}),
     tags: coerceTags(row.tags),
     tag_stats: coerceTagStats(row.tag_stats),
     // Keep required array slots present as empty arrays so legacy consumers
@@ -664,6 +683,14 @@ function modelInfoFromModelRow(row: Row): ModelInfo {
   const id = asString(row.model_key ?? row.model_id ?? row.id ?? row.route_id, "unknown-model")
   const developer = inferMissingDeveloper(optionalString(row.developer), id)
   const rawName = asString(row.model_name ?? row.model_family_name ?? row.model_id ?? row.model_key, "Unknown model")
+  const resolvedParams = resolveOpenModelParamsBillions({
+    paramsBillions: row.params_billions,
+    openWeights: row.open_weights,
+    modelId: optionalString(row.model_id),
+    modelKey: id,
+    modelName: optionalString(row.model_name),
+    canonicalModelName: optionalString(row.canonical_model_name),
+  })
   return {
     name: cleanModelDisplayName(rawName, developer) || rawName,
     id,
@@ -675,7 +702,7 @@ function modelInfoFromModelRow(row: Row): ModelInfo {
     release_date: optionalString(row.release_date),
     model_url: optionalString(row.model_url),
     additional_details: {
-      params_billions: row.params_billions,
+      params_billions: resolvedParams ?? row.params_billions,
     },
     modalities: {
       input: asArray<string>(row.input_modalities),
