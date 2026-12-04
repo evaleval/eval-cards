@@ -946,6 +946,37 @@
   gap: 5px;
 }
 
+/* Combined "Additional details" cell for collapsed sparse protocol columns */
+.ec-additional-details {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: 260px;
+}
+
+.ec-detail-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  padding: 1px 6px;
+  border: 1px solid var(--border-soft);
+  border-radius: 3px;
+  background: var(--bg-warm);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.ec-detail-chip-k {
+  color: var(--fg-subtle);
+}
+
+.ec-detail-chip-v {
+  color: var(--fg);
+  font-weight: 500;
+}
+
 /* --------------------------------------------------------------------------
    6. Model Detail: 4-Column Small-Multiples Vertical Comparison Bar Grid
    -------------------------------------------------------------------------- */

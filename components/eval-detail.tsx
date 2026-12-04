@@ -87,8 +87,10 @@ import {
   compareProtocolTuples,
   declaredAxisKeys,
   declaredKeysOf,
+  formatProtocolValue,
   protocolFilterOptions,
   protocolValueId,
+  protocolValueTitle,
   hasProtocolPointRow,
   isStudyProtocolRow,
   readProtocolAxis,
@@ -731,11 +733,43 @@ function SliceSelector({
 
 export const SPARSE_PROTOCOL_COLUMN_THRESHOLD = 0.15
 
+export interface AdditionalDetailItem {
+  key: string
+  label: string
+  value: string
+  title: string
+}
+
 /**
- * Split optional protocol columns into visible vs sparse (<15% populated rows
- * or <2 populated rows on multi-row tables). Dedicated tiny per-source study
- * tables where every row explicitly reads "Not reported" stay visible, and any
- * column with an active filter or sort is always kept visible.
+ * Collect non-empty `Label: value` items for the combined "Additional details"
+ * leaderboard cell from collapsed sparse protocol columns.
+ */
+export function buildAdditionalDetailsItems(
+  columns: readonly ProtocolColumn[],
+  readForColumn: (column: ProtocolColumn) => { text: string; title?: string } | null,
+): AdditionalDetailItem[] {
+  const items: AdditionalDetailItem[] = []
+  for (const column of columns) {
+    const res = readForColumn(column)
+    if (!res || !res.text) continue
+    items.push({
+      key: column.key,
+      label: column.label,
+      value: res.text,
+      title: res.title ?? `${column.label}: ${res.text}`,
+    })
+  }
+  return items
+}
+
+/**
+ * Split optional protocol columns into:
+ * - `visible`: well-populated columns (>=15% fill and >=2 rows on multi-row tables),
+ *   columns with an active filter/sort, or tiny dedicated per-source unreported budgets.
+ * - `sparse`: partially-populated columns (0% < fill < 15%, or 1 populated row on >=4-row
+ *   tables). When >=2 sparse columns exist and are collapsed, they combine into one
+ *   "Additional details" column; users can still expand them into separate columns.
+ * - `empty`: 0%-populated columns, excluded from both "Additional details" and the table.
  */
 export function partitionSparseProtocolColumns(
   columns: readonly ProtocolColumn[],
@@ -748,13 +782,15 @@ export function partitionSparseProtocolColumns(
 ): {
   visible: ProtocolColumn[]
   sparse: ProtocolColumn[]
+  empty: ProtocolColumn[]
 } {
   const total = rows.length
   if (total === 0 || columns.length === 0) {
-    return { visible: [...columns], sparse: [] }
+    return { visible: [...columns], sparse: [], empty: [] }
   }
   const visible: ProtocolColumn[] = []
   const sparse: ProtocolColumn[] = []
+  const empty: ProtocolColumn[] = []
   for (const col of columns) {
     if (opts.alwaysVisibleKeys?.has(col.key)) {
       visible.push(col)
@@ -770,6 +806,10 @@ export function partitionSparseProtocolColumns(
     const fillRatio = nonEmpty / total
     const isDedicatedUnreportedBudget =
       !opts.isMergedView && total < 10 && nonEmpty === 0 && notApplicable === 0
+    if (nonEmpty === 0 && !isDedicatedUnreportedBudget) {
+      empty.push(col)
+      continue
+    }
     const isTooFewRows = total >= 4 && nonEmpty < 2
     const isSparse =
       !isDedicatedUnreportedBudget &&
@@ -780,7 +820,7 @@ export function partitionSparseProtocolColumns(
       visible.push(col)
     }
   }
-  return { visible, sparse }
+  return { visible, sparse, empty }
 }
 
 function getParamsBillionsFromModelInfo(modelInfo: ModelResultForBenchmark["model_info"]) {
@@ -2443,9 +2483,21 @@ export function EvalDetail({
     [protocolColumns, leaderboardRows, protocolReading, summary.merged_view, activeProtocolColumnKeys],
   )
   const sparseProtocolColumns = partitionedProtocolColumns.sparse
-  const visibleProtocolColumns = showSparseProtocolColumns
-    ? protocolColumns
-    : partitionedProtocolColumns.visible
+  const emptyProtocolColumnKeys = useMemo(
+    () => new Set(partitionedProtocolColumns.empty.map((c) => c.key)),
+    [partitionedProtocolColumns.empty],
+  )
+  const visibleProtocolColumns = useMemo(
+    () =>
+      showSparseProtocolColumns
+        ? protocolColumns.filter((c) => !emptyProtocolColumnKeys.has(c.key))
+        : partitionedProtocolColumns.visible,
+    [showSparseProtocolColumns, protocolColumns, emptyProtocolColumnKeys, partitionedProtocolColumns.visible],
+  )
+  const showAdditionalDetailsColumn =
+    !showSparseProtocolColumns && sparseProtocolColumns.length >= 2
+  const desktopTableColSpan =
+    7 + visibleProtocolColumns.length + (showAdditionalDetailsColumn ? 1 : 0)
 
   const toggleRow = (key: string) =>
     setExpandedRows((current) => ({
@@ -3666,8 +3718,10 @@ export function EvalDetail({
                     data-sparse-columns-toggle=""
                     title={
                       showSparseProtocolColumns
-                        ? `Hide sparse columns: ${sparseProtocolColumns.map((c) => c.label).join(", ")}`
-                        : `Show sparse columns (<15% populated): ${sparseProtocolColumns.map((c) => c.label).join(", ")}`
+                        ? `Collapse sparse columns: ${sparseProtocolColumns.map((c) => c.label).join(", ")}`
+                        : sparseProtocolColumns.length >= 2
+                          ? `Expand Additional details into ${sparseProtocolColumns.length} separate columns: ${sparseProtocolColumns.map((c) => c.label).join(", ")}`
+                          : `Show sparse column (<15% populated): ${sparseProtocolColumns.map((c) => c.label).join(", ")}`
                     }
                     onClick={() => setShowSparseProtocolColumns((prev) => !prev)}
                   >
@@ -3918,6 +3972,16 @@ export function EvalDetail({
                       </th>
                     )
                   })}
+                  {showAdditionalDetailsColumn && (
+                    <th
+                      className="hidden lg:table-cell ec-axis"
+                      style={{ minWidth: 168 }}
+                      data-additional-details-header=""
+                      title={`Combined sparse protocol details (${sparseProtocolColumns.map((c) => c.label).join(", ")}). Use "+${sparseProtocolColumns.length} sparse columns" above to expand into individual columns.`}
+                    >
+                      Additional details
+                    </th>
+                  )}
                   <th className="num" style={{ minWidth: 136 }}>
                     <SortableTh
                       label={lb.metric_config.unit ?? "Score"}
@@ -4233,6 +4297,56 @@ export function EvalDetail({
                           )
                         })}
 
+                        {showAdditionalDetailsColumn && (() => {
+                          const detailItems = buildAdditionalDetailsItems(
+                            sparseProtocolColumns,
+                            (column) => {
+                              if (isFolded) {
+                                const summaryVal = foldProtocolSummary(fold, column)
+                                return summaryVal
+                                  ? { text: summaryVal.text, title: summaryVal.title }
+                                  : null
+                              }
+                              const reading = protocolReading(modelResult, column)
+                              if (reading.state !== "value") return null
+                              const formatted = formatProtocolValue(reading, column)
+                              if (!formatted) return null
+                              return {
+                                text: formatted,
+                                title: protocolValueTitle(reading, column),
+                              }
+                            },
+                          )
+                          return (
+                            <td
+                              className="hidden lg:table-cell align-top ec-axis"
+                              data-additional-details-cell=""
+                            >
+                              {detailItems.length === 0 ? (
+                                <span
+                                  className="font-mono"
+                                  style={{ fontSize: 11, color: "var(--fg-subtle)" }}
+                                >
+                                  —
+                                </span>
+                              ) : (
+                                <div className="ec-additional-details">
+                                  {detailItems.map((item) => (
+                                    <span
+                                      key={item.key}
+                                      className="ec-detail-chip"
+                                      title={item.title}
+                                    >
+                                      <span className="ec-detail-chip-k">{item.label}:</span>{" "}
+                                      <span className="ec-detail-chip-v">{item.value}</span>
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </td>
+                          )
+                        })()}
+
                         <td className="num align-top">
                           {/* Score with inline performance bar so the
                               previously-dedicated bar column can be
@@ -4441,7 +4555,7 @@ export function EvalDetail({
                               protocol axis, or the panel stops short of
                               the table's right edge. */}
                           <td
-                            colSpan={7 + visibleProtocolColumns.length}
+                            colSpan={desktopTableColSpan}
                             style={{ background: "var(--bg-warm)", padding: 0 }}
                           >
                             <div className="space-y-5 px-4 py-5 sm:px-6">
@@ -4871,7 +4985,7 @@ export function EvalDetail({
                 {leaderboardRows.length === 0 && (
                   <tr>
                     <td
-                      colSpan={7 + visibleProtocolColumns.length}
+                      colSpan={desktopTableColSpan}
                       style={{ padding: "32px 16px", textAlign: "center", color: "var(--fg-muted)" }}
                     >
                       No leaderboard entries match the selected parameter range.
