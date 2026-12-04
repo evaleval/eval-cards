@@ -1,30 +1,32 @@
-import type { CSSProperties, ReactNode } from "react"
+import type { ReactNode } from "react"
 import Link from "next/link"
 import { ArrowRight, Search } from "lucide-react"
 
+import "@/components/home-polish.css"
+import { AreaShareChart, type AreaSharePeriod } from "@/components/area-share-chart"
 import { LabLogo } from "@/components/lab-logo"
 import { Navigation } from "@/components/navigation"
 import {
   computeCorpusSaturationRollup,
   CorpusSignalsStrip,
 } from "@/components/signals/corpus-signals-strip"
+import { AREAS, areaColor, areaOf, type AreaId } from "@/lib/benchmark-areas"
 import {
   DORMANT_AFTER_MONTHS,
   isSaturated,
   SATURATED_AT,
   type BenchmarkIndexEntry,
 } from "@/lib/benchmark-index"
-import { categoryLabel } from "@/lib/benchmark-tags"
-import { isOfficialDeveloper } from "@/lib/known-developers"
-import { AreaShareChart, type AreaSharePeriod } from "@/components/area-share-chart"
-import { areaColor, areaOf, type AreaId } from "@/lib/benchmark-areas"
 import {
   getBenchmarkIndex,
   getBenchmarkSpreads,
   getDeveloperList,
   getResultsByReleasePeriod,
 } from "@/lib/data-backend"
+import { monogramFor } from "@/lib/evaluator-logo"
 import { fetchBackendManifest, fetchCorpusAggregates } from "@/lib/hf-data"
+import { isOfficialDeveloper } from "@/lib/known-developers"
+import { labLogoSrc } from "@/lib/lab-logos"
 
 function formatGeneratedAt(value: string | null | undefined) {
   if (!value) return null
@@ -46,6 +48,28 @@ function monthYear(date: string | null): string {
 }
 
 const pct = (part: number, whole: number) => (whole > 0 ? Math.round((part / whole) * 100) : 0)
+
+type WaffleCellKind = "third-party" | "first-party" | "other"
+
+function buildWaffleCells(
+  primary: number,
+  secondary: number,
+  total: number,
+  cellCount = 50,
+): WaffleCellKind[] {
+  if (total <= 0) return Array.from({ length: cellCount }, () => "other")
+  const primaryCells = Math.max(0, Math.min(cellCount, Math.round((primary / total) * cellCount)))
+  const secondaryCells = Math.max(
+    0,
+    Math.min(cellCount - primaryCells, Math.round((secondary / total) * cellCount)),
+  )
+  const otherCells = Math.max(0, cellCount - primaryCells - secondaryCells)
+  return [
+    ...Array.from({ length: primaryCells }, (): WaffleCellKind => "third-party"),
+    ...Array.from({ length: secondaryCells }, (): WaffleCellKind => "first-party"),
+    ...Array.from({ length: otherCells }, (): WaffleCellKind => "other"),
+  ]
+}
 
 export default async function HomePage() {
   const [aggregates, manifest, index, developers, byPeriod, spreads] = await Promise.all([
@@ -82,19 +106,71 @@ export default async function HomePage() {
   const withSaturation = entries.filter((e) => e.signals.saturation != null)
   const saturated = withSaturation.filter(isSaturated)
 
-  // ---- Panels ------------------------------------------------------------
-  // These panels rank individual leaderboards, so they read benchmarks,
-  // not the index's grouped rows: MMLU-Pro is its own leaderboard even
-  // though the index lists it beside MMLU.
-  const rows = entries
+  // ---- Provenance split (for hero waffle + evaluators split bar) ---------
+  const prov = aggregates?.provenance?.overall ?? null
+  const totalTriples = prov?.total_triples ?? 0
+  const thirdPartyTriples = prov?.source_type_distribution?.third_party ?? 0
+  const firstPartyTriples = prov?.source_type_distribution?.first_party ?? 0
+  const otherTriples = Math.max(0, totalTriples - thirdPartyTriples - firstPartyTriples)
+  const hasProvenanceSplit = totalTriples > 0
+  const thirdPartyPct = pct(thirdPartyTriples, totalTriples)
+  const firstPartyPct = pct(firstPartyTriples, totalTriples)
+  const otherPct = Math.max(0, 100 - thirdPartyPct - firstPartyPct)
 
+  const waffleCells = hasProvenanceSplit
+    ? buildWaffleCells(thirdPartyTriples, firstPartyTriples, totalTriples, 50)
+    : buildWaffleCells(active.length, dormant.length, entries.length, 50)
+
+  // ---- Capability areas (7 canonical areas + uncategorised) --------------
+  const areaStats = new Map<AreaId, { total: number; active: number; results: number }>()
+  for (const entry of entries) {
+    const areaId = areaOf(entry.category)
+    const stat = areaStats.get(areaId) ?? { total: 0, active: 0, results: 0 }
+    stat.total += 1
+    if (entry.activity === "active") stat.active += 1
+    stat.results += entry.resultsCount ?? 0
+    areaStats.set(areaId, stat)
+  }
+  const areaItems: Array<{
+    id: AreaId
+    label: string
+    total: number
+    active: number
+    results: number
+    href: string
+  }> = [
+    ...AREAS.map((a) => ({
+      id: a.id as AreaId,
+      label: a.label,
+      total: areaStats.get(a.id)?.total ?? 0,
+      active: areaStats.get(a.id)?.active ?? 0,
+      results: areaStats.get(a.id)?.results ?? 0,
+      href: `/evals?area=${encodeURIComponent(a.id)}`,
+    })),
+    ...(areaStats.get("other")?.total
+      ? [
+          {
+            id: "other" as AreaId,
+            label: "General & other",
+            total: areaStats.get("other")!.total,
+            active: areaStats.get("other")!.active,
+            results: areaStats.get("other")!.results,
+            href: "/evals?group=category",
+          },
+        ]
+      : []),
+  ].filter((a) => a.total > 0)
+
+  const sortedAreaItems = [...areaItems].sort((a, b) => b.total - a.total)
+
+  // ---- Varied evidence lists ---------------------------------------------
+  const rows = entries
   const mostModels = [...rows].sort((a, b) => b.modelsCount - a.modelsCount).slice(0, 8)
   const mostCorroborated = [...rows]
     .filter((e) => e.sources.length >= 2)
     .sort((a, b) => b.sources.length - a.sources.length || b.modelsCount - a.modelsCount)
     .slice(0, 8)
 
-  // Disagreement needs enough repeated measurements to mean something.
   const MIN_CHECKS = 20
   const mostContested = [...rows]
     .filter((e) => e.signals.comparability.checks >= MIN_CHECKS)
@@ -104,10 +180,8 @@ export default async function HomePage() {
     }))
     .filter((x) => x.rate > 0)
     .sort((a, b) => b.rate - a.rate)
-    .slice(0, 6)
+    .slice(0, 8)
 
-  // "Still moving": a model released in the last three months has been
-  // reported on it, and the top of the leaderboard still separates.
   const recentCutoff = (() => {
     const asOf = index.asOf ? new Date(index.asOf.replace(" ", "T")) : new Date()
     if (Number.isNaN(asOf.getTime())) return ""
@@ -129,20 +203,7 @@ export default async function HomePage() {
     .sort((a, b) => b.modelsCount - a.modelsCount)
     .slice(0, 6)
 
-  const categoryStats = new Map<string, { total: number; active: number }>()
-  for (const entry of entries) {
-    const stat = categoryStats.get(entry.category) ?? { total: 0, active: 0 }
-    stat.total += 1
-    if (entry.activity === "active") stat.active += 1
-    categoryStats.set(entry.category, stat)
-  }
-  const categories = [...categoryStats.entries()]
-    .filter(([key]) => key !== "general")
-    .map(([key, stat]) => ({ key, ...stat }))
-    .sort((a, b) => b.total - a.total)
-  const maxCategory = Math.max(1, ...categories.map((c) => c.total))
-
-  // ---- Where evaluation effort goes, by model generation -----------------
+  // ---- Over time: where evaluation effort goes, by model generation ------
   const areaById = new Map(entries.map((e) => [e.id, areaOf(e.category)]))
   const periodMap = new Map<string, AreaSharePeriod>()
   for (const row of byPeriod) {
@@ -153,42 +214,45 @@ export default async function HomePage() {
     p.byArea[area] = (p.byArea[area] ?? 0) + row.results
     periodMap.set(row.period, p)
   }
-  // The last four years, and only periods with enough results to read.
   const periods = [...periodMap.values()]
     .filter((p) => p.total >= 200)
     .sort((a, b) => a.period.localeCompare(b.period))
     .slice(-8)
 
-  // Official labs only (the registry's curated set): an individual
-  // uploader with hundreds of fine-tunes is not a model developer in the
-  // sense a reader means here.
+  // Official labs only (curated registry set)
   const topDevelopers = developers
     .filter((d) => isOfficialDeveloper(d.developer))
     .sort((a, b) => b.model_count - a.model_count)
-    .slice(0, 6)
-
-  const maxModels = Math.max(1, ...mostModels.map((e) => Math.log10(1 + e.modelsCount)))
-  const maxSources = Math.max(1, ...mostCorroborated.map((e) => e.sources.length))
+    .slice(0, 8)
 
   return (
     <div className="min-h-screen bg-background">
       <Navigation />
 
-      <main className="mx-auto w-full max-w-[96rem] px-4 pb-20 pt-6 sm:px-8">
+      <main className="hp-main">
         {/* HERO ----------------------------------------------------------- */}
-        <section className="home-hero">
+        <section className="hp-hero">
           <div>
-            <h1 className="home-hero-h1">
+            <div className="hp-eyebrow">
+              <span className="hp-eyebrow-dot" aria-hidden />
+              <span>
+                EvalEval Coalition
+                {generatedAt ? ` · Corpus snapshot ${generatedAt}` : " · Evaluation Almanac"}
+              </span>
+            </div>
+
+            <h1 className="hp-h1">
               Every reported AI benchmark result,{" "}
-              <span className="accent-em">in one place.</span>
+              <span className="hp-h1-accent">in one place.</span>
             </h1>
-            <p className="home-hero-lede">
+
+            <p className="hp-lede">
               <strong>Evaluation Cards</strong> gathers the scores that labs, leaderboards and
-              papers report for AI models, puts every source of a benchmark on{" "}
+              papers report for AI models, places every source of a benchmark on{" "}
               <strong>one leaderboard</strong>, and shows how far each number can be trusted.
             </p>
 
-            <form action="/evals" method="get" className="home-search" role="search">
+            <form action="/evals" method="get" className="hp-search" role="search">
               <Search className="h-4 w-4 shrink-0 text-[color:var(--fg-subtle)]" aria-hidden />
               <input
                 type="search"
@@ -197,316 +261,563 @@ export default async function HomePage() {
                 aria-label="Search benchmarks"
                 autoComplete="off"
               />
-              <button type="submit" className="btn-ec">
+              <button type="submit" className="hp-search-btn">
                 Search
               </button>
             </form>
 
-            <div className="mt-4 flex flex-wrap items-center gap-2.5">
-              <Link href="/evals" className="btn-ec outline">
+            <div className="hp-actions">
+              <Link href="/evals" className="hp-action-link">
                 All {n(entries.length)} benchmarks
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden />
               </Link>
-              <Link href="/models" className="btn-ec outline">
+              <Link href="/models" className="hp-action-link">
                 All {n(manifest?.model_count)} models
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden />
               </Link>
-              <Link href="/help" className="btn-ec ghost">
+              <Link href="/help" className="hp-action-ghost">
                 How to read this
               </Link>
             </div>
-          </div>
 
-          <div>
-            <div className="corpus-meta">
-              <div className="kicker">
-                Corpus snapshot
-                {generatedAt && (
+            <blockquote className="hp-pullquote">
+              <p>
+                {hasProvenanceSplit ? (
                   <>
-                    {" · "}
-                    <span style={{ color: "var(--accent)" }}>{generatedAt}</span>
+                    Across <strong>{n(totalTriples)}</strong> scored results,{" "}
+                    <strong>{thirdPartyPct}%</strong> are reported by independent third parties and{" "}
+                    <strong>{pct(multiSource.length, entries.length)}%</strong> of benchmarks can be
+                    cross-checked across multiple sources.
+                  </>
+                ) : (
+                  <>
+                    <strong>{n(multiSource.length)}</strong> of {n(entries.length)} benchmarks are
+                    reported by two or more independent sources, letting readers separate model
+                    gains from evaluation setup.
                   </>
                 )}
+              </p>
+            </blockquote>
+          </div>
+
+          {/* Borderless typographic KPIs + Signature 10×5 Waffle + Hairline summary */}
+          <div className="hp-snapshot">
+            <div className="hp-kpi-row">
+              <Link href="/evals" className="hp-kpi">
+                <div className="hp-kpi-val">{n(entries.length)}</div>
+                <div className="hp-kpi-label">Benchmarks</div>
+                <div className="hp-kpi-sub">{n(multiSource.length)} by 2+ sources</div>
+              </Link>
+              <Link href="/models" className="hp-kpi">
+                <div className="hp-kpi-val">{n(manifest?.model_count)}</div>
+                <div className="hp-kpi-label">Models</div>
+                <div className="hp-kpi-sub">from {n(developers.length)} developers</div>
+              </Link>
+              <div className="hp-kpi">
+                <div className="hp-kpi-val">{n(totalTriples || null)}</div>
+                <div className="hp-kpi-label">Reported results</div>
+                <div className="hp-kpi-sub">Scored triples</div>
               </div>
-              <div className="corpus-grid">
-                <CorpusStat value={n(entries.length)} label="Benchmarks" detail={`${n(multiSource.length)} by 2+ sources`} href="/evals" />
-                <CorpusStat value={n(manifest?.model_count)} label="Models" detail={`from ${n(developers.length)} developers`} href="/models" />
-                <CorpusStat value={n(sourceCounts.size)} label="Sources" detail="Leaderboards & papers" href="/evals?sort=sources" />
-                <CorpusStat value={n(aggregates?.reporting_org_count)} label="Reporting orgs" detail="Who ran evaluations" href="/evals?tab=evaluators" />
-                <CorpusStat value={n(active.length)} label="Active benchmarks" detail={`Activity in last ${DORMANT_AFTER_MONTHS} mo`} href="/evals?hideDormant=1" />
-                <CorpusStat value={n(aggregates?.provenance?.overall?.total_triples)} label="Reported results" detail="Scored triples" />
+            </div>
+
+            {/* Signature EvalEval 10×5 unit waffle grid */}
+            <div className="hp-waffle-block">
+              <div
+                className="hp-waffle-grid"
+                role="img"
+                aria-label={
+                  hasProvenanceSplit
+                    ? `Evaluation provenance waffle: ${thirdPartyPct}% independent third-party, ${firstPartyPct}% lab self-reported, ${otherPct}% other or unspecified`
+                    : `Corpus currency waffle: ${pct(active.length, entries.length)}% active, ${pct(dormant.length, entries.length)}% dormant, ${pct(undated.length, entries.length)}% undated`
+                }
+              >
+                {waffleCells.map((kind, i) => (
+                  <span key={i} className={`hp-waffle-cell is-${kind}`} aria-hidden />
+                ))}
               </div>
+
+              <div className="hp-waffle-meta">
+                <h2 className="hp-waffle-title">
+                  {hasProvenanceSplit ? "Who reports the scores" : "Corpus benchmark currency"}
+                </h2>
+                <p className="hp-waffle-caption">
+                  {hasProvenanceSplit
+                    ? "Each square represents 2% of all reported model–benchmark results."
+                    : `Each square represents 2% of benchmarks (active within ${DORMANT_AFTER_MONTHS} months).`}
+                </p>
+                <div className="hp-waffle-legend">
+                  {hasProvenanceSplit ? (
+                    <>
+                      <span className="hp-waffle-legend-item">
+                        <span
+                          className="hp-waffle-swatch"
+                          style={{ background: "var(--accent, #2A82C4)" }}
+                          aria-hidden
+                        />
+                        Third-party <strong>{thirdPartyPct}%</strong>
+                      </span>
+                      <span className="hp-waffle-legend-item">
+                        <span
+                          className="hp-waffle-swatch hp-waffle-swatch-ochre"
+                          aria-hidden
+                        />
+                        Lab-reported <strong>{firstPartyPct}%</strong>
+                      </span>
+                      {otherPct > 0 && (
+                        <span className="hp-waffle-legend-item">
+                          <span
+                            className="hp-waffle-swatch"
+                            style={{ background: "var(--border-strong)", opacity: 0.55 }}
+                            aria-hidden
+                          />
+                          Other <strong>{otherPct}%</strong>
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <span className="hp-waffle-legend-item">
+                        <span
+                          className="hp-waffle-swatch"
+                          style={{ background: "var(--accent, #2A82C4)" }}
+                          aria-hidden
+                        />
+                        Active <strong>{pct(active.length, entries.length)}%</strong>
+                      </span>
+                      <span className="hp-waffle-legend-item">
+                        <span
+                          className="hp-waffle-swatch"
+                          style={{ background: "var(--accent-ochre, #E0A526)" }}
+                          aria-hidden
+                        />
+                        Dormant <strong>{pct(dormant.length, entries.length)}%</strong>
+                      </span>
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Clean hairline 2-column corpus summary table */}
+            <div className="hp-summary-table">
+              <Link href="/evals?sort=sources" className="hp-summary-row">
+                <span className="hp-summary-k">Sources indexed</span>
+                <span className="hp-summary-v">{n(sourceCounts.size)}</span>
+              </Link>
+              <Link href="/evals?tab=evaluators" className="hp-summary-row">
+                <span className="hp-summary-k">Reporting orgs</span>
+                <span className="hp-summary-v">{n(aggregates?.reporting_org_count)}</span>
+              </Link>
+              <Link href="/evals?hideDormant=1" className="hp-summary-row">
+                <span className="hp-summary-k">Active benchmarks</span>
+                <span className="hp-summary-v">
+                  {n(active.length)} ({pct(active.length, entries.length)}%)
+                </span>
+              </Link>
+              <Link href="/evals?multi=1&sort=sources" className="hp-summary-row">
+                <span className="hp-summary-k">Cross-checked (2+ sources)</span>
+                <span className="hp-summary-v">
+                  {n(multiSource.length)} ({pct(multiSource.length, entries.length)}%)
+                </span>
+              </Link>
             </div>
           </div>
         </section>
 
-        {/* WHERE TO LOOK --------------------------------------------------- */}
-        <section className="mb-14">
-          <div className="section-head">
+        {/* WHERE THE EVIDENCE IS ------------------------------------------ */}
+        <section className="hp-section">
+          <div className="hp-section-head">
             <h2>Where the evidence is</h2>
-            <Link href="/insights" className="micro-meta-link">
-              More in Insights →
+            <Link href="/insights" className="hp-section-link">
+              More in Insights
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden />
             </Link>
           </div>
 
-          <div className="home-panels">
-            <Panel
+          <div className="hp-evidence-grid">
+            {/* 1. Capability areas: ONE segmented 100% composition strip + 2-column list */}
+            <EvidenceCard
+              span="12"
+              title="Capability areas"
+              count={`${n(entries.length)} benchmarks`}
+              description="How the benchmark corpus distributes across seven evaluation domains. Click any area to browse its leaderboards."
+              href="/evals?group=category"
+              cta="Browse all benchmarks by area"
+            >
+              <div
+                className="hp-comp-strip"
+                role="img"
+                aria-label={`Capability areas composition: ${areaItems.map((a) => `${a.label} ${pct(a.total, entries.length)}%`).join(", ")}`}
+              >
+                {areaItems.map((area) => (
+                  <span
+                    key={area.id}
+                    style={{
+                      flexGrow: area.total,
+                      background: areaColor(area.id),
+                    }}
+                    title={`${area.label}: ${n(area.total)} benchmarks (${pct(area.total, entries.length)}%)`}
+                  />
+                ))}
+              </div>
+
+              <div className="hp-area-grid">
+                {sortedAreaItems.map((area) => (
+                  <Link key={area.id} href={area.href} className="hp-area-row">
+                    <span className="hp-area-left">
+                      <span
+                        className="hp-area-dot"
+                        style={{ background: areaColor(area.id) }}
+                        aria-hidden
+                      />
+                      <span className="hp-area-name">{area.label}</span>
+                    </span>
+                    <span className="hp-area-meta">
+                      <span>{n(area.total)}</span>
+                      <span className="hp-area-share">
+                        {pct(area.total, entries.length)}% · {pct(area.active, area.total)}% active
+                      </span>
+                    </span>
+                  </Link>
+                ))}
+              </div>
+            </EvidenceCard>
+
+            {/* 2. Top benchmarks: tight editorial leaderboard list (no bars) */}
+            <EvidenceCard
+              span="4"
               title="Most-reported benchmarks"
-              takeaway="The benchmarks with results for the most models: the widest basis for comparing them."
+              description="Benchmarks with results for the most models—the widest basis for cross-model comparison."
               href="/evals?sort=models"
               cta="Sort all by models"
-              accent="var(--accent)"
             >
-              {mostModels.map((entry) => (
-                <BarRow
-                  key={entry.id}
-                  href={entry.href}
-                  label={entry.name}
-                  value={n(entry.modelsCount)}
-                  unit="models"
-                  share={Math.log10(1 + entry.modelsCount) / maxModels}
-                  area={areaOf(entry.category)}
-                />
-              ))}
-              <p className="home-panel-note">Bars are on a log scale.</p>
-            </Panel>
+              <div className="hp-list">
+                {mostModels.map((entry, idx) => (
+                  <Link key={entry.id} href={entry.href} className="hp-list-row">
+                    <span className="hp-list-left">
+                      <span className="hp-rank">{String(idx + 1).padStart(2, "0")}</span>
+                      <span
+                        className="hp-area-dot"
+                        style={{ background: areaColor(areaOf(entry.category)) }}
+                        aria-hidden
+                      />
+                      <span className="hp-list-name">{entry.name}</span>
+                    </span>
+                    <span className="hp-list-right">
+                      {n(entry.modelsCount)} <span className="hp-list-unit">models</span>
+                    </span>
+                  </Link>
+                ))}
+              </div>
+            </EvidenceCard>
 
-            <Panel
+            {/* 3. Corroborated benchmarks: clean source-count pills (no bars) */}
+            <EvidenceCard
+              span="4"
               title="Most independently reported"
-              takeaway={`${n(multiSource.length)} benchmarks (${pct(multiSource.length, entries.length)}%) are reported by more than one source. These are where scores can be cross-checked.`}
+              description={`${n(multiSource.length)} benchmarks (${pct(multiSource.length, entries.length)}%) have two or more sources so scores can be cross-checked.`}
               href="/evals?multi=1&sort=sources"
               cta="All multi-source benchmarks"
-              accent="var(--area-knowledge)"
             >
-              {mostCorroborated.map((entry) => (
-                <BarRow
-                  key={entry.id}
-                  href={entry.href}
-                  label={entry.name}
-                  value={String(entry.sources.length)}
-                  unit="sources"
-                  share={entry.sources.length / maxSources}
-                  area={areaOf(entry.category)}
-                />
-              ))}
-            </Panel>
+              <div className="hp-list">
+                {mostCorroborated.map((entry) => (
+                  <Link key={entry.id} href={entry.href} className="hp-list-row">
+                    <span className="hp-list-left">
+                      <span
+                        className="hp-area-dot"
+                        style={{ background: areaColor(areaOf(entry.category)) }}
+                        aria-hidden
+                      />
+                      <span className="hp-list-name">{entry.name}</span>
+                    </span>
+                    <span className="hp-badge-pill">{entry.sources.length} sources</span>
+                  </Link>
+                ))}
+              </div>
+            </EvidenceCard>
 
-            <Panel
+            {/* 4. Disagreement: clean contested badges (no bars) */}
+            <EvidenceCard
+              span="4"
               title="Where sources disagree"
-              takeaway="Share of repeated measurements of the same model that differ beyond the threshold. High values mean setup matters as much as the model."
+              description="Share of repeated model measurements that diverge beyond threshold—where setup matters as much as the model."
               href="/insights"
               cta="Who checks the labs' numbers?"
-              accent="var(--destructive)"
+              note={`Benchmarks with at least ${MIN_CHECKS} repeated measurements.`}
             >
               {mostContested.length === 0 ? (
-                <p className="home-panel-note">No benchmark has enough repeated measurements yet.</p>
+                <p className="hp-card-note">No benchmark has enough repeated measurements yet.</p>
               ) : (
-                mostContested.map(({ entry, rate }) => (
-                  <BarRow
-                    key={entry.id}
-                    href={entry.href}
-                    label={entry.name}
-                    value={`${Math.round(rate * 100)}%`}
-                    unit={`of ${n(entry.signals.comparability.checks)}`}
-                    share={rate}
-                    tone="warn"
-                  />
-                ))
+                <div className="hp-list">
+                  {mostContested.map(({ entry, rate }) => (
+                    <Link key={entry.id} href={entry.href} className="hp-list-row">
+                      <span className="hp-list-left">
+                        <span
+                          className="hp-area-dot"
+                          style={{ background: areaColor(areaOf(entry.category)) }}
+                          aria-hidden
+                        />
+                        <span className="hp-list-name">{entry.name}</span>
+                      </span>
+                      <span className="hp-list-right">
+                        <span className="hp-badge-warn">{Math.round(rate * 100)}%</span>
+                        <span className="hp-list-unit">
+                          of {n(entry.signals.comparability.checks)}
+                        </span>
+                      </span>
+                    </Link>
+                  ))}
+                </div>
               )}
-              <p className="home-panel-note">
-                Benchmarks with at least {MIN_CHECKS} repeated measurements.
-              </p>
-            </Panel>
+            </EvidenceCard>
 
-            <Panel
+            {/* 5. Still moving */}
+            <EvidenceCard
+              span="6"
               title="Still moving"
-              takeaway="Widely reported benchmarks with models released in the last three months, excluding saturated ones."
+              description="Widely reported benchmarks with models released in the last three months, excluding saturated ones."
               href="/evals?sort=recent&hideDormant=1"
               cta="Newest activity first"
-              accent="var(--area-agents)"
-              wide
             >
-              {frontier.map((entry) => (
-                <ListRow
-                  key={entry.id}
-                  href={entry.href}
-                  label={entry.name}
-                  meta={`${n(entry.modelsCount)} models · newest ${monthYear(entry.newestModelDate)}`}
-                />
-              ))}
-            </Panel>
+              <div className="hp-list">
+                {frontier.map((entry) => (
+                  <Link key={entry.id} href={entry.href} className="hp-list-row">
+                    <span className="hp-list-left">
+                      <span
+                        className="hp-area-dot"
+                        style={{ background: areaColor(areaOf(entry.category)) }}
+                        aria-hidden
+                      />
+                      <span className="hp-list-name">{entry.name}</span>
+                    </span>
+                    <span className="hp-list-right">
+                      <span>{n(entry.modelsCount)} models</span>
+                      <span className="hp-list-unit">· {monthYear(entry.newestModelDate)}</span>
+                    </span>
+                  </Link>
+                ))}
+              </div>
+            </EvidenceCard>
 
-            <Panel
+            {/* 6. Running out of headroom */}
+            <EvidenceCard
+              span="6"
               title="Running out of headroom"
-              takeaway={
+              description={
                 withSaturation.length > 0
-                  ? `Of ${n(withSaturation.length)} benchmarks where statistical saturation can be computed, ${n(saturated.length)} have a top five hard to tell apart (index ≥ ${SATURATED_AT}).`
+                  ? `Of ${n(withSaturation.length)} benchmarks where statistical saturation can be computed, ${n(saturated.length)} have a top five hard to separate (index ≥ ${SATURATED_AT}).`
                   : "Saturation cannot be computed for any benchmark in this snapshot."
               }
               href="/evals?hideSaturated=1"
               cta="Hide saturated benchmarks"
-              accent="var(--sig-saturation)"
-              wide
+              note={`Requires a recorded test-set size (${pct(withSaturation.length, entries.length)}% of benchmarks).`}
             >
-              {saturatedTop.map((entry) => (
-                <ListRow
-                  key={entry.id}
-                  href={entry.href}
-                  label={entry.name}
-                  meta={`index ${Math.round((entry.signals.saturation?.index ?? 0) * 100)}% · ${n(entry.modelsCount)} models`}
-                />
-              ))}
-              <p className="home-panel-note">
-                Needs a recorded test-set size ({pct(withSaturation.length, entries.length)}% of benchmarks).
-              </p>
-            </Panel>
+              <div className="hp-list">
+                {saturatedTop.map((entry) => (
+                  <Link key={entry.id} href={entry.href} className="hp-list-row">
+                    <span className="hp-list-left">
+                      <span
+                        className="hp-area-dot"
+                        style={{ background: areaColor(areaOf(entry.category)) }}
+                        aria-hidden
+                      />
+                      <span className="hp-list-name">{entry.name}</span>
+                    </span>
+                    <span className="hp-list-right">
+                      <span>S {Math.round((entry.signals.saturation?.index ?? 0) * 100)}%</span>
+                      <span className="hp-list-unit">· {n(entry.modelsCount)} models</span>
+                    </span>
+                  </Link>
+                ))}
+              </div>
+            </EvidenceCard>
           </div>
 
-          {/* Inline corpus currency ribbon (replaces half-empty 6th panel) */}
+          {/* Bar-free inline Corpus Currency ribbon */}
           <div
-            className="home-currency-ribbon"
+            className="hp-currency-strip"
             title={`Dormant: no newly released model and no new evaluation run in ${DORMANT_AFTER_MONTHS} months.`}
           >
-            <span className="home-currency-title">Corpus currency</span>
-            <div
-              className="home-currency-bar"
-              role="img"
-              aria-label={`${active.length} active, ${dormant.length} dormant, ${undated.length} undated benchmarks`}
-            >
-              <span style={{ flexGrow: active.length, background: "var(--accent)" }} />
-              <span style={{ flexGrow: dormant.length, background: "var(--fg-subtle)" }} />
-              <span className="hatch" style={{ flexGrow: undated.length }} />
-            </div>
-            <div className="home-currency-items">
-              <span className="home-currency-item">
-                <span className="home-swatch" style={{ background: "var(--accent)" }} aria-hidden />
+            <span className="hp-currency-label">Corpus currency</span>
+            <div className="hp-currency-items">
+              <span className="hp-currency-item">
+                <span
+                  className="hp-currency-dot"
+                  style={{ background: "var(--accent, #2A82C4)" }}
+                  aria-hidden
+                />
                 Active <strong>{n(active.length)}</strong> ({pct(active.length, entries.length)}%)
               </span>
-              <span className="home-currency-item">
-                <span className="home-swatch" style={{ background: "var(--fg-subtle)" }} aria-hidden />
-                Dormant <strong>{n(dormant.length)}</strong> ({pct(dormant.length, entries.length)}%)
+              <span className="hp-currency-item">
+                <span
+                  className="hp-currency-dot"
+                  style={{ background: "var(--accent-ochre, #E0A526)" }}
+                  aria-hidden
+                />
+                Dormant <strong>{n(dormant.length)}</strong> ({pct(dormant.length, entries.length)}
+                %)
               </span>
-              <span className="home-currency-item">
-                <span className="home-swatch hatch" aria-hidden />
-                Undated <strong>{n(undated.length)}</strong> ({pct(undated.length, entries.length)}%)
+              <span className="hp-currency-item">
+                <span
+                  className="hp-currency-dot"
+                  style={{ background: "var(--fg-subtle)" }}
+                  aria-hidden
+                />
+                Undated <strong>{n(undated.length)}</strong> ({pct(undated.length, entries.length)}
+                %)
               </span>
             </div>
-            <Link href="/evals?hideDormant=1" className="micro-meta-link ml-auto">
-              Hide dormant →
+            <Link href="/evals?hideDormant=1" className="hp-section-link ml-auto">
+              Hide dormant
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden />
             </Link>
           </div>
         </section>
 
-        {/* OVER TIME --------------------------------------------------------- */}
+        {/* OVER TIME ------------------------------------------------------ */}
         {periods.length >= 3 && (
-          <section className="mb-20">
-            <div className="section-head">
+          <section className="hp-section">
+            <div className="hp-section-head">
               <h2>What newer models get tested on</h2>
-              <Link href="/evals?group=category" className="micro-meta-link">
-                Browse by area →
+              <Link href="/evals?group=category" className="hp-section-link">
+                Browse by area
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden />
               </Link>
             </div>
-            <p className="mb-5 max-w-[760px] text-[13px] leading-[1.6] text-[color:var(--fg-muted)]">
-              Share of reported results in each area, grouped by when the model was released.
-              It shows where evaluation effort goes as models change, not which areas are
-              harder. Results from models without a release date are left out.
+            <p className="mb-6 max-w-[72ch] text-[14px] leading-[1.6] text-[color:var(--fg-muted)]">
+              Share of reported results in each area, grouped by when the model was released. It
+              shows where evaluation effort goes as models change, not which areas are harder.
+              Results from models without a release date are left out.
             </p>
             <AreaShareChart periods={periods} />
           </section>
         )}
 
-        {/* BY CATEGORY ----------------------------------------------------- */}
-        <section className="mb-20">
-          <div className="section-head">
-            <h2>Browse by category</h2>
-            <Link href="/evals?group=category" className="micro-meta-link">
-              All benchmarks, grouped →
+        {/* WHO BUILDS & WHO EVALUATES ------------------------------------- */}
+        <section className="hp-section">
+          <div className="hp-section-head">
+            <h2>Who builds &amp; who evaluates</h2>
+            <Link href="/developers" className="hp-section-link">
+              All {n(developers.length)} developers
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden />
             </Link>
           </div>
-          <div className="home-cats">
-            {categories.map((category) => (
-              <Link key={category.key} href={`/evals?cat=${encodeURIComponent(category.key)}`} className="home-cat">
-                <span className="home-cat-name inline-flex items-center gap-2">
-                  <span className="area-dot" style={{ background: areaColor(areaOf(category.key)) }} aria-hidden />
-                  {categoryLabel(category.key)}
-                </span>
-                <span className="home-cat-n">{n(category.total)}</span>
-                <span className="home-cat-bar" aria-hidden>
-                  <span
-                    style={{
-                      width: `${(category.total / maxCategory) * 100}%`,
-                      background: `color-mix(in srgb, ${areaColor(areaOf(category.key))} 30%, transparent)`,
-                    }}
+
+          <div className="hp-split-section">
+            {/* Logo-forward developer grid (zero bars) */}
+            <EvidenceCard
+              span="6"
+              title="Labs with the most models"
+              count={`Top ${topDevelopers.length} official labs`}
+              description="Canonical model developers ranked by distinct models tracked in the corpus."
+              href="/developers"
+              cta={`Browse all ${n(developers.length)} developers`}
+            >
+              <div className="hp-dev-grid">
+                {topDevelopers.map((developer) => (
+                  <Link
+                    key={developer.route_id}
+                    href={`/developers/${developer.route_id}`}
+                    className="hp-dev-tile"
+                  >
+                    <LabLogo developer={developer.developer} size={26} />
+                    <div className="hp-dev-info">
+                      <div className="hp-dev-name">{developer.developer}</div>
+                      <div className="hp-dev-meta">
+                        {n(developer.model_count)} models · {n(developer.benchmark_count)} evals
+                      </div>
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            </EvidenceCard>
+
+            {/* Split 3rd-party vs lab ratio bar + logo-paired evaluator list (zero per-row bars) */}
+            <EvidenceCard
+              span="6"
+              title="Who runs evaluations"
+              count={`${n(sourceCounts.size)} sources`}
+              description="Balance of independent third-party reporting versus first-party lab disclosures, and the largest indexed sources."
+              href="/evals?tab=evaluators"
+              cta="All reporting organizations"
+            >
+              {hasProvenanceSplit && (
+                <div className="hp-ratio-wrap">
+                  <div
+                    className="hp-ratio-bar"
+                    role="img"
+                    aria-label={`${thirdPartyPct}% third-party vs ${firstPartyPct}% first-party lab evaluations`}
                   >
                     <span
-                      style={{
-                        width: `${pct(category.active, category.total)}%`,
-                        background: areaColor(areaOf(category.key)),
-                      }}
+                      className="hp-ratio-tp"
+                      style={{ flexGrow: Math.max(1, thirdPartyTriples) }}
                     />
-                  </span>
-                </span>
-                <span className="home-cat-sub">{pct(category.active, category.total)}% active</span>
-              </Link>
-            ))}
+                    <span
+                      className="hp-ratio-fp"
+                      style={{ flexGrow: Math.max(1, firstPartyTriples) }}
+                    />
+                    {otherTriples > 0 && (
+                      <span
+                        style={{
+                          flexGrow: otherTriples,
+                          background: "var(--border-strong)",
+                        }}
+                      />
+                    )}
+                  </div>
+                  <div className="hp-ratio-legend">
+                    <span className="hp-waffle-legend-item">
+                      <span className="hp-waffle-swatch hp-ratio-tp" aria-hidden />
+                      Third-party <strong>{thirdPartyPct}%</strong>
+                    </span>
+                    <span className="hp-waffle-legend-item">
+                      <span className="hp-waffle-swatch hp-ratio-fp" aria-hidden />
+                      Lab-reported <strong>{firstPartyPct}%</strong>
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              <div className="hp-list">
+                {topSources.map((source) => (
+                  <Link
+                    key={source.slug}
+                    href={`/evals?source=${encodeURIComponent(source.slug)}`}
+                    className="hp-list-row"
+                  >
+                    <span className="hp-list-left">
+                      <SourceMark name={source.name} />
+                      <span className="hp-list-name">{source.name}</span>
+                    </span>
+                    <span className="hp-list-right">
+                      {n(source.benchmarks)}{" "}
+                      <span className="hp-list-unit">
+                        benchmarks ({pct(source.benchmarks, entries.length)}%)
+                      </span>
+                    </span>
+                  </Link>
+                ))}
+              </div>
+            </EvidenceCard>
           </div>
         </section>
 
-        {/* SOURCES + DEVELOPERS -------------------------------------------- */}
-        <section className="mb-20 grid gap-x-12 gap-y-12 lg:grid-cols-2">
-          <div>
-            <div className="section-head">
-              <h2>Largest sources</h2>
-              <Link href="/evals?tab=evaluators" className="micro-meta-link">
-                Reporting organizations →
-              </Link>
-            </div>
-            {topSources.map((source) => (
-              <BarRow
-                key={source.slug}
-                href={`/evals?source=${encodeURIComponent(source.slug)}`}
-                label={source.name}
-                value={n(source.benchmarks)}
-                unit="benchmarks"
-                share={source.benchmarks / Math.max(1, topSources[0]?.benchmarks ?? 1)}
-              />
-            ))}
-          </div>
-          <div>
-            <div className="section-head">
-              <h2>Labs with the most models</h2>
-              <Link href="/developers" className="micro-meta-link">
-                All {n(developers.length)} developers →
-              </Link>
-            </div>
-            {topDevelopers.map((developer) => (
-              <BarRow
-                key={developer.route_id}
-                href={`/developers/${developer.route_id}`}
-                label={developer.developer}
-                logo={developer.developer}
-                value={n(developer.model_count)}
-                unit="models"
-                share={developer.model_count / Math.max(1, topDevelopers[0]?.model_count ?? 1)}
-              />
-            ))}
-          </div>
-        </section>
-
-        {/* INTERPRETIVE SIGNALS -------------------------------------------- */}
-        <section className="signals-section">
-          <h2 className="signals-h2">How far to trust a score</h2>
-          <p className="signals-lede">
+        {/* INTERPRETIVE SIGNALS (R · S · P · C · X) ----------------------- */}
+        <section className="hp-signals-section">
+          <h2 className="hp-signals-h2">How far to trust a score</h2>
+          <p className="hp-signals-lede">
             Every benchmark page carries five interpretive signals, shown as{" "}
-            <em>R · S · P · C · X</em>: reproducibility, saturation, provenance, completeness
-            and comparability. All five roll up across the corpus below.
+            <em>R · S · P · C · X</em>: reproducibility, saturation, provenance, completeness and
+            comparability. All five roll up across the corpus below.
           </p>
 
           {aggregates ? (
             <CorpusSignalsStrip aggregates={aggregates} saturation={corpusSaturation} />
           ) : (
-            <div className="border border-dashed border-[color:var(--border-soft)] bg-[color:var(--bg-warm)] p-8 text-center">
-              <h3 className="text-lg font-semibold tracking-tight">Corpus aggregates unavailable</h3>
+            <div className="rounded-md border border-dashed border-[color:var(--border-soft)] bg-[color:var(--bg-warm)] p-8 text-center">
+              <h3 className="text-lg font-semibold tracking-tight">
+                Corpus aggregates unavailable
+              </h3>
               <p className="mx-auto mt-2 max-w-2xl text-sm leading-6 text-[color:var(--fg-muted)]">
                 The current snapshot does not include the corpus-level rollups.
               </p>
@@ -518,118 +829,54 @@ export default async function HomePage() {
   )
 }
 
-function CorpusStat({
-  label,
-  value,
-  detail,
-  href,
-}: {
-  label: string
-  value: string
-  detail: string
-  href?: string
-}) {
-  const body = (
-    <>
-      <div className="corpus-stat-n">{value}</div>
-      <div className="corpus-stat-l">{label}</div>
-      <div className="corpus-stat-sub">{detail}</div>
-    </>
-  )
-  return href ? (
-    <Link href={href} className="corpus-stat-link">
-      {body}
-    </Link>
-  ) : (
-    <div>{body}</div>
-  )
-}
-
-function Panel({
+function EvidenceCard({
+  span,
   title,
-  takeaway,
+  count,
+  description,
   href,
   cta,
-  accent,
-  wide,
+  note,
   children,
 }: {
+  span: "12" | "6" | "4"
   title: string
-  takeaway: string
+  count?: string
+  description: string
   href: string
   cta: string
-  accent?: string
-  wide?: boolean
+  note?: string
   children: ReactNode
 }) {
   return (
-    <article
-      className={`home-panel${wide ? " home-panel-wide" : ""}`}
-      style={accent ? ({ "--panel-accent": accent } as CSSProperties) : undefined}
-    >
-      <div className="home-panel-head">
-        <h3 className="home-panel-title">{title}</h3>
+    <article className={`hp-card hp-card-span-${span}`}>
+      <div className="hp-card-head">
+        <h3 className="hp-card-title">{title}</h3>
+        {count && <span className="hp-card-count">{count}</span>}
       </div>
-      <p className="home-panel-takeaway">{takeaway}</p>
-      <div className="home-panel-body">{children}</div>
-      <Link href={href} className="home-panel-cta">
-        {cta} →
-      </Link>
+      <p className="hp-card-desc">{description}</p>
+      <div className="hp-card-body">{children}</div>
+      {note && <p className="hp-card-note">{note}</p>}
+      <div className="hp-card-foot">
+        <Link href={href} className="hp-card-cta">
+          {cta}
+          <ArrowRight className="h-3.5 w-3.5" aria-hidden />
+        </Link>
+      </div>
     </article>
   )
 }
 
-function BarRow({
-  href,
-  label,
-  value,
-  unit,
-  share,
-  tone,
-  area,
-  logo,
-}: {
-  href: string
-  label: string
-  value: string
-  unit: string
-  share: number
-  tone?: "warn"
-  /** Area colour for the bar; neutral when omitted. */
-  area?: AreaId
-  /** Developer whose mark precedes the label. */
-  logo?: string
-}) {
+function SourceMark({ name }: { name: string }) {
+  const src = labLogoSrc(name)
   return (
-    <Link href={href} className="home-bar">
-      <span className="home-bar-label">
-        {area && <span className="area-dot mr-2 align-middle" style={{ background: areaColor(area) }} aria-hidden />}
-        {logo && <LabLogo developer={logo} className="mr-2" />}
-        {label}
-      </span>
-      <span className="home-bar-value">
-        {value} <span>{unit}</span>
-      </span>
-      <span className="home-bar-track" aria-hidden>
-        <span
-          style={{
-            width: `${Math.max(2, Math.min(100, share * 100))}%`,
-            background:
-              tone === "warn" ? "var(--destructive)" : area ? areaColor(area) : undefined,
-          }}
-        />
-      </span>
-    </Link>
-  )
-}
-
-function ListRow({ href, label, meta }: { href: string; label: string; meta: string }) {
-  return (
-    <Link href={href} className="home-bar">
-      <span className="home-bar-label">{label}</span>
-      <span className="home-bar-value">
-        <span>{meta}</span>
-      </span>
-    </Link>
+    <span className="hp-org-mark" aria-hidden>
+      {src ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={src} alt="" width={16} height={16} loading="lazy" />
+      ) : (
+        monogramFor(name)
+      )}
+    </span>
   )
 }

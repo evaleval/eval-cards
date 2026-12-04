@@ -90,8 +90,8 @@ export function computeCorpusSaturationRollup(
 
 /**
  * Corpus-level rollup of all five interpretive signals in canonical
- * R · S · P · C · X order. Each card carries a 3px OKLCH top rule and
- * a 3px proportional fill bar so all five percentages scan at a glance.
+ * R · S · P · C · X order. Each card carries a subtle 2px OKLCH top rule
+ * and crisp numeral hierarchy without extra horizontal fill bars.
  */
 export function CorpusSignalsStrip({
   aggregates,
@@ -153,12 +153,11 @@ export function CorpusSignalsStrip({
   const completenessTotal = comp?.total_triples ?? null
 
   return (
-    <div className="signals-grid">
+    <div className="signals-grid signals-grid-clean">
       <SignalTile
         id="reproducibility"
         statValue={pctNum(reproDocumented)}
         statUnit="%"
-        fillRatio={reproDocumented}
         headline="of results disclose every setup item that applies. The rest cannot be independently re-run."
         detail={
           reproDetail
@@ -171,7 +170,6 @@ export function CorpusSignalsStrip({
         id="saturation"
         statValue={pctNum(saturationPrimaryRate)}
         statUnit="%"
-        fillRatio={saturationPrimaryRate}
         headline={saturationHeadline}
         detail={saturationDetail}
         asks="Can this benchmark still separate frontier models?"
@@ -180,7 +178,6 @@ export function CorpusSignalsStrip({
         id="provenance"
         statValue={pctNum(multiSourceRate)}
         statUnit="%"
-        fillRatio={multiSourceRate}
         headline="of reported score triples have reports from more than one party."
         detail={`${formatPct(tpShare)} third-party, ${formatPct(fpShare)} first-party across ${totalReports.toLocaleString()} triples.`}
         asks="Who reported this score, and have others reproduced it?"
@@ -189,7 +186,6 @@ export function CorpusSignalsStrip({
         id="completeness"
         statValue={pctNum(comp?.completeness_avg)}
         statUnit="%"
-        fillRatio={comp?.completeness_avg ?? null}
         headline={
           completenessTotal != null
             ? `mean benchmark-card fill across ${completenessTotal.toLocaleString()} reported triples.`
@@ -202,7 +198,6 @@ export function CorpusSignalsStrip({
         id="comparability"
         statValue={pctNum(cmpRate)}
         statUnit="%"
-        fillRatio={cmpRate}
         headline={
           variantEligible != null && variantDivergent != null
             ? `of setup-eligible groups diverge across variants (${variantDivergent.toLocaleString()} of ${variantEligible.toLocaleString()}).`
@@ -223,7 +218,6 @@ function SignalTile({
   id,
   statValue,
   statUnit,
-  fillRatio,
   headline,
   detail,
   asks,
@@ -231,16 +225,11 @@ function SignalTile({
   id: SignalId
   statValue: string
   statUnit: string
-  fillRatio: number | null
   headline: string
   detail: string
   asks: string
 }) {
   const name = SIGNAL_NAMES[id]
-  const fillPct =
-    fillRatio != null && Number.isFinite(fillRatio)
-      ? Math.max(0, Math.min(100, fillRatio * 100))
-      : 0
 
   return (
     <Link
@@ -268,15 +257,11 @@ function SignalTile({
         {statValue !== "—" && <span className="sig-tile-unit">{statUnit}</span>}
       </div>
 
-      <div className="sig-tile-bar" aria-hidden>
-        <span style={{ width: `${fillPct}%` }} />
-      </div>
-
       <p className="sig-tile-headline">{headline}</p>
       <p className="sig-tile-detail">{detail}</p>
 
       <div className="sig-tile-asks">
-        <span className="kicker">Asks</span>
+        <span className="sig-tile-asks-label">Asks</span>
         <span className="sig-tile-asks-text">{asks}</span>
       </div>
     </Link>

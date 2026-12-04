@@ -102,7 +102,7 @@ describe("CorpusSignalsStrip (5-card R · S · P · C · X)", () => {
     })
   })
 
-  it("renders all five signals in exact R · S · P · C · X order with fill bars", () => {
+  it("renders all five signals in exact R · S · P · C · X order without stripey fill bars", () => {
     const aggregates = {
       generated_at: "2026-12-04T10:50:47Z",
       signal_version: "1",
@@ -159,7 +159,8 @@ describe("CorpusSignalsStrip (5-card R · S · P · C · X)", () => {
     expect(html).toContain("34")
     expect(html).toContain("24.6 pts median headroom")
     expect(html).toContain("65 of 144 (45%)")
-    expect((html.match(/class="sig-tile-bar"/g) ?? []).length).toBe(5)
+    expect((html.match(/class="sig-tile-bar"/g) ?? []).length).toBe(0)
+    expect(html).toContain("signals-grid-clean")
   })
 })
 
