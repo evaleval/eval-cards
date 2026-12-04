@@ -23,6 +23,7 @@ import { isAssistedResult, isHeadlineResult } from "@/lib/eval-processing"
 import { gapFromItemStates } from "@/lib/setup-items"
 import type { ProtocolAxesByCollection, StudyRef } from "@/lib/collections"
 import type { MetricConfig, SourceData } from "@/lib/benchmark-schema"
+import { resolveMetricScale } from "@/lib/metric-scales"
 
 export function isMergedBenchmarkSummary(payload: unknown): payload is MergedBenchmarkSummary {
   return (
@@ -336,19 +337,43 @@ export function mergedSummaryToEvalSummary(merged: MergedBenchmarkSummary): Benc
     if (entry.protocol_axes?.length) protocolAxesByCollection[id] = entry.protocol_axes
   }
 
-  // Infer canonical-scale bounds from the pooled canonical scores so
-  // score bars / normalisation in EvalDetail behave: prefer the
-  // conventional 0–1 and 0–100 scales when every score fits, else fall
-  // back to the data range (rounded to whole numbers for display —
-  // "0 – 1620", not "0 – 1619.7821…"). The merged payload doesn't carry
-  // declared bounds; scores are already on the registry canonical scale.
+  // Resolve authoritative canonical bounds first (e.g. AA Intelligence Index
+  // 0–100, AA Omniscience -100–100, MT-Bench 1–10, unbounded Elo/USD/latency).
+  // Only fall back to data-range inference for truly unknown benchmark/metric
+  // pairs so unbounded metrics never get invented caps and 0–100 indices keep
+  // their exact 0–100 domain.
   const canonicalScores = rows.map((row) => row.score_canonical as number)
-  let bounds: Pick<MetricConfig, "min_score" | "max_score"> = {}
-  if (canonicalScores.length > 0) {
-    const lo = Math.min(...canonicalScores)
-    const hi = Math.max(...canonicalScores)
-    if (lo >= 0 && hi <= 1) bounds = { min_score: 0, max_score: 1 }
-    else if (lo >= 0 && hi <= 100) bounds = { min_score: 0, max_score: 100 }
+  const lo = canonicalScores.length > 0 ? Math.min(...canonicalScores) : undefined
+  const hi = canonicalScores.length > 0 ? Math.max(...canonicalScores) : undefined
+  const resolvedScale = resolveMetricScale({
+    benchmarkId: merged.benchmark_id,
+    evaluationId: merged.evaluation_id,
+    metricId: columnKey,
+    metricName: metricDisplayName,
+    lowerIsBetter: merged.selected_lower_is_better,
+    observedMin: lo,
+    observedMax: hi,
+  })
+  let bounds: Pick<MetricConfig, "min_score" | "max_score" | "scale_kind" | "unit"> = {}
+  if (resolvedScale) {
+    if (resolvedScale.kind === "bounded") {
+      bounds = {
+        scale_kind: "bounded",
+        ...(resolvedScale.min != null ? { min_score: resolvedScale.min } : {}),
+        ...(resolvedScale.max != null ? { max_score: resolvedScale.max } : {}),
+        ...(resolvedScale.unit ? { unit: resolvedScale.unit } : {}),
+      }
+    } else {
+      bounds = {
+        scale_kind: "unbounded",
+        ...(resolvedScale.min != null ? { min_score: resolvedScale.min } : {}),
+        ...(resolvedScale.max != null ? { max_score: resolvedScale.max } : {}),
+        ...(resolvedScale.unit ? { unit: resolvedScale.unit } : {}),
+      }
+    }
+  } else if (lo != null && hi != null) {
+    if (lo >= 0 && hi <= 1) bounds = { min_score: 0, max_score: 1, scale_kind: "bounded" }
+    else if (lo >= 0 && hi <= 100) bounds = { min_score: 0, max_score: 100, scale_kind: "bounded" }
     else bounds = { min_score: Math.min(0, Math.floor(lo)), max_score: Math.ceil(hi) }
   }
 

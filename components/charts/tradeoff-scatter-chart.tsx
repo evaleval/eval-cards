@@ -1113,7 +1113,23 @@ export function TradeoffScatterChart({
       ]
     }
     const pad = Math.max(0.05, (max - min) * 0.08)
-    return [min - pad, max + pad]
+    let lo = min - pad
+    let hi = max + pad
+    if (activeYMetric.scaleKind === "bounded") {
+      if (typeof activeYMetric.scaleMin === "number" && Number.isFinite(activeYMetric.scaleMin)) {
+        lo = Math.max(activeYMetric.scaleMin, lo)
+      }
+      if (typeof activeYMetric.scaleMax === "number" && Number.isFinite(activeYMetric.scaleMax)) {
+        hi = Math.min(activeYMetric.scaleMax, hi)
+      }
+    } else if (
+      typeof activeYMetric.scaleMin === "number" &&
+      Number.isFinite(activeYMetric.scaleMin) &&
+      min >= activeYMetric.scaleMin
+    ) {
+      lo = Math.max(activeYMetric.scaleMin, lo)
+    }
+    return [lo, hi]
   }, [activeYMetric, dataset.points, effectiveMode])
 
   const togglePin = useCallback((id: string) => {

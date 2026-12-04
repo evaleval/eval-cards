@@ -8,6 +8,12 @@ import { groupEvalsByEvaluator, type EvaluatorGroup } from "@/lib/evaluators"
 import { KNOWN_DEVELOPER_NAMES, normalizeDeveloperName } from "@/lib/known-developers"
 import { isMergedEvalId } from "@/lib/utils"
 import { harmonizeUnboundedScales, PUBLISHED_TOTAL_MAX } from "@/lib/merged-adapter"
+import {
+  applyMetricScaleToConfig,
+  WAREHOUSE_BOUNDED_SCALE_OVERRIDES,
+  WAREHOUSE_UNBOUNDED_METRIC_IDS,
+  WAREHOUSE_UNBOUNDED_UNITS,
+} from "@/lib/metric-scales"
 import { readingUnit } from "@/lib/headline-readings"
 import { buildBenchmarkIndex, type BenchmarkIndexPayload } from "@/lib/benchmark-index"
 import { isExcludedSource } from "@/lib/excluded-sources"
@@ -604,7 +610,7 @@ function metricConfigFromRow(row: Row): MetricConfig {
     ? config.score_type
     : "continuous"
 
-  return {
+  const rawConfig: MetricConfig = {
     evaluation_description: asString(
       config.evaluation_description ??
         row.metric_description ??
@@ -622,6 +628,14 @@ function metricConfigFromRow(row: Row): MetricConfig {
       primaryMetricId: primaryMetricId ?? (isLeadRow === false ? "__non_lead__" : undefined),
     }),
   }
+
+  return applyMetricScaleToConfig(rawConfig, {
+    benchmarkId: optionalString(row.benchmark_id),
+    evaluationId: optionalString(row.evaluation_id),
+    metricId: optionalString(row.metric_id_effective ?? row.metric_id),
+    metricName: optionalString(row.metric_display_name),
+    observedScore: optionalNumber(row.score_canonical ?? row.score),
+  })
 }
 
 function modelInfoFromModelRow(row: Row): ModelInfo {
@@ -1303,21 +1317,33 @@ export async function getEvalListData(): Promise<{
 
   // benchmark_card is JSON-encoded at the SQL layer; parse it, and coerce
   // derived_tags, before handing rows to consumers that expect object shapes.
-  const decoded = evalRows.map((row) => ({
-    ...row,
-    derived_tags: coerceTags(row.derived_tags),
-    metric_config: parseMaybeJson(row.metric_config),
-    benchmark_card: parseMaybeJson(row.benchmark_card),
-    tags: parseMaybeJson(row.tags),
-    instance_data: parseMaybeJson(row.instance_data),
-    root_metrics: parseMaybeJson(row.root_metrics),
-    subtasks: parseMaybeJson(row.subtasks),
-    leaderboard_metrics: parseMaybeJson(row.leaderboard_metrics),
-    reproducibility_summary: parseMaybeJson(row.reproducibility_summary),
-    provenance_summary: parseMaybeJson(row.provenance_summary),
-    comparability_summary: parseMaybeJson(row.comparability_summary),
-    source_data: parseMaybeJson(row.source_data),
-  })) as unknown as BenchmarkEvalListItem[]
+  const decoded = evalRows.map((row) => {
+    const parsedMetricConfig = parseMaybeJson(row.metric_config) as MetricConfig | null
+    const topScore = optionalNumber((row as unknown as Row).top_score)
+    const repairedMetricConfig = parsedMetricConfig
+      ? applyMetricScaleToConfig(parsedMetricConfig, {
+          benchmarkId: optionalString(row.benchmark_id),
+          evaluationId: optionalString(row.evaluation_id),
+          metricId: optionalString((row as unknown as Row).primary_metric_id),
+          observedScore: topScore,
+        })
+      : parsedMetricConfig
+    return {
+      ...row,
+      derived_tags: coerceTags(row.derived_tags),
+      metric_config: repairedMetricConfig,
+      benchmark_card: parseMaybeJson(row.benchmark_card),
+      tags: parseMaybeJson(row.tags),
+      instance_data: parseMaybeJson(row.instance_data),
+      root_metrics: parseMaybeJson(row.root_metrics),
+      subtasks: parseMaybeJson(row.subtasks),
+      leaderboard_metrics: parseMaybeJson(row.leaderboard_metrics),
+      reproducibility_summary: parseMaybeJson(row.reproducibility_summary),
+      provenance_summary: parseMaybeJson(row.provenance_summary),
+      comparability_summary: parseMaybeJson(row.comparability_summary),
+      source_data: parseMaybeJson(row.source_data),
+    }
+  }) as unknown as BenchmarkEvalListItem[]
 
   return {
     evals: decoded,
@@ -1890,10 +1916,25 @@ export async function getEvalSummaryById(evalId: string): Promise<BenchmarkEvalS
     )
   }
 
+  const reshapedModelResults = cellRows.map(reshapeCellToModelResult)
+  const finitePrimaryScores = reshapedModelResults
+    .map((r) => r.score)
+    .filter((s): s is number => typeof s === "number" && Number.isFinite(s))
+  const parsedEvalMetricConfig = parseMaybeJson(evalRow.metric_config) as MetricConfig | null
+  const resolvedEvalMetricConfig = parsedEvalMetricConfig
+    ? applyMetricScaleToConfig(parsedEvalMetricConfig, {
+        benchmarkId: optionalString(evalRow.benchmark_id),
+        evaluationId: optionalString(evalRow.evaluation_id),
+        metricId: optionalString(evalRow.primary_metric_id),
+        observedMin: finitePrimaryScores.length > 0 ? Math.min(...finitePrimaryScores) : undefined,
+        observedMax: finitePrimaryScores.length > 0 ? Math.max(...finitePrimaryScores) : undefined,
+      })
+    : parsedEvalMetricConfig
+
   const summary = {
     ...evalRow,
     derived_tags: coerceTags(evalRow.derived_tags),
-    metric_config: parseMaybeJson(evalRow.metric_config),
+    metric_config: resolvedEvalMetricConfig,
     // benchmark_card arrives JSON-encoded (the parquet schema nests a
     // JSON-typed field — see CELL_JOIN_COLUMNS / EVAL_LIST_COLUMNS).
     benchmark_card: parseMaybeJson(evalRow.benchmark_card),
@@ -1906,7 +1947,7 @@ export async function getEvalSummaryById(evalId: string): Promise<BenchmarkEvalS
     provenance_summary: parseMaybeJson(evalRow.provenance_summary),
     comparability_summary: parseMaybeJson(evalRow.comparability_summary),
     source_data: parseMaybeJson(evalRow.source_data),
-    model_results: cellRows.map(reshapeCellToModelResult),
+    model_results: reshapedModelResults,
     snapshot_id: await evalResultsSnapshotId(),
     judge_display_names: await fetchJudgeDisplayNames([
       ...cellRows,
@@ -3333,37 +3374,77 @@ export async function getInsights(): Promise<InsightsPayload> {
  * them, and a model's "best" could come from a different metric than its
  * neighbours'.
  */
+/** Build SQL CASE expression normalizing bounded higher-is-better readings onto [0, 1],
+ *  returning NULL for unbounded metrics or out-of-range rows. */
+function comparableUnitScoreSql(scoreExpr: string, metricKeyExpr: string): string {
+  const quoteList = (vals: readonly string[]) =>
+    vals.map((v) => `'${v.replace(/'/g, "''")}'`).join(", ")
+  const unboundedMetrics = quoteList(WAREHOUSE_UNBOUNDED_METRIC_IDS)
+  const unboundedUnits = quoteList(WAREHOUSE_UNBOUNDED_UNITS)
+
+  const overrideClauses = WAREHOUSE_BOUNDED_SCALE_OVERRIDES.map(({ benchmarkIds, min, max }) => {
+    const ids = quoteList(benchmarkIds)
+    const span = max - min
+    return `WHEN LOWER(r.benchmark_id) IN (${ids.toLowerCase()})
+              AND COALESCE(LOWER(${metricKeyExpr}), 'score') IN ('score', 'points', '')
+              AND ${scoreExpr} BETWEEN ${min} AND ${max}
+         THEN (${scoreExpr} - (${min})) / ${span}.0`
+  }).join("\n        ")
+
+  return `CASE
+        WHEN LOWER(COALESCE(${metricKeyExpr}, '')) IN (${unboundedMetrics})
+          OR LOWER(COALESCE(r.metric_unit, '')) IN (${unboundedUnits})
+        THEN NULL
+        ${overrideClauses}
+        WHEN r.min_score = 0 AND r.max_score = 100
+          AND ${scoreExpr} BETWEEN 0 AND 100
+        THEN ${scoreExpr} / 100.0
+        WHEN LOWER(COALESCE(r.metric_unit, '')) = 'percent'
+          AND ${scoreExpr} > 1.0001 AND ${scoreExpr} <= 100.0
+        THEN ${scoreExpr} / 100.0
+        WHEN r.min_score = 0 AND r.max_score = 1
+          AND ${scoreExpr} BETWEEN 0 AND 1
+        THEN ${scoreExpr}
+        ELSE NULL
+      END`
+}
+
 function comparableReadingsSql(caps: EvalResultsViewCapabilities, hasMerged: boolean): string {
   const score = caps.canonicalScale ? "COALESCE(r.score_canonical, r.score)" : "r.score"
+  const metricKey = caps.canonicalScale ? "COALESCE(r.metric_id_effective, r.metric_id)" : "r.metric_id"
+  const unitScore = comparableUnitScoreSql(score, metricKey)
   const leadMetric = hasMerged
     ? "COALESCE(any_value(m.preferred_metric_id), arg_max(e.primary_metric_id, e.models_count))"
     : "arg_max(e.primary_metric_id, e.models_count)"
   return `
-    SELECT r.benchmark_id,
-           COALESCE(r.model_route_id, r.model_key) AS model_key,
-           r.model_info.name AS model,
-           r.model_info.developer AS developer,
-           r.model_info.open_weights AS open_weights,
-           COALESCE(TRY_CAST(r.model_info.release_date AS DATE),
-                    TRY_CAST(r.model_info.release_date || '-01' AS DATE)) AS released,
-           CAST(r.evaluation_timestamp AS DATE) AS evaluated,
-           r.source_metadata.evaluator_relationship AS relationship,
-           COALESCE(r.composite_display_name, r.composite_slug) AS source,
-           ${score} AS s
-    FROM eval_results_view r
-    JOIN (
-      SELECT e.benchmark_id, ${leadMetric} AS metric
-      FROM evals_view e
-      ${hasMerged ? "LEFT JOIN merged_evals_view m ON m.benchmark_id = e.benchmark_id" : ""}
-      WHERE NOT e.is_slice
-      GROUP BY 1
-    ) lead_metric ON lead_metric.benchmark_id = r.benchmark_id
-                 AND (r.metric_id_effective = lead_metric.metric OR r.metric_id = lead_metric.metric)
-    WHERE NOT r.is_slice
-      AND r.score IS NOT NULL
-      AND r.min_score = 0 AND r.max_score = 1
-      AND NOT COALESCE(r.lower_is_better, FALSE)
-      AND ${score} BETWEEN 0 AND 1${caps.isHeadline ? "\n      AND r.is_headline" : ""}`
+    SELECT benchmark_id, model_key, model, developer, open_weights,
+           released, evaluated, relationship, source, s
+    FROM (
+      SELECT r.benchmark_id,
+             COALESCE(r.model_route_id, r.model_key) AS model_key,
+             r.model_info.name AS model,
+             r.model_info.developer AS developer,
+             r.model_info.open_weights AS open_weights,
+             COALESCE(TRY_CAST(r.model_info.release_date AS DATE),
+                      TRY_CAST(r.model_info.release_date || '-01' AS DATE)) AS released,
+             CAST(r.evaluation_timestamp AS DATE) AS evaluated,
+             r.source_metadata.evaluator_relationship AS relationship,
+             COALESCE(r.composite_display_name, r.composite_slug) AS source,
+             ${unitScore} AS s
+      FROM eval_results_view r
+      JOIN (
+        SELECT e.benchmark_id, ${leadMetric} AS metric
+        FROM evals_view e
+        ${hasMerged ? "LEFT JOIN merged_evals_view m ON m.benchmark_id = e.benchmark_id" : ""}
+        WHERE NOT e.is_slice
+        GROUP BY 1
+      ) lead_metric ON lead_metric.benchmark_id = r.benchmark_id
+                   AND (${caps.canonicalScale ? "r.metric_id_effective = lead_metric.metric OR " : ""}r.metric_id = lead_metric.metric)
+      WHERE NOT r.is_slice
+        AND r.score IS NOT NULL
+        AND NOT COALESCE(r.lower_is_better, FALSE)${caps.isHeadline ? "\n        AND r.is_headline" : ""}
+    )
+    WHERE s IS NOT NULL`
 }
 
 export interface ModelStanding {

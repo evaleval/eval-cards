@@ -156,6 +156,7 @@ export interface MetricConfig {
   score_type: 'continuous' | 'discrete' | 'binary'
   min_score?: number
   max_score?: number
+  scale_kind?: 'bounded' | 'unbounded'
   unit?: string
 }
 

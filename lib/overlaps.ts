@@ -25,6 +25,12 @@ import type {
   RowAnnotations,
   ScaleConversion,
 } from "./backend-artifacts"
+import {
+  formatBoundedScaleScore,
+  resolveMetricScale,
+  type MetricScaleDisplayStyle,
+  type MetricScaleKind,
+} from "./metric-scales"
 import { isPercentUnit, isPhysicalQuantityUnit, isPlainQuantityUnit } from "./score-scale"
 import {
   averageable,
@@ -116,6 +122,12 @@ export interface OverlapRow {
   /** True when every appearance is a stated-unitless secondary metric (e.g.
    *  signed bias score, word count): display raw numbers, never %. */
   statedUnitless?: boolean
+  /** Authoritative resolved scale metadata when known (e.g. 0–100 AA Index,
+   *  1–10 MT-Bench, -100–100 AA Omniscience, or explicitly unbounded Elo). */
+  scaleMin?: number | null
+  scaleMax?: number | null
+  scaleKind?: MetricScaleKind
+  scaleDisplayStyle?: MetricScaleDisplayStyle
 }
 
 /** One of the current model's own result rows, keyed by eval_summary_id.
@@ -279,6 +291,24 @@ function overlapRowFrom(
   let useHigh: boolean
   let plainUnit: string | null = null
   let statedUnitless = false
+  const finiteInputScores = collected.map((c) => c.score).filter(Number.isFinite)
+  const resolvedScale = resolveMetricScale({
+    benchmarkId: canonicalKey,
+    evaluationId: collected[0]?.evalSummaryId,
+    metricId: collected[0]?.metricKey,
+    metricName: collected[0]?.metricName,
+    unit: collected[0]?.unit,
+    declaredMin: collected[0]?.canonicalMinScore,
+    declaredMax: collected[0]?.canonicalMaxScore,
+    observedMin: finiteInputScores.length > 0 ? Math.min(...finiteInputScores) : undefined,
+    observedMax: finiteInputScores.length > 0 ? Math.max(...finiteInputScores) : undefined,
+  })
+  const isBoundedNonPercent =
+    resolvedScale?.kind === "bounded" &&
+    (resolvedScale.displayStyle === "index" ||
+      (resolvedScale.displayStyle === "points" &&
+        !(resolvedScale.min === 0 && resolvedScale.max === 1)))
+
   if (allStatedUnitless) {
     // Stated-unitless secondary metrics (signed bias scores, word counts, RTFx)
     // must keep their raw reported numbers even when the producer stamped
@@ -288,6 +318,17 @@ function overlapRowFrom(
     scaled = collected.map((c) => ({
       ...c,
       displayScore: Number.isFinite(c.score) ? formatReading(c.score, null) : "",
+    }))
+  } else if (isBoundedNonPercent && resolvedScale) {
+    // Bounded composite indices (e.g. Artificial Analysis Intelligence Index 0–100,
+    // AA Omniscience -100–100) and bounded rubric scores (MT-Bench 1–10, MoralBench 0–5):
+    // display cleanly on their native scale and allow normalized 0–1 score bars.
+    useHigh = resolvedScale.min === 0 && resolvedScale.max === 100
+    scaled = collected.map((c) => ({
+      ...c,
+      displayScore: Number.isFinite(c.score)
+        ? formatBoundedScaleScore(c.score, resolvedScale)
+        : "",
     }))
   } else if (scale && (scale.canonical || !sameUnit)) {
     useHigh = scale.unit === "percent"
@@ -339,6 +380,14 @@ function overlapRowFrom(
     isPercentScale: useHigh,
     plainUnit,
     ...(statedUnitless ? { statedUnitless: true } : {}),
+    ...(resolvedScale
+      ? {
+          scaleMin: resolvedScale.min,
+          scaleMax: resolvedScale.max,
+          scaleKind: resolvedScale.kind,
+          ...(resolvedScale.displayStyle ? { scaleDisplayStyle: resolvedScale.displayStyle } : {}),
+        }
+      : {}),
   }
 }
 

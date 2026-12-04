@@ -7,6 +7,7 @@ import type {
 } from "@/lib/eval-processing"
 import { isHeadlineResult, primaryMetricColumnKey } from "@/lib/eval-processing"
 import { getMetricChipLabel } from "@/lib/metric-labels"
+import { resolveMetricScale } from "@/lib/metric-scales"
 import { SETUP_ITEMS, setupItemLabel } from "@/lib/setup-items"
 
 // ---------------------------------------------------------------------------
@@ -423,6 +424,9 @@ export interface TradeoffYMetricOption {
   lowerIsBetter: boolean
   isPrimary: boolean
   isNormalized01: boolean
+  scaleMin?: number | null
+  scaleMax?: number | null
+  scaleKind?: "bounded" | "unbounded"
   modelCount: number
   scope: "root" | "subtask"
 }
@@ -1185,29 +1189,62 @@ export function buildTradeoffDataset(
       let count = 0
       let maxAbs = 0
       let minVal = Number.POSITIVE_INFINITY
+      let maxVal = Number.NEGATIVE_INFINITY
       for (const r of rows) {
         const v = r.values[m.column_key]
         if (typeof v === "number" && Number.isFinite(v)) {
           count += 1
           if (Math.abs(v) > maxAbs) maxAbs = Math.abs(v)
           if (v < minVal) minVal = v
+          if (v > maxVal) maxVal = v
         }
       }
+      const isPrimary = m.column_key === primaryKey || m.metric_id === summary.primary_metric_id
+      const resolvedScale = resolveMetricScale({
+        benchmarkId: summary.benchmark_id,
+        evaluationId: summary.evaluation_id,
+        metricId: m.metric_id ?? m.column_key,
+        metricName: m.display_name ?? m.metric_name,
+        unit: m.unit ?? (isPrimary ? summary.metric_config?.unit : undefined),
+        declaredMin: isPrimary ? summary.metric_config?.min_score : undefined,
+        declaredMax: isPrimary ? summary.metric_config?.max_score : undefined,
+        observedMin: count > 0 ? minVal : undefined,
+        observedMax: count > 0 ? maxVal : undefined,
+      })
+      const isUnbounded = resolvedScale?.kind === "unbounded"
+      const isBoundedIndex =
+        resolvedScale?.kind === "bounded" &&
+        resolvedScale.displayStyle === "index" &&
+        resolvedScale.max === 100
       const is01 =
-        (summary.metric_config?.min_score === 0 &&
+        !isUnbounded &&
+        !isBoundedIndex &&
+        ((summary.metric_config?.min_score === 0 &&
           summary.metric_config?.max_score === 1 &&
           m.column_key === primaryKey) ||
-        (count > 0 && minVal >= 0 && maxAbs <= 1) ||
-        (count > 0 && minVal >= 0 && maxAbs <= 100 && /percent|%|pass|acc|rate|consistency|f1/i.test(`${m.unit ?? ""} ${m.metric_name}`))
+          (resolvedScale?.kind === "bounded" &&
+            resolvedScale.min === 0 &&
+            resolvedScale.max === 1) ||
+          (count > 0 &&
+            minVal >= 0 &&
+            maxAbs <= 1 &&
+            resolvedScale?.kind !== "bounded") ||
+          (count > 0 &&
+            minVal >= 0 &&
+            maxAbs <= 100 &&
+            /percent|%|pass|acc|rate|consistency|f1/i.test(`${m.unit ?? ""} ${m.metric_name}`)))
 
       return {
         key: m.column_key,
         metricId: m.metric_id ?? m.column_key,
         label: getMetricChipLabel(m),
-        unit: m.unit ?? "",
+        unit: m.unit ?? resolvedScale?.unit ?? "",
         lowerIsBetter: resolveMetricLowerIsBetter(m),
-        isPrimary: m.column_key === primaryKey || m.metric_id === summary.primary_metric_id,
+        isPrimary,
         isNormalized01: is01,
+        scaleMin: resolvedScale?.min ?? (isPrimary ? summary.metric_config?.min_score ?? null : null),
+        scaleMax: resolvedScale?.max ?? (isPrimary ? summary.metric_config?.max_score ?? null : null),
+        scaleKind: resolvedScale?.kind ?? (isPrimary ? summary.metric_config?.scale_kind : undefined),
         modelCount: count,
         scope: m.scope,
       }
