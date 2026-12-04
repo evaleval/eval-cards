@@ -1,3 +1,7 @@
+import fs from "node:fs"
+import path from "node:path"
+import { createElement } from "react"
+import { renderToStaticMarkup } from "react-dom/server"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 const originalEmbedSiteUrl = process.env.NEXT_PUBLIC_EMBED_SITE_URL
@@ -131,5 +135,66 @@ describe("new embed route URL builders", () => {
     expect(resolveEmbedUrl(multi[3].embedPath)).toBe(
       "https://evaleval-general-eval-card.hf.space/embed/eval/multi-metric/bfcl/bfcl",
     )
+  })
+})
+
+describe("EmbedButton portalized editorial modal dialog", () => {
+  it("renders SSR safely without mounting portal markup or touching localStorage", async () => {
+    const src = fs.readFileSync(path.join(process.cwd(), "components/embed-button.tsx"), "utf8")
+    const stripped = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "")
+    expect(stripped).not.toMatch(/\blocalStorage\b/)
+    expect(stripped).not.toMatch(/\bsessionStorage\b/)
+    expect(stripped).toContain("createPortal(")
+    expect(stripped).toContain("document.body")
+    expect(stripped).toContain('aria-modal="true"')
+    expect(stripped).toContain("Embed chart")
+    expect(stripped).toContain("Copy iframe")
+    expect(stripped).toContain('e.key === "Escape"')
+    expect(stripped).toContain("triggerRef.current?.focus()")
+
+    const { EmbedButton } = await import("@/components/embed-button")
+    const ghostHtml = renderToStaticMarkup(
+      createElement(EmbedButton, {
+        embedPath: "/embed/eval/histogram/epoch-ai/posttrainbench?model=openai%2Fgpt-5",
+        label: "Epoch AI PostTrainBench histogram",
+        defaultHeight: 320,
+        size: "sm",
+        triggerVariant: "ghost",
+      }),
+    )
+    expect(ghostHtml).toContain("embed-btn is-sm is-ghost")
+    expect(ghostHtml).toContain('aria-haspopup="dialog"')
+    expect(ghostHtml).toContain('aria-expanded="false"')
+    expect(ghostHtml).not.toContain('role="dialog"')
+
+    const defaultHtml = renderToStaticMarkup(
+      createElement(EmbedButton, {
+        embedPath: "/embed/eval/distribution/aime-2025",
+        label: "AIME 2025 distribution",
+      }),
+    )
+    expect(defaultHtml).toContain('class="embed-btn"')
+    expect(defaultHtml).not.toContain("is-ghost")
+    expect(defaultHtml).not.toContain('role="dialog"')
+  })
+
+  it("styles the portalized modal and non-overlapping bar-grid embed button cleanly for light & dark themes", () => {
+    const globalsCss = fs.readFileSync(path.join(process.cwd(), "app/globals.css"), "utf8")
+    expect(globalsCss).toContain(".embed-modal-backdrop")
+    expect(globalsCss).toContain("z-index: 1000;")
+    expect(globalsCss).toContain("rgba(20, 22, 27, 0.36)")
+    expect(globalsCss).toContain("rgba(0, 0, 0, 0.56)")
+    expect(globalsCss).toContain("backdrop-filter: blur(2px);")
+    expect(globalsCss).toContain("max-width: 540px;")
+    expect(globalsCss).toContain("border-radius: 10px;")
+    expect(globalsCss).toContain("resize: none;")
+
+    const detailCss = fs.readFileSync(
+      path.join(process.cwd(), "components/detail-redesign.css"),
+      "utf8",
+    )
+    const mbarEmbedBlock = detailCss.match(/\.mbar-embed-wrap\s*\{[^}]*\}/)?.[0] ?? ""
+    expect(mbarEmbedBlock).not.toContain("position: absolute")
+    expect(mbarEmbedBlock).toContain("opacity: 0.55;")
   })
 })
