@@ -2,6 +2,7 @@ import { AREAS, areaOf, type AreaId } from "@/lib/benchmark-areas"
 import { cachedGzipJson } from "@/lib/cached-json-response"
 import { getBenchmarkIndex } from "@/lib/data-backend"
 import { getConnection, serialized } from "@/lib/duckdb"
+import { resolveOpenModelParamsBillions } from "@/lib/model-params"
 import { fetchHeadline } from "@/lib/sidecars"
 import {
   buildReproducibilitySlice,
@@ -146,6 +147,8 @@ async function buildTradeoffMeta(): Promise<TradeoffMetaPayload> {
   const modelRows = await queryRows(`
     SELECT
       COALESCE(route_id, model_key) AS route_id,
+      model_id,
+      model_key,
       COALESCE(canonical_model_name, model_name, model_id) AS name,
       developer,
       params_billions,
@@ -174,9 +177,15 @@ async function buildTradeoffMeta(): Promise<TradeoffMetaPayload> {
     if (!id) continue
     const name = asOptStr(row.name) ?? id
     const developer = asOptStr(row.developer) ?? "Unknown"
-    const paramsBillions = asNum(row.params_billions)
-    const releaseDate = asOptStr(row.release_date)
     const openWeights = asOptBool(row.open_weights)
+    const paramsBillions = resolveOpenModelParamsBillions({
+      paramsBillions: asNum(row.params_billions),
+      openWeights,
+      modelId: asOptStr(row.model_id),
+      modelKey: asOptStr(row.model_key) ?? id,
+      modelName: name,
+    })
+    const releaseDate = asOptStr(row.release_date)
     const benchmarksCount = asNum(row.benchmarks_count) ?? 0
 
     if (paramsBillions !== null || releaseDate !== null || openWeights !== null || aaByModel[id]) {
