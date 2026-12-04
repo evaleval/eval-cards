@@ -467,6 +467,7 @@
 
 .eval-masthead-main {
   min-width: 0;
+  max-width: 100%;
 }
 
 .eval-masthead-kicker {
@@ -475,6 +476,8 @@
   align-items: center;
   gap: 6px 10px;
   margin-bottom: 4px;
+  min-width: 0;
+  max-width: 100%;
   font-family: var(--font-mono);
   font-size: 10.5px;
   letter-spacing: 0.12em;
@@ -489,6 +492,7 @@
   line-height: 1.1;
   letter-spacing: -0.025em;
   color: var(--fg);
+  overflow-wrap: break-word;
 }
 
 .eval-masthead-badges {
@@ -497,6 +501,8 @@
   align-items: center;
   gap: 6px 10px;
   margin-top: 6px;
+  min-width: 0;
+  max-width: 100%;
   font-family: var(--font-mono);
   font-size: 10.5px;
   letter-spacing: 0.08em;
@@ -510,6 +516,7 @@
   line-height: 1.5;
   color: var(--fg-muted);
   max-width: 78ch;
+  overflow-wrap: break-word;
 }
 
 .eval-masthead-side {
@@ -518,6 +525,8 @@
   align-items: flex-end;
   gap: 6px;
   padding-top: 2px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .eval-masthead-actions {
@@ -526,6 +535,14 @@
   justify-content: flex-end;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.eval-masthead-actions > *,
+.eval-masthead-actions select {
+  max-width: 100%;
+  min-width: 0;
 }
 
 .eval-card-trigger {
@@ -1827,13 +1844,15 @@
 
 @media (max-width: 900px) {
   .eval-masthead {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .eval-masthead-side {
     align-items: flex-start;
+    width: 100%;
   }
   .eval-masthead-actions {
     justify-content: flex-start;
+    width: 100%;
   }
   .suite-peer-strip-row {
     grid-template-columns: minmax(110px, 1fr) 78px minmax(0, 1.4fr);

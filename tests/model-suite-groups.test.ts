@@ -896,6 +896,131 @@ describe("BenchmarkDetail — flush-left suite alignment and RawDataButton heade
     // Operational strip has no residual left indentation (pl-5)
     expect(html).not.toContain("suite-op-strip pl-5")
   })
+
+  it("handles a suite bucket with operational-only rows (subtasks=0, no officialAggregateRaw) without crashing", () => {
+    const rawCost = { id: "raw-cost", appearances: [{ evalSummaryId: "vals-ai%2Ffabv2-1-cost" }] }
+    const rawLatency = { id: "raw-latency", appearances: [{ evalSummaryId: "vals-ai%2Ffabv2-1-latency" }] }
+    const opOnlyRows: ModelMetricRowInput<typeof rawCost>[] = [
+      {
+        ...makeRow("fabv2 1 Cost Per Task", 0.42, {
+          primary: makeReading({
+            metricId: "cost_per_task",
+            label: "Cost Per Task",
+            role: "operational",
+            value: 0.42,
+            unit: "usd",
+            plainUnit: "usd",
+            displayValue: "$0.42",
+          }),
+        }),
+        raw: rawCost,
+      },
+      {
+        ...makeRow("fabv2 1 Latency Mean", 18.4, {
+          primary: makeReading({
+            metricId: "latency_mean",
+            label: "Latency Mean",
+            role: "operational",
+            value: 18.4,
+            unit: "s",
+            plainUnit: "s",
+            displayValue: "18.4s",
+          }),
+        }),
+        raw: rawLatency,
+      },
+    ]
+
+    const groups = groupModelRowsIntoSuites(opOnlyRows)
+    expect(groups).toHaveLength(1)
+    const fab = groups[0]
+    expect(fab.displayName).toBe("FAB v2.1")
+    expect(fab.hasSubtasks).toBe(false)
+    expect(fab.subtasks).toHaveLength(0)
+    expect(fab.officialAggregate).toBeNull()
+    expect(fab.officialAggregateRaw).toBeUndefined()
+    expect(fab.operational).toHaveLength(2)
+    expect(fab.singleRaw).toBe(rawCost)
+    expect(fab.sources.length).toBeGreaterThan(0)
+
+    // End-to-end SSR render in BenchmarkDetail (both full model page and reported-metrics embed)
+    const makeOpEval = (id: string, name: string, metricKey: string, unit: string, score: number): BenchmarkEvaluation =>
+      ({
+        schema_version: "1.0",
+        evaluation_id: id,
+        eval_summary_id: id,
+        retrieved_timestamp: "2026-05-01T00:00:00Z",
+        benchmark: name,
+        display_name: name,
+        canonical_display_name: name,
+        composite_slug: "vals-ai",
+        source_data: { dataset_name: name },
+        source_metadata: {
+          source_name: "Vals.ai",
+          source_type: "leaderboard",
+          source_organization_name: "Vals.ai",
+          evaluator_relationship: "third_party",
+        },
+        model_info: {
+          name: "Claude Opus 5.5",
+          id: "anthropic/claude-opus-5.5",
+          developer: "Anthropic",
+        },
+        evaluation_results: [
+          {
+            evaluation_name: name,
+            metric_key: metricKey,
+            metric_summary_id: `${id}:${metricKey}`,
+            is_lead_metric: true,
+            evaluation_timestamp: "2026-05-01T00:00:00Z",
+            metric_config: {
+              evaluation_description: name,
+              lower_is_better: true,
+              score_type: "continuous",
+              unit,
+            },
+            score_details: { score },
+          },
+        ],
+        tags: ["finance"],
+      }) as unknown as BenchmarkEvaluation
+
+    const summary: ModelEvaluationSummary = {
+      model_info: {
+        name: "Claude Opus 5.5",
+        id: "anthropic/claude-opus-5.5",
+        developer: "Anthropic",
+      },
+      model_group_id: "anthropic/claude-opus-5.5",
+      model_route_id: "anthropic%2Fclaude-opus-5.5",
+      model_family_name: "Claude Opus 5.5",
+      raw_model_ids: ["anthropic/claude-opus-5.5"],
+      variants: [],
+      evaluations_by_tag: {
+        finance: [
+          makeOpEval("vals-ai%2Ffabv2-1-cost", "fabv2 1 Cost Per Task", "cost_per_task", "usd", 0.42),
+          makeOpEval("vals-ai%2Ffabv2-1-latency", "fabv2 1 Latency Mean", "latency_mean", "s", 18.4),
+        ],
+      },
+      total_evaluations: 2,
+      last_updated: "2026-05-01T00:00:00Z",
+      tags_covered: ["finance"],
+    }
+
+    const fullHtml = renderToStaticMarkup(
+      createElement(AudienceModeProvider, null, createElement(BenchmarkDetail, { summary })),
+    )
+    expect(fullHtml).toContain("FAB v2.1")
+
+    const embedHtml = renderToStaticMarkup(
+      createElement(
+        AudienceModeProvider,
+        null,
+        createElement(BenchmarkDetail, { summary, embedSurface: "reported-metrics" }),
+      ),
+    )
+    expect(embedHtml).toContain("FAB v2.1")
+  })
 })
 
 

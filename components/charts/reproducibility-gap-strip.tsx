@@ -156,9 +156,9 @@ export function ReproducibilityGapStrip({
             return (
               <div
                 key={item.id}
-                className="grid items-center gap-3 rounded-xs px-1.5 py-1 transition-colors"
+                className="grid items-center gap-2 sm:gap-3 rounded-xs px-1.5 py-1 transition-colors"
                 style={{
-                  gridTemplateColumns: "minmax(120px, 160px) 1fr 84px",
+                  gridTemplateColumns: "minmax(96px, 148px) minmax(0, 1fr) 68px",
                   background: isHovered ? "var(--bg-subtle)" : "transparent",
                 }}
                 onMouseEnter={() => setHoveredId(item.id)}

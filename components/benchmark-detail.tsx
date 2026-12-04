@@ -7037,7 +7037,31 @@ export function BenchmarkDetail({
                       }
                     }
 
-                    const row = suite.singleRaw!
+                    const row = suite.singleRaw
+                    if (!row) {
+                      const fallbackHref = suite.officialAggregate?.evalHref ?? "/evals"
+                      const href = `${fallbackHref}${fallbackHref.includes("?") ? "&" : "?"}from=${encodeURIComponent(effectiveDetailHref)}${metricLinkSuffix}`
+                      return {
+                        key: suite.suiteKey,
+                        benchmarkId: null,
+                        benchmarkName: suite.displayName,
+                        href,
+                        area: suite.area,
+                        category: suite.category,
+                        score:
+                          suite.officialAggregate?.canonicalValue ??
+                          suite.officialAggregate?.value ??
+                          null,
+                        displayScore: suite.officialAggregate?.displayValue ?? "—",
+                        isProportionScore: Boolean(
+                          suite.officialAggregate &&
+                            !suite.officialAggregate.plainUnit &&
+                            !suite.officialAggregate.statedUnitless,
+                        ),
+                        rank: suite.officialAggregate?.rank ?? suite.medianRank ?? null,
+                        embedPath: null,
+                      }
+                    }
                     const info = infoOf(row)
                     const standing = lookupWithNorm(standings, standingsNorm, row)
                     const baseHref =
@@ -7673,7 +7697,77 @@ export function BenchmarkDetail({
                   // Branch B: Compact Single-Task Row (~54-56px, with optional
                   // inline secondary metric pivot chips & operational strip)
                   // ========================================================
-                  const row = suite.singleRaw!
+                  const row = suite.singleRaw
+                  if (!row) {
+                    const fallbackReading =
+                      suite.officialAggregate ??
+                      suite.secondaryMetrics[0] ??
+                      suite.operational[0] ??
+                      null
+                    const fallbackHref = fallbackReading?.evalHref ?? "/evals"
+                    return (
+                      <Fragment key={`overlap-${suite.suiteKey}`}>
+                        {startsGroup && (
+                          <div className="model-group-head">
+                            {suite.category !== "general" && (
+                              <span className="area-dot" style={{ background: areaHex }} />
+                            )}
+                            {categoryLabel(suite.category)}
+                            <span>{suiteCategoryCounts.get(suite.category)}</span>
+                          </div>
+                        )}
+                        <div
+                          className={`grid w-full ${listGrid} model-row-compact gap-3 text-left`}
+                          style={{
+                            borderBottom: isLast ? "none" : "1px solid var(--border-soft)",
+                          }}
+                        >
+                          <div className="min-w-0">
+                            <div className="truncate text-[13px] font-semibold text-[color:var(--fg)]">
+                              <Link
+                                href={fallbackHref}
+                                prefetch={false}
+                                className="model-bench-name text-[color:var(--fg)]"
+                              >
+                                {suite.displayName}
+                              </Link>
+                            </div>
+                            {suite.operational.length > 0 && (
+                              <div className="suite-op-strip">
+                                {suite.operational.slice(0, 3).map((op, i) => (
+                                  <Fragment key={`${op.metricId}-${i}`}>
+                                    {i > 0 && <span className="dot-sep">·</span>}
+                                    <span title={`${op.label}: ${op.displayValue}`}>
+                                      {formatOperationalChip(op)}
+                                    </span>
+                                  </Fragment>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                          <div className="min-w-0 font-mono text-[12px] tabular-nums text-[color:var(--fg)]">
+                            <div className="suite-score-head">
+                              <span className="suite-score-val">
+                                {fallbackReading?.displayValue ?? "—"}
+                              </span>
+                            </div>
+                          </div>
+                          {!embedReportedMetricsOnly && <div className="min-w-0" />}
+                          <div className="min-w-0">
+                            {suite.sources.length > 0 && (
+                              <div className="model-sources">
+                                {suite.sources.slice(0, 2).map((src) => (
+                                  <span key={src.key} className="model-src other">
+                                    <span className="model-src-label">{src.name}</span>
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </Fragment>
+                    )
+                  }
                   const fmt = (v: number) => fmtRowScore(row, v)
                   const isSingle = row.appearances.length < 2
                   const parts = row.appearances[0]?.parts ?? null

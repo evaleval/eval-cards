@@ -162,9 +162,9 @@ export function ClaimsChart({ rows }: { rows: ClaimRow[] }) {
           <span />
           <div>
             <span>−{clip * 100}</span>
-            <span>lab lower</span>
+            <span className="hidden sm:inline">lab lower</span>
             <span>0</span>
-            <span>lab higher</span>
+            <span className="hidden sm:inline">lab higher</span>
             <span>+{clip * 100}</span>
           </div>
           <span />

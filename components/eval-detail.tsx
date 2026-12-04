@@ -3037,10 +3037,10 @@ export function EvalDetail({
                   ? mergedSources.find((src) => src.slug === sourceSelection[0])
                   : undefined
               return (
-                <div className="inline-flex flex-wrap items-center gap-2">
+                <div className="inline-flex max-w-full min-w-0 flex-wrap items-center gap-2">
                   <select
                     aria-label="Filter by source"
-                    className="ec-select"
+                    className="ec-select max-w-full min-w-0"
                     style={{ fontSize: 11, height: 29, padding: "2px 24px 2px 8px" }}
                     value={sourceSelection.length === 1 ? sourceSelection[0] : "__all__"}
                     onChange={(e) => {
@@ -3219,7 +3219,7 @@ export function EvalDetail({
               background: "var(--bg)",
             }}
           >
-            <div className="flex items-center gap-3">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
               <span className="kicker kicker-fg">
                 {isResearchView ? "Metric & signals" : "Technical details"}
               </span>
