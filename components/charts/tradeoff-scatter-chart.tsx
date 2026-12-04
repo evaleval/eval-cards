@@ -9,15 +9,21 @@ import {
   Tooltip,
   XAxis,
   YAxis,
+  ZIndexLayer,
+  usePlotArea,
+  useXAxisScale,
+  useYAxisScale,
 } from "recharts"
 
 import { EmbedButton, type EmbedVariant } from "@/components/embed-button"
 import type { BenchmarkEvalSummary } from "@/lib/eval-processing"
+import { monogramFor, monogramHue } from "@/lib/evaluator-logo"
+import { labLogoSrc } from "@/lib/lab-logos"
+import { stripDeveloperPrefix } from "@/lib/model-variant-parser"
 import {
   SERIES_DARK,
   SERIES_LIGHT,
   buildTradeoffDataset,
-  formatAxisValue,
   formatMetricScore,
   type ProvenanceClass,
   type TradeoffAxisSpec,
@@ -31,6 +37,7 @@ import { routeIdToPath } from "@/lib/utils"
 export type TradeoffViewMode = "pareto" | "spread" | "multiples"
 export type TradeoffColorBy = "openness" | "developer" | "provenance"
 export type TradeoffScaleMode = "log" | "linear"
+export type TradeoffMarkerStyle = "logos" | "dots"
 
 export interface TradeoffScatterChartProps {
   summary: BenchmarkEvalSummary
@@ -40,6 +47,7 @@ export interface TradeoffScatterChartProps {
   initialMode?: TradeoffViewMode
   initialColorBy?: TradeoffColorBy
   initialScale?: TradeoffScaleMode | null
+  initialMarkerStyle?: TradeoffMarkerStyle
   /** Optional comma-separated or array list of metrics for small-multiples facets (max 4). */
   initialFacetMetrics?: string[] | null
   initialCols?: 2 | 3
@@ -53,8 +61,8 @@ export interface TradeoffScatterChartProps {
   height?: number
 }
 
-const MAIN_CHART_MARGIN = { top: 14, right: 20, bottom: 26, left: 10 }
-const FACET_CHART_MARGIN = { top: 8, right: 12, bottom: 18, left: 4 }
+const MAIN_CHART_MARGIN = { top: 22, right: 28, bottom: 28, left: 10 }
+const FACET_CHART_MARGIN = { top: 10, right: 14, bottom: 18, left: 4 }
 const TOOLTIP_WRAPPER_STYLE: CSSProperties = { pointerEvents: "none", zIndex: 20 }
 const TOOLTIP_CURSOR = { stroke: "var(--border-strong)", strokeDasharray: "3 3" }
 const TOOLTIP_ALLOW_ESCAPE = { x: false, y: false }
@@ -63,8 +71,302 @@ const FACET_AXIS_TICK = { fontSize: 10, fill: "var(--fg-subtle)", fontFamily: "v
 const EMPTY_PARETO_IDS = new Set<string>()
 const HOVER_CLEAR_DELAY_MS = 120
 
+const X_AXIS_VIEWS: ReadonlyArray<{ id: Exclude<XAxisMode, "auto">; shortLabel: string }> = [
+  { id: "cost", shortLabel: "Cost" },
+  { id: "speed", shortLabel: "Speed" },
+  { id: "latency", shortLabel: "Latency" },
+  { id: "params", shortLabel: "Params" },
+  { id: "date", shortLabel: "Date" },
+]
+
 export function computeDotHitRadius(visibleRadius: number): number {
   return Math.max(visibleRadius + 8, 13)
+}
+
+export function computeLogoBadgeRadius(
+  point: Pick<TradeoffPoint, "paramsBillions">,
+  options: {
+    isPareto: boolean
+    isHighlighted: boolean
+    sizeByParams: boolean
+    compact?: boolean
+  },
+): number {
+  const { isPareto, isHighlighted, sizeByParams, compact = false } = options
+  if (compact) {
+    const base =
+      sizeByParams && point.paramsBillions != null && point.paramsBillions > 0
+        ? Math.max(6, Math.min(9.5, 5.2 + Math.sqrt(point.paramsBillions) * 0.16))
+        : 7
+    return isHighlighted ? base + 2 : base
+  }
+  const base = (() => {
+    if (sizeByParams && point.paramsBillions != null && point.paramsBillions > 0) {
+      return Math.max(7.5, Math.min(12, 6.2 + Math.sqrt(point.paramsBillions) * 0.22))
+    }
+    return isPareto ? 11 : 8.5
+  })()
+  return isHighlighted ? Math.max(base + 1.5, 11.5) : base
+}
+
+export function formatFrontierLabel(modelName: string, developer?: string | null): string {
+  const stripped = stripDeveloperPrefix(modelName, developer).trim() || modelName.trim()
+  if (stripped.length <= 22) return stripped
+  return `${stripped.slice(0, 21).trimEnd()}…`
+}
+
+export interface ProjectedFrontierPoint {
+  modelId: string
+  label: string
+  cx: number
+  cy: number
+  radius: number
+  isHighlighted: boolean
+}
+
+export interface PlotBounds {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+export interface LabelBox {
+  left: number
+  top: number
+  right: number
+  bottom: number
+}
+
+export interface PlacedFrontierLabel {
+  modelId: string
+  label: string
+  x: number
+  y: number
+  textAnchor: "start" | "middle" | "end"
+  box: LabelBox
+  isHighlighted: boolean
+}
+
+function boxesOverlap(a: LabelBox, b: LabelBox, pad = 2): boolean {
+  return !(
+    a.right + pad <= b.left ||
+    a.left >= b.right + pad ||
+    a.bottom + pad <= b.top ||
+    a.top >= b.bottom + pad
+  )
+}
+
+/**
+ * Greedy bounding-box collision avoidance for direct labels beside Pareto-frontier points.
+ * Prioritizes highlighted points and curve endpoints, then farthest-spaced interior frontier
+ * points so labels spread evenly and never overlap each other or any frontier badge.
+ */
+export function layoutFrontierLabels(
+  points: readonly ProjectedFrontierPoint[],
+  bounds: PlotBounds,
+  options: { xLowerIsBetter?: boolean } = {},
+): PlacedFrontierLabel[] {
+  const valid = points.filter(
+    (p) => Number.isFinite(p.cx) && Number.isFinite(p.cy) && p.label.trim().length > 0,
+  )
+  if (valid.length === 0 || bounds.width <= 0 || bounds.height <= 0) return []
+
+  const xLowerIsBetter = options.xLowerIsBetter ?? true
+
+  // Sort left-to-right to identify curve endpoints deterministically
+  const byX = [...valid].sort((a, b) => a.cx - b.cx || a.cy - b.cy)
+
+  // Build priority queue: highlighted -> extreme endpoints -> farthest-point greedy order
+  const ordered: ProjectedFrontierPoint[] = []
+  const pickedIds = new Set<string>()
+  const pick = (pt: ProjectedFrontierPoint | undefined) => {
+    if (!pt || pickedIds.has(pt.modelId)) return
+    pickedIds.add(pt.modelId)
+    ordered.push(pt)
+  }
+
+  for (const pt of byX) {
+    if (pt.isHighlighted) pick(pt)
+  }
+  pick(byX[byX.length - 1])
+  pick(byX[0])
+
+  while (ordered.length < byX.length) {
+    let best: ProjectedFrontierPoint | undefined
+    let bestMinDist = -1
+    for (const cand of byX) {
+      if (pickedIds.has(cand.modelId)) continue
+      let minDist = Number.POSITIVE_INFINITY
+      for (const chosen of ordered) {
+        const d = Math.hypot(cand.cx - chosen.cx, cand.cy - chosen.cy)
+        if (d < minDist) minDist = d
+      }
+      if (minDist > bestMinDist) {
+        bestMinDist = minDist
+        best = cand
+      }
+    }
+    if (!best) break
+    pick(best)
+  }
+
+  // Reserve every frontier badge's circle box so no label sits on top of another badge
+  const badgeBoxes: Array<{ modelId: string; box: LabelBox }> = valid.map((p) => ({
+    modelId: p.modelId,
+    box: {
+      left: p.cx - p.radius - 1,
+      top: p.cy - p.radius - 1,
+      right: p.cx + p.radius + 1,
+      bottom: p.cy + p.radius + 1,
+    },
+  }))
+
+  const minX = bounds.x - 4
+  const maxX = bounds.x + bounds.width + 20
+  const minY = bounds.y - 16
+  const maxY = bounds.y + bounds.height + 4
+
+  const placed: PlacedFrontierLabel[] = []
+  const placedBoxes: LabelBox[] = []
+
+  for (const pt of ordered) {
+    const estWidth = Math.max(24, Math.ceil(pt.label.length * 5.8 + 6))
+    const r = pt.radius
+
+    const candidates = {
+      above: {
+        x: pt.cx,
+        y: pt.cy - r - 5,
+        textAnchor: "middle" as const,
+        box: {
+          left: pt.cx - estWidth / 2,
+          right: pt.cx + estWidth / 2,
+          top: pt.cy - r - 15,
+          bottom: pt.cy - r - 2,
+        },
+      },
+      right: {
+        x: pt.cx + r + 6,
+        y: pt.cy + 3.5,
+        textAnchor: "start" as const,
+        box: {
+          left: pt.cx + r + 5,
+          right: pt.cx + r + 5 + estWidth,
+          top: pt.cy - 6.5,
+          bottom: pt.cy + 6.5,
+        },
+      },
+      left: {
+        x: pt.cx - r - 6,
+        y: pt.cy + 3.5,
+        textAnchor: "end" as const,
+        box: {
+          left: pt.cx - r - 5 - estWidth,
+          right: pt.cx - r - 5,
+          top: pt.cy - 6.5,
+          bottom: pt.cy + 6.5,
+        },
+      },
+      aboveRight: {
+        x: pt.cx + r + 4,
+        y: pt.cy - r - 2,
+        textAnchor: "start" as const,
+        box: {
+          left: pt.cx + r + 3,
+          right: pt.cx + r + 3 + estWidth,
+          top: pt.cy - r - 12,
+          bottom: pt.cy - r + 1,
+        },
+      },
+      aboveLeft: {
+        x: pt.cx - r - 4,
+        y: pt.cy - r - 2,
+        textAnchor: "end" as const,
+        box: {
+          left: pt.cx - r - 3 - estWidth,
+          right: pt.cx - r - 3,
+          top: pt.cy - r - 12,
+          bottom: pt.cy - r + 1,
+        },
+      },
+      below: {
+        x: pt.cx,
+        y: pt.cy + r + 13,
+        textAnchor: "middle" as const,
+        box: {
+          left: pt.cx - estWidth / 2,
+          right: pt.cx + estWidth / 2,
+          top: pt.cy + r + 3,
+          bottom: pt.cy + r + 16,
+        },
+      },
+    }
+
+    const nearLeft = pt.cx < bounds.x + bounds.width * 0.24
+    const nearRight = pt.cx > bounds.x + bounds.width * 0.74
+    const order = nearLeft
+      ? [
+          candidates.right,
+          candidates.aboveRight,
+          candidates.above,
+          candidates.below,
+          candidates.left,
+          candidates.aboveLeft,
+        ]
+      : nearRight
+        ? [
+            candidates.left,
+            candidates.aboveLeft,
+            candidates.above,
+            candidates.below,
+            candidates.right,
+            candidates.aboveRight,
+          ]
+        : xLowerIsBetter
+          ? [
+              candidates.above,
+              candidates.aboveLeft,
+              candidates.right,
+              candidates.left,
+              candidates.aboveRight,
+              candidates.below,
+            ]
+          : [
+              candidates.above,
+              candidates.aboveRight,
+              candidates.left,
+              candidates.right,
+              candidates.aboveLeft,
+              candidates.below,
+            ]
+
+    for (const cand of order) {
+      const { box } = cand
+      if (box.left < minX || box.right > maxX || box.top < minY || box.bottom > maxY) {
+        continue
+      }
+      if (placedBoxes.some((other) => boxesOverlap(box, other, 3))) {
+        continue
+      }
+      if (badgeBoxes.some((badge) => badge.modelId !== pt.modelId && boxesOverlap(box, badge.box, 2))) {
+        continue
+      }
+      placedBoxes.push(box)
+      placed.push({
+        modelId: pt.modelId,
+        label: pt.label,
+        x: cand.x,
+        y: cand.y,
+        textAnchor: cand.textAnchor,
+        box,
+        isHighlighted: pt.isHighlighted,
+      })
+      break
+    }
+  }
+
+  return placed
 }
 
 function renderNoopShape() {
@@ -84,8 +386,9 @@ function renderParetoLine(props: {
     <path
       d={d}
       fill="none"
-      stroke="var(--accent, #5bacd1)"
-      strokeWidth={2}
+      stroke="var(--accent, #2A82C4)"
+      strokeWidth={1.85}
+      strokeOpacity={0.72}
       strokeLinejoin="round"
       strokeLinecap="round"
       pointerEvents="none"
@@ -97,9 +400,10 @@ function renderParetoLine(props: {
 function SeriesPaletteStyle() {
   return (
     <style>{`
-.tradeoff-palette {${SERIES_LIGHT.map((c, i) => ` --td-c${i}: ${c};`).join("")} }
-.dark .tradeoff-palette {${SERIES_DARK.map((c, i) => ` --td-c${i}: ${c};`).join("")} }
+.tradeoff-palette {${SERIES_LIGHT.map((c, i) => ` --td-c${i}: ${c};`).join("")} --td-badge-ring: #cbd5e1; --td-badge-ring-self: #94a3b8; --td-badge-shadow: drop-shadow(0 1px 2px rgba(15, 23, 42, 0.14)); --td-badge-shadow-active: drop-shadow(0 2px 5px rgba(15, 23, 42, 0.24)); }
+.dark .tradeoff-palette {${SERIES_DARK.map((c, i) => ` --td-c${i}: ${c};`).join("")} --td-badge-ring: #64748b; --td-badge-ring-self: #94a3b8; --td-badge-shadow: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.45)); --td-badge-shadow-active: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.65)); }
 .tradeoff-pareto-line, .tradeoff-pareto-line * { pointer-events: none !important; }
+.tradeoff-frontier-labels, .tradeoff-frontier-labels * { pointer-events: none !important; user-select: none; }
 .tradeoff-readout-scroll::-webkit-scrollbar { display: none; }
 `}</style>
   )
@@ -111,22 +415,22 @@ function colorForPoint(
   topDevelopers: string[],
 ): string {
   if (colorBy === "openness") {
-    if (point.openWeights === true) return "var(--accent, #5bacd1)"
-    if (point.openWeights === false) return "var(--fg, #1a1916)"
-    return "var(--fg-subtle, #9c9a95)"
+    if (point.openWeights === true) return "var(--accent, #2A82C4)"
+    if (point.openWeights === false) return "var(--fg, #1C1F26)"
+    return "var(--fg-subtle, #686F7E)"
   }
   if (colorBy === "provenance") {
-    if (point.provenance === "third_party") return "var(--accent, #5bacd1)"
+    if (point.provenance === "third_party") return "var(--accent, #2A82C4)"
     if (point.provenance === "first_party") return "#eb6834"
     if (point.provenance === "collaborative") return "#1baf7a"
-    return "var(--fg-subtle, #9c9a95)"
+    return "var(--fg-subtle, #686F7E)"
   }
   // developer
   const idx = topDevelopers.indexOf(point.developer)
   if (idx >= 0 && idx < SERIES_LIGHT.length) {
     return `var(--td-c${idx})`
   }
-  return "var(--fg-subtle, #9c9a95)"
+  return "var(--fg-subtle, #686F7E)"
 }
 
 function radiusForPoint(point: TradeoffPoint, sizeByParams: boolean, isHighlighted: boolean): number {
@@ -196,6 +500,27 @@ function formatTickY(value: number, metric: TradeoffYMetricOption): string {
   return value.toFixed(1)
 }
 
+function InlineLogoPill({ developer, size = 16 }: { developer: string; size?: number }) {
+  const src = labLogoSrc(developer)
+  if (!src) return null
+  const imgSize = Math.round(size * 0.68)
+  return (
+    <span
+      className="inline-flex shrink-0 items-center justify-center rounded-full"
+      style={{
+        width: size,
+        height: size,
+        background: "#FFFFFF",
+        border: "1px solid rgba(148, 163, 184, 0.45)",
+      }}
+      aria-hidden
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={src} alt="" width={imgSize} height={imgSize} style={{ objectFit: "contain" }} />
+    </span>
+  )
+}
+
 export interface CustomDotProps {
   cx?: number
   cy?: number
@@ -210,6 +535,8 @@ export interface CustomDotProps {
   showSpreadWhiskers: boolean
   yDomain: [number, number]
   yAxisMap?: Record<string, { scale?: (v: number) => number }>
+  markerStyle?: TradeoffMarkerStyle
+  compact?: boolean
 }
 
 export function renderTradeoffDot(props: CustomDotProps) {
@@ -226,6 +553,8 @@ export function renderTradeoffDot(props: CustomDotProps) {
     paretoIds,
     showSpreadWhiskers,
     yAxisMap,
+    markerStyle = "dots",
+    compact = false,
   } = props
 
   if (cx == null || cy == null || !payload || !Number.isFinite(cx) || !Number.isFinite(cy)) {
@@ -239,9 +568,7 @@ export function renderTradeoffDot(props: CustomDotProps) {
   const dimmed = hasFocus && !isHighlighted
   const isPareto = paretoIds.has(payload.modelId)
   const color = colorForPoint(payload, colorBy, topDevelopers)
-  const hollow = isHollowProvenance(payload.provenance)
-  const r = radiusForPoint(payload, sizeByParams, isHighlighted)
-  const hitRadius = computeDotHitRadius(r)
+  const isSelfReported = isHollowProvenance(payload.provenance)
 
   // Resolve pixel converter from Recharts yAxisMap when available (for ±1 SE & spread whiskers)
   const yScale = yAxisMap ? Object.values(yAxisMap)[0]?.scale : undefined
@@ -265,9 +592,160 @@ export function renderTradeoffDot(props: CustomDotProps) {
   const minSpreadY = spreadYs.length > 0 ? Math.min(cy, ...spreadYs.map((s) => s.py)) : cy
   const maxSpreadY = spreadYs.length > 0 ? Math.max(cy, ...spreadYs.map((s) => s.py)) : cy
 
+  if (markerStyle === "logos") {
+    const r = computeLogoBadgeRadius(payload, {
+      isPareto,
+      isHighlighted,
+      sizeByParams,
+      compact,
+    })
+    const hitRadius = Math.max(r + 4, 13)
+    const logoSrc = labLogoSrc(payload.developer)
+    const imgR = Number((r * 0.64).toFixed(2))
+    const hasNamedOrg =
+      Boolean(payload.developer?.trim()) && payload.developer.trim().toLowerCase() !== "unknown"
+    const whiskerColor = isPareto ? "var(--accent, #2A82C4)" : "var(--fg-muted, #525866)"
+
+    const ringStroke = isHighlighted
+      ? "var(--fg, #1C1F26)"
+      : isPareto
+        ? "var(--accent, #2A82C4)"
+        : isSelfReported
+          ? "var(--td-badge-ring-self, #94A3B8)"
+          : "var(--td-badge-ring, #CBD5E1)"
+    const ringWidth = isHighlighted ? 2.1 : isPareto ? 1.85 : isSelfReported ? 1.35 : 1.25
+    const ringDash = isSelfReported ? "2.5 2" : undefined
+
+    return (
+      <g
+        data-model-id={payload.modelId}
+        data-marker-style="logos"
+        style={{ cursor: "pointer", opacity: dimmed ? 0.22 : 1, transition: "opacity 100ms ease" }}
+      >
+        {/* Generous transparent hit target (r >= 13) rendered BEFORE visible badge */}
+        <circle
+          cx={cx}
+          cy={cy}
+          r={hitRadius}
+          fill="transparent"
+          stroke="none"
+          pointerEvents="all"
+          style={{ pointerEvents: "all" }}
+        />
+
+        {/* ±1 SE vertical whisker */}
+        {seTop != null && seBot != null && Number.isFinite(seTop) && Number.isFinite(seBot) && (
+          <g opacity={0.5} pointerEvents="none">
+            <line x1={cx} y1={seTop} x2={cx} y2={seBot} stroke={whiskerColor} strokeWidth={1.2} />
+            <line x1={cx - 3} y1={seTop} x2={cx + 3} y2={seTop} stroke={whiskerColor} strokeWidth={1.2} />
+            <line x1={cx - 3} y1={seBot} x2={cx + 3} y2={seBot} stroke={whiskerColor} strokeWidth={1.2} />
+          </g>
+        )}
+
+        {/* Multi-metric Spread Overlay vertical dumbbell hairline + secondary ticks */}
+        {spreadYs.length > 0 && (
+          <g pointerEvents="none">
+            <line
+              x1={cx}
+              y1={minSpreadY}
+              x2={cx}
+              y2={maxSpreadY}
+              stroke={whiskerColor}
+              strokeWidth={isHighlighted ? 2 : 1.25}
+              strokeOpacity={0.7}
+            />
+            {spreadYs.map((s) => (
+              <circle
+                key={s.key}
+                cx={cx}
+                cy={s.py}
+                r={2.5}
+                fill="#FFFFFF"
+                stroke={whiskerColor}
+                strokeWidth={1.3}
+              />
+            ))}
+          </g>
+        )}
+
+        {/* Subtle outer focus or Pareto frontier aura */}
+        {(isHighlighted || isPareto) && (
+          <circle
+            cx={cx}
+            cy={cy}
+            r={r + 2.8}
+            fill="none"
+            stroke="var(--accent, #2A82C4)"
+            strokeWidth={isHighlighted ? 1.75 : 1.05}
+            opacity={isHighlighted ? 0.92 : 0.34}
+            pointerEvents="none"
+          />
+        )}
+
+        {/* Crisp circular white badge with hairline provenance ring + soft drop shadow */}
+        <circle
+          cx={cx}
+          cy={cy}
+          r={r}
+          fill="#FFFFFF"
+          stroke={ringStroke}
+          strokeWidth={ringWidth}
+          strokeDasharray={ringDash}
+          pointerEvents="none"
+          style={{
+            filter:
+              isHighlighted || isPareto
+                ? "var(--td-badge-shadow-active)"
+                : "var(--td-badge-shadow)",
+          }}
+        />
+
+        {/* Lab brand SVG mark centered cleanly inside the badge (or quiet monogram/dot fallback) */}
+        {logoSrc ? (
+          <image
+            href={logoSrc}
+            x={cx - imgR}
+            y={cy - imgR}
+            width={imgR * 2}
+            height={imgR * 2}
+            preserveAspectRatio="xMidYMid meet"
+            pointerEvents="none"
+          />
+        ) : hasNamedOrg ? (
+          <text
+            x={cx}
+            y={cy}
+            textAnchor="middle"
+            dominantBaseline="central"
+            fill={`hsl(${monogramHue(payload.developer)}, 36%, 40%)`}
+            fontSize={Math.max(6.5, Number((r * 0.72).toFixed(1)))}
+            fontWeight={700}
+            fontFamily="var(--font-sans)"
+            pointerEvents="none"
+          >
+            {monogramFor(payload.developer)}
+          </text>
+        ) : (
+          <circle
+            cx={cx}
+            cy={cy}
+            r={Math.max(2.8, Number((r * 0.38).toFixed(1)))}
+            fill="var(--fg-subtle, #686F7E)"
+            pointerEvents="none"
+          />
+        )}
+      </g>
+    )
+  }
+
+  // Dots mode (Open/Closed, Top Developers, Provenance)
+  const r = radiusForPoint(payload, sizeByParams, isHighlighted)
+  const hitRadius = computeDotHitRadius(r)
+
   return (
     <g
       data-model-id={payload.modelId}
+      data-marker-style="dots"
       style={{ cursor: "pointer", opacity: dimmed ? 0.22 : 1, transition: "opacity 100ms ease" }}
     >
       {/* Generous transparent hit target behind visible dot so hovering locks cleanly */}
@@ -308,7 +786,7 @@ export function renderTradeoffDot(props: CustomDotProps) {
               cx={cx}
               cy={s.py}
               r={2.5}
-              fill="var(--bg, #ffffff)"
+              fill="var(--bg-surface, #ffffff)"
               stroke={color}
               strokeWidth={1.3}
             />
@@ -323,7 +801,7 @@ export function renderTradeoffDot(props: CustomDotProps) {
           cy={cy}
           r={r + 3}
           fill="none"
-          stroke={isHighlighted ? "var(--fg, #1a1916)" : "var(--accent, #5bacd1)"}
+          stroke={isHighlighted ? "var(--fg, #1C1F26)" : "var(--accent, #2A82C4)"}
           strokeWidth={isHighlighted ? 1.6 : 1}
           strokeDasharray={isHighlighted ? undefined : "2 2"}
           opacity={isHighlighted ? 0.9 : 0.6}
@@ -336,13 +814,120 @@ export function renderTradeoffDot(props: CustomDotProps) {
         cx={cx}
         cy={cy}
         r={r}
-        fill={hollow ? "var(--bg, #ffffff)" : color}
-        fillOpacity={hollow ? 1 : 0.88}
+        fill={isSelfReported ? "var(--bg-surface, #ffffff)" : color}
+        fillOpacity={isSelfReported ? 1 : 0.88}
         stroke={color}
-        strokeWidth={hollow ? 2 : isHighlighted ? 1.8 : 1}
+        strokeWidth={isSelfReported ? 2 : isHighlighted ? 1.8 : 1}
         pointerEvents="none"
       />
     </g>
+  )
+}
+
+function ParetoFrontierLabels({
+  points,
+  markerStyle,
+  sizeByParams,
+  xLowerIsBetter,
+  activeModelId,
+  pinnedModelId,
+  highlightModelId,
+}: {
+  points: readonly TradeoffPoint[]
+  markerStyle: TradeoffMarkerStyle
+  sizeByParams: boolean
+  xLowerIsBetter: boolean
+  activeModelId: string | null
+  pinnedModelId: string | null
+  highlightModelId: string | null
+}) {
+  const plotArea = usePlotArea()
+  const xScale = useXAxisScale()
+  const yScale = useYAxisScale()
+
+  const placedLabels = useMemo(() => {
+    if (!plotArea || !xScale || !yScale || points.length === 0) return []
+    const projected: ProjectedFrontierPoint[] = []
+    for (const pt of points) {
+      const cx = xScale(pt.x)
+      const cy = yScale(pt.y)
+      if (cx == null || cy == null || !Number.isFinite(cx) || !Number.isFinite(cy)) continue
+      // Keep label placement geometry independent of transient hover so labels never jump
+      const isPinnedOrSelected = pt.modelId === pinnedModelId || pt.modelId === highlightModelId
+      const radius =
+        markerStyle === "logos"
+          ? computeLogoBadgeRadius(pt, {
+              isPareto: true,
+              isHighlighted: false,
+              sizeByParams,
+            })
+          : radiusForPoint(pt, sizeByParams, false)
+      projected.push({
+        modelId: pt.modelId,
+        label: formatFrontierLabel(pt.modelName, pt.developer),
+        cx,
+        cy,
+        radius,
+        isHighlighted: isPinnedOrSelected,
+      })
+    }
+    return layoutFrontierLabels(projected, plotArea, { xLowerIsBetter })
+  }, [
+    plotArea,
+    xScale,
+    yScale,
+    points,
+    markerStyle,
+    sizeByParams,
+    xLowerIsBetter,
+    pinnedModelId,
+    highlightModelId,
+  ])
+
+  const hasFocus = activeModelId != null
+
+  return (
+    <ZIndexLayer zIndex={700}>
+      {placedLabels.length > 0 ? (
+        <g
+          className="tradeoff-frontier-labels"
+          pointerEvents="none"
+          style={{ pointerEvents: "none" }}
+        >
+          {placedLabels.map((item) => {
+            const isActive =
+              item.modelId === activeModelId ||
+              item.modelId === pinnedModelId ||
+              item.modelId === highlightModelId
+            const dimmed = hasFocus && !isActive
+            return (
+              <text
+                key={item.modelId}
+                x={item.x}
+                y={item.y}
+                textAnchor={item.textAnchor}
+                fontSize={10.5}
+                fontWeight={isActive ? 700 : 500}
+                fontFamily="var(--font-sans)"
+                fill={isActive ? "var(--fg, #1C1F26)" : "var(--fg-muted, #525866)"}
+                stroke="var(--bg-surface, #FFFFFF)"
+                strokeWidth={3.5}
+                strokeLinejoin="round"
+                paintOrder="stroke"
+                pointerEvents="none"
+                style={{
+                  opacity: dimmed ? 0.2 : 0.94,
+                  transition: "opacity 100ms ease",
+                  pointerEvents: "none",
+                }}
+              >
+                {item.label}
+              </text>
+            )
+          })}
+        </g>
+      ) : null}
+    </ZIndexLayer>
   )
 }
 
@@ -354,6 +939,7 @@ export function TradeoffScatterChart({
   initialMode = "pareto",
   initialColorBy = "openness",
   initialScale = null,
+  initialMarkerStyle = "logos",
   initialFacetMetrics = null,
   initialCols = 2,
   highlightModelId = null,
@@ -365,6 +951,7 @@ export function TradeoffScatterChart({
   const [selectedX, setSelectedX] = useState<XAxisMode>(initialX)
   const [selectedMetric, setSelectedMetric] = useState<string | null>(initialMetric)
   const [mode, setMode] = useState<TradeoffViewMode>(lockedMode ?? initialMode)
+  const [markerStyle, setMarkerStyle] = useState<TradeoffMarkerStyle>(initialMarkerStyle)
   const [colorBy, setColorBy] = useState<TradeoffColorBy>(initialColorBy)
   const [scaleOverride, setScaleOverride] = useState<TradeoffScaleMode | null>(initialScale)
   const [sizeByParams, setSizeByParams] = useState(false)
@@ -431,6 +1018,14 @@ export function TradeoffScatterChart({
   const activeYMetric = dataset.activeYMetric
   const activeModelId = hoveredModelId ?? pinnedModelId ?? highlightModelId ?? null
 
+  const availableAxesById = useMemo(() => {
+    const map = new Map<Exclude<XAxisMode, "auto">, TradeoffAxisSpec>()
+    for (const ax of dataset.availableXAxes) {
+      map.set(ax.id, ax)
+    }
+    return map
+  }, [dataset.availableXAxes])
+
   const activeScale: TradeoffScaleMode = useMemo(() => {
     if (!activeAxis) return "linear"
     if (activeAxis.id === "date") return "linear"
@@ -443,6 +1038,19 @@ export function TradeoffScatterChart({
     () => new Set(dataset.paretoFrontier.map((p) => p.modelId)),
     [dataset.paretoFrontier],
   )
+
+  // Paint interior points before Pareto frontier badges so frontier marks always sit on top.
+  // Memoized independently of hover state so Recharts never rebuilds series or re-layouts axes.
+  const orderedPoints = useMemo(() => {
+    if (paretoIds.size === 0) return dataset.points
+    const interior: TradeoffPoint[] = []
+    const frontier: TradeoffPoint[] = []
+    for (const p of dataset.points) {
+      if (paretoIds.has(p.modelId)) frontier.push(p)
+      else interior.push(p)
+    }
+    return [...interior, ...frontier]
+  }, [dataset.points, paretoIds])
 
   const hasParamsForSizing = useMemo(
     () => dataset.points.some((p) => p.paramsBillions != null && p.paramsBillions > 0),
@@ -464,9 +1072,7 @@ export function TradeoffScatterChart({
     if (dataset.yMetrics.length === 0) return []
     if (initialFacetMetrics && initialFacetMetrics.length > 0) {
       const requested = initialFacetMetrics
-        .map((k) =>
-          dataset.yMetrics.find((m) => m.key === k || m.metricId === k),
-        )
+        .map((k) => dataset.yMetrics.find((m) => m.key === k || m.metricId === k))
         .filter((m): m is TradeoffYMetricOption => Boolean(m))
       if (requested.length > 0) return requested.slice(0, 4)
     }
@@ -501,7 +1107,10 @@ export function TradeoffScatterChart({
     const min = Math.min(...ys)
     const max = Math.max(...ys)
     if (activeYMetric.isNormalized01) {
-      return [Math.max(0, Math.floor(min * 20) / 20 - 0.02), Math.min(1, Math.ceil(max * 20) / 20 + 0.02)]
+      return [
+        Math.max(0, Math.floor(min * 20) / 20 - 0.02),
+        Math.min(1, Math.ceil(max * 20) / 20 + 0.02),
+      ]
     }
     const pad = Math.max(0.05, (max - min) * 0.08)
     return [min - pad, max + pad]
@@ -577,15 +1186,16 @@ export function TradeoffScatterChart({
               color: "var(--bg)",
               borderColor: "var(--fg)",
               fontSize: 10,
-              maxWidth: 220,
+              maxWidth: 230,
               pointerEvents: "none",
             }}
           >
             <div
-              className="truncate font-semibold"
+              className="flex items-center gap-1.5 font-semibold"
               style={{ fontFamily: "var(--font-sans)", fontSize: 11 }}
             >
-              {pt.modelName}
+              <InlineLogoPill developer={pt.developer} size={15} />
+              <span className="truncate">{stripDeveloperPrefix(pt.modelName, pt.developer)}</span>
             </div>
             <div className="mt-0.5">
               {fm.label}: <strong>{formatMetricScore(pt.y, fm.isNormalized01, fm.unit)}</strong>
@@ -621,7 +1231,7 @@ export function TradeoffScatterChart({
     return {
       value: `${activeAxis.label}${activeScale === "log" ? " (log)" : ""}`,
       position: "insideBottom" as const,
-      offset: -16,
+      offset: -18,
       style: {
         fontSize: 11,
         fill: "var(--fg-muted)",
@@ -644,6 +1254,7 @@ export function TradeoffScatterChart({
         paretoIds,
         showSpreadWhiskers: effectiveMode === "spread",
         yDomain,
+        markerStyle,
       })
     },
     [
@@ -656,6 +1267,7 @@ export function TradeoffScatterChart({
       paretoIds,
       effectiveMode,
       yDomain,
+      markerStyle,
     ],
   )
 
@@ -677,10 +1289,11 @@ export function TradeoffScatterChart({
             pointerEvents: "none",
           }}
         >
-          <div className="font-semibold" style={{ fontFamily: "var(--font-sans)" }}>
-            {pt.modelName}
+          <div className="flex items-center gap-1.5 font-semibold" style={{ fontFamily: "var(--font-sans)" }}>
+            <InlineLogoPill developer={pt.developer} size={17} />
+            <span className="truncate">{stripDeveloperPrefix(pt.modelName, pt.developer)}</span>
           </div>
-          <div style={{ opacity: 0.8, fontSize: 10 }}>
+          <div className="mt-0.5" style={{ opacity: 0.8, fontSize: 10 }}>
             {pt.developer} · {provenanceLabel(pt.provenance)}
           </div>
           <div className="mt-1.5 space-y-0.5">
@@ -772,7 +1385,7 @@ export function TradeoffScatterChart({
     <div
       className="tradeoff-palette rounded-sm border"
       style={{
-        background: "var(--bg)",
+        background: "var(--bg-surface, #FFFFFF)",
         borderColor: "var(--border-soft)",
         color: "var(--fg)",
       }}
@@ -788,7 +1401,7 @@ export function TradeoffScatterChart({
           {!lockedMode && (
             <div
               className="inline-flex items-center rounded-sm border p-0.5"
-              style={{ borderColor: "var(--border-soft)", background: "var(--bg)" }}
+              style={{ borderColor: "var(--border-soft)", background: "var(--bg-surface, #FFFFFF)" }}
               role="group"
               aria-label="Tradeoff visualization mode"
             >
@@ -843,7 +1456,7 @@ export function TradeoffScatterChart({
             style={{
               fontSize: 10,
               borderColor: "var(--border-soft)",
-              background: "var(--bg)",
+              background: "var(--bg-surface, #FFFFFF)",
               color: "var(--fg-muted)",
             }}
           >
@@ -869,17 +1482,85 @@ export function TradeoffScatterChart({
         </div>
       </div>
 
-      {/* Controls strip: Y metric pills, X-axis selector, scale toggle, color-by, params sizing */}
+      {/* Controls strip: Instant X view pills (Cost|Speed|Latency|Params|Date), Y metric pills, Logos|Dots toggle, scale, color-by */}
       <div
         className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b px-4 py-2"
-        style={{ borderColor: "var(--border-soft)" }}
+        style={{ borderColor: "var(--border-soft)", background: "var(--bg-surface, #FFFFFF)" }}
       >
         <div className="flex flex-wrap items-center gap-3">
+          {/* Instant X-axis view switcher pills */}
+          <div className="inline-flex items-center gap-1.5">
+            <span
+              className="font-mono uppercase"
+              style={{ fontSize: 9, letterSpacing: "0.12em", color: "var(--fg-subtle)" }}
+            >
+              View
+            </span>
+            <div
+              className="inline-flex items-center rounded-sm border p-0.5"
+              style={{ borderColor: "var(--border-soft)", background: "var(--bg-warm)" }}
+              role="group"
+              aria-label="X-axis view"
+            >
+              {X_AXIS_VIEWS.map((view) => {
+                const spec = availableAxesById.get(view.id)
+                const isAvailable = Boolean(spec && spec.matchedCount >= 2)
+                const isActive = activeAxis.id === view.id
+                return (
+                  <button
+                    key={view.id}
+                    type="button"
+                    disabled={!isAvailable}
+                    aria-pressed={isActive}
+                    title={
+                      spec && isAvailable
+                        ? `${spec.label} (${spec.matchedCount}/${spec.totalModels} models)`
+                        : `Insufficient ${view.shortLabel.toLowerCase()} coverage for this benchmark`
+                    }
+                    onClick={() => {
+                      if (!isAvailable) return
+                      setSelectedX(view.id)
+                      setScaleOverride(null)
+                    }}
+                    className="inline-flex items-center gap-1 font-mono transition-colors"
+                    style={{
+                      fontSize: 10,
+                      padding: "3px 8px",
+                      borderRadius: 2,
+                      background: isActive ? "var(--fg)" : "transparent",
+                      color: isActive
+                        ? "var(--bg)"
+                        : isAvailable
+                          ? "var(--fg-muted)"
+                          : "var(--fg-subtle)",
+                      opacity: isAvailable ? 1 : 0.38,
+                      cursor: isAvailable ? "pointer" : "not-allowed",
+                      fontWeight: isActive ? 600 : 500,
+                    }}
+                  >
+                    <span>{view.shortLabel}</span>
+                    {spec && isAvailable && (
+                      <span
+                        style={{
+                          fontSize: 9,
+                          opacity: isActive ? 0.72 : 0.65,
+                          fontVariantNumeric: "tabular-nums",
+                        }}
+                      >
+                        {spec.matchedCount}
+                      </span>
+                    )}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
           {/* Y-axis metric selector (Pareto & Spread modes) */}
           {effectiveMode !== "multiples" && dataset.yMetrics.length > 1 && (
             <div className="flex flex-wrap items-center gap-1">
               <span
-                className="font-mono uppercase mr-1"
+                className="font-mono uppercase mr-0.5"
                 style={{ fontSize: 9, letterSpacing: "0.12em", color: "var(--fg-subtle)" }}
               >
                 Y
@@ -894,9 +1575,10 @@ export function TradeoffScatterChart({
                     className="rounded-sm border px-2 py-0.5 font-mono transition-colors"
                     style={{
                       fontSize: 10,
-                      background: isActive ? "var(--fg)" : "var(--bg)",
+                      background: isActive ? "var(--fg)" : "var(--bg-surface, #FFFFFF)",
                       color: isActive ? "var(--bg)" : "var(--fg-muted)",
                       borderColor: isActive ? "var(--fg)" : "var(--border-soft)",
+                      cursor: "pointer",
                     }}
                   >
                     {m.label}
@@ -905,46 +1587,52 @@ export function TradeoffScatterChart({
               })}
             </div>
           )}
-
-          {/* X-axis switcher */}
-          {dataset.availableXAxes.length > 1 && (
-            <label className="inline-flex items-center gap-1.5">
-              <span
-                className="font-mono uppercase"
-                style={{ fontSize: 9, letterSpacing: "0.12em", color: "var(--fg-subtle)" }}
-              >
-                X
-              </span>
-              <select
-                value={activeAxis.id}
-                onChange={(e) => {
-                  setSelectedX(e.target.value as XAxisMode)
-                  setScaleOverride(null)
-                }}
-                className="rounded-sm border px-1.5 py-0.5 font-mono"
-                style={{
-                  fontSize: 11,
-                  background: "var(--bg)",
-                  color: "var(--fg)",
-                  borderColor: "var(--border-soft)",
-                }}
-              >
-                {dataset.availableXAxes.map((ax) => (
-                  <option key={ax.id} value={ax.id}>
-                    {ax.label} ({ax.matchedCount})
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
+          {/* Logos | Dots marker style toggle (defaults to Logos) */}
+          <div
+            className="inline-flex items-center rounded-sm border p-0.5"
+            style={{ borderColor: "var(--border-soft)", background: "var(--bg-warm)" }}
+            role="group"
+            aria-label="Marker style"
+          >
+            {(
+              [
+                { id: "logos", label: "Logos" },
+                { id: "dots", label: "Dots" },
+              ] as const
+            ).map((opt) => {
+              const isActive = markerStyle === opt.id
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={isActive}
+                  onClick={() => setMarkerStyle(opt.id)}
+                  className="font-mono uppercase transition-colors"
+                  style={{
+                    fontSize: 9,
+                    letterSpacing: "0.08em",
+                    padding: "3px 8px",
+                    borderRadius: 2,
+                    background: isActive ? "var(--fg)" : "transparent",
+                    color: isActive ? "var(--bg)" : "var(--fg-muted)",
+                    fontWeight: isActive ? 600 : 500,
+                    cursor: "pointer",
+                  }}
+                >
+                  {opt.label}
+                </button>
+              )
+            })}
+          </div>
+
           {/* Log / Linear scale toggle */}
           {activeAxis.id !== "date" && (
             <div
               className="inline-flex items-center rounded-sm border p-0.5"
-              style={{ borderColor: "var(--border-soft)" }}
+              style={{ borderColor: "var(--border-soft)", background: "var(--bg-warm)" }}
               role="group"
               aria-label="X-axis scale"
             >
@@ -960,6 +1648,7 @@ export function TradeoffScatterChart({
                     background: activeScale === sc ? "var(--fg)" : "transparent",
                     color: activeScale === sc ? "var(--bg)" : "var(--fg-muted)",
                     borderRadius: 2,
+                    cursor: "pointer",
                   }}
                 >
                   {sc}
@@ -968,32 +1657,34 @@ export function TradeoffScatterChart({
             </div>
           )}
 
-          {/* Color-by toggle */}
-          <label className="inline-flex items-center gap-1.5">
-            <span
-              className="font-mono uppercase"
-              style={{ fontSize: 9, letterSpacing: "0.12em", color: "var(--fg-subtle)" }}
-            >
-              Color
-            </span>
-            <select
-              value={colorBy}
-              onChange={(e) => setColorBy(e.target.value as TradeoffColorBy)}
-              className="rounded-sm border px-1.5 py-0.5 font-mono"
-              style={{
-                fontSize: 11,
-                background: "var(--bg)",
-                color: "var(--fg)",
-                borderColor: "var(--border-soft)",
-              }}
-            >
-              <option value="openness">Open vs Closed</option>
-              <option value="developer">Top Developers</option>
-              <option value="provenance">Provenance</option>
-            </select>
-          </label>
+          {/* Color-by selector (shown in Dots mode) */}
+          {markerStyle === "dots" && (
+            <label className="inline-flex items-center gap-1.5">
+              <span
+                className="font-mono uppercase"
+                style={{ fontSize: 9, letterSpacing: "0.12em", color: "var(--fg-subtle)" }}
+              >
+                Color
+              </span>
+              <select
+                value={colorBy}
+                onChange={(e) => setColorBy(e.target.value as TradeoffColorBy)}
+                className="rounded-sm border px-1.5 py-0.5 font-mono"
+                style={{
+                  fontSize: 11,
+                  background: "var(--bg-surface, #FFFFFF)",
+                  color: "var(--fg)",
+                  borderColor: "var(--border-soft)",
+                }}
+              >
+                <option value="openness">Open vs Closed</option>
+                <option value="developer">Top Developers</option>
+                <option value="provenance">Provenance</option>
+              </select>
+            </label>
+          )}
 
-          {/* Optional sqrt bubble size = params_billions */}
+          {/* Optional sqrt bubble/badge sizing = params_billions */}
           {hasParamsForSizing && (
             <label
               className="inline-flex items-center gap-1 font-mono cursor-pointer"
@@ -1017,7 +1708,7 @@ export function TradeoffScatterChart({
           height: 36,
           boxSizing: "border-box",
           borderColor: "var(--border-soft)",
-          background: activePoint ? "var(--bg-subtle)" : "var(--bg)",
+          background: activePoint ? "var(--bg-subtle)" : "var(--bg-surface, #FFFFFF)",
           fontSize: 11,
           overflow: "hidden",
         }}
@@ -1041,6 +1732,7 @@ export function TradeoffScatterChart({
                   Pinned
                 </span>
               )}
+              <InlineLogoPill developer={activePoint.developer} size={17} />
               <a
                 href={`/models/${routeIdToPath(activePoint.modelId)}`}
                 target="_blank"
@@ -1048,7 +1740,7 @@ export function TradeoffScatterChart({
                 className="shrink-0 font-semibold hover:underline"
                 style={{ color: "var(--fg)" }}
               >
-                {activePoint.modelName}
+                {stripDeveloperPrefix(activePoint.modelName, activePoint.developer)}
               </a>
               <span className="shrink-0" style={{ color: "var(--fg-muted)" }}>
                 {activePoint.developer}
@@ -1127,7 +1819,7 @@ export function TradeoffScatterChart({
         )}
       </div>
 
-      {/* Main Chart Body */}
+      {/* Main Chart Body — clean crisp paper/white canvas (--bg-surface) */}
       {effectiveMode === "multiples" ? (
         <div
           className="grid gap-px"
@@ -1146,7 +1838,11 @@ export function TradeoffScatterChart({
               renderTooltip: renderFacetTooltip,
             }) => {
               return (
-                <div key={fm.key} className="p-3" style={{ background: "var(--bg)" }}>
+                <div
+                  key={fm.key}
+                  className="p-3"
+                  style={{ background: "var(--bg-surface, #FFFFFF)" }}
+                >
                   <div className="mb-1.5 flex items-baseline justify-between gap-2">
                     <span
                       className="font-mono font-medium"
@@ -1161,7 +1857,11 @@ export function TradeoffScatterChart({
                   <div style={{ width: "100%", height: Math.max(180, Math.round(height * 0.56)) }}>
                     <ResponsiveContainer width="100%" height="100%">
                       <ScatterChart margin={FACET_CHART_MARGIN}>
-                        <CartesianGrid strokeDasharray="2 3" stroke="var(--border-soft)" />
+                        <CartesianGrid
+                          strokeDasharray="2 3"
+                          stroke="var(--border-soft)"
+                          strokeOpacity={0.75}
+                        />
                         <XAxis
                           type="number"
                           dataKey="x"
@@ -1207,6 +1907,8 @@ export function TradeoffScatterChart({
                               paretoIds: EMPTY_PARETO_IDS,
                               showSpreadWhiskers: false,
                               yDomain: fDomain,
+                              markerStyle,
+                              compact: true,
                             })
                           }}
                         />
@@ -1221,12 +1923,20 @@ export function TradeoffScatterChart({
       ) : (
         <div
           className="px-3 pt-3 pb-1"
-          style={{ width: "100%", height }}
+          style={{
+            width: "100%",
+            height,
+            background: "var(--bg-surface, #FFFFFF)",
+          }}
           onMouseLeave={handleChartLeave}
         >
           <ResponsiveContainer width="100%" height="100%">
             <ScatterChart margin={MAIN_CHART_MARGIN}>
-              <CartesianGrid strokeDasharray="2 3" stroke="var(--border-soft)" />
+              <CartesianGrid
+                strokeDasharray="2 3"
+                stroke="var(--border-soft)"
+                strokeOpacity={0.75}
+              />
               <XAxis
                 type="number"
                 dataKey="x"
@@ -1257,7 +1967,7 @@ export function TradeoffScatterChart({
                 content={renderMainTooltip}
               />
 
-              {/* Step Pareto Frontier hull in --accent (#5bacd1), strictly non-interactive */}
+              {/* Step Pareto Frontier hull in EvalEval cerulean (--accent / #2A82C4), strictly non-interactive */}
               {effectiveMode === "pareto" && dataset.paretoStepPath.length >= 2 && (
                 <Scatter
                   name="Pareto Frontier"
@@ -1274,10 +1984,10 @@ export function TradeoffScatterChart({
                 />
               )}
 
-              {/* Model points */}
+              {/* Model points (interior first, Pareto frontier badges painted on top) */}
               <Scatter
                 name="Models"
-                data={dataset.points}
+                data={orderedPoints}
                 isAnimationActive={false}
                 zIndex={600}
                 onMouseEnter={handleScatterMouseEnter}
@@ -1285,6 +1995,19 @@ export function TradeoffScatterChart({
                 onClick={handleScatterClick}
                 shape={mainDotShape}
               />
+
+              {/* Collision-avoided direct labels on Pareto frontier models (strictly non-interactive) */}
+              {effectiveMode === "pareto" && dataset.paretoFrontier.length >= 1 && (
+                <ParetoFrontierLabels
+                  points={dataset.paretoFrontier}
+                  markerStyle={markerStyle}
+                  sizeByParams={sizeByParams}
+                  xLowerIsBetter={activeAxis.lowerIsBetter}
+                  activeModelId={activeModelId}
+                  pinnedModelId={pinnedModelId}
+                  highlightModelId={highlightModelId}
+                />
+              )}
             </ScatterChart>
           </ResponsiveContainer>
         </div>
@@ -1301,26 +2024,61 @@ export function TradeoffScatterChart({
         }}
       >
         <div className="flex flex-wrap items-center gap-3">
-          {/* Provenance encoding legend (solid vs hollow) */}
-          <span className="inline-flex items-center gap-1.5">
-            <svg width="10" height="10" aria-hidden>
-              <circle cx="5" cy="5" r="4" fill="var(--accent, #5bacd1)" />
-            </svg>
-            3rd-party
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <svg width="10" height="10" aria-hidden>
-              <circle
-                cx="5"
-                cy="5"
-                r="3.5"
-                fill="var(--bg)"
-                stroke="var(--accent, #5bacd1)"
-                strokeWidth="1.8"
-              />
-            </svg>
-            Lab self-reported
-          </span>
+          {/* Provenance encoding legend */}
+          {markerStyle === "logos" ? (
+            <>
+              <span className="inline-flex items-center gap-1.5">
+                <svg width="12" height="12" aria-hidden>
+                  <circle
+                    cx="6"
+                    cy="6"
+                    r="4.5"
+                    fill="#FFFFFF"
+                    stroke="var(--accent, #2A82C4)"
+                    strokeWidth="1.5"
+                  />
+                </svg>
+                3rd-party (solid ring)
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <svg width="12" height="12" aria-hidden>
+                  <circle
+                    cx="6"
+                    cy="6"
+                    r="4.5"
+                    fill="#FFFFFF"
+                    stroke="var(--td-badge-ring-self, #94A3B8)"
+                    strokeWidth="1.4"
+                    strokeDasharray="2 1.6"
+                  />
+                </svg>
+                Lab self-reported (dashed)
+              </span>
+            </>
+          ) : (
+            <>
+              <span className="inline-flex items-center gap-1.5">
+                <svg width="10" height="10" aria-hidden>
+                  <circle cx="5" cy="5" r="4" fill="var(--accent, #2A82C4)" />
+                </svg>
+                3rd-party
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <svg width="10" height="10" aria-hidden>
+                  <circle
+                    cx="5"
+                    cy="5"
+                    r="3.5"
+                    fill="var(--bg-surface, #FFFFFF)"
+                    stroke="var(--accent, #2A82C4)"
+                    strokeWidth="1.8"
+                  />
+                </svg>
+                Lab self-reported
+              </span>
+            </>
+          )}
+
           {effectiveMode === "pareto" && dataset.paretoFrontier.length >= 2 && (
             <span className="inline-flex items-center gap-1.5">
               <span
@@ -1328,21 +2086,22 @@ export function TradeoffScatterChart({
                   display: "inline-block",
                   width: 14,
                   height: 2,
-                  background: "var(--accent, #5bacd1)",
+                  background: "var(--accent, #2A82C4)",
                 }}
               />
               Pareto frontier ({dataset.paretoFrontier.length})
             </span>
           )}
           {hasSeWhiskers && effectiveMode === "pareto" && <span>│ ±1 SE whiskers</span>}
-          {colorBy === "openness" && (
+          {markerStyle === "dots" && colorBy === "openness" && (
             <>
               <span style={{ color: "var(--fg-subtle)" }}>·</span>
-              <span style={{ color: "var(--accent, #5bacd1)" }}>● Open weights</span>
+              <span style={{ color: "var(--accent, #2A82C4)" }}>● Open weights</span>
               <span style={{ color: "var(--fg)" }}>● Closed</span>
             </>
           )}
-          {colorBy === "developer" &&
+          {markerStyle === "dots" &&
+            colorBy === "developer" &&
             dataset.topDevelopers.map((dev, idx) => (
               <span key={dev} className="inline-flex items-center gap-1">
                 <span
