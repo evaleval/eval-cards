@@ -1,6 +1,20 @@
 import type React from "react"
 import type { Metadata } from "next"
+import { IBM_Plex_Mono, Inter } from "next/font/google"
 import "./globals.css"
+
+const inter = Inter({
+  subsets: ["latin"],
+  variable: "--font-inter",
+  display: "swap",
+})
+
+const ibmPlexMono = IBM_Plex_Mono({
+  subsets: ["latin"],
+  weight: ["400", "500", "600"],
+  variable: "--font-ibm-plex-mono",
+  display: "swap",
+})
 import { AudienceModeProvider } from "@/components/audience-mode-provider"
 import { BackendRefreshListener } from "@/components/backend-refresh-listener"
 import { OrgMetadataProvider } from "@/components/org-metadata-provider"
@@ -71,7 +85,11 @@ export default async function RootLayout({
   // organizations sidecar. Drives rename-stable evaluator URLs (slug = id).
   const orgMetadata = await getOrganizationsData().catch(() => ({}))
   return (
-    <html lang="en" className="antialiased" suppressHydrationWarning>
+    <html
+      lang="en"
+      className={`${inter.variable} ${ibmPlexMono.variable} antialiased`}
+      suppressHydrationWarning
+    >
       <body className="font-sans">
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
           <AudienceModeProvider>
