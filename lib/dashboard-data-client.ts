@@ -158,14 +158,55 @@ export function fetchEvaluators(opts?: { verifiedOnly?: boolean }) {
   )
 }
 
-export function fetchModelSummary(modelId: string) {
-  return getCachedOrFetch(
-    detailCache,
-    `model-summary:${modelId}`,
-    DETAIL_CACHE_TTL_MS,
-    () => fetchJson<ModelEvaluationSummary>(`/api/model-summary?id=${encodeURIComponent(modelId)}`),
-    MAX_DETAIL_CACHE_ENTRIES,
+export function fetchModelSummary(
+  modelId: string,
+  options?: { signal?: AbortSignal },
+) {
+  const cacheKey = `model-summary:${modelId}`
+  const url = `/api/model-summary?id=${encodeURIComponent(modelId)}`
+  const signal = options?.signal
+
+  // If we already have a resolved, unexpired cached entry and the caller
+  // hasn't aborted, return it immediately without starting a network call.
+  const now = Date.now()
+  const hit = detailCache.get(cacheKey)
+  if (hit && hit.resolved && now - hit.at < hit.ttlMs && !signal?.aborted) {
+    detailCache.delete(cacheKey)
+    detailCache.set(cacheKey, hit)
+    return hit.promise as Promise<ModelEvaluationSummary>
+  }
+
+  if (!signal) {
+    return getCachedOrFetch(
+      detailCache,
+      cacheKey,
+      DETAIL_CACHE_TTL_MS,
+      () => fetchJson<ModelEvaluationSummary>(url),
+      MAX_DETAIL_CACHE_ENTRIES,
+    )
+  }
+
+  // With an AbortSignal, run unshared so cancelling one modal/navigation never
+  // aborts another caller, and populate the cache once resolved.
+  const promise = fetchJson<ModelEvaluationSummary>(url, { signal })
+  promise.then(
+    () => {
+      detailCache.delete(cacheKey)
+      detailCache.set(cacheKey, {
+        at: Date.now(),
+        ttlMs: DETAIL_CACHE_TTL_MS,
+        promise,
+        resolved: true,
+      })
+      while (detailCache.size > MAX_DETAIL_CACHE_ENTRIES) {
+        const oldest = detailCache.keys().next().value
+        if (oldest === undefined) break
+        detailCache.delete(oldest)
+      }
+    },
+    () => {},
   )
+  return promise
 }
 
 export function fetchEvalSummary(evalId: string) {

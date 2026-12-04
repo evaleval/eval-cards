@@ -28,6 +28,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 
 export type BenchmarkEvaluationCardData = {
   id: string
+  model_key?: string
   route_id: string
   model_name: string
   model_id: string
