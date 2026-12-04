@@ -18,6 +18,7 @@ import {
   type DeveloperListItem,
 } from "@/lib/dashboard-data-client"
 import { isOfficialDeveloper } from "@/lib/known-developers"
+import { groupModelVariants } from "@/lib/model-variant-parser"
 import {
   formatParamRangeLabel,
   PARAM_RANGE_MAX_INDEX,
@@ -93,13 +94,14 @@ export default function ModelsPage() {
   const [developersReady, setDevelopersReady] = useState(false)
   const [metadataPrefetched, setMetadataPrefetched] = useState(false)
   const [groupByDeveloper, setGroupByDeveloper] = useState(false)
-  // Default sort by results desc so flagship evaluated models lead on first impression.
-  const [modelSortBy, setModelSortBy] = useState<ModelSort>("results")
+  // Default sort by newest (`released desc`) and filter to Popular developers.
+  const [modelSortBy, setModelSortBy] = useState<ModelSort>("released")
   const [modelSortDir, setModelSortDir] = useState<SortDir>("desc")
   const [developerSortBy, setDeveloperSortBy] = useState<DevSort>("models")
   const [developerSortDir, setDeveloperSortDir] = useState<SortDir>("desc")
   const [developerScope, setDeveloperScope] = useState<DevScope>("official")
-  const [officialLabsOnly, setOfficialLabsOnly] = useState(false)
+  const [popularDevelopersOnly, setPopularDevelopersOnly] = useState(true)
+  const [groupVariants, setGroupVariants] = useState(true)
 
   const [searchQuery, setSearchQuery] = useState("")
   const [selectedModelIds, setSelectedModelIds] = useState<string[]>([])
@@ -247,7 +249,7 @@ export default function ModelsPage() {
     const query = deferredSearchQuery.trim().toLowerCase()
     let filtered = evaluations
 
-    if (officialLabsOnly) {
+    if (popularDevelopersOnly) {
       filtered = filtered.filter((row) => isOfficialDeveloper(row.developer))
     }
 
@@ -316,14 +318,24 @@ export default function ModelsPage() {
     numericMaxParams,
     showUnknownSize,
     openness,
-    officialLabsOnly,
+    popularDevelopersOnly,
   ])
+
+  const groupedEvaluations = useMemo(() => {
+    if (!groupVariants) return null
+    return groupModelVariants(sortedEvaluations, {
+      getModelName: (row) => row.model_name ?? "",
+      getDeveloper: (row) => row.developer ?? null,
+      getModelId: (row) => row.route_id ?? row.id,
+      getPriorityScore: (row) => row.evaluations_count ?? 0,
+    })
+  }, [groupVariants, sortedEvaluations])
 
   const opennessCounts = useMemo(() => {
     const query = deferredSearchQuery.trim().toLowerCase()
     const tally: Partial<Record<ModelOpenness, number>> = {}
     for (const row of evaluations) {
-      if (officialLabsOnly && !isOfficialDeveloper(row.developer)) continue
+      if (popularDevelopersOnly && !isOfficialDeveloper(row.developer)) continue
       if (row.params_billions == null) {
         if (!showUnknownSize) continue
       } else {
@@ -342,7 +354,7 @@ export default function ModelsPage() {
       tally[bucket] = (tally[bucket] ?? 0) + 1
     }
     return tally
-  }, [evaluations, deferredSearchQuery, numericMinParams, numericMaxParams, showUnknownSize, officialLabsOnly])
+  }, [evaluations, deferredSearchQuery, numericMinParams, numericMaxParams, showUnknownSize, popularDevelopersOnly])
 
   // Developers — filter + sort
   const sortedDevelopers = useMemo(() => {
@@ -397,7 +409,8 @@ export default function ModelsPage() {
     developerSortBy,
     developerSortDir,
     developerScope,
-    officialLabsOnly,
+    popularDevelopersOnly,
+    groupVariants,
     deferredSearchQuery,
     paramPreset,
     minParamStep,
@@ -406,10 +419,18 @@ export default function ModelsPage() {
     openness,
   ])
 
-  const totalCount = groupByDeveloper ? sortedDevelopers.length : sortedEvaluations.length
+  const totalCount = groupByDeveloper
+    ? sortedDevelopers.length
+    : groupedEvaluations
+      ? groupedEvaluations.length
+      : sortedEvaluations.length
   const visibleEvaluations = useMemo(
     () => sortedEvaluations.slice(0, visibleCount),
     [sortedEvaluations, visibleCount],
+  )
+  const visibleGroups = useMemo(
+    () => (groupedEvaluations ? groupedEvaluations.slice(0, visibleCount) : undefined),
+    [groupedEvaluations, visibleCount],
   )
   const visibleDevelopers = useMemo(
     () => sortedDevelopers.slice(0, visibleCount),
@@ -452,7 +473,8 @@ export default function ModelsPage() {
     paramPreset !== "all" ||
     !showUnknownSize ||
     openness.length !== MODEL_OPENNESS_ORDER.length ||
-    officialLabsOnly
+    !popularDevelopersOnly ||
+    !groupVariants
 
   const resetFilters = useCallback(() => {
     setSearchQuery("")
@@ -461,12 +483,13 @@ export default function ModelsPage() {
     setMaxParamStep(PARAM_RANGE_MAX_INDEX)
     setShowUnknownSize(true)
     setOpenness([...MODEL_OPENNESS_ORDER])
-    setOfficialLabsOnly(false)
-    setModelSortBy("results")
+    setPopularDevelopersOnly(true)
+    setGroupVariants(true)
+    setModelSortBy("released")
     setModelSortDir("desc")
     setDeveloperSortBy("models")
     setDeveloperSortDir("desc")
-    setDeveloperScope("all")
+    setDeveloperScope("official")
   }, [])
 
   return (
@@ -624,24 +647,47 @@ export default function ModelsPage() {
                 })}
               </div>
 
-              {/* Official / All labs toggle */}
-              <div className="ec-chip-group ml-auto" role="group" aria-label="Lab filter">
-                <button
-                  type="button"
-                  aria-pressed={!officialLabsOnly}
-                  className={`ec-chip-btn${!officialLabsOnly ? " on" : ""}`}
-                  onClick={() => setOfficialLabsOnly(false)}
-                >
-                  All labs
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={officialLabsOnly}
-                  className={`ec-chip-btn${officialLabsOnly ? " on" : ""}`}
-                  onClick={() => setOfficialLabsOnly(true)}
-                >
-                  Official
-                </button>
+              {/* Grouped / Flat variant toggle + Popular / All developers toggle */}
+              <div className="inline-flex items-center gap-1.5 ml-auto">
+                <div className="ec-chip-group" role="group" aria-label="Variant grouping">
+                  <button
+                    type="button"
+                    aria-pressed={groupVariants}
+                    className={`ec-chip-btn${groupVariants ? " on" : ""}`}
+                    onClick={() => setGroupVariants(true)}
+                    title="Group run configurations (effort, tools, snapshots) under their base model"
+                  >
+                    Grouped
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={!groupVariants}
+                    className={`ec-chip-btn${!groupVariants ? " on" : ""}`}
+                    onClick={() => setGroupVariants(false)}
+                    title="Show every model configuration as a flat row"
+                  >
+                    Flat
+                  </button>
+                </div>
+
+                <div className="ec-chip-group" role="group" aria-label="Developer filter">
+                  <button
+                    type="button"
+                    aria-pressed={popularDevelopersOnly}
+                    className={`ec-chip-btn${popularDevelopersOnly ? " on" : ""}`}
+                    onClick={() => setPopularDevelopersOnly(true)}
+                  >
+                    Popular developers
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={!popularDevelopersOnly}
+                    className={`ec-chip-btn${!popularDevelopersOnly ? " on" : ""}`}
+                    onClick={() => setPopularDevelopersOnly(false)}
+                  >
+                    All developers
+                  </button>
+                </div>
               </div>
 
               {filtersActive && (
@@ -661,7 +707,7 @@ export default function ModelsPage() {
                 className={developerScope === "official" ? "on" : ""}
                 onClick={() => setDeveloperScope("official")}
               >
-                Official
+                Popular developers
               </button>
               <button
                 type="button"
@@ -675,7 +721,7 @@ export default function ModelsPage() {
                 className={developerScope === "all" ? "on" : ""}
                 onClick={() => setDeveloperScope("all")}
               >
-                All
+                All developers
               </button>
             </div>
           )}
@@ -700,9 +746,20 @@ export default function ModelsPage() {
                 ? "No developers found matching your filters."
                 : "No models found matching your filters."}
             </p>
-            <button type="button" className="btn-ec outline" onClick={resetFilters}>
-              Reset filters
-            </button>
+            <div className="inline-flex items-center justify-center gap-2">
+              {!groupByDeveloper && popularDevelopersOnly && (
+                <button
+                  type="button"
+                  className="btn-ec"
+                  onClick={() => setPopularDevelopersOnly(false)}
+                >
+                  Show all developers
+                </button>
+              )}
+              <button type="button" className="btn-ec outline" onClick={resetFilters}>
+                Reset filters
+              </button>
+            </div>
           </div>
         ) : groupByDeveloper ? (
           <DeveloperTable
@@ -714,6 +771,7 @@ export default function ModelsPage() {
         ) : (
           <ModelTable
             rows={visibleEvaluations}
+            groups={visibleGroups}
             selectedIds={selectedModelIds}
             onToggleSelect={toggleModelSelection}
             maxCompare={MAX_COMPARE_MODELS}

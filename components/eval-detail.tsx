@@ -16,7 +16,14 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { ScoreDistribution } from "@/components/score-distribution"
 import { ParamRangePicker } from "@/components/param-range-picker"
 import { isOfficialDeveloper } from "@/lib/known-developers"
-import { EmbedButton } from "@/components/embed-button"
+import {
+  EmbedButton,
+  buildEvalChartEmbedVariants,
+  buildEvalSignalsEmbedPath,
+  type EmbedVariant,
+} from "@/components/embed-button"
+import { TradeoffScatterChart } from "@/components/charts/tradeoff-scatter-chart"
+import type { TradeoffMetaPayload } from "@/lib/tradeoff-data"
 import { SCALE_HARMONIZED_MARK, scaleHarmonizedTitle } from "@/lib/merged-adapter"
 import {
   PARAM_RANGE_MAX_INDEX,
@@ -138,6 +145,93 @@ import {
   type ModelOpenness,
 } from "@/lib/model-openness"
 
+/** Module-level lazy cache for `/api/tradeoff-meta` so switching to the Tradeoff
+ *  tab fetches once per browser session and costs zero bytes until opened. */
+let tradeoffMetaPromise: Promise<TradeoffMetaPayload | null> | null = null
+let tradeoffMetaResolved: TradeoffMetaPayload | null | undefined = undefined
+
+function fetchTradeoffMetaLazy(): Promise<TradeoffMetaPayload | null> {
+  if (tradeoffMetaResolved !== undefined) {
+    return Promise.resolve(tradeoffMetaResolved)
+  }
+  if (!tradeoffMetaPromise) {
+    tradeoffMetaPromise = fetch("/api/tradeoff-meta")
+      .then((res) => (res.ok ? (res.json() as Promise<TradeoffMetaPayload>) : null))
+      .then((data) => {
+        tradeoffMetaResolved = data
+        return data
+      })
+      .catch(() => {
+        tradeoffMetaPromise = null
+        return null
+      })
+  }
+  return tradeoffMetaPromise
+}
+
+function normalizeDescriptionForDedup(value: string | null | undefined): string {
+  if (!value) return ""
+  return value.toLowerCase().replace(/\s+/g, " ").replace(/[….\s]+$/g, "").trim()
+}
+
+function normalizeEvalIdentifier(value: string | null | undefined): string {
+  if (!value) return ""
+  return value.toLowerCase().trim().replace(/[\s_\-/]+/g, "")
+}
+
+const TRIVIAL_METRIC_LABELS = new Set([
+  "score",
+  "accuracy",
+  "acc",
+  "exact match",
+  "em",
+  "pass@1",
+  "f1",
+  "bleu",
+  "rouge",
+  "not specified",
+  "average",
+  "mean",
+  "overall",
+])
+
+/**
+ * Extract a crisp 1–2 sentence benchmark description suitable for the masthead.
+ * Rejects trivial metric labels ("Score", "Accuracy") and verbatim repeats of the
+ * benchmark's own title.
+ */
+function extractCrispDescription(
+  raw: string | null | undefined,
+  titleToAvoid?: string | null,
+  maxSentences = 2,
+  maxChars = 260,
+): { short: string; full: string } | null {
+  if (!raw) return null
+  const full = raw.replace(/\s+/g, " ").trim()
+  if (!full) return null
+  const lower = full.toLowerCase()
+  if (TRIVIAL_METRIC_LABELS.has(lower)) return null
+  // Drop redundant merged boilerplate ("Accuracy — merged across 2 sources")
+  if (/—\s*merged across\s+\d+\s+sources?/i.test(full)) return null
+  if (titleToAvoid && normalizeEvalIdentifier(full) === normalizeEvalIdentifier(titleToAvoid)) {
+    return null
+  }
+  // Ignore ultra-short 1–2 word codes without punctuation (e.g. "Pass@1", "ROUGE-L")
+  if (full.split(/\s+/).length < 4 && !/[.!?]/.test(full)) return null
+
+  // Split into sentences conservatively (avoiding common abbreviations / decimals)
+  const sentences = full
+    .split(/(?<=[.!?])\s+(?=[A-Z0-9"'(])/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+
+  let short = sentences.slice(0, maxSentences).join(" ").trim() || full
+  if (short.length > maxChars) {
+    short = `${short.slice(0, maxChars).replace(/\s+\S*$/, "").replace(/[,;:\s]+$/, "")}…`
+  }
+  return { short, full }
+}
+
 interface SplitOption {
   id: string
   label: string
@@ -203,7 +297,7 @@ interface EvalDetailProps {
   /** Merged pages only: every source pooled on this page, for the source
    *  selector above the leaderboard. Its presence is what offers the
    *  selector and the combine control. */
-  mergedSources?: Array<{ slug: string; name: string; models: number }>
+  mergedSources?: Array<{ slug: string; name: string; models: number; href?: string }>
 }
 
 /** One model's folded leaderboard row: the run it reports, and every
@@ -1136,6 +1230,29 @@ export function EvalDetail({
   const [overviewOpen, setOverviewOpen] = useState(true)
   const [specExpanded, setSpecExpanded] = useState(false)
   const [benchmarkCardOpen, setBenchmarkCardOpen] = useState(false)
+  const [chartPanelTab, setChartPanelTab] = useState<"overview" | "tradeoff">("overview")
+  const [tradeoffMeta, setTradeoffMeta] = useState<TradeoffMetaPayload | null>(() =>
+    tradeoffMetaResolved ?? null,
+  )
+  const [tradeoffMetaLoading, setTradeoffMetaLoading] = useState(false)
+
+  useEffect(() => {
+    if (chartPanelTab !== "tradeoff") return
+    if (tradeoffMetaResolved !== undefined) {
+      setTradeoffMeta(tradeoffMetaResolved)
+      return
+    }
+    let live = true
+    setTradeoffMetaLoading(true)
+    fetchTradeoffMetaLazy().then((payload) => {
+      if (!live) return
+      setTradeoffMeta(payload)
+      setTradeoffMetaLoading(false)
+    })
+    return () => {
+      live = false
+    }
+  }, [chartPanelTab])
   // Collapse the dense technical overview by default in policy mode; expand
   // for researchers. Reset whenever the user switches modes.
   useEffect(() => {
@@ -2262,11 +2379,121 @@ export function EvalDetail({
         `${activeMetricLabel ?? "Selected metric"} reported on ${summary.evaluation_name}.`)
     : summary.metric_config.evaluation_description
 
-  const heroLede = isResearchView
-    ? activeMetricNarrative
-    : (summary.benchmark_card?.benchmark_details?.overview?.trim()
-       || summary.benchmark_card?.purpose_and_intended_users?.goal?.trim()
-       || activeMetricNarrative)
+  // Crisp 1–2 sentence benchmark description for the leaderboard masthead.
+  // Guards against ancestor-card leak (same check as PolicyOverview) and
+  // deduplicates downstream against BenchmarkCardPanel and PolicyOverview.
+  const mastheadDesc = useMemo(() => {
+    const card = summary.benchmark_card
+    const cardName = card?.benchmark_details?.name
+    const cardNameNorm = normalizeEvalIdentifier(cardName)
+    const evalIdentifiers = [
+      summary.evaluation_name,
+      summary.benchmark_id,
+      summary.composite_benchmark_key,
+      summary.composite_benchmark_name,
+      summary.canonical_display_name,
+      summary.evaluation_id,
+    ].map(normalizeEvalIdentifier)
+    const cardMatchesEval =
+      !cardName ||
+      evalIdentifiers.some(
+        (id) =>
+          id.length > 0 &&
+          cardNameNorm.length > 0 &&
+          (id.includes(cardNameNorm) || cardNameNorm.includes(id)),
+      )
+
+    const overview = cardMatchesEval ? card?.benchmark_details?.overview : null
+    const goal = cardMatchesEval ? card?.purpose_and_intended_users?.goal : null
+    const splitCount =
+      (summary.subtasks?.length ?? 0) +
+      (summary.leaderboard_metrics?.filter((m) => m.scope === "subtask").length ?? 0)
+    const isParentMultiSlice = (summary.leaderboard_metrics?.length ?? 0) > 1 && splitCount > 1
+
+    const fromOverview = extractCrispDescription(overview, displayName)
+    if (fromOverview) return { ...fromOverview, source: "overview" as const }
+    const fromGoal = extractCrispDescription(goal, displayName)
+    if (fromGoal) return { ...fromGoal, source: "goal" as const }
+    if (!isParentMultiSlice) {
+      const fromMetric = extractCrispDescription(activeMetricNarrative, displayName)
+      if (fromMetric) return { ...fromMetric, source: "metric" as const }
+    }
+    return null
+  }, [
+    summary.benchmark_card,
+    summary.evaluation_name,
+    summary.benchmark_id,
+    summary.composite_benchmark_key,
+    summary.composite_benchmark_name,
+    summary.canonical_display_name,
+    summary.evaluation_id,
+    summary.subtasks,
+    summary.leaderboard_metrics,
+    displayName,
+    activeMetricNarrative,
+  ])
+
+  const canShowTradeoff = useMemo(() => {
+    const count = Math.max(
+      lb.model_results?.length ?? 0,
+      lb.leaderboard_rows?.length ?? 0,
+      lb.models_count ?? 0,
+    )
+    return count >= 3
+  }, [lb.model_results, lb.leaderboard_rows, lb.models_count])
+
+  const hasGlanceBand = Boolean(!summary.is_slice && summary.benchmark_id)
+
+  const evalChartEmbedVariants = useMemo<EmbedVariant[]>(() => {
+    const metricsCount = Math.max(
+      1,
+      summary.metrics_count ?? summary.leaderboard_metrics?.length ?? 1,
+    )
+    const activeSourceSlug = sourceSelection.length === 1 ? sourceSelection[0] : null
+    const activeMetricParam = isNonPrimaryRootMetric ? (activeRootMetric?.column_key ?? null) : null
+    const activeSliceParam = splitConfig?.label === "Slice" ? splitConfig.activeId : null
+    const base = buildEvalChartEmbedVariants(summary.evaluation_id, {
+      metricsCount,
+      source: activeSourceSlug,
+      metric: activeMetricParam,
+      slice: activeSliceParam,
+    })
+    const pathId = routeIdToPath(summary.evaluation_id)
+    const metricAmp = activeMetricParam ? `&metric=${encodeURIComponent(activeMetricParam)}` : ""
+    const extras: EmbedVariant[] = [
+      {
+        id: "signals",
+        label: "Signals",
+        embedPath: buildEvalSignalsEmbedPath(summary.evaluation_id, { source: activeSourceSlug }),
+        defaultHeight: 220,
+      },
+      {
+        id: "both",
+        label: "Distribution + Frontier",
+        embedPath: `/embed/eval/distribution/${pathId}?view=both${metricAmp}`,
+        defaultHeight: 420,
+      },
+    ]
+    if (scaffoldContext) {
+      extras.push({
+        id: "context",
+        label: "Context",
+        embedPath: `/embed/eval/distribution/${pathId}?view=context${metricAmp}`,
+        defaultHeight: 420,
+      })
+    }
+    return [...base, ...extras]
+  }, [
+    summary.evaluation_id,
+    summary.metrics_count,
+    summary.leaderboard_metrics?.length,
+    sourceSelection,
+    isNonPrimaryRootMetric,
+    activeRootMetric?.column_key,
+    splitConfig?.label,
+    splitConfig?.activeId,
+    scaffoldContext,
+  ])
 
   const glanceMetricSwitcher = useMemo<GlanceMetricSwitcher | null>(() => {
     if (metricBarOverride && metricBarOverride.items.length > 1) {
@@ -2445,34 +2672,52 @@ export function EvalDetail({
                 )
               })}
           </div>
-          {isResearchView && heroLede && (
-            <p className="eval-masthead-lede" title={heroLede}>
-              {heroLede}
+          {mastheadDesc && (
+            <p className="eval-masthead-lede" title={mastheadDesc.full}>
+              {mastheadDesc.short}
             </p>
           )}
         </div>
 
         <div className="eval-masthead-side">
           <div className="eval-masthead-actions">
-            {canCombineSources && mergedSources && mergedSources.length > 0 && (
-              <select
-                aria-label="Filter by source"
-                className="ec-select"
-                style={{ fontSize: 11, height: 29, padding: "2px 24px 2px 8px" }}
-                value={sourceSelection.length === 1 ? sourceSelection[0] : "__all__"}
-                onChange={(e) => {
-                  const val = e.target.value
-                  setSourceSelection(val === "__all__" ? [] : [val])
-                }}
-              >
-                <option value="__all__">All {mergedSources.length} sources</option>
-                {mergedSources.map((src) => (
-                  <option key={src.slug} value={src.slug}>
-                    {src.name} ({src.models})
-                  </option>
-                ))}
-              </select>
-            )}
+            {canCombineSources && mergedSources && mergedSources.length > 0 && (() => {
+              const selectedMergedSource =
+                sourceSelection.length === 1
+                  ? mergedSources.find((src) => src.slug === sourceSelection[0])
+                  : undefined
+              return (
+                <div className="inline-flex flex-wrap items-center gap-2">
+                  <select
+                    aria-label="Filter by source"
+                    className="ec-select"
+                    style={{ fontSize: 11, height: 29, padding: "2px 24px 2px 8px" }}
+                    value={sourceSelection.length === 1 ? sourceSelection[0] : "__all__"}
+                    onChange={(e) => {
+                      const val = e.target.value
+                      setSourceSelection(val === "__all__" ? [] : [val])
+                    }}
+                  >
+                    <option value="__all__">All {mergedSources.length} sources</option>
+                    {mergedSources.map((src) => (
+                      <option key={src.slug} value={src.slug}>
+                        {src.name} ({src.models})
+                      </option>
+                    ))}
+                  </select>
+                  {selectedMergedSource?.href && (
+                    <Link
+                      href={selectedMergedSource.href}
+                      prefetch={false}
+                      className="font-mono text-[10.5px] text-[color:var(--fg-muted)] hover:text-[color:var(--accent)] underline underline-offset-2 whitespace-nowrap"
+                      title={`Open ${selectedMergedSource.name}'s own evaluation page`}
+                    >
+                      Open source page ↗
+                    </Link>
+                  )}
+                </div>
+              )
+            })()}
             {summary.benchmark_card && (
               <button
                 type="button"
@@ -2509,6 +2754,7 @@ export function EvalDetail({
               ? summary.source_data
               : null
           }
+          suppressDescriptionText={mastheadDesc?.full ?? mastheadDesc?.short ?? null}
           knownIssues={getKnownIssues(
             summary.evaluation_name,
             summary.composite_benchmark_name,
@@ -2531,14 +2777,81 @@ export function EvalDetail({
               : undefined
           }
           modelsCount={activeMetricStats?.modelsCount}
+          shownMastheadDescription={mastheadDesc?.full ?? mastheadDesc?.short ?? null}
+          shownMastheadShort={mastheadDesc?.short ?? null}
         />
       )}
 
-      {/* AT A GLANCE — sits cleanly above the fold with optional metric switcher */}
-      <BenchmarkGlanceBand
-        benchmarkId={summary.is_slice ? null : summary.benchmark_id}
-        metricSwitcher={glanceMetricSwitcher}
-      />
+      {/* CHARTS BAND — Overview (Distribution & Frontier) + lazy Tradeoff scatter
+          + unified EmbedButton exposing Distribution, Frontier, Tradeoff,
+          Multi-metric grid, and Signals embed routes. */}
+      {(hasGlanceBand || canShowTradeoff) && (
+        <div className="space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {canShowTradeoff ? (
+              <div className="ec-mode-toggle" role="tablist" aria-label="Benchmark visualizations">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={chartPanelTab === "overview"}
+                  className={chartPanelTab === "overview" ? "on" : ""}
+                  onClick={() => setChartPanelTab("overview")}
+                >
+                  {hasGlanceBand ? "Distribution & Frontier" : "Overview"}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={chartPanelTab === "tradeoff"}
+                  className={chartPanelTab === "tradeoff" ? "on" : ""}
+                  onClick={() => setChartPanelTab("tradeoff")}
+                >
+                  Tradeoff
+                </button>
+              </div>
+            ) : (
+              <span />
+            )}
+            <EmbedButton
+              label="Embed chart"
+              defaultHeight={460}
+              size="sm"
+              variants={evalChartEmbedVariants}
+            />
+          </div>
+
+          {chartPanelTab === "overview" ? (
+            hasGlanceBand ? (
+              <BenchmarkGlanceBand
+                benchmarkId={summary.is_slice ? null : summary.benchmark_id}
+                metricSwitcher={glanceMetricSwitcher}
+              />
+            ) : null
+          ) : canShowTradeoff ? (
+            <section
+              className="ec-card"
+              style={{ padding: "16px 20px" }}
+              aria-label="Score vs cost, speed, and parameter tradeoff"
+            >
+              {tradeoffMetaLoading && !tradeoffMeta ? (
+                <div
+                  className="py-8 text-center font-mono text-xs"
+                  style={{ color: "var(--fg-muted)" }}
+                >
+                  Loading cost, speed, and model metadata for tradeoff view…
+                </div>
+              ) : (
+                <TradeoffScatterChart
+                  summary={lb}
+                  meta={tradeoffMeta}
+                  initialMetric={activeRootMetric?.column_key ?? null}
+                  embedVariants={evalChartEmbedVariants}
+                />
+              )}
+            </section>
+          ) : null}
+        </div>
+      )}
 
       {/* TECHNICAL OVERVIEW — secondary, collapsed by default in policy mode.
           Holds metric spec, completeness/comparability signals, and benchmark
@@ -2599,19 +2912,19 @@ export function EvalDetail({
             <div className="eval-spec-strip">
               <div className="eval-spec-strip-head">
                 <dl className="eval-spec-inline-dl">
-                  <span className="eval-spec-inline-item">
+                  <div className="eval-spec-inline-item">
                     <dt>{isResearchView ? "Score scale" : "How to read scores"}</dt>
                     <dd>
                       {isResearchView
                         ? `${primaryMetricPrefix}${scaleLabel(effectiveSpecScaleConfig)}`
                         : scoreDirectionLabel}
                     </dd>
-                  </span>
-                  <span className="eval-spec-inline-item">
+                  </div>
+                  <div className="eval-spec-inline-item">
                     <dt>Models</dt>
                     <dd className="font-mono tabular-nums">{displayedModelsCount.toLocaleString()}</dd>
-                  </span>
-                  <span className="eval-spec-inline-item">
+                  </div>
+                  <div className="eval-spec-inline-item">
                     <dt>{activeRootMetric ? "Avg score" : hasMultiMetricLeaderboard ? "Measures" : "Avg score"}</dt>
                     <dd className="font-mono tabular-nums">
                       {activeRootMetric
@@ -2620,18 +2933,18 @@ export function EvalDetail({
                           ? summary.metrics_count ?? summary.leaderboard_metrics?.length ?? 1
                           : avgScoreLabel}
                     </dd>
-                  </span>
-                  <span className="eval-spec-inline-item">
+                  </div>
+                  <div className="eval-spec-inline-item">
                     <dt>Composite</dt>
                     <dd>{summary.composite_benchmark_name}</dd>
-                  </span>
+                  </div>
                   {reportingCompleteness && (
-                    <span className="eval-spec-inline-item">
+                    <div className="eval-spec-inline-item">
                       <dt>Card completeness</dt>
                       <dd className="font-mono tabular-nums" style={{ color: "var(--accent)" }}>
                         {Math.round(reportingCompleteness.completeness_score * 100)}%
                       </dd>
-                    </span>
+                    </div>
                   )}
                 </dl>
                 <button
@@ -2650,12 +2963,18 @@ export function EvalDetail({
               </div>
               {specExpanded && (
                 <dl className="ec-datalist compact mt-3 border-t border-[color:var(--border-soft)] pt-2">
-                  <dt>{isResearchView ? "Benchmark ID" : "What this covers"}</dt>
-                  <dd className="break-words">
-                    {isResearchView
-                      ? humanizeEvaluationId(summary.evaluation_id)
-                      : activeMetricNarrative}
-                  </dd>
+                  {(isResearchView ||
+                    normalizeDescriptionForDedup(activeMetricNarrative) !==
+                      normalizeDescriptionForDedup(mastheadDesc?.full ?? mastheadDesc?.short)) && (
+                    <>
+                      <dt>{isResearchView ? "Benchmark ID" : "What this covers"}</dt>
+                      <dd className="break-words">
+                        {isResearchView
+                          ? humanizeEvaluationId(summary.evaluation_id)
+                          : activeMetricNarrative}
+                      </dd>
+                    </>
+                  )}
                   {summary.tags?.domains && summary.tags.domains.length > 0 && (
                     <>
                       <dt>Domain tags</dt>
@@ -3105,34 +3424,7 @@ export function EvalDetail({
                   label="Score distribution"
                   defaultHeight={420}
                   size="sm"
-                  variants={[
-                    {
-                      id: "distribution",
-                      label: "Distribution",
-                      embedPath: `/embed/eval/distribution/${routeIdToPath(summary.evaluation_id)}${singleEmbedMetricQs}`,
-                    },
-                    {
-                      id: "frontier",
-                      label: "Frontier",
-                      embedPath: `/embed/eval/frontier/${routeIdToPath(summary.evaluation_id)}${singleEmbedMetricQs}`,
-                    },
-                    {
-                      id: "both",
-                      label: "Both",
-                      embedPath: `/embed/eval/distribution/${routeIdToPath(summary.evaluation_id)}?view=both${singleEmbedMetricAmp}`,
-                    },
-                    // Same gate as the Context chip: the server-built
-                    // scaffold-context payload on this page's summary.
-                    ...(scaffoldContext
-                      ? [
-                          {
-                            id: "context",
-                            label: "Context",
-                            embedPath: `/embed/eval/distribution/${routeIdToPath(summary.evaluation_id)}?view=context${singleEmbedMetricAmp}`,
-                          },
-                        ]
-                      : []),
-                  ]}
+                  variants={evalChartEmbedVariants}
                 />
               </div>
               <ScoreDistribution
@@ -3742,10 +4034,10 @@ export function EvalDetail({
                             >
                               {isFolded ? (
                                 <span
-                                  title={summary?.title ?? "Not applicable"}
+                                  title={summary?.title ?? `${column.label} not reported`}
                                   style={{ color: summary ? "var(--fg)" : "var(--fg-subtle)" }}
                                 >
-                                  {summary?.text ?? "Not applicable"}
+                                  {summary?.text ?? "—"}
                                 </span>
                               ) : (
                                 <ProtocolValueText
@@ -5086,23 +5378,26 @@ function MultiMetricLeaderboard({
                 label="Score distribution"
                 defaultHeight={420}
                 size="sm"
-                variants={[
+                variants={buildEvalChartEmbedVariants(summary.evaluation_id, {
+                  metricsCount: Math.max(
+                    1,
+                    summary.metrics_count ?? summary.leaderboard_metrics?.length ?? 1,
+                  ),
+                  metric: embedMetricParam ?? null,
+                }).concat([
                   {
-                    id: "distribution",
-                    label: "Distribution",
-                    embedPath: `/embed/eval/distribution/${routeIdToPath(summary.evaluation_id)}${embedMetricQs}`,
-                  },
-                  {
-                    id: "frontier",
-                    label: "Frontier",
-                    embedPath: `/embed/eval/frontier/${routeIdToPath(summary.evaluation_id)}${embedMetricQs}`,
+                    id: "signals",
+                    label: "Signals",
+                    embedPath: buildEvalSignalsEmbedPath(summary.evaluation_id),
+                    defaultHeight: 220,
                   },
                   {
                     id: "both",
                     label: "Both",
                     embedPath: `/embed/eval/distribution/${routeIdToPath(summary.evaluation_id)}?view=both${embedMetricAmp}`,
+                    defaultHeight: 420,
                   },
-                ]}
+                ])}
               />
             </div>
             <ScoreDistribution
@@ -5495,6 +5790,7 @@ function BenchmarkCardCollapsible({
   evaluationName = "",
   sourceDataFallback = null,
   knownIssues = [],
+  suppressDescriptionText = null,
 }: {
   card: BenchmarkCard
   sourcePath?: string | null
@@ -5506,6 +5802,7 @@ function BenchmarkCardCollapsible({
   evaluationName?: string
   sourceDataFallback?: SourceData | null
   knownIssues?: KnownIssue[]
+  suppressDescriptionText?: string | null
 }) {
   // Decide whether the panel has any meaningful content. We hide the
   // whole collapsible — header and body — when it doesn't. Fallback
@@ -5540,8 +5837,14 @@ function BenchmarkCardCollapsible({
         Object.keys(flaggedFieldsRaw).length > 0
   const hasMissingFields = (card.missing_fields ?? []).length > 0
 
+  const goalDuplicatesMasthead =
+    Boolean(suppressDescriptionText) &&
+    meaningful(purpose.goal) &&
+    normalizeDescriptionForDedup(purpose.goal) ===
+      normalizeDescriptionForDedup(suppressDescriptionText)
+
   const hasCardContent =
-    meaningful(purpose.goal) ||
+    (meaningful(purpose.goal) && !goalDuplicatesMasthead) ||
     meaningful(methodology.interpretation) ||
     meaningful(purpose.limitations) ||
     (methodology.methods?.length ?? 0) > 0 ||
@@ -5669,6 +5972,7 @@ function BenchmarkCardCollapsible({
           defaultRisksOpen={defaultRisksOpen}
           sourceDataFallback={sourceDataFallback}
           knownIssues={knownIssues}
+          suppressDescriptionText={suppressDescriptionText}
         />
       </CollapsibleContent>
     </Collapsible>
@@ -5808,12 +6112,14 @@ function BenchmarkCardPanel({
   defaultRisksOpen = false,
   sourceDataFallback = null,
   knownIssues = [],
+  suppressDescriptionText = null,
 }: {
   card: BenchmarkCard
   isResearchView: boolean
   defaultRisksOpen?: boolean
   sourceDataFallback?: SourceData | null
   knownIssues?: KnownIssue[]
+  suppressDescriptionText?: string | null
 }) {
   const [risksOpen, setRisksOpen] = useState(defaultRisksOpen)
   const details = card.benchmark_details
@@ -5926,7 +6232,13 @@ function BenchmarkCardPanel({
         {(() => {
           const meaningful = (v: string | undefined | null) =>
             Boolean(v && v.trim() && v.trim() !== "Not specified")
-          const showGoal = meaningful(purpose.goal)
+          const normalizedGoal = normalizeDescriptionForDedup(purpose.goal)
+          const normalizedSuppress = normalizeDescriptionForDedup(suppressDescriptionText)
+          const goalAlreadyInMasthead =
+            Boolean(normalizedSuppress) &&
+            Boolean(normalizedGoal) &&
+            (normalizedGoal === normalizedSuppress || normalizedSuppress.startsWith(normalizedGoal))
+          const showGoal = meaningful(purpose.goal) && !goalAlreadyInMasthead
           const showInterp = meaningful(methodology.interpretation)
           const showLimitations = meaningful(purpose.limitations)
           if (!showGoal && !showInterp && !showLimitations) return null

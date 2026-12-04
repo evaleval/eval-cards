@@ -8,7 +8,6 @@ import { BenchmarkTable, categoryLabel, type BenchmarkSection } from "@/componen
 import { EvaluatorTable, type EvaluatorTableSortCol } from "@/components/evaluator-table"
 import { InfiniteScrollSentinel } from "@/components/infinite-scroll"
 import { Navigation } from "@/components/navigation"
-import { useOrgMetadata } from "@/components/org-metadata-provider"
 import { PageLoadingState, type PageLoadingStage } from "@/components/page-loading-state"
 import { AREAS, areaColor, areaOf, type AreaId } from "@/lib/benchmark-areas"
 import {
@@ -27,9 +26,8 @@ import {
   type BenchmarkIndexEntry,
   type BenchmarkSort,
 } from "@/lib/benchmark-index"
-import { fetchBenchmarkIndex, fetchEvalList } from "@/lib/dashboard-data-client"
-import type { BenchmarkEvalListItem } from "@/lib/eval-processing"
-import { groupEvalsByEvaluator, isRecognizedEvaluator } from "@/lib/evaluators"
+import { fetchBenchmarkIndex, fetchEvaluators } from "@/lib/dashboard-data-client"
+import { isRecognizedEvaluator, type EvaluatorGroup } from "@/lib/evaluators"
 
 const PAGE_SIZE = 80
 
@@ -95,7 +93,7 @@ function EvalsPageInner() {
 
   const [entries, setEntries] = useState<BenchmarkIndexEntry[] | null>(null)
   const [loadError, setLoadError] = useState(false)
-  const [evalList, setEvalList] = useState<BenchmarkEvalListItem[] | null>(null)
+  const [evaluatorGroups, setEvaluatorGroups] = useState<EvaluatorGroup[] | null>(null)
 
   const [tab, setTab] = useState<Tab>(
     initial.get("tab") === "evaluators" || initial.get("groupBy") === "evaluator"
@@ -149,11 +147,17 @@ function EvalsPageInner() {
   }, [])
 
   useEffect(() => {
-    if (tab !== "evaluators" || evalList) return
-    fetchEvalList()
-      .then((list) => setEvalList(list.evals))
+    if (tab !== "evaluators") return
+    let active = true
+    fetchEvaluators({ verifiedOnly })
+      .then((groups) => {
+        if (active) setEvaluatorGroups(groups)
+      })
       .catch(console.error)
-  }, [tab, evalList])
+    return () => {
+      active = false
+    }
+  }, [tab, verifiedOnly])
 
   // Mirror controls into the URL so any filtered view is shareable.
   useEffect(() => {
@@ -298,17 +302,13 @@ function EvalsPageInner() {
     })
   }, [allSections, visibleCount])
 
-  // Evaluator tab
-  const orgMeta = useOrgMetadata()
-  const evaluatorGroups = useMemo(
-    () => groupEvalsByEvaluator(evalList ?? [], { verifiedOnly, orgMeta }),
-    [evalList, verifiedOnly, orgMeta],
-  )
+  // Evaluator tab — powered by lightweight `/api/evaluators` (6.4 KB vs 17.2 MB eval-list-lite)
   const filteredEvaluators = useMemo(() => {
+    const groups = evaluatorGroups ?? []
     const query = deferredQuery.trim().toLowerCase()
     const list = query
-      ? evaluatorGroups.filter((g) => g.name.toLowerCase().includes(query))
-      : evaluatorGroups
+      ? groups.filter((g) => g.name.toLowerCase().includes(query))
+      : groups
     const dir = evaluatorSortDir === "asc" ? 1 : -1
     return list.slice().sort((a, b) => {
       let cmp = 0
@@ -368,13 +368,13 @@ function EvalsPageInner() {
     setHideSaturated(DEFAULT_HIDE_SATURATED)
   }
 
-  const loading = tab === "evaluators" ? evalList == null : entries == null && !loadError
+  const loading = tab === "evaluators" ? evaluatorGroups == null : entries == null && !loadError
   const loadingStages = useMemo<PageLoadingStage[]>(
     () =>
       tab === "evaluators"
-        ? [{ label: "Evaluation index", done: evalList != null }]
+        ? [{ label: "Evaluators index", done: evaluatorGroups != null }]
         : [{ label: "Benchmark index", done: entries != null }],
-    [tab, evalList, entries],
+    [tab, evaluatorGroups, entries],
   )
 
   const sourceName = sourceOptions.find((s) => s.slug === source)?.name
@@ -408,7 +408,7 @@ function EvalsPageInner() {
                 onClick={() => setTab("evaluators")}
               >
                 Evaluators
-                {evalList && <span className="ml-1.5 opacity-75">{evaluatorGroups.length.toLocaleString()}</span>}
+                {evaluatorGroups && <span className="ml-1.5 opacity-75">{evaluatorGroups.length.toLocaleString()}</span>}
               </button>
             </div>
             <p className="ec-dir-sub hidden xl:block">
@@ -431,7 +431,7 @@ function EvalsPageInner() {
                 )}
               </span>
             )}
-            {tab === "evaluators" && evalList && (
+            {tab === "evaluators" && evaluatorGroups && (
               <span className="ec-dir-kpi">
                 <strong>{filteredEvaluators.length.toLocaleString()}</strong>
                 evaluators

@@ -242,17 +242,10 @@ export default function EvalDetailPage() {
       <div className="min-h-screen bg-background">
         <Navigation />
         <main className="ec-page">
-          <button
-            type="button"
-            onClick={handleBack}
-            className="ec-crumb mb-6 inline-flex items-center gap-1.5"
-          >
-            <ArrowLeft className="h-3 w-3" />
-            Benchmarks
-          </button>
           <MergedBenchmarkView
             benchmarkId={routeEvalId}
             evalHierarchy={hierarchy}
+            onBack={handleBack}
           />
         </main>
       </div>

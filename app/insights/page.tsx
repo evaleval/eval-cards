@@ -7,6 +7,7 @@ import {
   type LifecycleLeaderRun,
   type LifecycleRow,
 } from "@/components/lifecycle-chart"
+import { InsightsNewVizSection } from "@/components/insights-new-viz-section"
 import { LabLogo } from "@/components/lab-logo"
 import { Navigation } from "@/components/navigation"
 import { SignalSquares } from "@/components/signals/signal-squares"
@@ -186,8 +187,10 @@ export default async function InsightsPage() {
         <div className="kicker">Insights</div>
         <h1 className="ec-page-h1">What the evaluation record shows</h1>
         <p className="ec-page-lede">
-          Four readings of the whole corpus. Scores are compared only where every source states
-          them on the same 0–1 scale, and each chart says what it leaves out.
+          Seven readings of the whole corpus — from lab vs. third-party verification and benchmark
+          lifecycles to coverage blind spots, cost-adjusted frontiers, and setup disclosure. Scores
+          are compared only where every source states them on the same 0–1 scale, and each chart
+          says what it leaves out.
         </p>
 
         {/* 1 ------------------------------------------------------------- */}
@@ -291,6 +294,8 @@ The most widely reported benchmarks still in use, in the order they were first u
             <div className="ins-db-axis"><span /><div><span>0%</span><span>50%</span><span>100%</span></div><span /></div>
           </div>
         </section>
+        {/* 5–7: Coverage Blind-Spot Matrix, Cost-Adjusted Frontier, Reproducibility Gap */}
+        <InsightsNewVizSection />
       </main>
     </div>
   )
