@@ -18,6 +18,8 @@ import {
   collectModelRawDataLinks,
   filterRawDataGroups,
   formatRawDataUrlsForCopy,
+  isDirectJsonUrl,
+  isHfDatasetDirectoryUrl,
   normalizeHfDatasetUrl,
   normalizeHttpUrl,
   parseHfDatasetFileUrl,
@@ -181,6 +183,18 @@ describe("URL validation & Hugging Face helpers", () => {
         "https://huggingface.co/datasets/evaleval/EEE_datastore/resolve/main/flat/objects/ab/cd/1234.json",
     })
     expect(parseHfDatasetFileUrl("https://example.com/file.json")).toBeNull()
+  })
+
+  it("distinguishes direct .json file URLs from HF /tree/ directory URLs", () => {
+    const commitJson =
+      "https://huggingface.co/datasets/evaleval/EEE_datastore/resolve/0337090c95406ef3eaaf376c689887d38de2b9b0/data/hle/openai/gpt-5.1-thinking/49e6aac0-0885-400b-9007-832c4db19bfe.json"
+    const dirUrl =
+      "https://huggingface.co/datasets/evaleval/EEE_datastore/tree/main/data/hle/openai"
+
+    expect(isDirectJsonUrl(commitJson)).toBe(true)
+    expect(isHfDatasetDirectoryUrl(commitJson)).toBe(false)
+    expect(isHfDatasetDirectoryUrl(dirUrl)).toBe(true)
+    expect(isDirectJsonUrl(dirUrl)).toBe(false)
   })
 
   it("builds safe Auto-BenchmarkCards URLs and rejects traversal", () => {
@@ -437,6 +451,71 @@ describe("collectModelRawDataLinks", () => {
     expect(eeeUrls).not.toContain(
       "https://huggingface.co/datasets/evaleval/EEE_datastore/blob/main/flat/objects/02/02/v2.json",
     )
+  })
+
+  it("canonicalizes commit-pinned EEE_datastore /resolve/ .json URLs to HF blob viewer + raw download siblings", () => {
+    const commitSha = "0337090c95406ef3eaaf376c689887d38de2b9b0"
+    const filePath =
+      "data/swissai_apertus_evals/Qwen/Qwen3.5-27B/5a157ba5-3023-4175-860f-dd4b3ab95711.json"
+    const resolveUrl = `https://huggingface.co/datasets/evaleval/EEE_datastore/resolve/${commitSha}/${filePath}`
+    const blobUrl = `https://huggingface.co/datasets/evaleval/EEE_datastore/blob/${commitSha}/${filePath}`
+
+    const linkedEval = makeBaseEvaluation({
+      evaluation_id: "swissai-apertus-evals%2Fgpqa",
+      benchmark: "GPQA",
+      display_name: "GPQA",
+      canonical_display_name: "GPQA",
+      composite_slug: "swissai-apertus-evals",
+      source_metadata: {
+        source_name: "SwissAI Apertus Evals",
+        source_type: "leaderboard",
+        source_organization_name: "SwissAI",
+        evaluator_relationship: "third_party",
+      },
+      eee_record_url: resolveUrl,
+    })
+
+    // Directory fallback URL should not be promoted as a direct .json file
+    const dirOnlyEval = makeBaseEvaluation({
+      evaluation_id: "other-src%2Fmbpp",
+      benchmark: "MBPP",
+      display_name: "MBPP",
+      canonical_display_name: "MBPP",
+      composite_slug: "other-src",
+      source_metadata: {
+        source_name: "Other Source",
+        source_type: "leaderboard",
+        source_organization_name: "Other Org",
+        evaluator_relationship: "third_party",
+      },
+      eee_record_url:
+        "https://huggingface.co/datasets/evaleval/EEE_datastore/tree/main/data/other-src",
+    })
+
+    const summary = makeModelSummary({ general: [linkedEval, dirOnlyEval] })
+    const result = collectModelRawDataLinks(summary)
+    assertEveryLinkValidAndUnique(result)
+
+    expect(result.eeeRecordCount).toBe(1)
+    expect(result.unlinkedEeeSources).toEqual(["Other Source"])
+
+    const eeeLinks = result.groups.find((g) => g.id === "eee")!.links
+    expect(eeeLinks[0]).toMatchObject({
+      kind: "eee_record",
+      url: blobUrl,
+      viewerUrl: blobUrl,
+      rawUrl: resolveUrl,
+      fileName: "5a157ba5-3023-4175-860f-dd4b3ab95711.json",
+      filePath,
+      isDirectJson: true,
+      badge: "EEE JSON",
+    })
+    // Secondary fallback sorts after the direct .json file
+    expect(eeeLinks.slice(1).every((l) => l.kind === "eee_datastore")).toBe(true)
+
+    // Filter matches repo file path & raw URL cleanly
+    expect(filterRawDataGroups(result.groups, "swissai_apertus_evals", "eee")[0].links).toHaveLength(1)
+    expect(filterRawDataGroups(result.groups, "/resolve/", "eee")[0].links).toHaveLength(1)
   })
 })
 
@@ -713,6 +792,165 @@ describe("collectEvalRawDataLinks", () => {
     expect(adaptedSourceApis).toHaveLength(2)
   })
 
+  it("surfaces direct EEE_datastore .json links on merged benchmarks and keeps directory fallback only for unlinked sources", () => {
+    const sha = "0337090c95406ef3eaaf376c689887d38de2b9b0"
+    const aaJsonPath = "data/artificial-analysis-llms/openai/gpt-5/11111111-aaaa.json"
+    const sealJsonPath = "data/hle/anthropic/claude-4-5/22222222-bbbb.json"
+    const aaResolve = `https://huggingface.co/datasets/evaleval/EEE_datastore/resolve/${sha}/${aaJsonPath}`
+    const aaBlob = `https://huggingface.co/datasets/evaleval/EEE_datastore/blob/${sha}/${aaJsonPath}`
+    const sealResolve = `https://huggingface.co/datasets/evaleval/EEE_datastore/resolve/${sha}/${sealJsonPath}`
+    const sealBlob = `https://huggingface.co/datasets/evaleval/EEE_datastore/blob/${sha}/${sealJsonPath}`
+
+    const merged: MergedBenchmarkSummary = {
+      merged: true,
+      evaluation_id: "hle",
+      benchmark_id: "hle",
+      display_name: "Humanity's Last Exam",
+      grain: "benchmark",
+      preferred_metric_id: "accuracy",
+      preferred_metric_display_name: "Accuracy",
+      preferred_from_registry: true,
+      lower_is_better: false,
+      sources_count: 3,
+      all_sources_count: 3,
+      results_count: 3,
+      models_count: 3,
+      best_result: null,
+      aggregate_sources: [
+        {
+          evaluation_id: "artificial-analysis-llms%2Fhle",
+          composite_slug: "artificial-analysis-llms",
+          composite_display_name: "Artificial Analysis",
+          models_count: 1,
+          results_count: 1,
+          reports_preferred: true,
+          slice_only: false,
+        },
+        {
+          evaluation_id: "scale-seal-hle%2Fhle",
+          composite_slug: "scale-seal-hle",
+          composite_display_name: "Scale SEAL",
+          models_count: 1,
+          results_count: 1,
+          reports_preferred: true,
+          slice_only: false,
+        },
+        {
+          evaluation_id: "aisi-inference-scaling%2Fhle",
+          composite_slug: "aisi-inference-scaling",
+          composite_display_name: "AISI Inference Scaling",
+          models_count: 1,
+          results_count: 1,
+          reports_preferred: true,
+          slice_only: false,
+        },
+      ],
+      metrics: [
+        {
+          metric_id: "accuracy",
+          display_name: "Accuracy",
+          results_count: 3,
+          models_count: 3,
+          sources_count: 3,
+          lower_is_better: false,
+        },
+      ],
+      slices: null,
+      selected_metric_id: "accuracy",
+      selected_lower_is_better: false,
+      selected_slice_id: null,
+      results: [
+        {
+          model_info: { name: "GPT-5", id: "openai/gpt-5", developer: "OpenAI" },
+          evaluation_id: "artificial-analysis-llms%2Fhle",
+          composite_slug: "artificial-analysis-llms",
+          composite_display_name: "Artificial Analysis",
+          result_row: 10,
+          score: 0.42,
+          score_canonical: 0.42,
+          scale_conversion: "none",
+          evaluation_timestamp: "2026-04-01T00:00:00Z",
+          source_metadata: {
+            source_name: "Artificial Analysis",
+            source_type: "leaderboard",
+            source_organization_name: "Artificial Analysis",
+            evaluator_relationship: "third_party",
+          },
+          eee_record_url: aaResolve,
+        },
+        {
+          model_info: { name: "Claude 4.5", id: "anthropic/claude-4-5", developer: "Anthropic" },
+          evaluation_id: "scale-seal-hle%2Fhle",
+          composite_slug: "scale-seal-hle",
+          composite_display_name: "Scale SEAL",
+          result_row: 11,
+          score: 0.39,
+          score_canonical: 0.39,
+          scale_conversion: "none",
+          evaluation_timestamp: "2026-04-01T00:00:00Z",
+          source_metadata: {
+            source_name: "Scale SEAL",
+            source_type: "leaderboard",
+            source_organization_name: "Scale AI",
+            evaluator_relationship: "third_party",
+          },
+          eee_record_url: sealResolve,
+        },
+        {
+          model_info: { name: "Gemini 2.5", id: "google/gemini-2.5", developer: "Google" },
+          evaluation_id: "aisi-inference-scaling%2Fhle",
+          composite_slug: "aisi-inference-scaling",
+          composite_display_name: "AISI Inference Scaling",
+          result_row: 12,
+          score: 0.35,
+          score_canonical: 0.35,
+          scale_conversion: "none",
+          evaluation_timestamp: "2026-04-01T00:00:00Z",
+          source_metadata: {
+            source_name: "AISI Inference Scaling",
+            source_type: "leaderboard",
+            source_organization_name: "UK AISI",
+            evaluator_relationship: "third_party",
+          },
+        },
+      ],
+    }
+
+    const adapted = mergedSummaryToEvalSummary(merged)
+    const collected = collectEvalRawDataLinks(adapted, { mergedSummary: merged })
+    assertEveryLinkValidAndUnique(collected)
+
+    expect(collected.eeeRecordCount).toBe(2)
+    expect(collected.unlinkedEeeSources).toEqual(["AISI Inference Scaling"])
+
+    const eeeGroup = collected.groups.find((g) => g.id === "eee")!
+    const directFiles = eeeGroup.links.filter((l) => l.kind === "eee_record")
+    expect(directFiles).toHaveLength(2)
+    expect(directFiles.map((l) => l.url).sort()).toEqual([aaBlob, sealBlob].sort())
+    expect(directFiles.map((l) => l.rawUrl).sort()).toEqual([aaResolve, sealResolve].sort())
+    // Deduped observation count stays 1 per row even when both adapted & mergedSummary are supplied
+    expect(directFiles.every((l) => l.resultCount === 1)).toBe(true)
+
+    // Secondary fallback is placed after direct .json files and names only the unlinked source
+    const fallback = eeeGroup.links[eeeGroup.links.length - 1]
+    expect(fallback.kind).toBe("eee_datastore")
+    expect(fallback.url).toBe(EEE_DATASTORE_URL)
+    expect(fallback.subtitle).toContain("AISI Inference Scaling")
+
+    // When every source has direct .json URLs, zero directory fallback links appear
+    const allLinkedMerged: MergedBenchmarkSummary = {
+      ...merged,
+      results: merged.results.slice(0, 2),
+    }
+    const allLinkedResult = collectEvalRawDataLinks(mergedSummaryToEvalSummary(allLinkedMerged), {
+      mergedSummary: allLinkedMerged,
+    })
+    expect(allLinkedResult.unlinkedEeeSources).toBeUndefined()
+    expect(
+      allLinkedResult.groups.find((g) => g.id === "eee")!.links.every((l) => l.kind === "eee_record"),
+    ).toBe(true)
+  })
+
   it("extracts real record, dataset, card, and paper links from the apex_v1 eval fixture", () => {
     const fixture = loadFixture<HFEvalDetail>("evals", "apex_v1")
     const primaryMetric = fixture.metrics[0]
@@ -823,7 +1061,7 @@ describe("RawDataButton component", () => {
     expect(evalHtml).toContain('data-raw-data-trigger="eval"')
   })
 
-  it("contains zero raw localStorage or sessionStorage calls", () => {
+  it("uses a portalized z-1000 modal with Escape/backdrop dismiss and zero raw localStorage calls", () => {
     const files = [
       path.join(REPO_ROOT, "lib", "eee-raw-data.ts"),
       path.join(REPO_ROOT, "components", "raw-data-button.tsx"),
@@ -832,5 +1070,14 @@ describe("RawDataButton component", () => {
       const src = readFileSync(file, "utf8")
       expect(src).not.toMatch(/\b(localStorage|sessionStorage)\b/)
     }
+
+    const buttonSrc = readFileSync(
+      path.join(REPO_ROOT, "components", "raw-data-button.tsx"),
+      "utf8",
+    )
+    expect(buttonSrc).toContain("createPortal")
+    expect(buttonSrc).toContain("zIndex: 1000")
+    expect(buttonSrc).toContain('e.key === "Escape"')
+    expect(buttonSrc).toContain("e.target === e.currentTarget")
   })
 })

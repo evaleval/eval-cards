@@ -74,7 +74,11 @@ import {
   scoreStandings,
   summariseScoreSpread,
 } from "@/lib/eval-processing"
-import type { BenchmarkEvalSummary, ModelResultForBenchmark } from "@/lib/eval-processing"
+import type {
+  BenchmarkEvalSummary,
+  MergedBenchmarkSummary,
+  ModelResultForBenchmark,
+} from "@/lib/eval-processing"
 import { BenchmarkGlanceBand, type GlanceMetricSwitcher, useBenchmarkDisplayName } from "@/components/glance"
 import {
   combineLabel,
@@ -451,6 +455,10 @@ interface EvalDetailProps {
    *  selector above the leaderboard. Its presence is what offers the
    *  selector and the combine control. */
   mergedSources?: Array<{ slug: string; name: string; models: number; href?: string }>
+  /** Merged pages only: raw MergedBenchmarkSummary so RawDataButton can
+   *  surface every direct EEE JSON link (including slice context and any
+   *  observations omitted from the converted leaderboard pool). */
+  mergedSummary?: MergedBenchmarkSummary | null
 }
 
 /** One model's folded leaderboard row: the run it reports, and every
@@ -1232,6 +1240,7 @@ export function EvalDetail({
   protocolPointsHref,
   leaderboardNotes,
   mergedSources,
+  mergedSummary,
   crossSourceContextLoader,
   selectedMetricId,
   onSelectMetric,
@@ -3078,8 +3087,10 @@ export function EvalDetail({
             )}
             <RawDataButton
               evalSummary={rawDataEvalSummary}
+              mergedSummary={mergedSummary}
               constituentSources={mergedSources}
               selectedMetricId={metricBarOverride?.value ?? selectedMetricId ?? null}
+              selectedSliceId={mergedSummary?.selected_slice_id ?? null}
             />
           </div>
         </div>

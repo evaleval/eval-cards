@@ -177,6 +177,8 @@ const MODEL_CELL_JOIN_COLUMNS = `
   CAST(to_json(r.generation_config) AS VARCHAR) AS generation_config,
   CAST(to_json(r.source_metadata) AS VARCHAR) AS source_metadata,
   CAST(to_json(r.source_data) AS VARCHAR) AS source_data,
+  r.source_record_url,
+  r.eee_record_url,
   CAST(to_json(r.eval_library) AS VARCHAR) AS eval_library,
   CAST(to_json(r.evalcards_annotations) AS VARCHAR) AS evalcards_annotations,
   r.is_multi_source,
@@ -786,7 +788,8 @@ function resultFromCell(row: Row): EvaluationResult {
     metric_config: metricConfigFromRow(row),
     score_details: scoreDetails,
     generation_config: generationConfig,
-    detailed_evaluation_results_url: optionalString(row.instance_file_path),
+    detailed_evaluation_results_url:
+      optionalString(row.instance_file_url) ?? optionalString(row.instance_file_path),
     evalcards: annotations ? { annotations } : undefined,
     // Per-result verification flag (eval_results_view.is_verified_evaluator).
     // Coerced to a strict boolean; absent on pre-rollout snapshots →
@@ -880,6 +883,8 @@ function reshapeCellToBenchmarkEvaluation(row: Row): BenchmarkEvaluation {
     is_summary_score: Boolean(row.eval_is_summary_score ?? row.is_summary_score),
     source_data: sourceDataFromRow(row),
     source_metadata: sourceMetadataFromRow(row),
+    source_record_url: optionalString(row.source_record_url),
+    eee_record_url: optionalString(row.eee_record_url),
     eval_library: evalLibrary as BenchmarkEvaluation["eval_library"],
     model_info: (modelInfo ?? modelInfoFromModelRow(row)) as ModelInfo,
     generation_config: generationConfig as BenchmarkEvaluation["generation_config"],
@@ -1060,6 +1065,8 @@ interface EvalResultsViewCapabilities {
   canonicalScale: boolean
   /** `value_aggregation`: whether `score` is a single fact, median, mean, or weighted_mean. */
   valueAggregation: boolean
+  /** `instance_file_url`: full HF HTTPS URL for instance-level sample files (newer snapshots). */
+  instanceFileUrl: boolean
 }
 
 /**
@@ -1107,6 +1114,7 @@ async function evalResultsViewCapabilities(): Promise<EvalResultsViewCapabilitie
     split: names.has("split"),
     canonicalScale: names.has("score_canonical") && names.has("scale_conversion"),
     valueAggregation: names.has("value_aggregation"),
+    instanceFileUrl: names.has("instance_file_url"),
   }
 }
 
@@ -1196,7 +1204,10 @@ function additiveEvalRowColumns(caps: EvalResultsViewCapabilities) {
     : "CAST(NULL AS VARCHAR) AS evaluator_display_name"},
   ${caps.valueAggregation
     ? "r.value_aggregation"
-    : "CAST(NULL AS VARCHAR) AS value_aggregation"},${issue47Columns(caps)}`
+    : "CAST(NULL AS VARCHAR) AS value_aggregation"},
+  ${caps.instanceFileUrl
+    ? "r.instance_file_url"
+    : "CAST(NULL AS VARCHAR) AS instance_file_url"},${issue47Columns(caps)}`
 }
 
 function evalCellJoinColumns(caps: EvalResultsViewCapabilities) {
@@ -1264,6 +1275,7 @@ async function getModelEvaluationRows(modelKey: string): Promise<Row[]> {
        ${caps.rank ? "r.position, r.total" : "CAST(NULL AS INTEGER) AS position, CAST(NULL AS INTEGER) AS total"},
        ${caps.split ? "r.split" : "CAST(NULL AS VARCHAR) AS split"},
        ${caps.canonicalScale ? "r.score_canonical, r.scale_conversion" : "CAST(NULL AS DOUBLE) AS score_canonical, CAST(NULL AS VARCHAR) AS scale_conversion"},
+       ${caps.instanceFileUrl ? "r.instance_file_url" : "CAST(NULL AS VARCHAR) AS instance_file_url"},
        r.percentile${caps.leadMetric ? ",\n       r.is_lead_metric" : ""}
      FROM eval_results_view r
      LEFT JOIN evals_view e ON r.evaluation_id = e.evaluation_id
@@ -2261,6 +2273,9 @@ const MERGED_RESULT_COLUMNS = `
   CAST(to_json(r.generation_config) AS VARCHAR) AS generation_config,
   CAST(to_json(r.source_metadata) AS VARCHAR) AS source_metadata,
   CAST(to_json(r.source_data) AS VARCHAR) AS source_data,
+  r.source_record_url,
+  r.eee_record_url,
+  r.instance_file_path,
   json_extract_string(to_json(r.evalcards_annotations.reproducibility_gap), '$.item_states')
     AS item_states,
   r.is_verified_evaluator
@@ -2283,6 +2298,10 @@ function mergedObservationFromRow(row: Row): MergedObservationRow {
     evaluation_timestamp: asString(row.evaluation_timestamp, ""),
     source_metadata: sourceMetadataFromRow(row),
     source_data: (parseMaybeJson(row.source_data) ?? undefined) as SourceData | undefined,
+    source_record_url: optionalString(row.source_record_url),
+    eee_record_url: optionalString(row.eee_record_url),
+    detailed_evaluation_results_url:
+      optionalString(row.instance_file_url) ?? optionalString(row.instance_file_path),
     generation_config: (generationConfig ?? undefined) as GenerationConfig | undefined,
     item_states: optionalString(row.item_states),
     result_row: optionalNumber(row.result_row),

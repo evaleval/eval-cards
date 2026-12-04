@@ -539,6 +539,7 @@ export function MergedBenchmarkView({
       {/* FULL EVAL PAGE at merged grain -------------------------------- */}
       <EvalDetail
         summary={adapted}
+        mergedSummary={summary}
         evalHierarchy={evalHierarchy}
         comparisonIndex={comparisonIndex}
         metricBarOverride={mergedMetricBar}

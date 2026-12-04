@@ -47,6 +47,10 @@ export interface BenchmarkEvaluation {
 
   source_data: string[] | SourceData
   source_metadata: SourceMetadata
+  /** Deep-link to the processed record JSON in the card_backend HF dataset, when known. */
+  source_record_url?: string
+  /** Deep-link to the raw evaleval/EEE_datastore JSON record, when known. */
+  eee_record_url?: string
   eval_library?: EvalLibrary
   model_info: ModelInfo
   generation_config?: GenerationConfig

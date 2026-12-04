@@ -72,10 +72,16 @@ export type RawDataLinkKind =
 export interface RawDataLink {
   /** Verified http(s) URL or root-relative `/api/...` URL. */
   url: string
-  /** Optional direct raw-file download URL (e.g. HF `/resolve/main/...` sibling). */
+  /** Optional direct raw-file download URL (e.g. HF `/resolve/<ref>/...` sibling). */
   rawUrl?: string
-  /** Optional browser viewer URL (e.g. HF `/blob/main/...` sibling). */
+  /** Optional browser viewer URL (e.g. HF `/blob/<ref>/...` sibling). */
   viewerUrl?: string
+  /** Clean file name when this link points directly to a file (e.g. `5a15...json`). */
+  fileName?: string
+  /** Repo-relative file path when this link points to an HF dataset file. */
+  filePath?: string
+  /** True when the URL resolves directly to a `.json` or `.jsonl` file. */
+  isDirectJson?: boolean
   /** Concise human-readable label (filename, source title, dataset, or endpoint). */
   label: string
   /** Secondary context line (repo slug, host, or constituent source). */
@@ -111,8 +117,10 @@ export interface RawDataCollection {
   isMerged?: boolean
   /** Count of direct EEE record / pipeline JSON / instance-level file links. */
   eeeFileCount: number
-  /** Count of raw `evaleval/EEE_datastore` (or explicit `eee_record_url`) links. */
+  /** Count of raw `evaleval/EEE_datastore` (or explicit `eee_record_url`) direct file links. */
   eeeRecordCount: number
+  /** Sources present on this page that lacked row-level direct `.json` URLs in `EEE_datastore`. */
+  unlinkedEeeSources?: string[]
   /** Total deduplicated URLs across all groups. */
   totalLinks: number
   /** Ordered non-empty groups: `eee` → `api` → `upstream`. */
@@ -202,8 +210,8 @@ const KIND_PRIORITY: Record<RawDataLinkKind, number> = {
 }
 
 const KIND_BADGE: Record<RawDataLinkKind, string> = {
-  eee_record: "EEE Record",
-  card_backend_record: "EEE Pipeline JSON",
+  eee_record: "EEE JSON",
+  card_backend_record: "Pipeline JSON",
   instance_data: "Instance Data",
   eee_datastore: "EEE Datastore",
   api_json: "JSON API",
@@ -231,6 +239,25 @@ export interface HfDatasetFileInfo {
 
 const HF_DATASET_FILE_RE =
   /^https:\/\/huggingface\.co\/datasets\/([^/]+\/[^/]+)\/(resolve|raw|blob)\/([^/]+)\/(.+)$/
+
+const HF_DATASET_TREE_RE =
+  /^https:\/\/huggingface\.co\/datasets\/([^/]+\/[^/]+)\/tree\/([^/]+)(?:\/(.*))?$/
+
+/** True when a URL points to an HF dataset directory (`/tree/<ref>/...`) rather than a file. */
+export function isHfDatasetDirectoryUrl(url: string): boolean {
+  return HF_DATASET_TREE_RE.test(url)
+}
+
+/** True when a URL resolves directly to a `.json` or `.jsonl` file (never a directory). */
+export function isDirectJsonUrl(url: string): boolean {
+  if (isHfDatasetDirectoryUrl(url)) return false
+  try {
+    const pathname = new URL(url).pathname.toLowerCase()
+    return pathname.endsWith(".json") || pathname.endsWith(".jsonl")
+  } catch {
+    return false
+  }
+}
 
 /**
  * Validate and normalize an external `http(s)` URL. Rejects relative paths,
@@ -388,6 +415,9 @@ interface LinkBucket {
   url: string
   rawUrl?: string
   viewerUrl?: string
+  fileName?: string
+  filePath?: string
+  isDirectJson?: boolean
   label: string
   subtitle?: string
   group: RawDataLinkGroupId
@@ -401,6 +431,11 @@ interface LinkBucket {
 
 interface AddLinkInput {
   url: string
+  rawUrl?: string
+  viewerUrl?: string
+  fileName?: string
+  filePath?: string
+  isDirectJson?: boolean
   label?: string
   subtitle?: string
   group: RawDataLinkGroupId
@@ -408,6 +443,7 @@ interface AddLinkInput {
   badge?: string
   benchmark?: string
   source?: string
+  sources?: readonly string[]
   observationKey?: string
 }
 
@@ -434,13 +470,20 @@ class RawDataAccumulator {
               return undefined
             }
           })()
+    const resolvedFileName = input.fileName ?? hfFile?.fileName
+    const resolvedFilePath = input.filePath ?? hfFile?.filePath
+    const resolvedIsDirectJson =
+      input.isDirectJson ?? (!isApiRelative && isDirectJsonUrl(normalized))
 
     const existing = this.buckets.get(key)
     if (!existing) {
       const bucket: LinkBucket = {
         url: normalized,
-        rawUrl: hfFile?.rawUrl,
-        viewerUrl: hfFile?.viewerUrl,
+        rawUrl: input.rawUrl ?? hfFile?.rawUrl,
+        viewerUrl: input.viewerUrl ?? hfFile?.viewerUrl,
+        fileName: resolvedFileName,
+        filePath: resolvedFilePath,
+        isDirectJson: resolvedIsDirectJson || undefined,
         label: cleanLabel(input.label) ?? defaultLabel,
         subtitle: cleanLabel(input.subtitle) ?? defaultSubtitle,
         group: input.group,
@@ -453,6 +496,9 @@ class RawDataAccumulator {
       }
       if (input.benchmark) bucket.benchmarks.add(input.benchmark)
       if (input.source) bucket.sources.add(input.source)
+      for (const s of input.sources ?? []) {
+        if (s) bucket.sources.add(s)
+      }
       if (input.observationKey) bucket.seenObservations.add(input.observationKey)
       else bucket.fallbackCount = 1
       this.buckets.set(key, bucket)
@@ -472,12 +518,18 @@ class RawDataAccumulator {
       existing.label = cleanLabel(input.label) ?? existing.label
     }
 
-    if (hfFile) {
-      existing.rawUrl = existing.rawUrl ?? hfFile.rawUrl
-      existing.viewerUrl = existing.viewerUrl ?? hfFile.viewerUrl
+    if (hfFile || input.rawUrl || input.viewerUrl) {
+      existing.rawUrl = existing.rawUrl ?? input.rawUrl ?? hfFile?.rawUrl
+      existing.viewerUrl = existing.viewerUrl ?? input.viewerUrl ?? hfFile?.viewerUrl
     }
+    if (resolvedFileName && !existing.fileName) existing.fileName = resolvedFileName
+    if (resolvedFilePath && !existing.filePath) existing.filePath = resolvedFilePath
+    if (resolvedIsDirectJson) existing.isDirectJson = true
     if (input.benchmark) existing.benchmarks.add(input.benchmark)
     if (input.source) existing.sources.add(input.source)
+    for (const s of input.sources ?? []) {
+      if (s) existing.sources.add(s)
+    }
     if (input.observationKey) existing.seenObservations.add(input.observationKey)
     else if (existing.seenObservations.size === 0 && existing.fallbackCount === 0) {
       existing.fallbackCount = 1
@@ -495,12 +547,34 @@ class RawDataAccumulator {
     rawUrl: string | null | undefined,
     sourceKind: "eee" | "card_backend",
     ctx: { benchmark?: string; source?: string; observationKey?: string },
-  ): void {
+  ): boolean {
     const normalized = normalizeHttpUrl(rawUrl)
-    if (!normalized) return
+    if (!normalized) return false
+
+    // Directory URLs (`/tree/<ref>/...`) are secondary datastore fallbacks,
+    // never promoted as direct `.json` files.
+    if (isHfDatasetDirectoryUrl(normalized)) {
+      this.add({
+        url: normalized,
+        label: formatHostLabel(normalized),
+        subtitle: "EEE datastore directory (fallback)",
+        group: "eee",
+        kind: "eee_datastore",
+        benchmark: ctx.benchmark,
+        source: ctx.source,
+        observationKey: ctx.observationKey,
+      })
+      return false
+    }
+
     const hfFile = parseHfDatasetFileUrl(normalized)
     const isEee = sourceKind === "eee" || isEeeDatastoreUrl(normalized)
     const kind: RawDataLinkKind = isEee ? "eee_record" : "card_backend_record"
+    const directJson = isDirectJsonUrl(normalized)
+    // Prefer the Hugging Face `/blob/<ref>/...json` viewer URL as the primary
+    // direct link for HF dataset files, while preserving `/resolve/<ref>/...json`
+    // in `rawUrl` for one-click raw JSON download.
+    const primaryUrl = hfFile ? hfFile.viewerUrl : normalized
     const label = hfFile ? hfFile.fileName : formatHostLabel(normalized)
     const subtitle = hfFile
       ? `${hfFile.repoSlug} · ${hfFile.filePath}`
@@ -511,15 +585,22 @@ class RawDataAccumulator {
           : undefined
 
     this.add({
-      url: normalized,
+      url: primaryUrl,
+      rawUrl: hfFile?.rawUrl,
+      viewerUrl: hfFile?.viewerUrl,
+      fileName: hfFile?.fileName,
+      filePath: hfFile?.filePath,
+      isDirectJson: directJson,
       label,
       subtitle,
       group: "eee",
       kind,
+      badge: kind === "eee_record" ? (directJson ? "EEE JSON" : "EEE Record") : undefined,
       benchmark: ctx.benchmark,
       source: ctx.source,
       observationKey: ctx.observationKey,
     })
+    return isEee
   }
 
   addInstanceUrl(
@@ -671,6 +752,7 @@ class RawDataAccumulator {
     entityId: string
     apiJsonUrl: string
     isMerged?: boolean
+    unlinkedEeeSources?: string[]
   }): RawDataCollection {
     const grouped: Record<RawDataLinkGroupId, RawDataLink[]> = {
       eee: [],
@@ -683,6 +765,9 @@ class RawDataAccumulator {
         url: bucket.url,
         ...(bucket.rawUrl ? { rawUrl: bucket.rawUrl } : {}),
         ...(bucket.viewerUrl ? { viewerUrl: bucket.viewerUrl } : {}),
+        ...(bucket.fileName ? { fileName: bucket.fileName } : {}),
+        ...(bucket.filePath ? { filePath: bucket.filePath } : {}),
+        ...(bucket.isDirectJson ? { isDirectJson: true } : {}),
         label: bucket.label,
         ...(bucket.subtitle ? { subtitle: bucket.subtitle } : {}),
         group: bucket.group,
@@ -735,6 +820,9 @@ class RawDataAccumulator {
       ...(meta.isMerged ? { isMerged: true } : {}),
       eeeFileCount,
       eeeRecordCount,
+      ...(meta.unlinkedEeeSources && meta.unlinkedEeeSources.length > 0
+        ? { unlinkedEeeSources: meta.unlinkedEeeSources }
+        : {}),
       totalLinks,
       groups,
     }
@@ -801,6 +889,9 @@ export function collectModelRawDataLinks(
     }
   }
 
+  const allSources = new Set<string>()
+  const sourcesWithDirectEee = new Set<string>()
+
   for (let i = 0; i < uniqueEvals.length; i++) {
     const ev = uniqueEvals[i]
     const benchmark =
@@ -812,17 +903,24 @@ export function collectModelRawDataLinks(
       cleanLabel(ev.source_metadata?.source_name) ??
       cleanLabel(ev.source_metadata?.source_organization_name) ??
       cleanLabel(ev.composite_slug)
+    if (source) allSources.add(source)
     const obsKey = `eval:${ev.evaluation_id}:${i}`
 
     if (ev.eee_record_url) {
-      acc.addRecordUrl(ev.eee_record_url, "eee", { benchmark, source, observationKey: obsKey })
-    }
-    if (ev.source_record_url) {
-      acc.addRecordUrl(ev.source_record_url, "card_backend", {
+      const addedDirectEee = acc.addRecordUrl(ev.eee_record_url, "eee", {
         benchmark,
         source,
         observationKey: obsKey,
       })
+      if (addedDirectEee && source) sourcesWithDirectEee.add(source)
+    }
+    if (ev.source_record_url) {
+      const addedDirectEee = acc.addRecordUrl(ev.source_record_url, "card_backend", {
+        benchmark,
+        source,
+        observationKey: obsKey,
+      })
+      if (addedDirectEee && source) sourcesWithDirectEee.add(source)
     }
     if (ev.detailed_evaluation_results) {
       acc.addInstanceUrl(ev.detailed_evaluation_results, {
@@ -866,8 +964,13 @@ export function collectModelRawDataLinks(
     }
   }
 
-  // Always surface the canonical EEE datastore repository when no row-level
-  // `evaleval/EEE_datastore` record URL is present on the model summary.
+  const unlinkedEeeSources = Array.from(allSources)
+    .filter((s) => !sourcesWithDirectEee.has(s))
+    .sort((a, b) => a.localeCompare(b))
+
+  // Surface the canonical EEE datastore repository only when no direct `.json`
+  // file URL exists on the page, or as a compact secondary fallback when some
+  // sources lack row-level `.json` URLs.
   if (!acc.hasKind("eee_record")) {
     acc.add({
       url: EEE_DATASTORE_URL,
@@ -875,6 +978,19 @@ export function collectModelRawDataLinks(
       subtitle: "Canonical raw EEE evaluation records on Hugging Face",
       group: "eee",
       kind: "eee_datastore",
+      sources: unlinkedEeeSources,
+    })
+  } else if (unlinkedEeeSources.length > 0) {
+    const preview = unlinkedEeeSources.slice(0, 3).join(", ")
+    const extra =
+      unlinkedEeeSources.length > 3 ? ` +${unlinkedEeeSources.length - 3} more` : ""
+    acc.add({
+      url: EEE_DATASTORE_URL,
+      label: "Every Eval Ever Datastore (directory fallback)",
+      subtitle: `For sources without row-level JSON links: ${preview}${extra}`,
+      group: "eee",
+      kind: "eee_datastore",
+      sources: unlinkedEeeSources,
     })
   }
 
@@ -900,6 +1016,7 @@ export function collectModelRawDataLinks(
     entityName: modelName,
     entityId: modelId,
     apiJsonUrl,
+    unlinkedEeeSources,
   })
 }
 
@@ -929,18 +1046,25 @@ export function collectEvalRawDataLinks(
   const apiParams = new URLSearchParams({ id: evalId })
   const metricParam =
     cleanLabel(options.selectedMetricId) ??
-    (isRawMerged ? cleanLabel(summary.selected_metric_id) : undefined)
+    (isRawMerged
+      ? cleanLabel(summary.selected_metric_id)
+      : cleanLabel(options.mergedSummary?.selected_metric_id))
   const sliceParam =
     cleanLabel(options.selectedSliceId) ??
-    (isRawMerged ? cleanLabel(summary.selected_slice_id) : undefined)
+    (isRawMerged
+      ? cleanLabel(summary.selected_slice_id)
+      : cleanLabel(options.mergedSummary?.selected_slice_id))
   if (isMerged && metricParam) apiParams.set("metric", metricParam)
   if (isMerged && sliceParam) apiParams.set("slice", sliceParam)
 
   const apiJsonUrl = resolveApiUrl(`/api/eval-summary?${apiParams.toString()}`, options.origin)
 
-  if (isRawMerged) {
-    for (let i = 0; i < (summary.results?.length ?? 0); i++) {
-      const row = summary.results[i] as ObservationWithProvenance
+  const allSources = new Set<string>()
+  const sourcesWithDirectEee = new Set<string>()
+
+  const ingestMergedObservationRows = (mergedRows: ReadonlyArray<MergedObservationRow>) => {
+    for (let i = 0; i < mergedRows.length; i++) {
+      const row = mergedRows[i] as ObservationWithProvenance
       const modelLabel = cleanLabel(row.model_info?.name) ?? cleanLabel(row.model_info?.id)
       const sourceLabel =
         cleanLabel(row.evaluator_display_name) ??
@@ -948,21 +1072,27 @@ export function collectEvalRawDataLinks(
         cleanLabel(row.source_metadata?.source_name) ??
         cleanLabel(row.source_metadata?.source_organization_name) ??
         cleanLabel(row.composite_slug)
-      const obsKey = `merged-row:${row.evaluation_id}:${row.model_key ?? row.model_route_id ?? i}:${i}`
+      if (sourceLabel) allSources.add(sourceLabel)
+      const obsKey =
+        row.result_row != null
+          ? `row:${row.result_row}`
+          : `merged-row:${row.evaluation_id}:${row.model_key ?? row.model_route_id ?? i}:${i}`
 
       if (row.eee_record_url) {
-        acc.addRecordUrl(row.eee_record_url, "eee", {
+        const addedDirectEee = acc.addRecordUrl(row.eee_record_url, "eee", {
           benchmark: modelLabel,
           source: sourceLabel,
           observationKey: obsKey,
         })
+        if (addedDirectEee && sourceLabel) sourcesWithDirectEee.add(sourceLabel)
       }
       if (row.source_record_url) {
-        acc.addRecordUrl(row.source_record_url, "card_backend", {
+        const addedDirectEee = acc.addRecordUrl(row.source_record_url, "card_backend", {
           benchmark: modelLabel,
           source: sourceLabel,
           observationKey: obsKey,
         })
+        if (addedDirectEee && sourceLabel) sourcesWithDirectEee.add(sourceLabel)
       }
       if (row.detailed_evaluation_results_url) {
         acc.addInstanceUrl(row.detailed_evaluation_results_url, {
@@ -982,6 +1112,10 @@ export function collectEvalRawDataLinks(
         observationKey: obsKey,
       })
     }
+  }
+
+  if (isRawMerged) {
+    ingestMergedObservationRows(summary.results ?? [])
 
     if (summary.collections) {
       for (const entry of Object.values(summary.collections)) {
@@ -1007,21 +1141,27 @@ export function collectEvalRawDataLinks(
         cleanLabel(row.source_metadata?.source_name) ??
         cleanLabel(row.source_metadata?.source_organization_name) ??
         cleanLabel(row.merged_source_slug)
-      const obsKey = `eval-row:${row.result_row ?? i}:${row.model_route_id ?? row.model_info?.id ?? i}`
+      if (sourceLabel) allSources.add(sourceLabel)
+      const obsKey =
+        row.result_row != null
+          ? `row:${row.result_row}`
+          : `eval-row:${row.model_route_id ?? row.model_info?.id ?? i}:${i}`
 
       if (row.eee_record_url) {
-        acc.addRecordUrl(row.eee_record_url, "eee", {
+        const addedDirectEee = acc.addRecordUrl(row.eee_record_url, "eee", {
           benchmark: modelLabel,
           source: sourceLabel,
           observationKey: obsKey,
         })
+        if (addedDirectEee && sourceLabel) sourcesWithDirectEee.add(sourceLabel)
       }
       if (row.source_record_url) {
-        acc.addRecordUrl(row.source_record_url, "card_backend", {
+        const addedDirectEee = acc.addRecordUrl(row.source_record_url, "card_backend", {
           benchmark: modelLabel,
           source: sourceLabel,
           observationKey: obsKey,
         })
+        if (addedDirectEee && sourceLabel) sourcesWithDirectEee.add(sourceLabel)
       }
       if (row.result?.detailed_evaluation_results_url) {
         acc.addInstanceUrl(row.result.detailed_evaluation_results_url, {
@@ -1040,6 +1180,13 @@ export function collectEvalRawDataLinks(
         source: sourceLabel,
         observationKey: obsKey,
       })
+    }
+
+    // When a raw MergedBenchmarkSummary accompanies an adapted summary,
+    // also harvest its rows so any assisted/unconvertible observations'
+    // direct `.json` links are preserved (deduplicated against visible rows).
+    if (options.mergedSummary?.results?.length) {
+      ingestMergedObservationRows(options.mergedSummary.results)
     }
 
     // Benchmark-level source_data and instance sample URLs.
@@ -1105,8 +1252,13 @@ export function collectEvalRawDataLinks(
     constituentPool.push(...options.constituentSources)
   }
 
-  // Always surface the canonical EEE datastore link when no row-level
-  // `evaleval/EEE_datastore` record URL is present.
+  const unlinkedEeeSources = Array.from(allSources)
+    .filter((s) => !sourcesWithDirectEee.has(s))
+    .sort((a, b) => a.localeCompare(b))
+
+  // Surface the canonical EEE datastore repository only when no direct `.json`
+  // file URL exists on the page, or as a compact secondary fallback when some
+  // sources lack row-level `.json` URLs.
   if (!acc.hasKind("eee_record")) {
     acc.add({
       url: EEE_DATASTORE_URL,
@@ -1114,6 +1266,19 @@ export function collectEvalRawDataLinks(
       subtitle: "Canonical raw EEE evaluation records on Hugging Face",
       group: "eee",
       kind: "eee_datastore",
+      sources: unlinkedEeeSources,
+    })
+  } else if (unlinkedEeeSources.length > 0) {
+    const preview = unlinkedEeeSources.slice(0, 3).join(", ")
+    const extra =
+      unlinkedEeeSources.length > 3 ? ` +${unlinkedEeeSources.length - 3} more` : ""
+    acc.add({
+      url: EEE_DATASTORE_URL,
+      label: "Every Eval Ever Datastore (directory fallback)",
+      subtitle: `For sources without row-level JSON links: ${preview}${extra}`,
+      group: "eee",
+      kind: "eee_datastore",
+      sources: unlinkedEeeSources,
     })
   }
 
@@ -1175,6 +1340,7 @@ export function collectEvalRawDataLinks(
     entityId: evalId,
     apiJsonUrl,
     isMerged,
+    unlinkedEeeSources,
   })
 }
 
@@ -1196,6 +1362,10 @@ export function filterRawDataGroups(
       ? group.links
       : group.links.filter((link) => {
           if (link.url.toLowerCase().includes(q)) return true
+          if (link.rawUrl?.toLowerCase().includes(q)) return true
+          if (link.viewerUrl?.toLowerCase().includes(q)) return true
+          if (link.fileName?.toLowerCase().includes(q)) return true
+          if (link.filePath?.toLowerCase().includes(q)) return true
           if (link.label.toLowerCase().includes(q)) return true
           if (link.subtitle?.toLowerCase().includes(q)) return true
           if (link.badge.toLowerCase().includes(q)) return true

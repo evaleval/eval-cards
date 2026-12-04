@@ -407,6 +407,8 @@ export function mergedSummaryToEvalSummary(merged: MergedBenchmarkSummary): Benc
       evaluation_timestamp: row.evaluation_timestamp,
       source_metadata: row.source_metadata,
       source_data: sourceData,
+      source_record_url: row.source_record_url,
+      eee_record_url: row.eee_record_url,
       merged_source_slug: row.composite_slug,
       is_verified_evaluator: row.is_verified_evaluator,
       evaluator_display_name: row.evaluator_display_name,
@@ -429,6 +431,7 @@ export function mergedSummaryToEvalSummary(merged: MergedBenchmarkSummary): Benc
         metric_config: metricConfig,
         score_details: row.sample_size != null ? { score, sample_size: row.sample_size } : { score },
         generation_config: row.generation_config,
+        detailed_evaluation_results_url: row.detailed_evaluation_results_url,
         is_verified_evaluator: row.is_verified_evaluator,
         evalcards: row.item_states
           ? {

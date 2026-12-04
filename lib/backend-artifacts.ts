@@ -467,6 +467,7 @@ export type MetricGroup =
   | "efficiency"
   | "cost"
   | "latency"
+  | "speed"
   | "rank"
   | "other"
 

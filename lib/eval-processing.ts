@@ -697,6 +697,12 @@ export interface MergedObservationRow {
   /** The row's own upstream dataset provenance (repo, url, version,
    *  sample count). Absent when the fact row carries none. */
   source_data?: SourceData
+  /** Deep-link to the processed record JSON in the card_backend HF dataset, when known. */
+  source_record_url?: string
+  /** Deep-link to the raw evaleval/EEE_datastore JSON record, when known. */
+  eee_record_url?: string
+  /** Direct URL to the instance-level evaluation samples file, when known. */
+  detailed_evaluation_results_url?: string
   generation_config?: GenerationConfig
   /** The row's setup-item states (see `ReproducibilityGap.item_states`);
    *  the adapter expands them where source pages carry the reading, under
