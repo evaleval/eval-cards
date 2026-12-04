@@ -6,6 +6,7 @@ import { getConnection, serialized } from "@/lib/duckdb"
 import { fetchCollectionContext, fetchCollections, fetchHeadline, fetchOrganizations } from "@/lib/sidecars"
 import { groupEvalsByEvaluator, type EvaluatorGroup } from "@/lib/evaluators"
 import { KNOWN_DEVELOPER_NAMES, normalizeDeveloperName } from "@/lib/known-developers"
+import { cleanModelDisplayName, inferMissingDeveloper } from "@/lib/model-display-name"
 import { isMergedEvalId } from "@/lib/utils"
 import { harmonizeUnboundedScales, PUBLISHED_TOTAL_MAX } from "@/lib/merged-adapter"
 import {
@@ -531,18 +532,37 @@ function coerceTagStats(value: unknown): Record<string, number> {
 }
 
 // Model-card rows carry `tags` (derived_tags AS tags) and `tag_stats`
-// straight off the parquet; normalise their runtime shapes.
+// straight off the parquet; normalise their runtime shapes and polish
+// catalog-feed display artifacts / missing official developers.
 function finalizeModelCard(row: Row): EvaluationCardData {
+  const modelKeyOrId = optionalString(row.model_key ?? row.model_id ?? row.id)
+  const developer = inferMissingDeveloper(optionalString(row.developer), modelKeyOrId)
+  const rawName = optionalString(row.model_name)
+  const cleanedName = rawName ? cleanModelDisplayName(rawName, developer) : row.model_name
+  const rawCanonical = optionalString(row.canonical_model_name)
+  const cleanedCanonical = rawCanonical ? cleanModelDisplayName(rawCanonical, developer) : row.canonical_model_name
   return {
     ...row,
+    ...(developer !== undefined ? { developer } : {}),
+    ...(cleanedName !== undefined ? { model_name: cleanedName } : {}),
+    ...(cleanedCanonical !== undefined ? { canonical_model_name: cleanedCanonical } : {}),
     tags: coerceTags(row.tags),
     tag_stats: coerceTagStats(row.tag_stats),
   } as EvaluationCardData
 }
 
 function finalizeModelCardLite(row: Row): EvaluationCardData {
+  const modelKeyOrId = optionalString(row.model_key ?? row.model_id ?? row.id)
+  const developer = inferMissingDeveloper(optionalString(row.developer), modelKeyOrId)
+  const rawName = optionalString(row.model_name)
+  const cleanedName = rawName ? cleanModelDisplayName(rawName, developer) : row.model_name
+  const rawCanonical = optionalString(row.canonical_model_name)
+  const cleanedCanonical = rawCanonical ? cleanModelDisplayName(rawCanonical, developer) : row.canonical_model_name
   return {
     ...row,
+    ...(developer !== undefined ? { developer } : {}),
+    ...(cleanedName !== undefined ? { model_name: cleanedName } : {}),
+    ...(cleanedCanonical !== undefined ? { canonical_model_name: cleanedCanonical } : {}),
     tags: coerceTags(row.tags),
     tag_stats: coerceTagStats(row.tag_stats),
     // Keep required array slots present as empty arrays so legacy consumers
@@ -641,10 +661,13 @@ function metricConfigFromRow(row: Row): MetricConfig {
 }
 
 function modelInfoFromModelRow(row: Row): ModelInfo {
+  const id = asString(row.model_key ?? row.model_id ?? row.id ?? row.route_id, "unknown-model")
+  const developer = inferMissingDeveloper(optionalString(row.developer), id)
+  const rawName = asString(row.model_name ?? row.model_family_name ?? row.model_id ?? row.model_key, "Unknown model")
   return {
-    name: asString(row.model_name ?? row.model_family_name ?? row.model_id ?? row.model_key, "Unknown model"),
-    id: asString(row.model_key ?? row.model_id ?? row.id ?? row.route_id, "unknown-model"),
-    developer: optionalString(row.developer),
+    name: cleanModelDisplayName(rawName, developer) || rawName,
+    id,
+    developer,
     inference_platform: optionalString(row.inference_platform),
     inference_engine: optionalString(row.inference_engine),
     architecture: optionalString(row.architecture),
@@ -1488,12 +1511,15 @@ export async function getModelMetadataById(
     modelRow = byRaw[0]
   }
   if (!modelRow) return null
+  const modelKeyOrId = optionalString(modelRow.model_key ?? modelRow.model_id)
+  const developer = inferMissingDeveloper(optionalString(modelRow.developer), modelKeyOrId) ?? null
+  const rawName = asString(
+    modelRow.model_name ?? modelRow.model_family_name ?? modelRow.model_id ?? modelRow.model_key,
+    "Model",
+  )
   return {
-    name: asString(
-      modelRow.model_name ?? modelRow.model_family_name ?? modelRow.model_id ?? modelRow.model_key,
-      "Model",
-    ),
-    developer: optionalString(modelRow.developer) ?? null,
+    name: cleanModelDisplayName(rawName, developer) || rawName,
+    developer,
   }
 }
 
