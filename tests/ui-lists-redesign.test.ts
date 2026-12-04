@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
 
 import { formatGroupMemberPillLabel } from "@/components/benchmark-table"
+import { LifecycleChart, type LifecycleRow } from "@/components/lifecycle-chart"
 
 import {
   computeCorpusSaturationRollup,
@@ -332,5 +333,63 @@ describe("BenchmarkTable row polish (/evals)", () => {
     )
     expect(globalsSrc).not.toContain("inset 3px 0 0 var(--row-area")
     expect(tableSrc).not.toContain('"--row-area"')
+  })
+
+  it("uses fixed table layout with colgroup tracks inside .ec-table-wrap so /evals never overflows desktop viewports", () => {
+    const globalsSrc = fs.readFileSync(path.join(process.cwd(), "app/globals.css"), "utf8")
+    const tableSrc = fs.readFileSync(
+      path.join(process.cwd(), "components/benchmark-table.tsx"),
+      "utf8",
+    )
+    expect(tableSrc).toContain('className="ec-table-wrap"')
+    expect(tableSrc).toContain("<colgroup>")
+    expect(globalsSrc).toMatch(/\.bench-table\s*\{[^}]*table-layout:\s*fixed/)
+  })
+})
+
+describe("LifecycleChart reign logos, truncation, and right-column fit (/insights)", () => {
+  it("hides logos and labels on narrow reign slivers while keeping crisp logos and ellipsis labels on wide reigns", () => {
+    const months = Array.from({ length: 48 }, (_, i) => {
+      const y = 2023 + Math.floor(i / 12)
+      const m = String((i % 12) + 1).padStart(2, "0")
+      return `${y}-${m}`
+    })
+    // Default SSR track width is 820px -> 1 month ≈ 17px (<24px: no logo, no label),
+    // 2 months ≈ 34px (>=24px, <52px: logo only), 6 months ≈ 102px (>=52px: logo + ellipsis label).
+    const row: LifecycleRow = {
+      id: "mmlu-test",
+      rank: 0,
+      name: "MMLU",
+      href: "/evals/mmlu",
+      area: "knowledge",
+      totalModels: 200,
+      models: months.map(() => 5),
+      best: months.map((_, i) => Math.min(0.95, 0.5 + i * 0.01)),
+      reigns: [
+        { start: 0, end: 0, model: "Tiny Sliver Model", developer: "OpenAI" },
+        { start: 1, end: 2, model: "Icon Only Model", developer: "Google" },
+        { start: 3, end: 8, model: "Full Label Model", developer: "Anthropic" },
+      ],
+      passed85: 35,
+      passed95: null,
+      firstMonth: 0,
+      status: "In use",
+      latestBest: 0.95,
+      headroomState: "saturated",
+    }
+
+    const html = renderToStaticMarkup(createElement(LifecycleChart, { months, rows: [row] }))
+    // Narrow 1-month sliver should NOT render its label text as visible span (title still has it)
+    expect(html).not.toContain(">Tiny Sliver Model<")
+    // Medium 2-month sliver renders icon-only class without visible text label
+    expect(html).toContain("life-reign alt icon-only")
+    expect(html).not.toContain(">Icon Only Model<")
+    // Wide 6-month reign renders explicit .life-reign-label span
+    expect(html).toContain('class="life-reign-label">Full Label Model</span>')
+
+    const globalsSrc = fs.readFileSync(path.join(process.cwd(), "app/globals.css"), "utf8")
+    // Ensure .life-reign > span no longer applies padding to .lab-logo
+    expect(globalsSrc).not.toMatch(/\.life-reign\s*>\s*span\s*\{/)
+    expect(globalsSrc).toMatch(/\.life-reign-label\s*\{[^}]*text-overflow:\s*ellipsis/)
   })
 })

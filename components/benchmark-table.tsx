@@ -97,16 +97,24 @@ export function BenchmarkTable({
   )
 
   return (
-    <div className="overflow-x-auto">
+    <div className="ec-table-wrap">
       <table className="ec-htable bench-table">
+        <colgroup>
+          <col className="bench-col-name" />
+          <col className="bench-col-category hidden md:table-column" />
+          <col className="bench-col-sources" />
+          <col className="bench-col-models" />
+          <col className="bench-col-newest hidden lg:table-column" />
+          <col className="bench-col-signals" />
+        </colgroup>
         <thead>
           <tr>
-            <th style={{ minWidth: 300, width: "40%" }}>Benchmark</th>
-            <th className="hidden md:table-cell" style={{ width: 175 }}>Category</th>
-            <th style={{ minWidth: 190 }}>Sources</th>
-            <th className="num" style={{ width: 96 }}>Models</th>
-            <th className="hidden lg:table-cell" style={{ width: 176 }}>Newest model</th>
-            <th style={{ width: 108 }}>
+            <th>Benchmark</th>
+            <th className="hidden md:table-cell">Category</th>
+            <th>Sources</th>
+            <th className="num">Models</th>
+            <th className="hidden lg:table-cell">Newest model</th>
+            <th>
               <SignalSquaresHeader glyphs={GLYPHS} />
             </th>
           </tr>
@@ -230,8 +238,8 @@ function BenchmarkRowView({
         router.push(entry.href)
       }}
     >
-      <td>
-        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 leading-snug">
+      <td className="min-w-0">
+        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 leading-snug min-w-0">
           {isMember && (
             <span className="font-mono text-[10px] text-[color:var(--fg-subtle)]" aria-hidden>
               └
@@ -247,7 +255,7 @@ function BenchmarkRowView({
           </Link>
 
           {isGroup && (
-            <span className="inline-flex items-center gap-1 align-middle">
+            <span className="inline-flex flex-wrap items-center gap-1 align-middle min-w-0 max-w-full">
               {members.slice(0, MEMBERS_INLINE).map((member, index) => {
                 const rawPill = member.group?.memberLabel ?? member.name
                 const pillLabel = formatGroupMemberPillLabel(rawPill, displayTitle)
@@ -320,9 +328,12 @@ function BenchmarkRowView({
           )}
         </div>
 
-        <div className="mt-0.5 flex items-center gap-1.5 min-w-0">
+        <div className="mt-0.5 flex items-center gap-1.5 min-w-0 max-w-full overflow-hidden">
           {entry.metric && (
-            <span className="shrink-0 font-mono text-[10.5px] tracking-[0.02em] text-[color:var(--fg-subtle)]">
+            <span
+              className="shrink-0 max-w-[140px] truncate font-mono text-[10.5px] tracking-[0.02em] text-[color:var(--fg-subtle)]"
+              title={entry.metric}
+            >
               {entry.metric}
             </span>
           )}
@@ -333,7 +344,7 @@ function BenchmarkRowView({
           )}
           {entry.description && (
             <span
-              className="truncate text-[11.5px] text-[color:var(--fg-muted)]"
+              className="min-w-0 flex-1 truncate text-[11.5px] text-[color:var(--fg-muted)]"
               title={entry.description}
             >
               {entry.metric || entry.slicesCount > 0 ? "· " : ""}
@@ -343,8 +354,8 @@ function BenchmarkRowView({
         </div>
       </td>
 
-      <td className="hidden md:table-cell">
-        <div className="inline-flex items-center gap-1 flex-nowrap">
+      <td className="hidden md:table-cell min-w-0">
+        <div className="flex items-center gap-1 flex-nowrap min-w-0 max-w-full">
           <span
             className={`bench-cat-pill${primaryTag === "general" ? " general" : ""}${entry.tagsInferred ? " inferred" : ""}${primaryTagOn ? " on" : ""}`}
             style={
@@ -357,17 +368,17 @@ function BenchmarkRowView({
                 ? "Not yet categorised"
                 : entry.tagsInferred
                   ? `Inferred from the benchmark's ${BASIS_WORD[entry.tagsBasis ?? "name"]}; not yet curated`
-                  : undefined
+                  : categoryLabel(primaryTag)
             }
           >
             {primaryTag !== "general" && (
               <span
-                className="area-dot"
+                className="area-dot shrink-0"
                 style={{ background: areaColor(primaryTagArea) }}
                 aria-hidden
               />
             )}
-            {categoryLabel(primaryTag)}
+            <span className="truncate">{categoryLabel(primaryTag)}</span>
           </span>
           {extraTags.length > 0 && (
             <SignalTooltip
@@ -391,7 +402,7 @@ function BenchmarkRowView({
         </div>
       </td>
 
-      <td>
+      <td className="min-w-0">
         <div className="bench-sources">
           {entry.sources.slice(0, SOURCES_INLINE).map((source) => (
             <span
@@ -406,7 +417,7 @@ function BenchmarkRowView({
                   : "")
               }
             >
-              {source.name}
+              <span className="truncate">{source.name}</span>
             </span>
           ))}
           {extraSources > 0 && (
@@ -452,23 +463,22 @@ function BenchmarkRowView({
         </div>
       </td>
 
-      <td className="hidden lg:table-cell">
+      <td className="hidden lg:table-cell min-w-0">
         {newest ? (
-          <div className="min-w-0 leading-tight">
+          <div className="min-w-0 max-w-full leading-tight">
             {entry.newestModelName && (
               <div
-                className="truncate text-[12.5px] text-[color:var(--fg)]"
-                style={{ maxWidth: 168 }}
+                className="truncate max-w-full text-[12.5px] text-[color:var(--fg)]"
                 title={entry.newestModelName}
               >
                 {entry.newestModelName}
               </div>
             )}
-            <div className="flex items-center gap-2 font-mono text-[10.5px] tabular-nums text-[color:var(--fg-muted)]">
-              <span>{newest}</span>
+            <div className="flex items-center gap-1.5 min-w-0 max-w-full overflow-hidden font-mono text-[10.5px] tabular-nums text-[color:var(--fg-muted)]">
+              <span className="shrink-0 whitespace-nowrap">{newest}</span>
               {entry.topScore != null && Number.isFinite(entry.topScore) && (
                 <span
-                  className="text-[color:var(--fg-subtle)]"
+                  className="truncate text-[color:var(--fg-subtle)]"
                   title={`Top normalized score: ${(entry.topScore * 100).toFixed(1)}%`}
                 >
                   · top {Math.round(entry.topScore * 100)}%
@@ -478,14 +488,14 @@ function BenchmarkRowView({
           </div>
         ) : lastRun ? (
           <span
-            className="font-mono text-[11px] tabular-nums text-[color:var(--fg-muted)]"
+            className="block truncate font-mono text-[11px] tabular-nums text-[color:var(--fg-muted)]"
             title="No model here has a release date in the registry; this is when the results were last run."
           >
             run {lastRun}
           </span>
         ) : (
           <span
-            className="font-mono text-[11px] text-[color:var(--fg-subtle)]"
+            className="block truncate font-mono text-[11px] text-[color:var(--fg-subtle)]"
             title="Neither the models' release dates nor the evaluation dates are recorded."
           >
             not dated
