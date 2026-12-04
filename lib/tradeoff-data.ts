@@ -5,7 +5,11 @@ import type {
   BenchmarkLeaderboardRow,
   ModelResultForBenchmark,
 } from "@/lib/eval-processing"
-import { isHeadlineResult, primaryMetricColumnKey } from "@/lib/eval-processing"
+import {
+  isHeadlineResult,
+  normalizeBenchmarkEvalSummary,
+  primaryMetricColumnKey,
+} from "@/lib/eval-processing"
 import { getMetricChipLabel } from "@/lib/metric-labels"
 import { resolveMetricScale } from "@/lib/metric-scales"
 import { SETUP_ITEMS, setupItemLabel } from "@/lib/setup-items"
@@ -1159,13 +1163,14 @@ export function resolveXAxisCascade(
  * and optional cross-joined `/api/tradeoff-meta` data.
  */
 export function buildTradeoffDataset(
-  summary: BenchmarkEvalSummary,
+  rawSummary: BenchmarkEvalSummary,
   options: {
     meta?: Partial<Pick<TradeoffMetaPayload, "aaByModel" | "modelMeta">> | null
     requestedX?: XAxisMode
     requestedMetric?: string | null
   } = {},
 ): TradeoffDataset {
+  const summary = normalizeBenchmarkEvalSummary(rawSummary)
   const { metrics, rows } = extractUnifiedRows(summary, options.meta ?? undefined)
   const primaryKey =
     primaryMetricColumnKey(metrics, summary.primary_metric_id) ?? metrics[0]?.column_key ?? ""

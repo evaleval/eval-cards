@@ -19,7 +19,7 @@ import { EmbedButton, type EmbedVariant } from "@/components/embed-button"
 import type { BenchmarkEvalSummary } from "@/lib/eval-processing"
 import { monogramFor, monogramHue } from "@/lib/evaluator-logo"
 import { labLogoSrc } from "@/lib/lab-logos"
-import { stripDeveloperPrefix } from "@/lib/model-variant-parser"
+import { formatNormalizedLeaderboardName } from "@/lib/model-variant-parser"
 import {
   SERIES_DARK,
   SERIES_LIGHT,
@@ -110,7 +110,7 @@ export function computeLogoBadgeRadius(
 }
 
 export function formatFrontierLabel(modelName: string, developer?: string | null): string {
-  const stripped = stripDeveloperPrefix(modelName, developer).trim() || modelName.trim()
+  const stripped = formatNormalizedLeaderboardName(modelName, developer).trim() || modelName.trim()
   if (stripped.length <= 22) return stripped
   return `${stripped.slice(0, 21).trimEnd()}…`
 }
@@ -1211,7 +1211,7 @@ export function TradeoffScatterChart({
               style={{ fontFamily: "var(--font-sans)", fontSize: 11 }}
             >
               <InlineLogoPill developer={pt.developer} size={15} />
-              <span className="truncate">{stripDeveloperPrefix(pt.modelName, pt.developer)}</span>
+              <span className="truncate">{formatNormalizedLeaderboardName(pt.modelName, pt.developer)}</span>
             </div>
             <div className="mt-0.5">
               {fm.label}: <strong>{formatMetricScore(pt.y, fm.isNormalized01, fm.unit)}</strong>
@@ -1307,7 +1307,7 @@ export function TradeoffScatterChart({
         >
           <div className="flex items-center gap-1.5 font-semibold" style={{ fontFamily: "var(--font-sans)" }}>
             <InlineLogoPill developer={pt.developer} size={17} />
-            <span className="truncate">{stripDeveloperPrefix(pt.modelName, pt.developer)}</span>
+            <span className="truncate">{formatNormalizedLeaderboardName(pt.modelName, pt.developer)}</span>
           </div>
           <div className="mt-0.5" style={{ opacity: 0.8, fontSize: 10 }}>
             {pt.developer} · {provenanceLabel(pt.provenance)}
@@ -1756,7 +1756,7 @@ export function TradeoffScatterChart({
                 className="shrink-0 font-semibold hover:underline"
                 style={{ color: "var(--fg)" }}
               >
-                {stripDeveloperPrefix(activePoint.modelName, activePoint.developer)}
+                {formatNormalizedLeaderboardName(activePoint.modelName, activePoint.developer)}
               </a>
               <span className="shrink-0" style={{ color: "var(--fg-muted)" }}>
                 {activePoint.developer}

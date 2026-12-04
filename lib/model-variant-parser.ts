@@ -239,6 +239,7 @@ const CANONICAL_TOKEN_CASE: Record<string, string> = {
   sonnet: "Sonnet",
   haiku: "Haiku",
   fable: "Fable",
+  mythos: "Mythos",
   gemini: "Gemini",
   gemma: "Gemma",
   flash: "Flash",
@@ -248,6 +249,8 @@ const CANONICAL_TOKEN_CASE: Record<string, string> = {
   mini: "Mini",
   lite: "Lite",
   turbo: "Turbo",
+  air: "Air",
+  preview: "Preview",
   codex: "Codex",
   grok: "Grok",
   fast: "Fast",
@@ -424,7 +427,7 @@ function canonicalizeClaudeOrdering(tokens: string[]): {
   displayTokens: string[]
 } {
   if (tokens.length >= 3 && tokens[0].toLowerCase() === "claude") {
-    const tiers = new Set(["haiku", "sonnet", "opus", "fable"])
+    const tiers = new Set(["haiku", "sonnet", "opus", "fable", "mythos"])
     const t1 = tokens[1].toLowerCase()
     const t2 = tokens[2].toLowerCase()
     const isVer = (t: string) => /^\d+(?:\.\d+)?$/.test(t)
@@ -684,7 +687,7 @@ export function parseModelVariant(
   }
 
   // `claude-code-opus-4.8` -> `claude-opus-4.8` + scaffold `claude-code`
-  const leadingClaudeCodeMatch = work.match(/^claude[\s_-]+code[\s_-]+((?:opus|sonnet|haiku|fable|\d).+)$/i)
+  const leadingClaudeCodeMatch = work.match(/^claude[\s_-]+code[\s_-]+((?:opus|sonnet|haiku|fable|mythos|\d).+)$/i)
   if (leadingClaudeCodeMatch) {
     modifiers.scaffold = appendField(modifiers.scaffold, "claude-code")
     work = `claude-${leadingClaudeCodeMatch[1].trim()}`
@@ -1005,4 +1008,348 @@ export function groupModelVariants<T>(
   }
 
   return groups
+}
+
+// ---------------------------------------------------------------------------
+// Leaderboard model-name normalization & protocol metadata extraction
+// ---------------------------------------------------------------------------
+
+export interface NormalizedLeaderboardRowInfo {
+  /** Clean canonical display name (curated sibling match > humanized slug > prefix-stripped clean name). */
+  displayName: string
+  /** True when `displayName` differs from the raw input name. */
+  wasNormalized: boolean
+  /** Parsed variant identity and extracted modifiers. */
+  parsed: ParsedModelVariant
+  /** Operational/protocol fields inferred from stripped model-slug qualifiers, or null when none. */
+  inferredProtocolFields: Record<string, string | number> | null
+  /** Canonical sorted-key JSON of `inferredProtocolFields`, or null when none. */
+  inferredProtocolCondition: string | null
+  /** Sorted keys present in `inferredProtocolFields`. */
+  inferredProtocolKeys: string[]
+}
+
+/**
+ * True when `name` looks like an unnormalized raw model slug rather than a
+ * curated human display name (e.g. `claude-fable-5.2-w-tools`, `kimi-k3.1-pro-max`,
+ * `anthropic/claude-opus-5.5`, `Qwen3.6-35B-A3B_no_thinking`).
+ *
+ * Already-clean display names (`DeepSeek V4 Pro 0813`, `GPT-6.2 Astra`,
+ * `Claude Mythos Preview`, `GPT-5.4`, `Llama-3.3-70B-Instruct`) return `false`.
+ */
+export function isRawModelSlug(name: string): boolean {
+  const s = (name || "").trim()
+  if (!s) return false
+
+  // HF-style `org/model` slug
+  const slashIdx = s.indexOf("/")
+  if (slashIdx > 0 && slashIdx < s.length - 1 && !/\s/.test(s.slice(0, slashIdx))) {
+    return true
+  }
+
+  // Underscore-delimited raw identifiers without spaces (e.g. `gemini-3_1-flash`, `Qwen3.6-35B-A3B_no_thinking`)
+  if (!/\s/.test(s) && s.includes("_")) {
+    return true
+  }
+
+  // All-lowercase hyphenated slugs without spaces (e.g. `claude-fable-5.2-w-tools`, `gpt-5.2`, `kimi-k3.1-pro-max`)
+  if (!/\s/.test(s) && s.includes("-") && !/[A-Z]/.test(s)) {
+    return true
+  }
+
+  return false
+}
+
+/**
+ * True when parsed modifiers contain operational/inference/scaffold/precision
+ * qualifiers (as opposed to checkpoint date/stage snapshots like `0813` or `Preview`).
+ */
+export function hasProtocolModifiers(modifiers: ModelVariantModifiers): boolean {
+  return Boolean(
+    modifiers.scaffold ||
+      modifiers.effort ||
+      modifiers.thinking ||
+      modifiers.budget ||
+      modifiers.precision,
+  )
+}
+
+function parseBudgetTokens(budget: string | undefined): number | null {
+  if (!budget) return null
+  const match = budget.trim().match(/^(\d+(?:\.\d+)?)\s*k$/i)
+  if (!match) return null
+  const tokens = Math.round(Number.parseFloat(match[1]) * 1000)
+  return Number.isFinite(tokens) && tokens > 0 ? tokens : null
+}
+
+/**
+ * Convert parsed runtime/scaffold/effort/thinking/precision modifiers into
+ * canonical `protocol_condition` key-value fields.
+ */
+export function modifiersToProtocolFields(
+  modifiers: ModelVariantModifiers,
+): Record<string, string | number> | null {
+  const fields: Record<string, string | number> = {}
+  if (modifiers.scaffold) fields.scaffold = modifiers.scaffold
+  if (modifiers.effort) fields.reasoning_effort = modifiers.effort
+  if (modifiers.thinking) fields.thinking = modifiers.thinking
+  const budgetTokens = parseBudgetTokens(modifiers.budget)
+  if (budgetTokens != null) fields.reasoning_tokens = budgetTokens
+  if (modifiers.precision) fields.precision = modifiers.precision
+  return Object.keys(fields).length > 0 ? fields : null
+}
+
+function serializeSortedProtocolFields(fields: Record<string, unknown>): string {
+  const sorted: Record<string, unknown> = {}
+  for (const key of Object.keys(fields).sort()) {
+    sorted[key] = fields[key]
+  }
+  return JSON.stringify(sorted)
+}
+
+/**
+ * Merge source-reported `protocol_condition` JSON with slug-inferred protocol
+ * fields without ever overwriting a non-null key already set by the source.
+ */
+export function mergeProtocolConditionFields(
+  sourceCondition: string | null | undefined,
+  inferredCondition: string | null | undefined,
+): string | null {
+  if (!inferredCondition) return sourceCondition ?? null
+  let inferred: Record<string, unknown> | null = null
+  try {
+    const parsed = JSON.parse(inferredCondition)
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      inferred = parsed as Record<string, unknown>
+    }
+  } catch {
+    return sourceCondition ?? null
+  }
+  if (!inferred || Object.keys(inferred).length === 0) return sourceCondition ?? null
+
+  if (!sourceCondition) return serializeSortedProtocolFields(inferred)
+
+  let source: Record<string, unknown> | null = null
+  try {
+    const parsed = JSON.parse(sourceCondition)
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      source = parsed as Record<string, unknown>
+    }
+  } catch {
+    source = null
+  }
+  if (!source) return serializeSortedProtocolFields(inferred)
+
+  const merged: Record<string, unknown> = { ...source }
+  let changed = false
+  for (const [key, value] of Object.entries(inferred)) {
+    if (value == null) continue
+    if (merged[key] == null || merged[key] === "") {
+      merged[key] = value
+      changed = true
+    }
+  }
+  return changed ? serializeSortedProtocolFields(merged) : sourceCondition
+}
+
+function formatSnapshotForDisplay(snapshot: string): string {
+  return snapshot
+    .split(/\s*,\s*/)
+    .map((part) => {
+      const trimmed = part.trim()
+      if (!trimmed) return ""
+      if (/^preview$/i.test(trimmed)) return "Preview"
+      if (/^exp$/i.test(trimmed)) return "Exp"
+      const stageDate = trimmed.match(/^(preview|exp)-(.+)$/i)
+      if (stageDate) {
+        const stage = stageDate[1].toLowerCase() === "preview" ? "Preview" : "Exp"
+        return `${stage} ${stageDate[2]}`
+      }
+      return trimmed
+    })
+    .filter(Boolean)
+    .join(" ")
+}
+
+function canonicalDevKey(developer?: string | null): string | null {
+  const raw = developer?.trim()
+  if (!raw || raw.toLowerCase() === "unknown") return null
+  const norm = normalizeDeveloperName(raw)
+  return (norm || raw).toLowerCase()
+}
+
+/**
+ * Normalize a single model display name for chart labels/tooltips when no full
+ * leaderboard context is available. Preserves already-clean display names
+ * untouched (after stripping baked developer prefixes).
+ */
+export function formatNormalizedLeaderboardName(
+  rawName: string,
+  developer?: string | null,
+  modelId?: string | null,
+): string {
+  const trimmed = (rawName || "").trim()
+  if (!trimmed) return ""
+  const stripped = stripDeveloperPrefix(trimmed, developer)
+  const parsed = parseModelVariant(trimmed, developer, modelId)
+  const rawSlug = isRawModelSlug(stripped)
+  const hasProto = hasProtocolModifiers(parsed.modifiers)
+
+  if (!rawSlug && !hasProto) {
+    return stripped
+  }
+
+  const base = parsed.baseDisplayName || stripped
+  if (parsed.modifiers.snapshot) {
+    const snap = formatSnapshotForDisplay(parsed.modifiers.snapshot)
+    if (snap && !base.toLowerCase().includes(snap.toLowerCase())) {
+      return `${base} ${snap}`
+    }
+  }
+  return base
+}
+
+/**
+ * Normalize model display names and extract protocol metadata across a whole
+ * benchmark leaderboard:
+ *
+ * 1. Already-clean display names (`DeepSeek V4 Pro 0813`, `GPT-6.2 Astra`,
+ *    `Claude Mythos Preview`, `Claude Fable 5.2`) are left completely untouched
+ *    (beyond stripping baked `<Developer>: ` prefixes).
+ * 2. Raw slugs and runtime-qualified variants (`claude-fable-5.2-w-tools`,
+ *    `kimi-k3.1-pro-max-w-tools`, `claude-opus-5.5-w-tools`, etc.) first inherit
+ *    the exact curated display name of any matching clean sibling row on the
+ *    leaderboard (by normalized base key), and otherwise humanize cleanly.
+ * 3. Stripped runtime qualifiers (`scaffold`, `effort`, `thinking`, `budget`,
+ *    `precision`) are surfaced in `inferredProtocolFields` /
+ *    `inferredProtocolCondition` so `-w-tools` and no-tools runs stay
+ *    scientifically distinct and transparent.
+ */
+export function normalizeLeaderboardModelRows<T>(
+  items: readonly T[],
+  options: {
+    getModelName: (item: T) => string
+    getDeveloper?: (item: T) => string | null | undefined
+    getModelId?: (item: T) => string | null | undefined
+  },
+): NormalizedLeaderboardRowInfo[] {
+  const { getModelName, getDeveloper, getModelId } = options
+
+  interface PreParsed {
+    rawName: string
+    stripped: string
+    devKey: string | null
+    parsed: ParsedModelVariant
+    rawSlug: boolean
+    hasProto: boolean
+  }
+
+  const preParsed: PreParsed[] = items.map((item) => {
+    const rawName = (getModelName(item) || "").trim()
+    const developer = getDeveloper?.(item) ?? null
+    const modelId = getModelId?.(item) ?? null
+    const stripped = stripDeveloperPrefix(rawName, developer)
+    const parsed = parseModelVariant(rawName, developer, modelId)
+    const rawSlug = isRawModelSlug(stripped)
+    const hasProto = hasProtocolModifiers(parsed.modifiers)
+    return {
+      rawName,
+      stripped,
+      devKey: canonicalDevKey(developer),
+      parsed,
+      rawSlug,
+      hasProto,
+    }
+  })
+
+  // Pass 1: Index curated clean display names from sibling rows on this leaderboard.
+  const curatedBaseScoped = new Map<string, string>()
+  const curatedBaseUnscoped = new Map<string, string>()
+  const curatedSnapScoped = new Map<string, string>()
+  const curatedSnapUnscoped = new Map<string, string>()
+
+  for (const entry of preParsed) {
+    if (entry.rawSlug || entry.hasProto || !entry.stripped) continue
+    const baseKey = entry.parsed.baseModelKey
+    if (!baseKey) continue
+
+    const snap = entry.parsed.modifiers.snapshot?.toLowerCase() ?? null
+    if (snap) {
+      const snapKey = `${baseKey}::snap=${snap}`
+      if (entry.devKey && !curatedSnapScoped.has(`${entry.devKey}::${snapKey}`)) {
+        curatedSnapScoped.set(`${entry.devKey}::${snapKey}`, entry.stripped)
+      }
+      if (!curatedSnapUnscoped.has(snapKey)) {
+        curatedSnapUnscoped.set(snapKey, entry.stripped)
+      }
+    } else {
+      if (entry.devKey && !curatedBaseScoped.has(`${entry.devKey}::${baseKey}`)) {
+        curatedBaseScoped.set(`${entry.devKey}::${baseKey}`, entry.stripped)
+      }
+      if (!curatedBaseUnscoped.has(baseKey)) {
+        curatedBaseUnscoped.set(baseKey, entry.stripped)
+      }
+    }
+  }
+
+  // Pass 2: Resolve canonical display names and inferred protocol metadata.
+  return preParsed.map((entry) => {
+    if (!entry.rawSlug && !entry.hasProto) {
+      return {
+        displayName: entry.stripped || entry.rawName,
+        wasNormalized: Boolean(entry.stripped && entry.stripped !== entry.rawName),
+        parsed: entry.parsed,
+        inferredProtocolFields: null,
+        inferredProtocolCondition: null,
+        inferredProtocolKeys: [],
+      }
+    }
+
+    const baseKey = entry.parsed.baseModelKey
+    const snap = entry.parsed.modifiers.snapshot?.toLowerCase() ?? null
+    let displayName: string | undefined
+
+    if (baseKey) {
+      if (snap) {
+        const snapKey = `${baseKey}::snap=${snap}`
+        displayName =
+          (entry.devKey ? curatedSnapScoped.get(`${entry.devKey}::${snapKey}`) : undefined) ??
+          curatedSnapUnscoped.get(snapKey)
+      } else {
+        displayName =
+          (entry.devKey ? curatedBaseScoped.get(`${entry.devKey}::${baseKey}`) : undefined) ??
+          curatedBaseUnscoped.get(baseKey)
+      }
+    }
+
+    if (!displayName) {
+      const base = entry.parsed.baseDisplayName || entry.stripped || entry.rawName
+      if (entry.parsed.modifiers.snapshot) {
+        const formattedSnap = formatSnapshotForDisplay(entry.parsed.modifiers.snapshot)
+        displayName =
+          formattedSnap && !base.toLowerCase().includes(formattedSnap.toLowerCase())
+            ? `${base} ${formattedSnap}`
+            : base
+      } else {
+        displayName = base
+      }
+    }
+
+    const inferredProtocolFields = modifiersToProtocolFields(entry.parsed.modifiers)
+    const inferredProtocolKeys = inferredProtocolFields
+      ? Object.keys(inferredProtocolFields).sort()
+      : []
+    const inferredProtocolCondition = inferredProtocolFields
+      ? serializeSortedProtocolFields(inferredProtocolFields)
+      : null
+
+    return {
+      displayName,
+      wasNormalized: displayName !== entry.rawName,
+      parsed: entry.parsed,
+      inferredProtocolFields,
+      inferredProtocolCondition,
+      inferredProtocolKeys,
+    }
+  })
 }
