@@ -229,6 +229,16 @@ export default async function HomePage() {
         {/* BAND 1 — CALM EDITORIAL HERO (unified PageHeader hero variant) --- */}
         <PageHeader
           variant="hero"
+          leading={
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src="/branding/evalcards-avatar.svg"
+              alt="Eval Cards mascot"
+              width={78}
+              height={104}
+              className="hp-hero-avatar"
+            />
+          }
           eyebrow={
             generatedAt
               ? `EvalEval Coalition · Corpus snapshot ${generatedAt}`

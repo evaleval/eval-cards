@@ -15,6 +15,16 @@
   font-weight: 700;
 }
 
+.hp-hero-avatar {
+  display: block;
+  height: 104px;
+  width: auto;
+  max-width: 100%;
+  object-fit: contain;
+  user-select: none;
+  flex-shrink: 0;
+}
+
 .hp-cta-row {
   display: flex;
   flex-wrap: wrap;
@@ -917,6 +927,9 @@ a.hp-kpi:hover .hp-kpi-label {
 }
 
 @media (max-width: 760px) {
+  .hp-hero-avatar {
+    height: 82px;
+  }
   .hp-kpi-row {
     gap: 14px;
   }
@@ -929,5 +942,11 @@ a.hp-kpi:hover .hp-kpi-label {
   }
   .signals-grid.signals-grid-clean {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 480px) {
+  .hp-hero-avatar {
+    height: 68px;
   }
 }

@@ -1016,6 +1016,22 @@
   .ee-page-head-main {
     min-width: 0;
   }
+  .ee-page-head-lockup {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    min-width: 0;
+  }
+  .ee-page-head-leading {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .ee-page-head-titles {
+    min-width: 0;
+    flex: 1;
+  }
 
   .ee-page-eyebrow {
     display: inline-flex;
@@ -1062,6 +1078,9 @@
   }
   .ee-page-head--hero .ee-page-lede {
     max-width: 56ch;
+  }
+  .ee-page-head-lockup + .ee-page-lede {
+    margin-top: 12px;
   }
   .ee-page-lede strong {
     color: var(--fg);
@@ -1239,6 +1258,9 @@
     }
     .ee-page-head-standalone-inner {
       padding: 20px 16px 0;
+    }
+    .ee-page-head-lockup {
+      gap: 14px;
     }
   }
 

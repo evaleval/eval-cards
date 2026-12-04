@@ -57,6 +57,11 @@ describe("Shared PageHeader component", () => {
     const heroHtml = renderToStaticMarkup(
       createElement(PageHeader, {
         variant: "hero",
+        leading: createElement("img", {
+          src: "/branding/evalcards-avatar.svg",
+          alt: "Eval Cards mascot",
+          className: "hp-hero-avatar",
+        }),
         eyebrow: "EvalEval Coalition",
         title: "Every reported AI benchmark result",
         actions: createElement("a", { href: "/models" }, "Explore models"),
@@ -64,6 +69,9 @@ describe("Shared PageHeader component", () => {
       }),
     )
     expect(heroHtml).toContain("ee-page-head--hero")
+    expect(heroHtml).toContain("ee-page-head-lockup")
+    expect(heroHtml).toContain("ee-page-head-leading")
+    expect(heroHtml).toContain("/branding/evalcards-avatar.svg")
     expect(heroHtml).toContain("ee-page-actions")
     expect(heroHtml).toContain("hp-snapshot")
 
@@ -151,5 +159,19 @@ describe("Top-level navigation & 5-tab header/shell unification", () => {
     expect(css).toMatch(/\.ee-page-lede\s*\{[^}]*font-family:\s*var\(--font-sans\)/)
     expect(css).toMatch(/\.ee-stat-pill strong\s*\{[^}]*font-family:\s*var\(--font-mono\)/)
     expect(css).toMatch(/\.ee-card\s*\{[^}]*border-radius:\s*6px/)
+  })
+
+  it("renders the clean transparent EvalCards mascot SVG in the homepage hero without text or white frame", () => {
+    const homeSrc = readProjectFile("app/page.tsx")
+    expect(homeSrc).toContain("/branding/evalcards-avatar.svg")
+    expect(homeSrc).toContain("hp-hero-avatar")
+
+    const avatarSvg = readProjectFile("public/branding/evalcards-avatar.svg")
+    expect(avatarSvg).toContain("<svg ")
+    expect(avatarSvg).toContain('viewBox="0 0 ')
+    expect(avatarSvg).not.toContain("<text")
+    expect(avatarSvg).not.toContain("<image")
+    expect(avatarSvg).not.toContain("#FFFFFF")
+    expect(avatarSvg).not.toContain("rgb(100%, 100%, 100%)")
   })
 })

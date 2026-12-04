@@ -21,6 +21,8 @@ export interface PageHeaderProps {
   eyebrow?: React.ReactNode
   /** Show the signature EvalEval cerulean dot before the eyebrow (default: true). */
   eyebrowDot?: boolean
+  /** Optional brand visual/mascot rendered neatly beside the eyebrow and title. */
+  leading?: React.ReactNode
   /** Right-side tabular KPI pills. */
   metaItems?: PageHeaderMetaItem[]
   /** Optional inline action buttons rendered below the description. */
@@ -51,6 +53,7 @@ export function PageHeader({
   description,
   eyebrow,
   eyebrowDot = true,
+  leading,
   metaItems = [],
   actions,
   aside,
@@ -60,6 +63,18 @@ export function PageHeader({
   className,
 }: PageHeaderProps) {
   const hasAside = Boolean(aside || children || metaItems.length > 0)
+
+  const titleBlock = (
+    <>
+      {eyebrow && (
+        <div className="ee-page-eyebrow">
+          {eyebrowDot && <span className="ee-page-eyebrow-dot" aria-hidden />}
+          <span>{eyebrow}</span>
+        </div>
+      )}
+      <h1 className="ee-page-h1">{title}</h1>
+    </>
+  )
 
   const headerNode = (
     <header
@@ -72,13 +87,14 @@ export function PageHeader({
       )}
     >
       <div className="ee-page-head-main">
-        {eyebrow && (
-          <div className="ee-page-eyebrow">
-            {eyebrowDot && <span className="ee-page-eyebrow-dot" aria-hidden />}
-            <span>{eyebrow}</span>
+        {leading ? (
+          <div className="ee-page-head-lockup">
+            <div className="ee-page-head-leading">{leading}</div>
+            <div className="ee-page-head-titles">{titleBlock}</div>
           </div>
+        ) : (
+          titleBlock
         )}
-        <h1 className="ee-page-h1">{title}</h1>
         {description && <p className="ee-page-lede">{description}</p>}
         {actions && <div className="ee-page-actions">{actions}</div>}
       </div>
