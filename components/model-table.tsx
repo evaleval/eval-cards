@@ -190,18 +190,27 @@ export function ModelTable<TSort extends ModelTableExtendedSortCol = ModelTableS
   }
 
   return (
-    <div className="overflow-x-auto">
+    <div className="ec-table-wrap">
       <table className="ec-htable ec-htable-tight model-table">
+        <colgroup>
+          <col className="model-col-name" />
+          <col className="model-col-developer" />
+          <col className="model-col-released" />
+          <col className="model-col-params" />
+          <col className="model-col-coverage hidden md:table-column" />
+          <col className="model-col-verified hidden lg:table-column" />
+          <col className="model-col-repro hidden xl:table-column" />
+          <col className="model-col-results" />
+        </colgroup>
         <thead>
           <tr>
-            <SortTh col="name" style={{ minWidth: 230, width: "26%" }}>Model</SortTh>
-            <SortTh col="developer" style={{ minWidth: 140 }}>Developer</SortTh>
-            <SortTh col="released" className="num" style={{ width: 92 }}>Released</SortTh>
-            <SortTh col="params" className="num" style={{ width: 76 }}>Params</SortTh>
+            <SortTh col="name">Model</SortTh>
+            <SortTh col="developer">Developer</SortTh>
+            <SortTh col="released">Released</SortTh>
+            <SortTh col="params" className="num">Params</SortTh>
             <SortTh
               col="coverage"
               className="num hidden md:table-cell"
-              style={{ width: 132 }}
               title="Distinct benchmarks covered across the 7 evaluation areas"
               disabled={!sortableExtras}
             >
@@ -210,7 +219,6 @@ export function ModelTable<TSort extends ModelTableExtendedSortCol = ModelTableS
             <SortTh
               col="verified"
               className="num hidden lg:table-cell"
-              style={{ width: 126 }}
               title="Share of evaluations reported by independent third parties (blue) vs labs (slate)"
               disabled={!sortableExtras}
             >
@@ -219,13 +227,12 @@ export function ModelTable<TSort extends ModelTableExtendedSortCol = ModelTableS
             <SortTh
               col="repro"
               className="num hidden xl:table-cell"
-              style={{ width: 108 }}
               title="Average share of applicable setup fields disclosed"
               disabled={!sortableExtras}
             >
               Repro
             </SortTh>
-            <SortTh col="results" className="num" style={{ width: 98 }}>Results</SortTh>
+            <SortTh col="results" className="num">Results</SortTh>
           </tr>
         </thead>
         <tbody>
@@ -257,13 +264,13 @@ export function ModelTable<TSort extends ModelTableExtendedSortCol = ModelTableS
               return (
                 <>
                   <td className="text-[12.5px] text-[color:var(--fg-muted)]">
-                    <span className="inline-flex items-center gap-1.5 min-w-0 max-w-[180px]">
-                      <LabLogo developer={row.developer} />
+                    <span className="flex items-center gap-1.5 min-w-0 max-w-full" title={developerName}>
+                      <LabLogo developer={row.developer} className="shrink-0" />
                       <span className="truncate">{developerName}</span>
                     </span>
                   </td>
 
-                  <td className="num font-mono text-[11.5px] text-[color:var(--fg-muted)] whitespace-nowrap">
+                  <td className="font-mono text-[11.5px] tabular-nums text-[color:var(--fg-muted)] whitespace-nowrap">
                     {formatDateShort(row.release_date)}
                   </td>
 
@@ -272,7 +279,7 @@ export function ModelTable<TSort extends ModelTableExtendedSortCol = ModelTableS
                   </td>
 
                   <td className="num hidden md:table-cell" title={coverageTitle}>
-                    <div className="inline-flex items-center justify-end gap-2">
+                    <div className="inline-flex items-center justify-end gap-2.5 max-w-full">
                       <span className="model-cov-bar" aria-hidden>
                         {areas.length > 0 ? (
                           areas.map((slice) => (
@@ -288,7 +295,7 @@ export function ModelTable<TSort extends ModelTableExtendedSortCol = ModelTableS
                           <span style={{ flexGrow: 1, background: "var(--border-soft)" }} />
                         )}
                       </span>
-                      <span className="font-mono text-[11.5px] tabular-nums text-[color:var(--fg)] w-8 text-right">
+                      <span className="font-mono text-[11.5px] tabular-nums text-[color:var(--fg)] min-w-[2.25rem] text-right shrink-0">
                         {benchmarksCount.toLocaleString()}
                       </span>
                     </div>
@@ -407,7 +414,7 @@ export function ModelTable<TSort extends ModelTableExtendedSortCol = ModelTableS
                       }}
                     >
                       <td>
-                        <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                        <div className="flex items-center gap-2 min-w-0">
                           {renderCheckbox(row)}
                           <Link
                             href={href}
@@ -424,7 +431,7 @@ export function ModelTable<TSort extends ModelTableExtendedSortCol = ModelTableS
                           {primaryPills.slice(0, 2).map((pill) => (
                             <span
                               key={pill.key}
-                              className="inline-flex items-center px-1.5 py-0.5 font-mono text-[10px] leading-none border border-[color:var(--border-soft)] bg-[color:var(--bg-warm)] text-[color:var(--fg-muted)] whitespace-nowrap"
+                              className="shrink-0 inline-flex items-center px-1.5 py-0.5 font-mono text-[10px] leading-none border border-[color:var(--border-soft)] bg-[color:var(--bg-warm)] text-[color:var(--fg-muted)] whitespace-nowrap"
                             >
                               {pill.label}
                             </span>
@@ -438,7 +445,7 @@ export function ModelTable<TSort extends ModelTableExtendedSortCol = ModelTableS
                                 toggleGroup(group.groupKey)
                               }}
                               className={cn(
-                                "inline-flex items-center gap-0.5 px-1.5 py-0.5 font-mono text-[10px] leading-none border transition-colors whitespace-nowrap cursor-pointer",
+                                "shrink-0 inline-flex items-center gap-0.5 px-1.5 py-0.5 font-mono text-[10px] leading-none border transition-colors whitespace-nowrap cursor-pointer",
                                 isExpanded
                                   ? "border-[color:var(--fg)] bg-[color:var(--fg)] text-[color:var(--bg)]"
                                   : "border-[color:var(--border-strong)] bg-[color:var(--bg-warm)] text-[color:var(--fg-muted)] hover:border-[color:var(--fg)] hover:text-[color:var(--fg)]",
