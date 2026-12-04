@@ -16,7 +16,6 @@ import { LabLogo } from "@/components/lab-logo"
 import { AREAS, areaColor, areaLabel, type AreaId } from "@/lib/benchmark-areas"
 import { categoryLabel } from "@/lib/benchmark-tags"
 import type { BenchmarkField, BenchmarkGlance, ModelGlance } from "@/lib/glance"
-import { collapseGlanceBenchmarksBySuite } from "@/lib/model-suite-groups"
 import { routeIdToPath } from "@/lib/utils"
 
 const pct = (v: number) => `${(v * 100).toFixed(1)}%`
@@ -780,15 +779,15 @@ export function DistributionChart({
 // Model
 // ---------------------------------------------------------------------------
 
-type RolledAreaBenchmark = ReturnType<typeof collapseGlanceBenchmarksBySuite>[number]
+type AreaBenchmark = ModelGlance["byArea"][number]["benchmarks"][number]
 
 const INLINE_HIST_BINS = 20
 
 interface CapabilityAreaSummary {
   area: AreaId
   rawCount: number
-  benchmarks: RolledAreaBenchmark[]
-  standings: Array<{ benchmark: RolledAreaBenchmark; pos: number; topPct: number }>
+  benchmarks: AreaBenchmark[]
+  standings: Array<{ benchmark: AreaBenchmark; pos: number; topPct: number }>
   minPos: number
   maxPos: number
   medianPos: number
@@ -839,9 +838,7 @@ function CapabilityAreaRow({ summary }: { summary: CapabilityAreaSummary }) {
           />
         )}
         {summary.standings.map(({ benchmark: b, pos }, i) => {
-          const scoreTitle = `${b.name}${
-            b.isSuiteRollup && b.subtaskCount > 0 ? ` (${b.subtaskCount} subtasks)` : ""
-          }: ${pct(b.score)} · #${b.rank} of ${b.total}`
+          const scoreTitle = `${b.name}: ${pct(b.score)} · #${b.rank} of ${b.total}`
           return (
             <Link
               key={b.id}
@@ -911,7 +908,6 @@ export function ModelGlanceBand({
     !initialGlance && routeId ? `/api/model-glance?id=${encodeURIComponent(routeId)}` : null,
   )
   const g = initialGlance ?? fetched
-  const [includeSubtasks, setIncludeSubtasks] = useState(false)
 
   const profileAreas = useMemo<CapabilityAreaSummary[]>(() => {
     if (!g) return []
@@ -919,14 +915,7 @@ export function ModelGlanceBand({
       .map((id) => g.byArea.find((a) => a.area === id))
       .filter((a): a is ModelGlance["byArea"][number] => Boolean(a))
       .map((a) => {
-        const benchmarks: RolledAreaBenchmark[] = includeSubtasks
-          ? a.benchmarks.map((b) => ({
-              ...b,
-              subtaskCount: 0,
-              subtaskFirstCount: 0,
-              isSuiteRollup: false,
-            }))
-          : collapseGlanceBenchmarksBySuite(a.benchmarks)
+        const benchmarks = a.benchmarks
         const standings = benchmarks.map((b) => {
           const pos = Math.max(0, Math.min(1, 1 - (b.rank - 1) / Math.max(1, b.total - 1)))
           const topPct = Math.max(1, Math.round((1 - pos) * 100))
@@ -955,34 +944,9 @@ export function ModelGlanceBand({
         b.firstCount - a.firstCount ||
         b.benchmarks.length - a.benchmarks.length,
     )
-  }, [g, includeSubtasks])
-
-  const rolledLeads = useMemo(() => {
-    if (!g) return []
-    if (includeSubtasks) {
-      return g.leads.map((b) => ({
-        ...b,
-        rank: 1,
-        subtaskCount: 0,
-        subtaskFirstCount: 0,
-        isSuiteRollup: false,
-      }))
-    }
-    return profileAreas
-      .flatMap((a) => a.benchmarks)
-      .filter((b) => b.rank === 1)
-      .sort((a, b) => b.total - a.total)
-  }, [g, includeSubtasks, profileAreas])
-
-  const hasCollapsedSubtasks = useMemo(() => {
-    if (!g) return false
-    const rawTotal = g.byArea.reduce((acc, a) => acc + a.benchmarks.length, 0)
-    const collapsedTotal = g.byArea.reduce(
-      (acc, a) => acc + collapseGlanceBenchmarksBySuite(a.benchmarks).length,
-      0,
-    )
-    return collapsedTotal < rawTotal
   }, [g])
+
+  const leads = useMemo(() => g?.leads ?? [], [g])
 
   if (!g || g.scored === 0) return null
 
@@ -992,15 +956,9 @@ export function ModelGlanceBand({
   const thirdPartyPct =
     measuredTotal > 0 ? Math.round((thirdPartyCount / measuredTotal) * 100) : null
 
-  const displayedRanked = includeSubtasks
-    ? g.ranked
-    : profileAreas.reduce((acc, a) => acc + a.benchmarks.length, 0)
-  const displayedFirst = includeSubtasks
-    ? g.first
-    : profileAreas.reduce((acc, a) => acc + a.firstCount, 0)
-  const displayedTopThree = includeSubtasks
-    ? g.topThree
-    : profileAreas.reduce((acc, a) => acc + a.benchmarks.filter((b) => b.rank <= 3).length, 0)
+  const displayedRanked = g.ranked
+  const displayedFirst = g.first
+  const displayedTopThree = g.topThree
   const allStandings = profileAreas.flatMap((a) => a.standings)
   const topQuartileCount = allStandings.filter((s) => s.pos >= 0.75).length
 
@@ -1023,14 +981,7 @@ export function ModelGlanceBand({
       ? profileAreas[profileAreas.length - 1]
       : null
 
-  const unitLabel =
-    !includeSubtasks && hasCollapsedSubtasks
-      ? displayedRanked === 1
-        ? "suite"
-        : "suites & benchmarks"
-      : displayedRanked === 1
-        ? "benchmark"
-        : "benchmarks"
+  const unitLabel = displayedRanked === 1 ? "benchmark" : "benchmarks"
 
   return (
     <section
@@ -1082,27 +1033,10 @@ export function ModelGlanceBand({
             </h2>
           )}
         </div>
-        {hasCollapsedSubtasks && (
-          <label
-            className="glance-subtask-toggle"
-            title="By default, subtasks like FAB v2.1 or Legal Index are rolled into their parent suite."
-          >
-            <input
-              type="checkbox"
-              checked={includeSubtasks}
-              onChange={(e) => setIncludeSubtasks(e.target.checked)}
-            />
-            Include subtasks ({g.ranked})
-          </label>
-        )}
       </div>
 
       <div className="glance-tiles">
-        <Tile
-          value={String(!includeSubtasks && hasCollapsedSubtasks ? displayedRanked : g.scored)}
-          label={!includeSubtasks && hasCollapsedSubtasks ? "Suites & benchmarks" : "Benchmarks"}
-          detail={!includeSubtasks && hasCollapsedSubtasks ? `${g.scored} incl. subtasks` : undefined}
-        />
+        <Tile value={String(g.scored)} label="Benchmarks" />
         <Tile
           value={overallMedianTopPct != null ? `Top ${overallMedianTopPct}%` : "—"}
           label="Median standing"
@@ -1143,11 +1077,6 @@ export function ModelGlanceBand({
         <div className="cap-profile">
           <h3 className="glance-h3">
             <span>Capability profile</span>
-            {hasCollapsedSubtasks && !includeSubtasks && (
-              <span className="font-mono text-[10px] font-normal text-[color:var(--fg-subtle)]">
-                subtasks rolled into parent suites
-              </span>
-            )}
           </h3>
           <div className="cap-rows">
             <div className="cap-axis" aria-hidden>
@@ -1167,24 +1096,21 @@ export function ModelGlanceBand({
         </div>
       )}
 
-      {rolledLeads.length > 0 && (
+      {leads.length > 0 && (
         <div className="glance-related">
           <span className="kicker">Number one on</span>
-          {rolledLeads.slice(0, 12).map((b) => (
+          {leads.slice(0, 12).map((b) => (
             <Link
               key={b.id}
               href={b.href}
               prefetch={false}
               className="bench-version"
-              title={`${pct(b.score)} · first of ${b.total} models${b.isSuiteRollup && b.subtaskCount > 0 ? ` · ${b.subtaskCount} subtasks rolled in` : ""}`}
+              title={`${pct(b.score)} · first of ${b.total} models`}
             >
               {b.name}
-              {b.isSuiteRollup && b.subtaskCount > 0 && (
-                <span className="ml-1 opacity-65">({b.subtaskCount})</span>
-              )}
             </Link>
           ))}
-          {rolledLeads.length > 12 && <span className="glance-more">+{rolledLeads.length - 12} more</span>}
+          {leads.length > 12 && <span className="glance-more">+{leads.length - 12} more</span>}
         </div>
       )}
 

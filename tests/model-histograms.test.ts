@@ -3,7 +3,10 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
 
 import {
+  BenchmarkHoverCard,
   buildDrawerSignalBadges,
+  computeRowWhisker,
+  InlineScoreBar,
   resolveModelExternalLink,
   resolveSourceChipLogoSrc,
   SourceChipLogo,
@@ -304,6 +307,127 @@ describe("ModelGlanceBand — Capability Profile Card", () => {
     expect(html).not.toContain("#1 on 0")
     expect(html).not.toContain("0/2 first")
     expect(html).not.toContain("Ranked first")
+  })
+
+  it("always includes subtasks by default without an 'Include subtasks' checkbox or rollup note", () => {
+    const withSubtasks: ModelGlance = {
+      ...sampleGlance,
+      scored: 4,
+      ranked: 4,
+      first: 2,
+      topThree: 4,
+      byArea: [
+        {
+          area: "knowledge",
+          benchmarks: [
+            { id: "fab-overall", name: "fabv2 1 Overall", href: "/evals/fab-overall", rank: 2, total: 47, score: 0.686 },
+            { id: "fab-earnings", name: "fabv2 1 Earnings Analysis", href: "/evals/fab-earnings", rank: 1, total: 47, score: 0.885 },
+            { id: "fab-market", name: "fabv2 1 Market Analysis", href: "/evals/fab-market", rank: 1, total: 47, score: 0.84 },
+            { id: "gpqa", name: "GPQA Diamond", href: "/evals/gpqa", rank: 3, total: 80, score: 0.842 },
+          ],
+        },
+      ],
+      leads: [
+        { id: "fab-earnings", name: "fabv2 1 Earnings Analysis", href: "/evals/fab-earnings", score: 0.885, total: 47 },
+        { id: "fab-market", name: "fabv2 1 Market Analysis", href: "/evals/fab-market", score: 0.84, total: 47 },
+      ],
+    }
+    const html = renderToStaticMarkup(
+      createElement(ModelGlanceBand, {
+        routeId: "anthropic/claude-opus",
+        modelName: "Claude Opus",
+        initialGlance: withSubtasks,
+      }),
+    )
+    expect(html).not.toContain("Include subtasks")
+    expect(html).not.toContain("glance-subtask-toggle")
+    expect(html).not.toContain("subtasks rolled into parent suites")
+    expect(html).toContain("Leads on <strong>2</strong> of 4 benchmarks")
+    expect(html).toContain(">4<")
+    expect(html).toContain("Benchmarks")
+  })
+})
+
+describe("BenchmarkHoverCard — clean metadata without negative 'No benchmark card' copy", () => {
+  it("renders real metadata cleanly and never prints 'No benchmark card' when no brief exists", () => {
+    const info: ModelGlance["benchmarks"][number] = {
+      id: "epoch-ai-mirrorcode",
+      name: "Epoch AI Mirrorcode",
+      href: "/evals/epoch-ai-mirrorcode",
+      area: "code",
+      category: "coding",
+      score: 0.64,
+      rank: 4,
+      total: 32,
+      spread: { min: 0.1, q1: 0.3, median: 0.48, q3: 0.62, max: 0.78 },
+      groupKey: null,
+      metric: "Pass@1",
+      description: "Measures code generation on real-world software engineering tasks.",
+      sources: ["Epoch AI"],
+      modelsCount: 32,
+      newestModelName: "Claude Opus 4.6",
+      newestModelDate: "2026-02-01",
+      activity: "active",
+      saturationIndex: null,
+    }
+    const html = renderToStaticMarkup(
+      createElement(BenchmarkHoverCard, { info, initialBrief: null }),
+    )
+    expect(html).toContain("Epoch AI Mirrorcode")
+    expect(html).toContain("Measures code generation on real-world software engineering tasks.")
+    expect(html).toContain("<i>Metric</i>Pass@1")
+    expect(html).toContain("<i>Models</i>32")
+    expect(html).toContain("<i>Sources</i>Epoch AI")
+    expect(html).not.toMatch(/No benchmark card/i)
+    expect(html).not.toMatch(/Benchmark card unavailable/i)
+    expect(html).not.toMatch(/Loading the benchmark card/i)
+  })
+})
+
+describe("InlineScoreBar & computeRowWhisker — Vals.ai filled bars with multi-source & ±SE whiskers", () => {
+  it("computes multi-source spread whisker and renders crisp filled bar with median/leader ticks", () => {
+    const whisker = computeRowWhisker({
+      score: 0.834,
+      appearancesCount: 3,
+      min: 0.817,
+      max: 0.851,
+      isPercentScale: false,
+      formatValue: (v) => `${(v * 100).toFixed(1)}%`,
+    })
+    expect(whisker).not.toBeNull()
+    expect(whisker?.kind).toBe("sources")
+    expect(whisker?.label).toBe("Spread across 3 sources: 81.7%–85.1%")
+
+    const html = renderToStaticMarkup(
+      createElement(InlineScoreBar, {
+        score: 0.834,
+        color: areaColor("reasoning"),
+        spread: { min: 0.2, q1: 0.45, median: 0.62, q3: 0.78, max: 0.91 },
+        whisker,
+        ariaLabel: "GPQA Diamond: 83.4%",
+      }),
+    )
+    expect(html).toContain('data-score-bar="true"')
+    expect(html).toContain("score-bar-fill")
+    expect(html).toContain("width:83.40%")
+    expect(html).toContain("score-bar-ref median")
+    expect(html).toContain("score-bar-ref leader")
+    expect(html).toContain('data-whisker-kind="sources"')
+    expect(html).toContain("Spread across 3 sources: 81.7%–85.1%")
+  })
+
+  it("computes ±SE whisker for single-source benchmarks with uncertainty", () => {
+    const whisker = computeRowWhisker({
+      score: 0.72,
+      appearancesCount: 1,
+      uncertainty: { value: 0.014, canonicalValue: 0.014, isPercentScale: false, displayValue: "1.4%" },
+    })
+    expect(whisker).toEqual({
+      lo: expect.closeTo(0.706, 4),
+      hi: expect.closeTo(0.734, 4),
+      label: "±1.4% SE",
+      kind: "se",
+    })
   })
 })
 
@@ -610,6 +734,19 @@ describe("ModelComparisonBarGrid — 4-column small-multiples vertical compariso
             rank: null,
             initialField: null,
           },
+          {
+            key: "unranked-summary",
+            benchmarkId: null,
+            benchmarkName: "Unranked Eval",
+            href: "/evals/unranked",
+            area: "code",
+            category: "coding",
+            score: null,
+            displayScore: "42.0%–68.0%",
+            isProportionScore: true,
+            rank: null,
+            initialField: null,
+          },
         ],
       }),
     )
@@ -624,10 +761,13 @@ describe("ModelComparisonBarGrid — 4-column small-multiples vertical compariso
     expect(html).toContain(">Claude Opus 4.6<")
     expect(html).toContain(">GPT-5.2<")
     expect(html).not.toContain(">Anthropic: Claude Opus 4.6<")
-    // Card footer link, rank pill, subtask pill, and single-bar fallback
+    // Card footer link, rank pill, subtask pill, single-bar fallback, and subtle embed affordance
     expect(html).toContain('href="/evals/swe-bench"')
     expect(html).toContain("#3/47")
     expect(html).toContain("+4 subtasks")
     expect(html).toContain("No comparable peer spread")
+    expect(html).toContain("No peer ranking yet")
+    expect(html).not.toContain("Summary reading")
+    expect(html).toContain("mbar-embed-wrap")
   })
 })

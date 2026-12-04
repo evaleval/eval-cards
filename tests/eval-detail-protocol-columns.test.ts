@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
 
 import { AudienceModeProvider } from "@/components/audience-mode-provider"
-import { EvalDetail } from "@/components/eval-detail"
+import { EvalDetail, partitionSparseProtocolColumns } from "@/components/eval-detail"
 import type { BenchmarkEvalSummary, ModelResultForBenchmark } from "@/lib/eval-processing"
 
 import { setSearchParams } from "./next-navigation-stub"
@@ -547,5 +547,74 @@ describe("EvalDetail leaderboard — folded model rows", () => {
     expect(html).toContain(">—</span>")
     // Desktop protocol table cells never print verbose "Not applicable"
     expect(html).not.toMatch(/<td[^>]*ec-axis[^>]*>[^<]*<span[^>]*>Not applicable<\/span>/)
+  })
+
+  it("hides sparse (<15% populated) protocol columns by default on merged pages and offers an expand toggle", () => {
+    // 20 merged rows: only 2 come from the protocol study (10% fill < 15% threshold).
+    const studyRows = [
+      run(0.92, { feedback: "none", reasoning_effort: "high", reasoning_tokens: 32000, compaction: true }, {
+        is_headline: true,
+        model_info: { name: "Claude Opus 4.6", id: "anthropic/claude-opus-4.6" },
+        model_route_id: "anthropic%2Fclaude-opus-4.6",
+        collection_id: "uk-aisi-inference-scaling",
+      }),
+      run(0.88, { feedback: "none", reasoning_effort: "xhigh", reasoning_tokens: 64000, compaction: false }, {
+        is_headline: true,
+        model_info: { name: "GPT-5.4", id: "openai/gpt-5.4" },
+        model_route_id: "openai%2Fgpt-5.4",
+        collection_id: "uk-aisi-inference-scaling",
+      }),
+    ]
+    const plainRows = Array.from({ length: 18 }, (_, i) =>
+      result({
+        score: 0.7 - i * 0.01,
+        is_headline: true,
+        model_info: { name: `Open Model ${i + 1}`, id: `openai/open-model-${i + 1}`, developer: "OpenAI" },
+        model_route_id: `openai%2Fopen-model-${i + 1}`,
+        collection_id: "some-leaderboard",
+        protocol_condition: undefined,
+      }),
+    )
+    const merged = {
+      ...summaryWith([...studyRows, ...plainRows]),
+      collection: undefined,
+      merged_view: true,
+      protocol_axes_by_collection: { "uk-aisi-inference-scaling": PROTOCOL_AXES },
+    } as unknown as BenchmarkEvalSummary
+
+    const html = render(merged)
+    // Sparse columns hidden from the table header by default
+    expect(html).not.toContain('aria-sort="none"><button type="button" class="inline-flex items-center gap-1 uppercase" title="Protocol axis &quot;token_limit&quot;')
+    // Compact "+N sparse columns" pill rendered in the toolbar listing hidden column names in title
+    expect(html).toContain("data-sparse-columns-toggle")
+    expect(html).toMatch(/\+\d+ sparse columns/)
+    expect(html).toContain("Token budget")
+    expect(html).toContain("Thinking tokens")
+    expect(html).toContain("Effort")
+
+    // Direct helper check: 10% fill -> sparse; 50% fill -> visible
+    const mockCols = [
+      { key: "token_limit", label: "Token budget", type: "int", unit: "tokens", quantitative: true },
+      { key: "reasoning_effort", label: "Effort", type: "categorical", quantitative: false },
+    ]
+    const mockRows = Array.from({ length: 20 }, (_, i) => ({
+      modelResult: result({
+        model_info: { name: `M${i}`, id: `m/${i}` },
+        protocol_condition: i < 2 ? JSON.stringify({ token_limit: 1000 }) : i < 12 ? JSON.stringify({ reasoning_effort: "high" }) : undefined,
+      }),
+    }))
+    const part = partitionSparseProtocolColumns(
+      mockCols,
+      mockRows,
+      (r, col) => {
+        const parsed = r.protocol_condition ? JSON.parse(r.protocol_condition) : null
+        return parsed && parsed[col.key] != null
+          ? { state: "value", raw: parsed[col.key] }
+          : { state: "not_applicable", raw: null }
+      },
+      { isMergedView: true },
+    )
+    expect(part.visible.map((c) => c.key)).toEqual(["reasoning_effort"])
+    expect(part.sparse.map((c) => c.key)).toEqual(["token_limit"])
   })
 })
