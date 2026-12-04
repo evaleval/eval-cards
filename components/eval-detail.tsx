@@ -1,5 +1,7 @@
 "use client"
 
+import "./detail-redesign.css"
+
 import { LabLogo } from "@/components/lab-logo"
 import { useAudienceMode } from "@/components/audience-mode-provider"
 import { SplitBreakdown } from "@/components/split-breakdown"
@@ -72,7 +74,7 @@ import {
   summariseScoreSpread,
 } from "@/lib/eval-processing"
 import type { BenchmarkEvalSummary, ModelResultForBenchmark } from "@/lib/eval-processing"
-import { BenchmarkGlanceBand, useBenchmarkDisplayName } from "@/components/glance"
+import { BenchmarkGlanceBand, type GlanceMetricSwitcher, useBenchmarkDisplayName } from "@/components/glance"
 import {
   combineLabel,
   combineScores,
@@ -1132,6 +1134,8 @@ export function EvalDetail({
     return { modelsCount, avgScoreLabel }
   }, [activeRootMetric, lb.leaderboard_rows])
   const [overviewOpen, setOverviewOpen] = useState(true)
+  const [specExpanded, setSpecExpanded] = useState(false)
+  const [benchmarkCardOpen, setBenchmarkCardOpen] = useState(false)
   // Collapse the dense technical overview by default in policy mode; expand
   // for researchers. Reset whenever the user switches modes.
   useEffect(() => {
@@ -2264,6 +2268,47 @@ export function EvalDetail({
        || summary.benchmark_card?.purpose_and_intended_users?.goal?.trim()
        || activeMetricNarrative)
 
+  const glanceMetricSwitcher = useMemo<GlanceMetricSwitcher | null>(() => {
+    if (metricBarOverride && metricBarOverride.items.length > 1) {
+      return {
+        items: metricBarOverride.items.map((item) => ({
+          key: item.key,
+          label: item.label,
+          count: item.count,
+          isDefault: item.isDefault,
+        })),
+        activeKey: metricBarOverride.value ?? null,
+        onSelect: (nextKey) => metricBarOverride.onChange(nextKey),
+      }
+    }
+    if (
+      hasMultiMetricLeaderboard &&
+      evalMetricFilterItems.length > 1 &&
+      !lb.merged_view &&
+      splitConfig?.label !== "Metric"
+    ) {
+      return {
+        items: evalMetricFilterItems.map((item) => ({
+          key: item.key,
+          label: item.label,
+          count: item.count,
+          isDefault: item.isDefault,
+        })),
+        activeKey: activeRootMetric?.column_key ?? null,
+        onSelect: (nextKey) => handleSelectRootMetric(nextKey),
+      }
+    }
+    return null
+  }, [
+    metricBarOverride,
+    hasMultiMetricLeaderboard,
+    evalMetricFilterItems,
+    lb.merged_view,
+    splitConfig?.label,
+    activeRootMetric?.column_key,
+    handleSelectRootMetric,
+  ])
+
   const metricFilterBarNode = metricBarOverride ? (
     <MetricFilterBar
       dataEvalBar
@@ -2302,173 +2347,161 @@ export function EvalDetail({
   ) : null
 
   return (
-    <div className="space-y-8">
-      {/* HERO ------------------------------------------------ */}
-      <header className="motion-academic-enter">
-        {evaluatorList.length > 0 && (
-          <div
-            className="font-mono uppercase"
-            style={{
-              fontSize: 11,
-              letterSpacing: "0.16em",
-              color: "var(--fg-subtle)",
-              margin: "0 0 10px",
-            }}
-          >
-            <span style={{ color: "var(--fg-muted)" }}>Reported by </span>
-            {evaluatorList.slice(0, 2).map((name, i) => (
-              <span key={name} style={{ color: "var(--fg)" }}>
-                {i > 0 ? ", " : null}
-                <EvaluatorName display={name} linkName={resolveEvaluatorName(name)} />
-                <VerifiedBadge
-                  verified={verifiedEvaluators.has(name)}
-                  recognized={isRecognizedEvaluator(name)}
-                  size="sm"
-                  className="ml-1 align-middle"
-                />
+    <div className="space-y-5">
+      {/* COMPACT 2-COLUMN MASTHEAD (<= 130px) ----------------- */}
+      <header className="eval-masthead motion-academic-enter">
+        <div className="eval-masthead-main">
+          {evaluatorList.length > 0 && (
+            <div className="eval-masthead-kicker">
+              <span style={{ color: "var(--fg-muted)" }}>Reported by</span>
+              <span>
+                {evaluatorList.slice(0, 2).map((name, i) => (
+                  <span key={name} style={{ color: "var(--fg)" }}>
+                    {i > 0 ? ", " : null}
+                    <EvaluatorName display={name} linkName={resolveEvaluatorName(name)} />
+                    <VerifiedBadge
+                      verified={verifiedEvaluators.has(name)}
+                      recognized={isRecognizedEvaluator(name)}
+                      size="sm"
+                      className="ml-1 align-middle"
+                    />
+                  </span>
+                ))}
+                {evaluatorList.length > 2 ? (
+                  <span style={{ color: "var(--fg)" }}> +{evaluatorList.length - 2} more</span>
+                ) : null}
               </span>
-            ))}
-            {evaluatorList.length > 2 ? (
-              <span style={{ color: "var(--fg)" }}> +{evaluatorList.length - 2} more</span>
-            ) : null}
+            </div>
+          )}
+          <h1 className="eval-masthead-h1">{displayName}</h1>
+          <div className="eval-masthead-badges">
+            {headerOrg && (
+              <>
+                <span>{headerOrg}</span>
+                <span style={{ color: "var(--fg-subtle)" }}>·</span>
+              </>
+            )}
+            {effectiveHeroScoreType && (
+              <>
+                <span>{effectiveHeroScoreType}</span>
+                <span style={{ color: "var(--fg-subtle)" }}>·</span>
+              </>
+            )}
+            <span>
+              {primaryMetricPrefix}
+              {effectiveHeroLowerIsBetter == null
+                ? lb.merged_view
+                  ? "Sources disagree on direction"
+                  : "Direction not reported"
+                : effectiveHeroLowerIsBetter
+                  ? "Lower is better ↓"
+                  : "Higher is better ↑"}
+            </span>
+            {lb.derived_tags && lb.derived_tags.some((t) => t !== "general") && (
+              <>
+                <span style={{ color: "var(--fg-subtle)" }}>·</span>
+                <span>{lb.derived_tags.filter((t) => t !== "general").map(tagLabel).join(", ")}</span>
+              </>
+            )}
+            {lb.tags?.languages && lb.tags.languages.length > 0 && (
+              <>
+                <span style={{ color: "var(--fg-subtle)" }}>·</span>
+                <span>{lb.tags.languages.slice(0, 3).join(", ")}</span>
+              </>
+            )}
+            {studyAttributions.length > 0 &&
+              studyAttributions.map((study) => {
+                const listingHref = studyListingHref(study)
+                return (
+                  <span key={study.collection_id} className="normal-case tracking-normal text-[12px]">
+                    <span style={{ color: "var(--fg-subtle)" }} className="mr-1.5">·</span>
+                    Part of{" "}
+                    {listingHref ? (
+                      <Link
+                        href={listingHref}
+                        prefetch={false}
+                        className="underline underline-offset-2 hover:text-[color:var(--accent)]"
+                        style={{ fontWeight: 600, color: "var(--fg)" }}
+                      >
+                        {study.name}
+                      </Link>
+                    ) : (
+                      <span style={{ fontWeight: 600, color: "var(--fg)" }}>{study.name}</span>
+                    )}
+                    {study.url && (
+                      <>
+                        {" "}
+                        <a
+                          href={study.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="underline underline-offset-2 hover:text-[color:var(--accent)]"
+                        >
+                          paper ↗
+                        </a>
+                      </>
+                    )}
+                  </span>
+                )
+              })}
           </div>
-        )}
-        <h1
-          className="font-bold tracking-[-0.025em]"
-          style={{ fontSize: "clamp(40px, 5vw, 60px)", lineHeight: 1.04, margin: "0 0 12px" }}
-        >
-          {displayName}
-        </h1>
-        <div
-          className="mb-6 flex flex-wrap items-center gap-3 font-mono text-[11px] uppercase tracking-[0.12em]"
-          style={{ color: "var(--fg-muted)" }}
-        >
-          {headerOrg && (
-            <>
-              <span>{headerOrg}</span>
-              <span style={{ color: "var(--fg-subtle)" }}>·</span>
-            </>
-          )}
-          {effectiveHeroScoreType && (
-            <>
-              <span>{effectiveHeroScoreType}</span>
-              <span style={{ color: "var(--fg-subtle)" }}>·</span>
-            </>
-          )}
-          <span>
-            {primaryMetricPrefix}
-            {effectiveHeroLowerIsBetter == null
-              ? lb.merged_view
-                ? "Sources disagree on direction"
-                : "Direction not reported"
-              : effectiveHeroLowerIsBetter
-                ? "Lower is better ↓"
-                : "Higher is better ↑"}
-          </span>
-          {/* "general" is the taxonomy's catch-all, not a category; the
-              glance band below carries the benchmark's filed category. */}
-          {lb.derived_tags && lb.derived_tags.some((t) => t !== "general") && (
-            <>
-              <span style={{ color: "var(--fg-subtle)" }}>·</span>
-              <span>{lb.derived_tags.filter((t) => t !== "general").map(tagLabel).join(", ")}</span>
-            </>
-          )}
-          {lb.tags?.languages && lb.tags.languages.length > 0 && (
-            <>
-              <span style={{ color: "var(--fg-subtle)" }}>·</span>
-              <span>{lb.tags.languages.slice(0, 3).join(", ")}</span>
-            </>
+          {isResearchView && heroLede && (
+            <p className="eval-masthead-lede" title={heroLede}>
+              {heroLede}
+            </p>
           )}
         </div>
-        {/* Study attribution, curated collections only. A study is what a
-            result is PART OF; the org that ran it is named above. */}
-        {studyAttributions.length > 0 && (
-          <div className="-mt-3 mb-6 text-[13px]" style={{ color: "var(--fg-muted)" }}>
-            {studyAttributions.map((study) => {
-              const listingHref = studyListingHref(study)
-              return (
-              <div key={study.collection_id}>
-                Part of{" "}
-                {listingHref ? (
-                  <Link
-                    href={listingHref}
-                    className="underline underline-offset-2 hover:text-[color:var(--accent)]"
-                    style={{ fontWeight: 600, color: "var(--fg)" }}
-                  >
-                    {study.name}
-                  </Link>
+
+        <div className="eval-masthead-side">
+          <div className="eval-masthead-actions">
+            {canCombineSources && mergedSources && mergedSources.length > 0 && (
+              <select
+                aria-label="Filter by source"
+                className="ec-select"
+                style={{ fontSize: 11, height: 29, padding: "2px 24px 2px 8px" }}
+                value={sourceSelection.length === 1 ? sourceSelection[0] : "__all__"}
+                onChange={(e) => {
+                  const val = e.target.value
+                  setSourceSelection(val === "__all__" ? [] : [val])
+                }}
+              >
+                <option value="__all__">All {mergedSources.length} sources</option>
+                {mergedSources.map((src) => (
+                  <option key={src.slug} value={src.slug}>
+                    {src.name} ({src.models})
+                  </option>
+                ))}
+              </select>
+            )}
+            {summary.benchmark_card && (
+              <button
+                type="button"
+                className={`eval-card-trigger${benchmarkCardOpen ? " open" : ""}`}
+                aria-expanded={benchmarkCardOpen}
+                onClick={() => setBenchmarkCardOpen((prev) => !prev)}
+              >
+                <BookOpen className="h-3.5 w-3.5" />
+                <span>Benchmark card</span>
+                {benchmarkCardOpen ? (
+                  <ChevronUp className="h-3.5 w-3.5" />
                 ) : (
-                  <span style={{ fontWeight: 600, color: "var(--fg)" }}>{study.name}</span>
+                  <ChevronDown className="h-3.5 w-3.5" />
                 )}
-                {study.url && (
-                  <>
-                    {" · "}
-                    <a
-                      href={study.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="underline underline-offset-2 hover:text-[color:var(--accent)]"
-                    >
-                      paper ↗
-                    </a>
-                  </>
-                )}
-              </div>
-              )
-            })}
+              </button>
+            )}
           </div>
-        )}
-        {/* Summary view renders the description inside the "At a glance"
-            card just below — avoid duplicating it in the hero. Researcher
-            view's heroLede is the metric-config description (different
-            text from the overview), so it stays. */}
-        {isResearchView && (
-          <p
-            style={{
-              fontSize: 17,
-              lineHeight: 1.65,
-              color: "var(--fg)",
-              maxWidth: 760,
-              margin: 0,
-            }}
-          >
-            {heroLede}
-          </p>
-        )}
+        </div>
       </header>
 
-      {/* AT A GLANCE (Summary view only) — pinned above the benchmark
-          card so non-technical readers land on plain-language framing
-          first. */}
-      {!isResearchView && (
-        <PolicyOverview
-          summary={summary}
-          activeMetric={
-            isNonPrimaryRootMetric && activeMetricLabel
-              ? { label: activeMetricLabel, lowerIsBetter: effectiveHeroLowerIsBetter }
-              : undefined
-          }
-          modelsCount={activeMetricStats?.modelsCount}
-        />
-      )}
-
-      {/* AT A GLANCE — what the record says about this benchmark, before
-          the card and the leaderboard. */}
-      <BenchmarkGlanceBand benchmarkId={summary.is_slice ? null : summary.benchmark_id} />
-
-      {/* BENCHMARK CARD — top-level collapsible. In Researcher view it
-          defaults open (methodology is the headline). In Summary view
-          it defaults collapsed so non-technical readers aren't drowned
-          in the dataset/methodology/risks fields up front. Suppressed
-          entirely when there's nothing useful to show. */}
-      {summary.benchmark_card && (
+      {/* BENCHMARK CARD — collapsed by default, toggled from the masthead trigger */}
+      {summary.benchmark_card && benchmarkCardOpen && (
         <BenchmarkCardCollapsible
           card={summary.benchmark_card}
           sourcePath={summary.benchmark_card_source_path}
           isResearchView={isResearchView}
-          // Collapsed by default: the at-a-glance band above carries the
-          // summary, and the signals below should not sit a screen away.
-          defaultOpen={false}
+          defaultOpen={true}
+          open={benchmarkCardOpen}
+          onOpenChange={setBenchmarkCardOpen}
           defaultRisksOpen={false}
           evaluationName={summary.evaluation_name}
           sourceDataFallback={
@@ -2486,6 +2519,26 @@ export function EvalDetail({
           )}
         />
       )}
+
+      {/* AT A GLANCE (Summary view only) — pinned above the glance band
+          so non-technical readers land on plain-language framing first. */}
+      {!isResearchView && (
+        <PolicyOverview
+          summary={summary}
+          activeMetric={
+            isNonPrimaryRootMetric && activeMetricLabel
+              ? { label: activeMetricLabel, lowerIsBetter: effectiveHeroLowerIsBetter }
+              : undefined
+          }
+          modelsCount={activeMetricStats?.modelsCount}
+        />
+      )}
+
+      {/* AT A GLANCE — sits cleanly above the fold with optional metric switcher */}
+      <BenchmarkGlanceBand
+        benchmarkId={summary.is_slice ? null : summary.benchmark_id}
+        metricSwitcher={glanceMetricSwitcher}
+      />
 
       {/* TECHNICAL OVERVIEW — secondary, collapsed by default in policy mode.
           Holds metric spec, completeness/comparability signals, and benchmark
@@ -2542,61 +2595,90 @@ export function EvalDetail({
               }
             />
 
-            {/* Metric spec / nested datalist (paper-aligned hairline def-list) */}
-            <div className="ec-card warm" style={{ padding: "18px 22px" }}>
-              <div className="kicker mb-3">
-                {isResearchView ? "Metric specification" : "Reading context"}
+            {/* Compact toggleable inline Metric Specification strip (collapsed by default) */}
+            <div className="eval-spec-strip">
+              <div className="eval-spec-strip-head">
+                <dl className="eval-spec-inline-dl">
+                  <span className="eval-spec-inline-item">
+                    <dt>{isResearchView ? "Score scale" : "How to read scores"}</dt>
+                    <dd>
+                      {isResearchView
+                        ? `${primaryMetricPrefix}${scaleLabel(effectiveSpecScaleConfig)}`
+                        : scoreDirectionLabel}
+                    </dd>
+                  </span>
+                  <span className="eval-spec-inline-item">
+                    <dt>Models</dt>
+                    <dd className="font-mono tabular-nums">{displayedModelsCount.toLocaleString()}</dd>
+                  </span>
+                  <span className="eval-spec-inline-item">
+                    <dt>{activeRootMetric ? "Avg score" : hasMultiMetricLeaderboard ? "Measures" : "Avg score"}</dt>
+                    <dd className="font-mono tabular-nums">
+                      {activeRootMetric
+                        ? avgScoreLabel
+                        : hasMultiMetricLeaderboard
+                          ? summary.metrics_count ?? summary.leaderboard_metrics?.length ?? 1
+                          : avgScoreLabel}
+                    </dd>
+                  </span>
+                  <span className="eval-spec-inline-item">
+                    <dt>Composite</dt>
+                    <dd>{summary.composite_benchmark_name}</dd>
+                  </span>
+                  {reportingCompleteness && (
+                    <span className="eval-spec-inline-item">
+                      <dt>Card completeness</dt>
+                      <dd className="font-mono tabular-nums" style={{ color: "var(--accent)" }}>
+                        {Math.round(reportingCompleteness.completeness_score * 100)}%
+                      </dd>
+                    </span>
+                  )}
+                </dl>
+                <button
+                  type="button"
+                  className="eval-spec-toggle"
+                  aria-expanded={specExpanded}
+                  onClick={() => setSpecExpanded((prev) => !prev)}
+                >
+                  <span>{specExpanded ? "Hide spec" : isResearchView ? "Metric spec" : "More context"}</span>
+                  {specExpanded ? (
+                    <ChevronUp className="h-3 w-3" />
+                  ) : (
+                    <ChevronDown className="h-3 w-3" />
+                  )}
+                </button>
               </div>
-              <dl className="ec-datalist compact">
-                <dt>Composite</dt>
-                <dd>{summary.composite_benchmark_name}</dd>
-                <dt>{isResearchView ? "Benchmark ID" : "What this covers"}</dt>
-                <dd className="break-words">
-                  {isResearchView
-                    ? humanizeEvaluationId(summary.evaluation_id)
-                    : activeMetricNarrative}
-                </dd>
-                <dt>{isResearchView ? "Score scale" : "How to read scores"}</dt>
-                <dd>
-                  {isResearchView
-                    ? `${primaryMetricPrefix}${scaleLabel(effectiveSpecScaleConfig)}`
-                    : scoreDirectionLabel}
-                </dd>
-                <dt>Models</dt>
-                <dd className="font-mono tabular-nums">{displayedModelsCount.toLocaleString()}</dd>
-                <dt>{activeRootMetric ? "Avg score" : hasMultiMetricLeaderboard ? "Measures" : "Avg score"}</dt>
-                <dd className="font-mono tabular-nums">
-                  {activeRootMetric
-                    ? avgScoreLabel
-                    : hasMultiMetricLeaderboard
-                      ? summary.metrics_count ?? summary.leaderboard_metrics?.length ?? 1
-                      : avgScoreLabel}
-                </dd>
-                {summary.tags?.domains && summary.tags.domains.length > 0 && (
-                  <>
-                    <dt>Domain tags</dt>
-                    <dd className="capitalize">
-                      {summary.tags.domains.slice(0, 4).join(", ")}
-                      {summary.tags.domains.length > 4 ? ` +${summary.tags.domains.length - 4} more` : ""}
-                    </dd>
-                  </>
-                )}
-                <dt>Upstream dataset</dt>
-                <dd>{sourceDatasetLabel}</dd>
-                <dt>Instance data</dt>
-                <dd>{instanceDataLabel}</dd>
-                {reportingCompleteness && (
-                  <>
-                    <dt>Card completeness</dt>
-                    <dd className="font-mono tabular-nums" style={{ color: "var(--accent)" }}>
-                      {Math.round(reportingCompleteness.completeness_score * 100)}%
-                      <span className="ml-1" style={{ color: "var(--fg-muted)" }}>
-                        ({documentationPopulatedCount}/{reportingCompleteness.total_fields_evaluated} fields)
-                      </span>
-                    </dd>
-                  </>
-                )}
-              </dl>
+              {specExpanded && (
+                <dl className="ec-datalist compact mt-3 border-t border-[color:var(--border-soft)] pt-2">
+                  <dt>{isResearchView ? "Benchmark ID" : "What this covers"}</dt>
+                  <dd className="break-words">
+                    {isResearchView
+                      ? humanizeEvaluationId(summary.evaluation_id)
+                      : activeMetricNarrative}
+                  </dd>
+                  {summary.tags?.domains && summary.tags.domains.length > 0 && (
+                    <>
+                      <dt>Domain tags</dt>
+                      <dd className="capitalize">
+                        {summary.tags.domains.slice(0, 4).join(", ")}
+                        {summary.tags.domains.length > 4 ? ` +${summary.tags.domains.length - 4} more` : ""}
+                      </dd>
+                    </>
+                  )}
+                  <dt>Upstream dataset</dt>
+                  <dd>{sourceDatasetLabel}</dd>
+                  <dt>Instance data</dt>
+                  <dd>{instanceDataLabel}</dd>
+                  {reportingCompleteness && (
+                    <>
+                      <dt>Card fields</dt>
+                      <dd className="font-mono tabular-nums">
+                        {documentationPopulatedCount}/{reportingCompleteness.total_fields_evaluated} fields
+                      </dd>
+                    </>
+                  )}
+                </dl>
+              )}
             </div>
 
             {/* The compact BenchmarkSignalsStrip above already covers
@@ -3064,6 +3146,14 @@ export function EvalDetail({
                     score: r.modelResult.score,
                     releaseDate: r.modelResult.model_info.release_date,
                     modelName: r.modelResult.model_info.name,
+                    developer: r.modelResult.model_info.developer ?? null,
+                    rank: r.rank,
+                    provenance:
+                      r.modelResult.source_metadata?.evaluator_relationship === "first_party"
+                        ? "first_party"
+                        : r.modelResult.source_metadata?.evaluator_relationship === "third_party"
+                          ? "third_party"
+                          : "unspecified",
                   })),
                 }]}
                 context={scaffoldContext}
@@ -4937,7 +5027,12 @@ function MultiMetricLeaderboard({
             // Same ×100 presentation as the leaderboard cells, so the
             // distribution axis and frontier labels match the table.
             const scale = percentDisplayColumns.has(metric.column_key) ? 100 : 1
-            const points: Array<{ score: number; releaseDate: string | null; modelName: string }> = []
+            const points: Array<{
+              score: number
+              releaseDate: string | null
+              modelName: string
+              developer: string | null
+            }> = []
             for (const r of sizeFilteredRows) {
               const score = r.values[metric.column_key]
               if (!isNumericScore(score)) continue
@@ -4945,6 +5040,7 @@ function MultiMetricLeaderboard({
                 score: score * scale,
                 releaseDate: r.model_info?.release_date ?? null,
                 modelName: r.model_info?.name ?? "",
+                developer: r.model_info?.developer ?? null,
               })
             }
             if (points.length < 3) return null
@@ -5393,6 +5489,8 @@ function BenchmarkCardCollapsible({
   sourcePath,
   isResearchView,
   defaultOpen = true,
+  open: controlledOpen,
+  onOpenChange: controlledOnOpenChange,
   defaultRisksOpen = false,
   evaluationName = "",
   sourceDataFallback = null,
@@ -5402,6 +5500,8 @@ function BenchmarkCardCollapsible({
   sourcePath?: string | null
   isResearchView: boolean
   defaultOpen?: boolean
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
   defaultRisksOpen?: boolean
   evaluationName?: string
   sourceDataFallback?: SourceData | null
@@ -5469,7 +5569,12 @@ function BenchmarkCardCollapsible({
     sd?.samples_number != null ||
     meaningful(sd?.source_type)
 
-  const [open, setOpen] = useState(defaultOpen)
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(defaultOpen)
+  const open = controlledOpen ?? uncontrolledOpen
+  const setOpen = (next: boolean) => {
+    if (controlledOpen === undefined) setUncontrolledOpen(next)
+    controlledOnOpenChange?.(next)
+  }
   if (!hasContent) return null
 
   const sectionLinks: { label: string; id: string }[] = [
