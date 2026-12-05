@@ -300,7 +300,7 @@ export default async function HomePage() {
                 <div className="hp-waffle-meta">
                   <h2 className="hp-waffle-title">
                     {hasReproSplit
-                      ? "How much reported evidence is reproducible"
+                      ? "How many results disclose every setup item that applies"
                       : hasProvenanceSplit
                         ? "Who reports the scores"
                         : "Corpus benchmark currency"}

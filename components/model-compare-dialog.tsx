@@ -566,21 +566,21 @@ export function ModelCompareContent({
                                 ctx.reproducibilityGapCount > 0 ? (
                                   <div>
                                     <div className="font-medium tabular-nums">
-                                      {ctx.reproducibilityGapCount.toLocaleString()} with a reproducibility gap
+                                      {ctx.reproducibilityGapCount.toLocaleString()} leave at least one setup item undisclosed
                                     </div>
                                     <div className="mt-0.5 text-[12px] tabular-nums text-[color:var(--fg-muted)]">
                                       Out of {ctx.reproducibilityTotal.toLocaleString()} reported scores
                                       {ctx.reproducibilityDisclosurePct != null
-                                        ? ` · ${ctx.reproducibilityDisclosurePct}% avg setup disclosed`
+                                        ? ` · on average ${ctx.reproducibilityDisclosurePct}% of setup items that apply disclosed`
                                         : ""}
                                     </div>
                                   </div>
                                 ) : (
                                   <div className="text-[color:var(--fg-muted)]">
-                                    <div>No reproducibility gaps</div>
+                                    <div>Every result discloses every setup item that applies</div>
                                     {ctx.reproducibilityDisclosurePct != null && (
                                       <div className="mt-0.5 text-[12px] tabular-nums">
-                                        {ctx.reproducibilityDisclosurePct}% avg setup disclosed
+                                        on average {ctx.reproducibilityDisclosurePct}% of setup items that apply disclosed
                                       </div>
                                     )}
                                   </div>

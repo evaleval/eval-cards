@@ -681,7 +681,7 @@ describe("ModelCompareContent — rendered benchmark table, Show shared only, Di
     expect(html).toContain("Score range")
     expect(html).toContain("72.8% – 87.4%")
     expect(html).not.toContain("Not summarized")
-    expect(html).toContain("84% avg setup disclosed")
+    expect(html).toContain("on average 84% of setup items that apply disclosed")
   })
 
   it("renders loading skeleton while initial summaries are in flight and error banner on partial failure", () => {

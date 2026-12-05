@@ -135,7 +135,7 @@ function EmbedCorpusSignalsInner() {
         cssKey: "reproducibility",
         name: "Reproducibility",
         value: pctStr(reproDoc),
-        detail: `${pctStr(repro?.reproducibility_gap_rate)} have ≥1 undisclosed setup item`,
+        detail: `${pctStr(repro?.reproducibility_gap_rate)} of results leave at least one setup item undisclosed`,
         anchor: "reproducibility",
       },
       {

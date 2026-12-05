@@ -219,7 +219,7 @@ export default async function InsightsPage() {
       <main className="ee-page-shell">
         <PageHeader
           title="What the evaluation record shows"
-          description="Seven readings of the whole corpus — from lab vs. third-party verification and benchmark lifecycles to coverage blind spots, cost-adjusted frontiers, and setup disclosure. Scores are compared only where every source states them on the same 0–1 scale, and each chart says what it leaves out."
+          description="Seven readings of the whole corpus — from lab vs. third-party verification and benchmark lifecycles to coverage blind spots, cost-adjusted frontiers, and which setup items go undisclosed. Scores are compared only where every source states them on the same 0–1 scale, and each chart says what it leaves out."
           metaItems={[
             { value: index.entries.length, label: "benchmarks" },
             { value: pairs.length, label: "lab–3rd-party pairs" },

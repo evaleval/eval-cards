@@ -96,7 +96,7 @@ export function SiteFooter() {
 
             <p className="ee-footer-desc">
               Evaluation Cards is a public reporting layer for AI model and benchmark evaluations —
-              pairing reported scores with run provenance, methodology, and disclosed gaps.
+              pairing reported scores with run provenance, methodology, and the setup items each source disclosed or left undisclosed.
             </p>
 
             <a

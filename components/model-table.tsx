@@ -181,7 +181,7 @@ export function ModelTable<TSort extends ModelTableExtendedSortCol = ModelTableS
             <SortTh
               col="repro"
               className="num hidden xl:table-cell"
-              title="Average share of applicable setup fields disclosed"
+              title="Average share of the setup items that apply that are disclosed"
               disabled={!sortableExtras}
             >
               Repro
@@ -288,7 +288,7 @@ export function ModelTable<TSort extends ModelTableExtendedSortCol = ModelTableS
                     {reproPct != null ? (
                       <span
                         className="font-mono text-[11.5px] tabular-nums text-[color:var(--fg-muted)]"
-                        title={`Average ${reproPct}% of applicable setup fields disclosed`}
+                        title={`On average ${reproPct}% of the setup items that apply are disclosed`}
                       >
                         {reproPct}%
                       </span>

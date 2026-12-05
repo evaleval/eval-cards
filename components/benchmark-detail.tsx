@@ -652,12 +652,12 @@ export function buildDrawerSignalBadges(
     const required = gap.required_field_count ?? gap.required_count
     const countLine =
       populated != null && required != null
-        ? ` ${populated} of ${required} setup items disclosed.`
+        ? ` ${populated} of ${required} setup items that apply are disclosed.`
         : ""
     badges.push({
       key: "R",
-      label: "Setup missing",
-      tooltip: `Reproducibility: setup missing (${missing.join(", ") || "details undisclosed"}).${countLine}`,
+      label: "Setup items undisclosed",
+      tooltip: `Reproducibility: undisclosed setup items: ${missing.join(", ") || "not listed"}.${countLine}`,
     })
   }
 

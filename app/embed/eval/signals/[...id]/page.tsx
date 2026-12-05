@@ -69,7 +69,7 @@ function deriveEvalSignals(summary: BenchmarkEvalSummary): SignalCardData[] {
       : "—"
   const reproDetail =
     repro && repro.results_total > 0
-      ? `${repro.results_total - repro.has_reproducibility_gap_count}/${repro.results_total} fully disclosed`
+      ? `${repro.results_total - repro.has_reproducibility_gap_count}/${repro.results_total} results disclose every setup item that applies`
       : "No reproducibility annotations"
 
   // S · Saturation (deduplicated per distinct model!)

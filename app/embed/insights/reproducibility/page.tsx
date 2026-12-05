@@ -182,14 +182,14 @@ function EmbedReproducibilityInner() {
             color: "var(--fg-muted)",
           }}
         >
-          Unable to load reproducibility disclosure strip: {error}
+          Unable to load undisclosed setup items: {error}
         </div>
       ) : loading ? (
         <div
           className="font-mono uppercase"
           style={{ fontSize: 10, letterSpacing: "0.18em", color: "var(--fg-subtle)" }}
         >
-          Loading reproducibility cliff…
+          Loading undisclosed setup items…
         </div>
       ) : (
         <ReproducibilityGapStrip

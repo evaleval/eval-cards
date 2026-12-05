@@ -513,7 +513,7 @@ export default function ModelsPage() {
           description={
             groupByDeveloper
               ? "Reporting organizations and the breadth of evaluations they ship."
-              : "Capability coverage across seven areas, independent verification share, and setup disclosure."
+              : "Capability coverage across seven areas, independent verification share, and the share of setup items disclosed."
           }
           metaItems={headerMetaItems}
         />

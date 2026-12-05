@@ -61,10 +61,10 @@ export function ReproducibilityGapStrip({
           className="font-mono uppercase"
           style={{ fontSize: 10, letterSpacing: "0.14em", color: "var(--fg-subtle)" }}
         >
-          Reproducibility Setup-Item Disclosure Cliff
+          Reproducibility · undisclosed setup items
         </div>
         <p className="mt-2 mb-0 text-sm">
-          Reproducibility missingness data is unavailable for this snapshot.
+          Setup-item disclosure counts are not available for this snapshot.
         </p>
       </div>
     )
@@ -93,15 +93,14 @@ export function ReproducibilityGapStrip({
             className="font-mono uppercase"
             style={{ fontSize: 10, letterSpacing: "0.14em", color: "var(--fg-subtle)" }}
           >
-            R · Reproducibility disclosure cliff{benchmarkLabel ? ` · ${benchmarkLabel}` : ""}
+            R · Reproducibility: undisclosed setup items{benchmarkLabel ? ` · ${benchmarkLabel}` : ""}
           </div>
           <h3 className="m-0 mt-0.5 text-base font-semibold" style={{ color: "var(--fg)" }}>
-            {formatPct(activeSlice.gapRate)} of reported triples leave at least one setup item
-            undisclosed
+            {formatPct(activeSlice.gapRate)} of results leave at least one setup item undisclosed
           </h3>
           <p className="m-0 mt-1 font-mono" style={{ fontSize: 11, color: "var(--fg-muted)" }}>
             {activeSlice.triplesWithGap.toLocaleString()} of{" "}
-            {activeSlice.totalTriples.toLocaleString()} score triples across 8 required setup items
+            {activeSlice.totalTriples.toLocaleString()} results, by model, benchmark, split and metric
           </p>
         </div>
 
@@ -131,7 +130,7 @@ export function ReproducibilityGapStrip({
           {!embedded && (
             <EmbedButton
               embedPath={embedPath}
-              label="Reproducibility Disclosure Cliff"
+              label="Undisclosed setup items"
               defaultHeight={340}
               size="sm"
             />
@@ -184,7 +183,7 @@ export function ReproducibilityGapStrip({
                   className="w-full overflow-visible"
                   style={{ height: 18 }}
                   role="img"
-                  aria-label={`${item.label}: ${formatPct(item.missingRate)} missing`}
+                  aria-label={`${item.label}: undisclosed in ${formatPct(item.missingRate)} of the results it applies to`}
                 >
                   {/* Full 0-100% hairline track */}
                   <line
@@ -235,7 +234,7 @@ export function ReproducibilityGapStrip({
                     className="block"
                     style={{ fontSize: 9, color: "var(--fg-subtle)" }}
                   >
-                    missing
+                    undisclosed
                   </span>
                 </div>
               </div>
@@ -256,8 +255,8 @@ export function ReproducibilityGapStrip({
       >
         <span>
           {hoveredItem
-            ? `${hoveredItem.label}: ${hoveredItem.hint} (${hoveredItem.missingCount.toLocaleString()} / ${hoveredItem.denominatorCount.toLocaleString()} missing)`
-            : "Dashed guide marks 50% missingness. Hover any setup item for definition & raw counts."}
+            ? `${hoveredItem.label}: ${hoveredItem.hint} (undisclosed in ${hoveredItem.missingCount.toLocaleString()} of ${hoveredItem.denominatorCount.toLocaleString()} results it applies to)`
+            : "Dashed guide marks 50% undisclosed. Hover any setup item for its definition and counts."}
         </span>
       </div>
     </div>

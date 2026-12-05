@@ -155,7 +155,7 @@ describe("Flagship visualization declared-absence fallbacks", () => {
     expect(covHtml).toContain("Coverage matrix data is unavailable")
 
     const reproHtml = renderToStaticMarkup(createElement(ReproducibilityGapStrip, { data: null }))
-    expect(reproHtml).toContain("Reproducibility missingness data is unavailable")
+    expect(reproHtml).toContain("Setup-item disclosure counts are not available")
 
     const cfHtml = renderToStaticMarkup(createElement(CostAdjustedFrontierChart, { data: null }))
     expect(cfHtml).toContain("No priced frontier trajectory is available")

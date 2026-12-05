@@ -593,7 +593,7 @@ export function ResearcherReproducibilityCard({
                   item.hint,
                 ].join(" ")
               : item.state === "missing"
-                ? [item.hint, checkedFieldsNote].filter(Boolean).join(" ")
+                ? ["Applies to this run; the source did not disclose it.", item.hint, checkedFieldsNote].filter(Boolean).join(" ")
                 : [notCountedReason(item) ?? "Not counted for this run.", checkedFieldsNote]
                     .filter(Boolean)
                     .join(" ")

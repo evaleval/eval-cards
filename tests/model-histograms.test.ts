@@ -605,8 +605,8 @@ describe("buildDrawerSignalBadges — clear plain-language badges instead of cry
       variant_divergence: null,
       cross_party_divergence: null,
     })
-    expect(badges.map((b) => b.label)).toEqual(["Setup missing", "Docs 11%", "Third-party only"])
-    expect(badges[0].tooltip).toContain("Reproducibility: setup missing")
+    expect(badges.map((b) => b.label)).toEqual(["Setup items undisclosed", "Docs 11%", "Third-party only"])
+    expect(badges[0].tooltip).toContain("Reproducibility: undisclosed setup items:")
     expect(badges[1].tooltip).toContain("11%")
     expect(badges[2].tooltip).toContain("third-party")
   })

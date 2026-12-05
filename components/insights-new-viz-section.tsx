@@ -49,7 +49,7 @@ const ReproducibilityGapStrip = dynamic(
     ),
   {
     ssr: false,
-    loading: () => <VizLoadingSkeleton label="Loading reproducibility disclosure strip…" />,
+    loading: () => <VizLoadingSkeleton label="Loading undisclosed setup items…" />,
   },
 )
 
@@ -62,7 +62,7 @@ export interface InsightsNewVizSectionProps {
  * Composite section bundling EvalEval's three flagship visualizations:
  * 1. Evaluation Coverage & Blind-Spot Matrix
  * 2. Cost-Adjusted Frontier Trajectory
- * 3. Reproducibility Setup-Item Disclosure Cliff
+ * 3. Undisclosed setup items (reproducibility)
  *
  * Ready to mount directly on `/insights`.
  */
@@ -107,7 +107,7 @@ export function InsightsNewVizSection({ initialData = null }: InsightsNewVizSect
             color: "var(--fg-muted)",
           }}
         >
-          Loading coverage matrix, cost-adjusted frontier, and reproducibility disclosure data…
+          Loading coverage matrix, cost-adjusted frontier, and setup-item disclosure…
         </div>
       </section>
     )
@@ -160,8 +160,8 @@ export function InsightsNewVizSection({ initialData = null }: InsightsNewVizSect
 
       <section className="ins-section">
         <div className="section-head">
-          <h2>Which evaluation setup details are missing most often</h2>
-          <span className="ee-section-tag">Reproducibility gap</span>
+          <h2>Which setup items are left undisclosed most often</h2>
+          <span className="ee-section-tag">Reproducibility</span>
         </div>
         <p className="ins-note">
           Across the corpus, disclosure drops sharply on decoding parameters, output limits, harness
