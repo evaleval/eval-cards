@@ -149,6 +149,12 @@ export function fetchBenchmarkIndex() {
   )
 }
 
+export function fetchEvaluatorBenchmarkIndex(slug: string) {
+  return getCachedOrFetch(indexCache, `benchmark-index:evaluator:${slug}`, INDEX_CACHE_TTL_MS, () =>
+    fetchJson<BenchmarkIndexPayload>(`/api/benchmark-index?evaluator=${encodeURIComponent(slug)}`),
+  )
+}
+
 export function fetchEvalList() {
   return getCachedOrFetch(indexCache, "eval-list-lite", INDEX_CACHE_TTL_MS, () =>
     fetchJson<EvalListResponse>("/api/eval-list-lite"),

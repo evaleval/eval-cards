@@ -14,7 +14,7 @@ import {
   matchesBenchmarkQuery,
   type BenchmarkIndexEntry,
 } from "@/lib/benchmark-index"
-import { fetchBenchmarkIndex, fetchEvalList } from "@/lib/dashboard-data-client"
+import { fetchEvalList, fetchEvaluatorBenchmarkIndex } from "@/lib/dashboard-data-client"
 import type { BenchmarkEvalListItem } from "@/lib/eval-processing"
 import { normalizeOrgKey, resolveOrgLogoSrc } from "@/lib/evaluator-logo"
 import { getEvalsForEvaluator, isRecognizedEvaluator } from "@/lib/evaluators"
@@ -53,13 +53,13 @@ function EvaluatorDetailInner() {
         console.error(err)
         setError("Failed to load evaluations")
       })
-    const indexRequest = fetchBenchmarkIndex()
+    const indexRequest = fetchEvaluatorBenchmarkIndex(slug)
       .then((payload) => setBenchmarks(payload.entries))
       .catch(console.error)
     Promise.allSettled([evalListRequest, indexRequest]).finally(() =>
       setLoading(false),
     )
-  }, [])
+  }, [slug])
 
   // The evaluator page always shows the org's full profile — the verified
   // filter is a list-browsing concept that we deliberately do not persist into

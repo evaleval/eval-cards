@@ -116,6 +116,10 @@ export async function getBenchmarkIndex() {
   return (await viewBackend()).getBenchmarkIndex()
 }
 
+export async function getEvaluatorBenchmarkIndex(evaluator: string) {
+  return (await viewBackend()).getEvaluatorBenchmarkIndex(evaluator)
+}
+
 export async function getEvalTrajectories(evalId: string) {
   return (await viewBackend()).getEvalTrajectories(evalId)
 }

@@ -3029,8 +3029,33 @@ export async function getBenchmarkIndex(): Promise<BenchmarkIndexPayload> {
   return benchmarkIndexCache
 }
 
-async function loadBenchmarkIndex(): Promise<BenchmarkIndexPayload> {
+/**
+ * The index over one reporting org's own evaluations (eval-level
+ * attribution, as `getEvalsForEvaluator`): every figure counts only its
+ * runs. Names, groups and categories are the benchmark's, from the full
+ * index, so rows read the same as on /evals.
+ */
+export async function getEvaluatorBenchmarkIndex(evaluator: string): Promise<BenchmarkIndexPayload> {
+  const [full, own] = await Promise.all([getBenchmarkIndex(), loadBenchmarkIndex(evaluator)])
+  const byId = new Map(full.entries.map((entry) => [entry.id, entry]))
+  return {
+    asOf: own.asOf,
+    entries: own.entries.map((entry) => {
+      const benchmark = byId.get(entry.id)
+      if (!benchmark) return entry
+      const { name, group, href, description, tags, tagsInferred, tagsBasis, category, agentic } = benchmark
+      return { ...entry, name, group, href, description, tags, tagsInferred, tagsBasis, category, agentic }
+    }),
+  }
+}
+
+async function loadBenchmarkIndex(evaluator?: string): Promise<BenchmarkIndexPayload> {
   const hasMerged = await hasMergedEvalsView()
+  const scopeParams = evaluator == null ? [] : [evaluator]
+  const inScope =
+    evaluator == null
+      ? ""
+      : "\n       AND r.evaluation_id IN (SELECT evaluation_id FROM evals_view WHERE list_contains(evaluator_names, ?))"
   const caps = await evalResultsViewCapabilities()
   const evalCols = await evalsViewColumns()
   // The headline rule keeps a model's losing judge panels and secondary
@@ -3072,12 +3097,12 @@ async function loadBenchmarkIndex(): Promise<BenchmarkIndexPayload> {
             comparability_summary.groups_with_cross_party_check AS cmp_cross_checks,
             comparability_summary.variant_divergent_count AS cmp_variant_divergent,
             comparability_summary.cross_party_divergent_count AS cmp_cross_divergent
-     FROM evals_view`,
-    [],
+     FROM evals_view${evaluator == null ? "" : "\n     WHERE list_contains(evaluator_names, ?)"}`,
+    scopeParams,
     { contextLabel: "benchmark_index=evals" },
   )
 
-  const mergedRows = hasMerged
+  const mergedRows = hasMerged && evaluator == null
     ? await readRows<Row>(
         `SELECT benchmark_id, evaluation_id, display_name,
                 preferred_metric_display_name AS metric_name,
@@ -3114,9 +3139,9 @@ async function loadBenchmarkIndex(): Promise<BenchmarkIndexPayload> {
             CAST(MAX(CAST(r.evaluation_timestamp AS DATE)) AS VARCHAR) AS last_run_date,
             AVG(r.completeness_score) AS completeness
      FROM eval_results_view r
-     WHERE r.score IS NOT NULL${headline}
+     WHERE r.score IS NOT NULL${headline}${inScope}
      GROUP BY 1`,
-    [],
+    scopeParams,
     { contextLabel: "benchmark_index=results" },
   )
 
@@ -3156,7 +3181,7 @@ async function loadBenchmarkIndex(): Promise<BenchmarkIndexPayload> {
          AND r.score IS NOT NULL
          AND isfinite(r.min_score) AND isfinite(r.max_score)
          AND r.max_score > r.min_score
-         AND ${reading} BETWEEN r.min_score AND r.max_score${headline}
+         AND ${reading} BETWEEN r.min_score AND r.max_score${headline}${inScope}
        GROUP BY 1, 2
      ),
      card AS (
@@ -3191,7 +3216,7 @@ async function loadBenchmarkIndex(): Promise<BenchmarkIndexPayload> {
      LEFT JOIN card ON card.benchmark_id = p.benchmark_id
      GROUP BY 1
      HAVING COUNT(*) >= 5 AND COALESCE(any_value(rec.n), any_value(card.n)) IS NOT NULL`,
-    [],
+    scopeParams,
     { contextLabel: "benchmark_index=saturation" },
   ).catch((err) => {
     // Saturation is an annotation on the index, not a reason to lose it.
