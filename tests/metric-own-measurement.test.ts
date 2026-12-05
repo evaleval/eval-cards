@@ -382,7 +382,7 @@ describe("model compare dialog", () => {
     })
     const row = [...document.body.querySelectorAll("tr")].find((tr) => tr.querySelectorAll("td").length > 1 && tr.textContent?.includes("Accuracy"))!
     const cells = [...row.querySelectorAll("td")].slice(1).map((td) => td.textContent)
-    expect(cells).toEqual(["80%", "80%", "7 points"])
+    expect(cells).toEqual(["80.0%", "80.0%", "7.00 points"])
     await act(async () => root.unmount())
   })
 })

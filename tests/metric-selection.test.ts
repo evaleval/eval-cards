@@ -1298,6 +1298,9 @@ describe("Per-Source Benchmark View (EvalDetail) — Option 2A post-Hero Quick-C
 
   it("never plots another metric's distribution when the selected metric has <3 reporting models, and never leaks primary bounds into secondary Saturation breakdown", async () => {
     const sparseSummary = makeHarmBenchSummary({
+      // Saturation needs a test-set size: one model result alone does not
+      // settle it, so the card states it.
+      benchmark_card: { data: { size: "200 examples" } } as never,
       leaderboard_metrics: [
         ...HARMBENCH_METRICS,
         {

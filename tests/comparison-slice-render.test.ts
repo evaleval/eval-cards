@@ -220,10 +220,9 @@ describe("BenchmarkDetail renders the same from the model slice", () => {
       const render = (index: ComparisonIndex | null) =>
         session(createElement(BenchmarkDetail, { summary, evalHierarchy: hierarchy, comparisonIndex: index }), async (snap) => {
           if (branch === "overlaps" && index) {
-            const multi = /^Overlaps only \((\d+)\)$/.exec(
-              Array.from(document.querySelectorAll("button")).map((b) => b.textContent ?? "").find((t) => t.startsWith("Overlaps only")) ?? "",
-            )
-            overlapsOnlyCount = Number(multi?.[1] ?? 0)
+            overlapsOnlyCount = [...(document.body.textContent ?? "").matchAll(/\((\d+) src\)/g)].filter(
+              (m) => Number(m[1]) >= 2,
+            ).length
           }
           for (let i = 0; i < document.querySelectorAll(rowSelector).length; i++) {
             await click(document.querySelectorAll(rowSelector)[i], "benchmark row")

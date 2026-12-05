@@ -52,8 +52,10 @@ interface View {
 }
 
 /** Mount `element`, click each labelled control in turn (each must exist),
- *  and return what is on the page after mounting and after every click. */
-async function views(element: ReactElement, labels: string[] = []): Promise<View[]> {
+ *  and return what is on the page after mounting and after every click.
+ *  With `expandRows`, every benchmark row of the single list is opened
+ *  first, so each row's sources are on the page. */
+async function views(element: ReactElement, labels: string[] = [], expandRows = false): Promise<View[]> {
   const { AudienceModeProvider } = await import("@/components/audience-mode-provider")
   const container = document.createElement("div")
   document.body.appendChild(container)
@@ -68,6 +70,11 @@ async function views(element: ReactElement, labels: string[] = []): Promise<View
     await act(async () => {
       root.render(createElement(AudienceModeProvider, null, element))
     })
+    if (expandRows) {
+      const rows = Array.from(document.querySelectorAll<HTMLElement>('[role="button"].grid[aria-expanded="false"]'))
+      expect(rows.length, "benchmark rows").toBeGreaterThan(0)
+      for (const row of rows) await act(async () => row.click())
+    }
     look()
     for (const label of labels) {
       const button =
@@ -107,9 +114,6 @@ describe("surfaces with no comparison data", () => {
     }
     expect(loaded[0].text).toMatch(/\(2 src\)/)
     expect(loaded[0].text).not.toContain("%2F")
-
-    expect(mount.text).toContain("Overlaps only (0)")
-    expect(loaded[0].text).toContain("Overlaps only (1)")
   })
 
   it("histogram embed: says there is no histogram for the pair", async () => {
@@ -143,16 +147,19 @@ describe("surfaces with no comparison data", () => {
           comparisonIndex: index,
           embedSurface: "reported-metrics",
         }),
+        [],
+        true,
       )
     const [empty] = await render(null)
     expect(empty.text).toContain("4 shown")
-    expect(empty.text).toContain("Overlaps only (0)")
+    // Overlaps ungrouped: no row merges sources without peer scores.
+    expect(empty.text).not.toMatch(/\(\d+ src\)/)
     expect(empty.text).toContain("paperswithcode/terminal-bench-2")
     expect(empty.text).toContain("llm-stats/terminal-bench-2")
     expect(empty.text).not.toContain("%2F")
     expect(empty.addModelButtons).toBe(0)
     const [loaded] = await render(full)
-    expect(loaded.text).toContain("Overlaps only (1)")
+    expect(loaded.text).toMatch(/\(2 src\)/)
   })
 
   it("signals strip: all four tiles, cross-source signals from the summary alone", async () => {
