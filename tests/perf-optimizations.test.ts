@@ -114,6 +114,46 @@ describe("cachedLruGzipJson — bounded LRU, gzip, and pre-compute ETag 304", ()
     expect(calls).toEqual(["a", "b", "c", "b"])
   })
 
+  it("evicts least-recently-used keys past maxBytes of retained buffers", async () => {
+    // Each entry keeps its ~10 KB raw buffer plus a small gzip buffer, so two fit in 25 KB.
+    const maxBytes = 25_000
+    const calls: string[] = []
+    const makeProducer = (k: string) => async () => {
+      calls.push(k)
+      return { k, pad: k.repeat(10_000) }
+    }
+    const req = () => new Request("http://localhost/api/test", { headers: { "accept-encoding": "gzip" } })
+
+    await cachedLruGzipJson(req(), "a", makeProducer("a"), { maxBytes })
+    await cachedLruGzipJson(req(), "b", makeProducer("b"), { maxBytes })
+    await cachedLruGzipJson(req(), "a", makeProducer("a"), { maxBytes })
+    await cachedLruGzipJson(req(), "c", makeProducer("c"), { maxBytes })
+    await cachedLruGzipJson(req(), "a", makeProducer("a"), { maxBytes })
+    await cachedLruGzipJson(req(), "b", makeProducer("b"), { maxBytes })
+
+    expect(calls).toEqual(["a", "b", "c", "b"])
+  })
+
+  it("keeps an in-flight entry deduplicated while byte pressure evicts resolved ones", async () => {
+    const maxBytes = 25_000
+    const req = () => new Request("http://localhost/api/test", { headers: { "accept-encoding": "gzip" } })
+    let release: () => void = () => {}
+    const slow = vi.fn(
+      () => new Promise<unknown>((resolve) => { release = () => resolve({ k: "slow" }) }),
+    )
+    const first = cachedLruGzipJson(req(), "slow", slow, { maxBytes })
+    for (const k of ["a", "b", "c"]) {
+      await cachedLruGzipJson(req(), k, async () => ({ k, pad: k.repeat(10_000) }), { maxBytes })
+    }
+    const second = cachedLruGzipJson(req(), "slow", slow, { maxBytes })
+    release()
+    const [r1, r2] = await Promise.all([first, second])
+
+    expect(slow).toHaveBeenCalledTimes(1)
+    expect(await decodeResponseJson(r1)).toEqual({ k: "slow" })
+    expect(await decodeResponseJson(r2)).toEqual({ k: "slow" })
+  })
+
   it("isolates cache entries by snapshot and does not pin empty/failed results", async () => {
     const req = () => new Request("http://localhost/api/test", { headers: { "accept-encoding": "gzip" } })
 

@@ -15,11 +15,16 @@ const gunzipAsync = promisify(gunzip)
 //   - payloads are computed once per TTL window (not per request),
 //   - clients download the gzipped form (~10–15x smaller) with an ETag for
 //     sub-millisecond conditional 304s on repeat visits, and
-//   - parameterized detail endpoints stay bounded in memory via an LRU cap
-//     (and drop the uncompressed Buffer for large entries to avoid 10x RAM).
+//   - parameterized detail endpoints stay bounded in memory via an LRU capped
+//     by entry count and by retained bytes (and drop the uncompressed Buffer
+//     for large entries to avoid 10x RAM).
 
 const MAX_RAW_BUFFER_BYTES = 256 * 1024
 const DEFAULT_LRU_MAX_ENTRIES = 64
+// Typical slices are 0.07-0.7 MB gzipped (eval/model summaries, median
+// comparison slice 0.5 MB), so 64 of them fit; the 3-4 MB comparison slices
+// of heavily evaluated models would otherwise hold about 200 MB.
+const DEFAULT_LRU_MAX_BYTES = 64 * 1024 * 1024
 const DEFAULT_TTL_MS = 600_000
 
 type Entry = { gz: Buffer; raw: Buffer | null; etag: string }
@@ -32,6 +37,27 @@ type CacheSlot = {
 
 const inflight = new Map<string, CacheSlot>()
 const lruCache = new Map<string, CacheSlot>()
+let lruBytes = 0
+
+function entryBytes(entry: Entry): number {
+  return entry.gz.byteLength + (entry.raw?.byteLength ?? 0)
+}
+
+function deleteLru(key: string): void {
+  const slot = lruCache.get(key)
+  if (!slot) return
+  lruCache.delete(key)
+  if (slot.entry) lruBytes -= entryBytes(slot.entry)
+}
+
+// Oldest first; byte pressure only evicts resolved entries, since an
+// in-flight slot holds no bytes yet.
+function evictLru(maxEntries: number, maxBytes: number): void {
+  for (const [key, slot] of lruCache) {
+    if (lruCache.size <= maxEntries && lruBytes <= maxBytes) break
+    if (lruCache.size > maxEntries || slot.entry) deleteLru(key)
+  }
+}
 
 const CACHE_CONTROL = "public, max-age=600, stale-while-revalidate=3600"
 
@@ -152,6 +178,8 @@ export async function cachedGzipJson(
 export interface CachedLruOptions {
   /** Maximum cached entries across parameterized routes (default 64). */
   maxEntries?: number
+  /** Maximum retained gzip + raw bytes across parameterized routes (default 64 MiB). */
+  maxBytes?: number
   /** Time-to-live in milliseconds (default 600_000 / 10 min). */
   ttlMs?: number
   /** Cache-Control header value. */
@@ -177,6 +205,7 @@ export async function cachedLruGzipJson(
   options: CachedLruOptions = {},
 ): Promise<Response> {
   const maxEntries = Math.max(1, options.maxEntries ?? DEFAULT_LRU_MAX_ENTRIES)
+  const maxBytes = options.maxBytes ?? DEFAULT_LRU_MAX_BYTES
   const ttlMs = options.ttlMs ?? DEFAULT_TTL_MS
   const cacheControl = options.cacheControl ?? CACHE_CONTROL
   const snapshotKey = options.snapshotKey ?? currentSnapshotNamespace()
@@ -204,20 +233,18 @@ export async function cachedLruGzipJson(
     at: now,
     promise: produceEntry(producer, allowEmpty),
   }
-  lruCache.delete(fullKey)
+  deleteLru(fullKey)
   lruCache.set(fullKey, slot)
-
-  // Evict least-recently-used entries beyond the bound.
-  while (lruCache.size > maxEntries) {
-    const oldestKey = lruCache.keys().next().value
-    if (oldestKey === undefined) break
-    lruCache.delete(oldestKey)
-  }
+  evictLru(maxEntries, maxBytes)
 
   slot.promise.then(
     (entry) => {
       if (entry) {
         slot.entry = entry
+        if (lruCache.get(fullKey) === slot) {
+          lruBytes += entryBytes(entry)
+          evictLru(maxEntries, maxBytes)
+        }
       } else if (lruCache.get(fullKey) === slot) {
         lruCache.delete(fullKey)
       }
@@ -244,4 +271,5 @@ export async function gzipJson(request: Request, data: unknown): Promise<Respons
 export function clearCachedGzipResponsesForTesting(): void {
   inflight.clear()
   lruCache.clear()
+  lruBytes = 0
 }
