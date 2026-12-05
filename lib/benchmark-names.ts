@@ -90,9 +90,12 @@ export interface NameLexicon {
   names: Map<string, string>
   /** lowercase word → styled word */
   words: Map<string, string>
+  /** counts some name writes joined to their noun, lower case ("8-needle") */
+  counts?: Set<string>
 }
 
-const tightKey = (value: string) => value.toLowerCase().replace(/[^a-z0-9+]/g, "")
+// "*" is kept: V*Bench (visual search) is a different benchmark from VBench.
+const tightKey = (value: string) => value.toLowerCase().replace(/[^a-z0-9+*]/g, "")
 const capitalCount = (value: string) => (value.match(/[A-Z]/g) ?? []).length
 /** "Bfcl", "Mrcr": a first-letter capital is what a machine does to a
  *  slug, so it is not evidence of a spelling. */
@@ -109,9 +112,9 @@ const SHOUTED_WORDS = new Set([
   // some datasets (e.g. "OR-Bench", "LAW-EN", "Moments IN Time", "adult EDUCATION").
   "in", "or", "of", "to", "at", "by", "on", "as", "an", "is", "be", "so", "we", "he", "us",
   "it", "up", "if", "law", "fin", "art", "big", "core", "head", "mask", "music", "prism",
-  "frames", "frame", "math", "age", "sex", "education", "bible", "romantic", "child", "old",
-  "sea", "van", "spark", "tiger", "wise", "race", "bold", "drop", "sorry", "salad", "ruler",
-  "pope", "blink", "apex", "nova", "sage", "mega", "augment", "checklist", "stresstest",
+  "frames", "frame", "age", "sex", "education", "bible", "romantic", "child", "old",
+  "sea", "van", "tiger", "sorry", "salad", "ruler",
+  "pope", "blink", "nova", "mega", "augment", "checklist", "stresstest",
   "lifestyle", "ideology", "workhours", "worktype", "tweet", "python", "java", "javascript",
   "php", "csharp", "shake", "pie", "elo",
 ])
@@ -142,6 +145,7 @@ export function buildLexicon(
     forms.set(form, (forms.get(form) ?? 0) + weight)
     table.set(key, forms)
   }
+  const counts = new Set<string>()
   const learn = (raw: string, weight: number) => {
     const name = raw.replace(/\s+/g, " ").trim()
     if (!name) return
@@ -149,6 +153,7 @@ export function buildLexicon(
     // Any capital at all makes a whole name evidence: "Terminal Bench 3.0"
     // is how a slugged "terminal bench 3 0" should read.
     if (name !== name.toLowerCase()) vote(nameVotes, tightKey(name), name, weight)
+    for (const m of name.matchAll(/(?:^|\s)(\d{1,2}-[A-Za-z]+)(?=$|[\s@/(])/g)) counts.add(m[1].toLowerCase())
     for (const word of words) {
       const clean = word.replace(/^[^A-Za-z0-9+]+|[^A-Za-z0-9+]+$/g, "")
       if (isStyledWord(clean)) vote(wordVotes, clean.toLowerCase(), clean, weight)
@@ -160,7 +165,7 @@ export function buildLexicon(
 
   const winner = (forms: Map<string, number>) =>
     [...forms.entries()].sort((a, b) => b[1] - a[1] || capitalCount(b[0]) - capitalCount(a[0]))[0][0]
-  const lexicon: NameLexicon = { names: new Map(), words: new Map() }
+  const lexicon: NameLexicon = { names: new Map(), words: new Map(), counts }
   for (const [key, forms] of nameVotes) lexicon.names.set(key, winner(forms))
   for (const [key, forms] of wordVotes) lexicon.words.set(key, winner(forms))
   return lexicon
@@ -177,6 +182,9 @@ const SUFFIXES: Array<[string, string]> = [
 
 function styleToken(token: string, lexicon?: NameLexicon, fromTitleCase = false): string {
   const lower = token.toLowerCase()
+  // A version keeps the form it was written in ("v1.1"), never a spelling
+  // learned from another name.
+  if (/^v\d+(\.\d+)*$/.test(lower)) return token
   if (PROPER[lower]) return PROPER[lower]
   const learned = lexicon?.words.get(lower)
   // When restyling an already Title-Cased word (e.g. "Law" in "Case Law v2"),
@@ -220,35 +228,54 @@ const NON_VERSION_PRECEDERS = new Set([
 
 /** Collapse spaced decimal versions like `"OmniDocBench v1 5"` → `"OmniDocBench v1.5"`
  *  and `"OmniDocBench 1 5"` → `"OmniDocBench 1.5"` without touching years or counts. */
-export function normalizeSpacedDecimalVersion(text: string): string {
+export function normalizeSpacedDecimalVersion(text: string, counts?: ReadonlySet<string>): string {
   // Explicit v-prefixed major minor: `v1 5` → `v1.5`, `v2 1` → `v2.1`
-  let out = text.replace(/\b(v)(\d{1,2})\s+(\d{1,2})(?=$|[\s\-_/])/gi, "$1$2.$3")
+  // The minor must stand alone: "v2 8-needle" is version 2 with 8 needles
+  // (also when written "v2 8 needle", if any name in the corpus joins the
+  // count to its noun) and "v5 24 12 25 2" is a date window, so neither is
+  // a dotted version.
+  let out = text.replace(
+    /\b(v)(\d{1,2})[\s_-]+(\d{1,2})(?![-_][A-Za-z])(?![\s_-]+\d)(?=$|[\s\-_/])(?=[\s_-]*([A-Za-z]+)?)/gi,
+    (full, v: string, major: string, minor: string, next?: string) =>
+      next && counts?.has(`${minor}-${next.toLowerCase()}`) ? full : `${v}${major}.${minor}`,
+  )
   // Trailing bare single-digit major minor after a benchmark word: `OmniDocBench 1 5` → `OmniDocBench 1.5`
   out = out.replace(
-    /^((?:.*\s)?([A-Za-z][A-Za-z0-9-]*))\s+(\d)\s+(\d)$/,
+    /^((?:.*[\s_-])?([A-Za-z][A-Za-z0-9]*))[\s_-]+(\d)[\s_-]+(\d)$/,
     (full, prefix: string, prevWord: string, major: string, minor: string) => {
-      if (NON_VERSION_PRECEDERS.has(prevWord.toLowerCase())) return full
+      // "v0 0 3" is not "v0 0.3": a version word already started the number.
+      if (NON_VERSION_PRECEDERS.has(prevWord.toLowerCase()) || /^v\d+$/i.test(prevWord)) return full
       return `${prefix} ${major}.${minor}`
     },
   )
   return out
 }
 
+const MINOR_WORDS = new Set(["a", "an", "and", "as", "at", "by", "for", "in", "of", "on", "or", "the", "to", "vs", "with"])
+
 export function displayName(name: string, lexicon?: NameLexicon): string {
-  const trimmed = name.replace(/\s+/g, " ").trim()
+  // Versions are read on the name as written, before styling turns
+  // separators into spaces and loses which word a number belonged to.
+  const trimmed = normalizeSpacedDecimalVersion(name.replace(/\s+/g, " ").trim(), lexicon?.counts)
   const words = trimmed.split(" ")
   if (trimmed === trimmed.toLowerCase()) {
     const known = lexicon?.names.get(tightKey(trimmed))
     if (known) return known
   }
-  const styled = words
-    .map((word) => {
+  // Title case keeps short joining words lower case inside a name ("Theory
+  // of Mind", "Text to Image") where the source wrote them so.
+  return words
+    .map((word, wi) => {
       if (!/[A-Za-z]/.test(word)) return word
       if (isMachineTitledHyphenated(word)) {
         // Pure lowercase slugs still expand separators to spaces; mixed-case
         // hyphenated words like "Pii-Bench" or "Osworld-2.0" preserve "-".
         if (word === word.toLowerCase()) {
-          return word.split(/[-_]+/).filter(Boolean).map((part) => styleToken(part, lexicon, false)).join(" ")
+          return word
+            .split(/[-_]+/)
+            .filter(Boolean)
+            .map((part, pi) => (pi > 0 && MINOR_WORDS.has(part) ? part : styleToken(part, lexicon, false)))
+            .join(" ")
         }
         return word
           .split(/([-_]+)/)
@@ -264,11 +291,14 @@ export function displayName(name: string, lexicon?: NameLexicon): string {
       return word
         .split(/[-_]+/)
         .filter(Boolean)
-        .map((part) => styleToken(part, lexicon, fromTitle))
+        .map((part, pi, parts) =>
+          (wi > 0 || pi > 0) && !(pi === 0 && parts.length > 1) && MINOR_WORDS.has(part)
+            ? part
+            : styleToken(part, lexicon, fromTitle),
+        )
         .join(" ")
     })
     .join(" ")
-  return normalizeSpacedDecimalVersion(styled)
 }
 
 // ---------------------------------------------------------------------------

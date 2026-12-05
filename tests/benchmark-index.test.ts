@@ -38,6 +38,22 @@ describe("displayName", () => {
     expect(displayName("Moments In Time", lexicon)).toBe("Moments In Time")
   })
 
+  it("keeps a benchmark's own capitals, joining words and counts", () => {
+    const lexicon = buildLexicon(["OpenAI MRCR v2 8-needle @ 1M", "V*Bench", "MATH", "APEX Agents"])
+    expect(displayName("MATH")).toBe("MATH")
+    expect(displayName("math-level-5", lexicon)).toBe("MATH Level 5")
+    expect(displayName("DROP")).toBe("DROP")
+    expect(displayName("apex-agents", lexicon)).toBe("APEX Agents")
+    expect(displayName("MRQA / SQuAD / SPARK (ours) / Token-level")).toBe("MRQA / SQuAD / SPARK (ours) / Token-Level")
+    expect(displayName("theory-of-mind")).toBe("Theory of Mind")
+    expect(displayName("vbench", lexicon)).not.toBe("V*Bench")
+    expect(displayName("OpenAI MRCR v2 8-needle @ 1M", lexicon)).toBe("OpenAI MRCR v2 8 Needle @ 1M")
+    expect(displayName("Mrcr v2 8 Needle", lexicon)).toBe("MRCR v2 8 Needle")
+    expect(displayName("livecodebench-v5-24-12-25-2", lexicon)).toBe("LiveCodeBench v5 24 12 25 2")
+    expect(displayName("omnidocbench v1 5", lexicon)).toBe("OmniDocBench v1.5")
+    expect(displayName("emb-v1-1 comps", lexicon)).toBe("EMB v1.1 Comps")
+  })
+
   it("styles machine-title-cased hyphenated tokens while preserving hyphens", () => {
     expect(displayName("Pii-Bench")).toBe("PII-Bench")
     expect(displayName("Osworld-2.0")).toBe("OSWorld-2.0")
@@ -45,7 +61,7 @@ describe("displayName", () => {
     expect(displayName("Longmemeval Llm-Judge")).toBe("LongMemEval LLM-Judge")
     expect(displayName("Fabv2-1 Adjustments")).toBe("FABv2-1 Adjustments")
     expect(displayName("Hlab-v1 Antitrust Competition")).toBe("HLAB-v1 Antitrust Competition")
-    expect(displayName("Emb-v1-1 Dcf")).toBe("EMB-v1-1 DCF")
+    expect(displayName("Emb-v1-1 Dcf")).toBe("EMB-v1.1 DCF")
     expect(displayName("Gdpval-Elo")).toBe("GDPval-Elo")
     expect(displayName("Cyberseceval-4")).toBe("CyberSecEval-4")
     expect(displayName("Swebench-Multimodal Prism")).toBe("SWE-bench-Multimodal Prism")

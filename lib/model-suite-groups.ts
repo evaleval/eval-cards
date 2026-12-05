@@ -425,8 +425,8 @@ export function normalizeSuiteDisplayName(raw: string): string {
     return `${acronym.toUpperCase()} v${major}.${minor}`
   }
 
-  // Normalize spaced decimal versions like "omnidocbench v1 5" / "Omnidocbench 1 5"
-  return normalizeSpacedDecimalVersion(displayName(trimmed))
+  // displayName reads spaced decimal versions ("omnidocbench v1 5", "Omnidocbench 1 5")
+  return displayName(trimmed)
 }
 
 /** Canonical benchmark identity for deduplicating cross-source spelling/version variants
