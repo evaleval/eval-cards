@@ -124,11 +124,16 @@ export async function GET(
       }
     }
 
+    // The page's title: the benchmark index's name for the benchmark, else
+    // the leaderboard's own name.
+    const indexName = (benchmarkId: string | null | undefined) =>
+      (benchmarkId ? index?.entries.find((e) => e.id === benchmarkId)?.name : null) ?? null
+
     if (merged) {
-      evalName = merged.display_name
-      modelsCount = merged.models_count ?? meta?.modelsCount ?? null
-      sourcesCount = merged.all_sources_count ?? merged.sources_count ?? null
       const lb = mergedSummaryToEvalSummary(merged)
+      evalName = indexName(merged.benchmark_id) ?? lb.evaluation_name
+      modelsCount = lb.models_count ?? null
+      sourcesCount = merged.all_sources_count ?? merged.sources_count ?? null
       lowerIsBetter = lb.metric_config.lower_is_better ?? null
       pickLeaders(lb.model_results, lowerIsBetter, (score) =>
         formatOgScore(score, {
@@ -144,11 +149,7 @@ export async function GET(
     } else {
       const summary = await getEvalSummaryById(evalId)
       if (summary) {
-        evalName =
-          summary.canonical_display_name ??
-          summary.evaluation_name ??
-          summary.composite_display_name ??
-          evalName
+        evalName = (summary.is_slice ? null : indexName(summary.benchmark_id)) ?? summary.evaluation_name ?? evalName
         category = category ?? summary.derived_tags?.[0] ?? null
         modelsCount = summary.models_count ?? null
         sourcesCount = 1
