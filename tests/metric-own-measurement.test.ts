@@ -111,14 +111,15 @@ describe("eval page labels", () => {
   const render = (summary: BenchmarkEvalSummary) =>
     renderToStaticMarkup(createElement(AudienceModeProvider, null, createElement(EvalDetail, { summary })))
 
-  it("names the primary metric on the page-level direction and scale, and invents no bounds", () => {
+  it("names the primary metric on the page-level direction and scale, and states the scale the bars use", () => {
     const html = render(page())
     // The hero states the primary metric's direction as that metric's.
     expect(html).toContain("<span>Refusal-score: Higher is better ↑</span>")
     expect(html).not.toContain("<span>Higher is better ↑</span>")
-    // metric_config reports no bounds: shown as unknown, not as 0 – 1.
-    expect(html).toContain("<dt>Score scale</dt><dd>Refusal-score: not reported</dd>")
-    expect(html).not.toContain("0 – 1")
+    // No bounds are declared, so the scale is the one the unit fixes (percent:
+    // 0 - 100), the same scale the bars are drawn on; never a 0 - 1 default.
+    expect(html).toContain("<dt>Score scale</dt><dd>Refusal-score: 0 – 100</dd>")
+    expect(html).not.toContain("0 – 1<")
   })
 
   it("shows a metric with no reported direction as such in its distribution", () => {

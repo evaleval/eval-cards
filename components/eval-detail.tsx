@@ -2551,15 +2551,9 @@ export function EvalDetail({
   const effectiveHeroScoreType = isNonPrimaryRootMetric
     ? (activeRootMetric?.unit || "score")
     : lb.metric_config.score_type
-  // "Score scale" states what the source declares; the scale the bars are
-  // drawn on (effectiveMetricScaleConfig) may be inferred from the unit.
   const effectiveSpecScaleConfig = isNonPrimaryRootMetric
     ? { min_score: null, max_score: null, scale_kind: null }
-    : {
-        min_score: lb.metric_config.min_score ?? null,
-        max_score: lb.metric_config.max_score ?? null,
-        scale_kind: lb.metric_config.scale_kind ?? null,
-      }
+    : effectiveMetricScaleConfig
   const scoreDirectionLabel = `${primaryMetricPrefix}${
     effectiveHeroLowerIsBetter == null
       ? lb.merged_view
