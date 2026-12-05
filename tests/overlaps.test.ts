@@ -141,6 +141,7 @@ function candidate(overrides: Partial<OverlapSummaryCandidate> = {}): OverlapSum
     maxTokens: null,
     annotations: null,
     ...overrides,
+    evalSummaryId: overrides.evalSummaryId ?? (overrides.parts ? undefined : (overrides.evalSummaryIds ?? ["acme%2Fbench-x"])[0]),
   }
 }
 
@@ -185,6 +186,35 @@ function mmluEvals(scoresA: ComparisonScoreEntry[], scoresB: ComparisonScoreEntr
 }
 
 describe("buildOverlapRows: multi-source rows", () => {
+  it("keeps both evaluations a source lists for one benchmark under two composites (WildGuard)", () => {
+    // ALLaM-AI/ALLaM-7B-Instruct-preview as published: benchmark_index entry wild-guard lists
+    // two aiXamine appearances, one per composite.
+    const overRefusal = "aixamine-over-refusal%2Fwild-guard"
+    const safety = "aixamine-safety-alignment%2Fwild-guard"
+    const wildGuard = (id: string, score: number) => ({
+      ...evalEntry(id, [metricEntry({ metric_summary_id: "wild-guard%3Ascore", metric_name: "Score", scores: [ownRow(score)] })]),
+      benchmark_id: "wild-guard",
+    })
+    const rows = build({
+      benchmarkIndex: [
+        indexEntry("wild-guard", "WildGuard", [
+          { family: "aixamine", evalIds: [overRefusal] },
+          { family: "aixamine", evalIds: [safety] },
+        ]),
+      ],
+      comparisonIndex: comparisonIndexOf({
+        [overRefusal]: wildGuard(overRefusal, 92.79093717816684),
+        [safety]: wildGuard(safety, 89.38992042440319),
+      }),
+    })
+    expect(rows.flatMap((r) => r.appearances.map((a) => [a.evalSummaryId, a.score]))).toEqual(
+      expect.arrayContaining([
+        [overRefusal, 92.79093717816684],
+        [safety, 89.38992042440319],
+      ]),
+    )
+  })
+
   it("aggregates a two-family benchmark with Student's-t CI (scores[] lookup, no by_model)", () => {
     const rows = build({
       benchmarkIndex: [MMLU_INDEX],
@@ -283,7 +313,7 @@ describe("buildOverlapRows: multi-source rows", () => {
     ])
   })
 
-  it("drops the aggregator copy of an independent score, keeps independent ties", () => {
+  it("keeps the aggregator's copy of an independent score as its own source reading", () => {
     const entry = indexEntry("mmlu", "MMLU", [
       { family: "fam-a", evalIds: ["fam-a%2Fmmlu"] },
       { family: "fam-b", evalIds: ["fam-b%2Fmmlu"] },
@@ -297,7 +327,7 @@ describe("buildOverlapRows: multi-source rows", () => {
       }),
     })
     expect(rows).toHaveLength(1)
-    expect(rows[0].appearances.map((a) => a.familyKey).sort()).toEqual(["fam-a", "fam-b"])
+    expect(rows[0].appearances.map((a) => a.familyKey).sort()).toEqual(["fam-a", "fam-b", "llm-stats"])
   })
 })
 
@@ -723,11 +753,10 @@ describe("buildOverlapRows: single-source rows", () => {
     expect(summaryRow?.isPercentScale).toBe(false)
   })
 
-  it("does not resurrect a deduped aggregator copy as its own summary row", () => {
+  it("keeps an aggregator's republished score in the benchmark's rows, once", () => {
     // Live case (google/gemini-4-carbon): llm-stats republishes
-    // paperswithcode's AutomationBench 0.539, so the aggregator dedup drops
-    // it from the benchmark row; its summary group must not come back as a
-    // second "1 source" row keyed on the llm-stats eval id.
+    // paperswithcode's AutomationBench 0.539. Both are published readings:
+    // both stay under AutomationBench, and neither comes back as a summary row.
     const pwc = "paperswithcode%2Fautomationbench"
     const llm = "llm-stats%2Fautomationbench"
     const cell = (score: number) => ({ score, rank: 1, total: 2, submission_count: 1, submission_axis: "default" as const })
@@ -757,8 +786,8 @@ describe("buildOverlapRows: single-source rows", () => {
         candidate({ groupKey: pwc, displayName: "AutomationBench", evalSummaryIds: [pwc], familyKey: "automationbench", score: 0.539 }),
       ],
     })
-    expect(rows.map((r) => r.canonicalKey)).toEqual(["automationbench"])
-    expect(rows[0].appearances.map((a) => a.evalSummaryId)).toEqual([pwc])
+    expect(new Set(rows.map((r) => r.canonicalKey))).toEqual(new Set(["automationbench"]))
+    expect(rows.flatMap((r) => r.appearances.map((a) => a.evalSummaryId)).sort()).toEqual([llm, pwc])
   })
 
   it("builds summary rows even when the comparison index is unavailable", () => {
@@ -894,7 +923,7 @@ describe("buildOverlapRows: plain-quantity units", () => {
 })
 
 describe("buildOverlapRows: row dedup scoping", () => {
-  it("collapses alias index entries with identical (family, score) signatures onto the shorter key", () => {
+  it("keeps index entries whose evals differ, even when every score matches", () => {
     const aime = indexEntry("aime", "AIME", [
       { family: "fam-a", evalIds: ["fam-a%2Faime"] },
       { family: "fam-b", evalIds: ["fam-b%2Faime"] },
@@ -912,8 +941,22 @@ describe("buildOverlapRows: row dedup scoping", () => {
         "fam-b%2Faime-2025": evalEntry("fam-b%2Faime-2025", [metricEntry({ scores: [ownRow(11.7)] })]),
       }),
     })
-    expect(rows).toHaveLength(1)
-    expect(rows[0].canonicalKey).toBe("aime")
+    expect(rows.map((r) => r.canonicalKey).sort()).toEqual(["aime", "aime-2025"])
+  })
+
+  it("collapses index entries that resolve to the very same readings onto the shorter key", () => {
+    const listing = [
+      { family: "fam-a", evalIds: ["fam-a%2Faime"] },
+      { family: "fam-b", evalIds: ["fam-b%2Faime"] },
+    ]
+    const rows = build({
+      benchmarkIndex: [indexEntry("aime-2025", "AIME 2025", listing), indexEntry("aime", "AIME", listing)],
+      comparisonIndex: comparisonIndexOf({
+        "fam-a%2Faime": evalEntry("fam-a%2Faime", [metricEntry({ scores: [ownRow(12.9)] })]),
+        "fam-b%2Faime": evalEntry("fam-b%2Faime", [metricEntry({ scores: [ownRow(11.7)] })]),
+      }),
+    })
+    expect(rows.map((r) => r.canonicalKey)).toEqual(["aime"])
   })
 
   it("does not collapse unrelated single-source rows with coincidentally equal scores", () => {

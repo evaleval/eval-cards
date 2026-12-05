@@ -2443,6 +2443,7 @@ export function buildBenchmarkGroups(
 export function buildOverlapSummaryInputs(benchmarkGroups: BenchmarkGroup[]) {
   const leadReadings = new Map<string, OverlapLeadReading>()
   const candidates: OverlapSummaryCandidate[] = []
+  const evalCandidates: OverlapSummaryCandidate[] = []
   const joinRows: OverlapSummaryJoinRow[] = []
   for (const group of benchmarkGroups) {
     const ids: string[] = []
@@ -2474,21 +2475,38 @@ export function buildOverlapSummaryInputs(benchmarkGroups: BenchmarkGroup[]) {
     const { headline } = group
     const shown = headline.kind === "own" ? headline.reading : headline.parts[0]
     if (!shown) continue
-    const gc = shown.result.generation_config ?? shown.evaluation.generation_config
-    const source = {
+    const sourceOf = (evaluation: BenchmarkEvaluation) => ({
       groupKey: group.key,
       displayName: group.title,
       evalSummaryIds: ids,
       familyKey:
-        shown.evaluation.family_id ??
-        shown.evaluation.source_metadata.source_organization_name ??
+        evaluation.composite_slug ??
+        evaluation.source_metadata.source_organization_name ??
         "source",
       familyName:
-        shown.evaluation.benchmark_family_name ||
-        getOrganizationDisplayName(shown.evaluation.source_metadata.source_organization_name),
-      collectionId: shown.evaluation.collection_id ?? null,
-      protocolCondition: shown.evaluation.protocol_condition ?? null,
-      studyFamilyKey: shown.evaluation.composite_slug ?? null,
+        evaluation.source_metadata.source_organization_name ||
+        getOrganizationDisplayName(evaluation.source_metadata.source_name),
+      collectionId: evaluation.collection_id ?? null,
+      protocolCondition: evaluation.protocol_condition ?? null,
+      studyFamilyKey: evaluation.composite_slug ?? null,
+    })
+    const readingOf = ({ result, evaluation }: BenchmarkVariant) => {
+      const gc = result.generation_config ?? evaluation.generation_config
+      return {
+        evalSummaryId: evaluation.eval_summary_id ?? "",
+        score: result.score_details.score,
+        unit: result.metric_config.unit ?? null,
+        ...(isStatedUnitlessReading(result, evaluation) ? { statedUnitless: true } : {}),
+        metricSummaryId: result.metric_summary_id ?? "",
+        metricName: getResultMetricName(result),
+        metricKey: result.metric_key ?? null,
+        lowerIsBetter: Boolean(result.metric_config.lower_is_better),
+        split: result.split ?? null,
+        rank: readingRank(result),
+        temperature: gc?.generation_args?.temperature ?? null,
+        maxTokens: gc?.generation_args?.max_tokens ?? null,
+        annotations: result.evalcards?.annotations ?? null,
+      }
     }
     const parts = headline.parts.map((variant) => ({
       evalSummaryId: variant.evaluation.eval_summary_id ?? "",
@@ -2502,42 +2520,49 @@ export function buildOverlapSummaryInputs(benchmarkGroups: BenchmarkGroup[]) {
       rank: readingRank(variant.result),
     }))
     if (headline.kind === "own") {
-      const { result, evaluation } = headline.reading
       candidates.push({
-        ...source,
-        score: result.score_details.score,
-        unit: result.metric_config.unit ?? null,
-        ...(isStatedUnitlessReading(result, evaluation) ? { statedUnitless: true } : {}),
-        metricSummaryId: result.metric_summary_id ?? "",
-        metricName: getResultMetricName(result),
-        metricKey: result.metric_key ?? null,
-        lowerIsBetter: Boolean(result.metric_config.lower_is_better),
-        split: result.split ?? null,
-        rank: readingRank(result),
-        temperature: gc?.generation_args?.temperature ?? null,
-        maxTokens: gc?.generation_args?.max_tokens ?? null,
-        annotations: result.evalcards?.annotations ?? null,
+        ...sourceOf(shown.evaluation),
+        ...readingOf(headline.reading),
+        groupKey: shown.evaluation.benchmark_id ?? group.key,
+        rowKey: group.key,
         ...(parts.length > 0 ? { ownEvalParts: parts } : {}),
       })
-      continue
+    } else {
+      const mean = headline.kind === "parts-mean"
+      candidates.push({
+        ...sourceOf(shown.evaluation),
+        score: mean ? headline.mean : Number.NaN,
+        unit: mean ? headline.unit : null,
+        metricSummaryId: "",
+        metricName: Array.from(new Set(parts.map((part) => part.metricName))).join(", "),
+        metricKey: mean ? (shown.result.metric_key ?? null) : null,
+        lowerIsBetter: mean && Boolean(shown.result.metric_config.lower_is_better),
+        split: null,
+        temperature: null,
+        maxTokens: null,
+        annotations: null,
+        parts,
+      })
     }
-    const mean = headline.kind === "parts-mean"
-    candidates.push({
-      ...source,
-      score: mean ? headline.mean : Number.NaN,
-      unit: mean ? headline.unit : null,
-      metricSummaryId: "",
-      metricName: Array.from(new Set(parts.map((part) => part.metricName))).join(", "),
-      metricKey: mean ? (shown.result.metric_key ?? null) : null,
-      lowerIsBetter: mean && Boolean(shown.result.metric_config.lower_is_better),
-      split: null,
-      temperature: null,
-      maxTokens: null,
-      annotations: null,
-      parts,
-    })
+    // Every other evaluation of the group is a source reading of its own: its lead reading,
+    // under its own benchmark.
+    const shownIds = new Set([headline.kind === "own" ? headline.reading.evaluation.eval_summary_id : undefined])
+    for (const variant of group.variants) {
+      const id = variant.evaluation.eval_summary_id
+      if (!id || shownIds.has(id) || !variant.result.is_lead_metric) continue
+      if (!Number.isFinite(variant.result.score_details.score)) continue
+      shownIds.add(id)
+      evalCandidates.push({
+        ...sourceOf(variant.evaluation),
+        ...readingOf(variant),
+        groupKey: variant.evaluation.benchmark_id ?? group.key,
+        rowKey: id,
+        displayName: variant.evaluation.display_name || group.title,
+        evalSummaryIds: [id],
+      })
+    }
   }
-  return { leadReadings, candidates, joinRows }
+  return { leadReadings, candidates: [...candidates, ...evalCandidates], joinRows }
 }
 
 function getEvaluationVariantLabel(evaluation: BenchmarkEvaluation) {

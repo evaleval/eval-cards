@@ -153,7 +153,12 @@ export interface OverlapSummaryJoinRow {
 export interface OverlapSummaryCandidate {
   groupKey: string
   displayName: string
+  /** Every eval of the group, to tell which are already shown. */
   evalSummaryIds: string[]
+  /** The eval whose reading `score` is; absent on parts. */
+  evalSummaryId?: string
+  /** Row key when the candidate is one of several rows of its group. */
+  rowKey?: string
   familyKey: string
   familyName: string
   /** NaN for parts that are not averageable. */
@@ -473,10 +478,6 @@ export function buildOverlapRows(input: BuildOverlapRowsInput): OverlapRow[] {
   }
 
   const out: OverlapRow[] = []
-  // Eval ids whose llm-stats copy the aggregator dedup dropped: the copy is
-  // accounted for by the row that dropped it, so the summary merge below
-  // must not bring it back as a row of its own.
-  const droppedAggregatorEvalIds = new Set<string>()
 
   if (benchmarkIndex && comparisonIndex) {
     // `by_model` is an optional acceleration: lookups must keep working off
@@ -521,10 +522,9 @@ export function buildOverlapRows(input: BuildOverlapRowsInput): OverlapRow[] {
     }
 
     for (const entry of benchmarkIndex) {
-      const bestPerFamily = new Map<string, OverlapAppearance>()
+      const sourceReadings: OverlapAppearance[] = []
       for (const appearance of entry.appearances ?? []) {
         const familyKey = appearance.family_key
-        if (bestPerFamily.has(familyKey)) continue
         const familyName = familyDisplayByKey.get(familyKey) ?? familyKey
         // The model's lead reading on each of the appearance's evals.
         const found: Array<{ evalId: string; appearance: OverlapAppearance; benchmarkId: string | null; parentId: string | null; displayName: string; rank: OverlapLeadReading["rank"] }> = []
@@ -607,19 +607,20 @@ export function buildOverlapRows(input: BuildOverlapRowsInput): OverlapRow[] {
           ...(m.appearance.statedUnitless ? { statedUnitless: true } : {}),
           rank: m.rank,
         })
+        // Another eval of the benchmark itself is a source reading of its own; an eval of
+        // another benchmark has its row there.
+        const members = own ? [] : parts.length > 0 ? parts : found.length > 1 ? found : []
         if (own) {
-          bestPerFamily.set(
-            familyKey,
+          sourceReadings.push(
             parts.length > 0 ? { ...own.appearance, ownEvalParts: withDisplay(parts.map(partOf)) } : own.appearance,
           )
-        } else if (parts.length === 0 && found.length === 1) {
-          bestPerFamily.set(familyKey, found[0].appearance)
+        } else if (members.length === 0) {
+          sourceReadings.push(found[0].appearance)
         } else {
-          const members = parts.length > 0 ? parts : found
           const first = members[0].appearance
           const shared = <K extends "temperature" | "maxTokens">(key: K) =>
             members.every((m) => m.appearance[key] === first[key]) ? first[key] : null
-          bestPerFamily.set(familyKey, {
+          sourceReadings.push({
             ...first,
             temperature: shared("temperature"),
             maxTokens: shared("maxTokens"),
@@ -637,47 +638,19 @@ export function buildOverlapRows(input: BuildOverlapRowsInput): OverlapRow[] {
             ),
           })
         }
+        for (const f of found) {
+          if (f !== own && f.benchmarkId === entry.key && !members.includes(f)) sourceReadings.push(f.appearance)
+        }
       }
-      // Two-stage dedup:
-      //   1. Drop duplicate constituent_evaluation_ids — benchmark_index can list
-      //      the same eval under multiple family_keys (e.g.
-      //      `artificial-analysis-llms/mmlu-pro` is listed under both
-      //      `artificial-analysis` and `mmlu`), but that's the same
-      //      observation, not two independent reports.
-      //   2. Aggregator-only score dedup — llm-stats republishes
-      //      canonical sources' numbers, so when its score byte-equals
-      //      an independent evaluator's on the same metric, split and
-      //      unit we drop the llm-stats copy. Two independent evaluators that happen to
-      //      arrive at the same number are KEPT — confirming signal, not
-      //      duplicate data.
-      const allRaw = Array.from(bestPerFamily.values())
-      const isAggregator = (familyKey: string) => familyKey === "llm-stats"
+      // benchmark_index can list the same eval under several family_keys (e.g.
+      // `artificial-analysis-llms/mmlu-pro` under both `artificial-analysis` and
+      // `mmlu`): that is one observation, kept once.
       const seenEvalIds = new Set<string>()
-      const distinctByEvalId: OverlapAppearance[] = []
-      for (const c of allRaw) {
+      const collected: OverlapAppearance[] = []
+      for (const c of sourceReadings) {
         const id = c.parts ? `parts:${c.parts.map((p) => p.evalSummaryId).join(",")}` : c.evalSummaryId
         if (seenEvalIds.has(id)) continue
         seenEvalIds.add(id)
-        distinctByEvalId.push(c)
-      }
-      // Process non-aggregators first so their scores populate the
-      // seen-set before any llm-stats appearance gets a chance to claim
-      // the score.
-      distinctByEvalId.sort((a, b) => {
-        const aAgg = isAggregator(a.familyKey) ? 1 : 0
-        const bAgg = isAggregator(b.familyKey) ? 1 : 0
-        return aAgg - bAgg
-      })
-      const seenScores = new Set<string>()
-      const collected: OverlapAppearance[] = []
-      for (const c of distinctByEvalId) {
-        // The same measurement: one metric, split, unit and value.
-        const scoreKey = JSON.stringify([c.metricKey, c.split, (c.unit ?? "").trim().toLowerCase(), c.score])
-        if (!c.parts && isAggregator(c.familyKey) && seenScores.has(scoreKey)) {
-          droppedAggregatorEvalIds.add(c.evalSummaryId)
-          continue
-        }
-        if (!c.parts) seenScores.add(scoreKey)
         collected.push(c)
       }
       if (collected.length < 1) continue
@@ -694,11 +667,15 @@ export function buildOverlapRows(input: BuildOverlapRowsInput): OverlapRow[] {
         if (home) home.push(c)
         else measurements.push([c])
       }
+      const rowKeys = new Set<string>()
       for (const m of measurements) {
         const named = measurements.length > 1
+        let rowKey = named ? `${entry.key}::${m[0].familyKey}` : entry.key
+        if (rowKeys.has(rowKey)) rowKey = `${rowKey}::${m[0].evalSummaryId || m[0].parts?.[0]?.evalSummaryId}`
+        rowKeys.add(rowKey)
         out.push(
           overlapRowFrom(
-            named ? `${entry.key}::${m[0].familyKey}` : entry.key,
+            rowKey,
             entry.key,
             named ? `${entry.display_name} · ${m[0].metricName}` : entry.display_name,
             m,
@@ -708,11 +685,11 @@ export function buildOverlapRows(input: BuildOverlapRowsInput): OverlapRow[] {
     }
   }
 
-  // Merge population (b): benchmark groups with no benchmark_index entry.
-  // Dedup key is eval_summary_id — a candidate is skipped when ANY of its
-  // variant ids is already represented (group keys can be synthesized parent
-  // ids for slice-folded groups, so they aren't reliable here).
-  const representedEvalIds = new Set<string>(droppedAggregatorEvalIds)
+  // Merge population (b): source readings no benchmark_index row carries. The
+  // key is eval_summary_id: a candidate is skipped when the reading it shows
+  // (its eval, or any of its parts) is already represented. Group keys can be
+  // synthesized parent ids for slice-folded groups, so they aren't reliable here.
+  const representedEvalIds = new Set<string>()
   for (const row of out) {
     for (const a of row.appearances) {
       if (a.evalSummaryId) representedEvalIds.add(a.evalSummaryId)
@@ -721,18 +698,18 @@ export function buildOverlapRows(input: BuildOverlapRowsInput): OverlapRow[] {
   }
   for (const c of summaryCandidates) {
     if (!c.parts && !Number.isFinite(c.score)) continue
-    const ids = c.evalSummaryIds.filter(Boolean)
-    if (ids.some((id) => representedEvalIds.has(id))) continue
-    for (const id of ids) representedEvalIds.add(id)
+    const ids = [c.evalSummaryId, ...(c.parts ?? []).map((p) => p.evalSummaryId)].filter((id): id is string => Boolean(id))
+    if (ids.length === 0 || ids.some((id) => representedEvalIds.has(id))) continue
+    for (const id of [...ids, ...(c.ownEvalParts ?? []).map((p) => p.evalSummaryId)]) representedEvalIds.add(id)
     const partsFields = c.parts
       ? { evalSummaryId: "", parts: withDisplay(c.parts) }
       : {
-          evalSummaryId: ids[0] ?? "",
+          evalSummaryId: c.evalSummaryId ?? "",
           ...(c.ownEvalParts?.length ? { ownEvalParts: withDisplay(c.ownEvalParts) } : {}),
         }
     const statedUnitless = Boolean(c.statedUnitless && !c.unit)
     out.push(
-      overlapRowFrom(c.groupKey, c.groupKey, c.displayName, [
+      overlapRowFrom(c.rowKey ?? c.groupKey, c.groupKey, c.displayName, [
         {
           familyKey: c.familyKey,
           familyName: c.familyName,
@@ -780,20 +757,15 @@ export function buildOverlapRows(input: BuildOverlapRowsInput): OverlapRow[] {
       !multiRowEvalIds.has(row.appearances[0]?.evalSummaryId ?? ""),
   )
 
-  // Row-level dedup: when two benchmark_index entries resolve to the
-  // exact same set of (familyKey, score) appearances, they're aliases
-  // of the same canonical (e.g. AIME vs aime-2025 both resolving to
-  // {Vals.ai 12.9%, Artificial Analysis 11.7%}). Collapse to one row.
-  // Tie-break on the shorter / cleaner canonical key — the longer
-  // alias is usually the year-suffixed or otherwise-disambiguated
-  // variant. Single-appearance rows are exempt from the score
-  // signature (two unrelated benchmarks from the same family can land
-  // on the same number); they collapse only when they point at the
-  // very same eval, or the very same parts.
+  // Row-level dedup: two benchmark_index entries that resolve to the very
+  // same readings (the same evals and metrics, or the same parts) are
+  // aliases of one row (e.g. AIME and aime-2025 listing the same evals).
+  // Tie-break on the shorter / cleaner canonical key: the longer alias is
+  // usually the year-suffixed or otherwise-disambiguated variant.
   const dedupSig = (row: OverlapRow) => {
     if (row.appearances.length >= 2) {
       return row.appearances
-        .map((a) => `${a.familyKey}::${a.score.toFixed(8)}`)
+        .map((a) => `${a.evalSummaryId || a.parts?.map((p) => p.evalSummaryId).join(",")}::${a.metricSummaryId}`)
         .sort()
         .join("|")
     }
