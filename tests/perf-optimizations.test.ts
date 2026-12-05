@@ -198,7 +198,7 @@ describe("dashboard-data-client in-memory promise/TTL cache", () => {
 
   it("deduplicates concurrent and repeat index/detail fetches and retries after errors", async () => {
     const fetchMock = vi.fn().mockImplementation(async (url: string) => {
-      if (url === "/api/model-cards-lite") {
+      if (url === "/api/model-cards-lite/v2") {
         return new Response(JSON.stringify({ models: [{ id: "m1" }], benchmark_names: [] }), { status: 200 })
       }
       if (url === "/api/benchmark-index") {
@@ -662,6 +662,7 @@ describe("v2 view-data perf optimizations (lite models, developer aliases, evalu
     const modelSummaryRoute = await import("@/app/api/model-summary/route")
     const evalSummaryRoute = await import("@/app/api/eval-summary/route")
     const modelCardsLiteRoute = await import("@/app/api/model-cards-lite/route")
+    const modelCardsLiteV2Route = await import("@/app/api/model-cards-lite/v2/route")
 
     // 1. Slim getModelCardsLite()
     const lite = await viewData.getModelCardsLite()
@@ -683,8 +684,16 @@ describe("v2 view-data perf optimizations (lite models, developer aliases, evalu
     expect(lite[0].eval_libraries).toBeUndefined()
     expect(lite[0].score_summary).toBeUndefined()
 
-    const liteRes = await modelCardsLiteRoute.GET(
-      new Request("http://localhost/api/model-cards-lite", { headers: { "accept-encoding": "gzip" } }),
+    const liteRows = await decodeResponseJson<Array<Record<string, unknown>>>(
+      await modelCardsLiteRoute.GET(
+        new Request("http://localhost/api/model-cards-lite", { headers: { "accept-encoding": "gzip" } }),
+      ),
+    )
+    expect(liteRows.map((m) => m.route_id)).toEqual(lite.map((m) => m.route_id))
+    expect(liteRows.some((m) => "benchmark_names" in m || "benchmark_ids" in m)).toBe(false)
+
+    const liteRes = await modelCardsLiteV2Route.GET(
+      new Request("http://localhost/api/model-cards-lite/v2", { headers: { "accept-encoding": "gzip" } }),
     )
     const litePayload = await decodeResponseJson<{
       models: Array<Record<string, unknown> & { benchmark_ids: number[] }>

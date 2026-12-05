@@ -5,7 +5,7 @@ const RETRY_DELAY_MS = 1000
 const MAX_READY_ATTEMPTS = 60
 
 const ENDPOINTS = [
-  "/api/model-cards-lite",
+  "/api/model-cards-lite/v2",
   "/api/eval-list-lite",
   "/api/benchmark-index",
   "/api/benchmark-metadata",

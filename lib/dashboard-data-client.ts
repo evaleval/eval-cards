@@ -138,8 +138,8 @@ async function fetchJson<T>(input: string, init?: RequestInit): Promise<T> {
 }
 
 export function fetchModelCards() {
-  return getCachedOrFetch(indexCache, "model-cards-lite", INDEX_CACHE_TTL_MS, () =>
-    fetchJson<ModelCardsLitePayload>("/api/model-cards-lite"),
+  return getCachedOrFetch(indexCache, "model-cards-lite-v2", INDEX_CACHE_TTL_MS, () =>
+    fetchJson<ModelCardsLitePayload>("/api/model-cards-lite/v2"),
   )
 }
 
