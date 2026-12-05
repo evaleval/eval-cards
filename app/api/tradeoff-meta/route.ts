@@ -500,7 +500,7 @@ async function buildTradeoffMeta(): Promise<TradeoffMetaPayload> {
   // 6. Reproducibility gap strip payload from headline.json
   const overallRepro = buildReproducibilitySlice(headline.reproducibility?.overall)
   const byCategoryRepro: Record<string, ReproducibilitySlice> = {}
-  for (const [cat, block] of Object.entries(headline.reproducibility?.by_category ?? {})) {
+  for (const [cat, block] of Object.entries(headline.reproducibility?.by_tag ?? {})) {
     byCategoryRepro[cat] = buildReproducibilitySlice(block)
   }
 

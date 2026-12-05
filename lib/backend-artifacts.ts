@@ -213,7 +213,7 @@ export interface SignalSummaries {
 export interface CorpusAggregates {
   generated_at: string
   signal_version: string
-  stratification_dimensions: ["category"]
+  stratification_dimensions: ["tag"]
   reproducibility: Stratified<ReproducibilityCorpusBlock>
   /** In item order. */
   setup_items?: SetupItemFields[]
@@ -247,7 +247,7 @@ export interface DeveloperListEntry {
 
 export interface Stratified<T> {
   overall: T
-  by_category: Record<string, T>
+  by_tag: Record<string, T>
 }
 
 export interface ReproducibilityCorpusBlock {

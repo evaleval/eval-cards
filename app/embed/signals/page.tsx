@@ -94,16 +94,16 @@ function EmbedCorpusSignalsInner() {
   const cards = useMemo(() => {
     if (!aggregates) return []
     const repro =
-      (category ? aggregates.reproducibility?.by_category?.[category] : null) ??
+      (category ? aggregates.reproducibility?.by_tag?.[category] : null) ??
       aggregates.reproducibility?.overall
     const comp =
-      (category ? aggregates.completeness?.by_category?.[category] : null) ??
+      (category ? aggregates.completeness?.by_tag?.[category] : null) ??
       aggregates.completeness?.overall
     const prov =
-      (category ? aggregates.provenance?.by_category?.[category] : null) ??
+      (category ? aggregates.provenance?.by_tag?.[category] : null) ??
       aggregates.provenance?.overall
     const cmp =
-      (category ? aggregates.comparability?.by_category?.[category] : null) ??
+      (category ? aggregates.comparability?.by_tag?.[category] : null) ??
       aggregates.comparability?.overall
 
     const reproDoc =

@@ -1101,10 +1101,10 @@ async function writeSyntheticStageJSnapshot(
     JSON.stringify({
       generated_at: "2026-05-03T00:00:00Z",
       signal_version: "1.0",
-      stratification_dimensions: ["category"],
+      stratification_dimensions: ["tag"],
       reproducibility: {
         overall: reproducibilityBlock,
-        by_category: { Reasoning: reproducibilityBlock },
+        by_tag: { reasoning: reproducibilityBlock },
       },
       ...(includeReproducibilityEvidence
         ? {
@@ -1116,15 +1116,15 @@ async function writeSyntheticStageJSnapshot(
         : {}),
       completeness: {
         overall: completenessBlock,
-        by_category: { Reasoning: completenessBlock },
+        by_tag: { reasoning: completenessBlock },
       },
       provenance: {
         overall: provenanceBlock,
-        by_category: { Reasoning: provenanceBlock },
+        by_tag: { reasoning: provenanceBlock },
       },
       comparability: {
         overall: comparabilityBlock,
-        by_category: { Reasoning: comparabilityBlock },
+        by_tag: { reasoning: comparabilityBlock },
       },
       developers: [
         {
@@ -1231,7 +1231,7 @@ describe("Stage J view-layer backend", () => {
         groups_with_variant_check: 1,
         variant_divergent_count: 0,
       })
-      expect(aggregates?.comparability.by_category.Reasoning).toBeDefined()
+      expect(aggregates?.comparability.by_tag.reasoning).toBeDefined()
     } finally {
       if (previousBackend == null) {
         delete process.env.DATA_BACKEND
