@@ -317,6 +317,16 @@ function encodeBenchmarkPath(id: string): string {
   return encodeURIComponent(id).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
 }
 
+/** The eval that speaks for a benchmark: most models, then eval id, so a
+ *  tie is broken the same way here, in the scoped fallback and in SQL
+ *  (`LARGEST_EVAL_METRIC` in lib/view-data.ts). */
+export function largestEvalFirst(
+  a: { models_count: number; evaluation_id: string },
+  b: { models_count: number; evaluation_id: string },
+): number {
+  return b.models_count - a.models_count || (a.evaluation_id < b.evaluation_id ? -1 : a.evaluation_id > b.evaluation_id ? 1 : 0)
+}
+
 export function buildBenchmarkIndex(input: {
   asOf: string | null
   evals: BenchmarkIndexEvalRow[]
@@ -346,7 +356,7 @@ export function buildBenchmarkIndex(input: {
   for (const [id, rows] of groups) {
     // The source with the most models speaks for the benchmark where
     // nothing more canonical does.
-    const bySize = [...rows].sort((a, b) => b.models_count - a.models_count)
+    const bySize = [...rows].sort(largestEvalFirst)
     const lead = bySize[0]
     const merged = mergedById.get(id)
     const agg = resultsById.get(id)

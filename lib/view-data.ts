@@ -17,7 +17,7 @@ import {
   WAREHOUSE_UNBOUNDED_UNITS,
 } from "@/lib/metric-scales"
 import { readingUnit } from "@/lib/headline-readings"
-import { buildBenchmarkIndex, type BenchmarkIndexPayload } from "@/lib/benchmark-index"
+import { buildBenchmarkIndex, largestEvalFirst, type BenchmarkIndexPayload } from "@/lib/benchmark-index"
 import { isExcludedSource } from "@/lib/excluded-sources"
 import { CARD_SIZE_SQL } from "@/lib/test-set-size"
 import {
@@ -3079,6 +3079,9 @@ export async function getEvaluatorBenchmarkIndex(evaluator: string): Promise<Ben
   }
 }
 
+/** The SQL form of `largestEvalFirst`: a benchmark's largest eval's metric. */
+const LARGEST_EVAL_METRIC = "first(e.primary_metric_id ORDER BY e.models_count DESC, e.evaluation_id)"
+
 async function loadBenchmarkIndex(evaluator?: string): Promise<BenchmarkIndexPayload> {
   const hasMerged = await hasMergedEvalsView()
   const scopeParams = evaluator == null ? [] : [evaluator]
@@ -3192,8 +3195,8 @@ async function loadBenchmarkIndex(evaluator?: string): Promise<BenchmarkIndexPay
   const reading = caps.canonicalScale ? "COALESCE(r.score_canonical, r.score)" : "r.score"
   const useMerged = hasMerged && evaluator == null
   const leadMetric = useMerged
-    ? `COALESCE(any_value(m.preferred_metric_id), arg_max(e.primary_metric_id, e.models_count))`
-    : `arg_max(e.primary_metric_id, e.models_count)`
+    ? `COALESCE(any_value(m.preferred_metric_id), ${LARGEST_EVAL_METRIC})`
+    : LARGEST_EVAL_METRIC
   const saturationRows = await readRows<Row>(
     `WITH lead AS (
        SELECT e.benchmark_id, ${leadMetric} AS metric
@@ -3271,17 +3274,23 @@ async function loadBenchmarkIndex(evaluator?: string): Promise<BenchmarkIndexPay
     /(latency|ttft|time[_ -]?to[_ -]?first|tokens?[_ -]?per[_ -]?second|tok\/s|throughput|duration|(?:^|[^a-z])(?:ms|seconds?)(?:[^a-z]|$))/i
 
   // An org's own index takes its fallback top score only from evals that
-  // lead with the metric its label names (its largest eval's, as in
-  // buildBenchmarkIndex), never from another metric.
-  const ownLeadMetric = new Map<string, { models: number; metric: string }>()
+  // lead with the metric its label names (its largest eval's, the one
+  // buildBenchmarkIndex and the saturation lead pick), never another metric.
+  const ownLeadMetric = new Map<string, string>()
   if (evaluator != null) {
+    const largest = new Map<string, { models_count: number; evaluation_id: string; metric: string }>()
     for (const row of evalRows) {
       if (row.is_slice) continue
       const id = asString(row.benchmark_id)
-      const models = asNumber(row.models_count)
-      const cur = ownLeadMetric.get(id)
-      if (!cur || models > cur.models) ownLeadMetric.set(id, { models, metric: asString(row.primary_metric_id) })
+      const candidate = {
+        models_count: asNumber(row.models_count),
+        evaluation_id: asString(row.evaluation_id),
+        metric: asString(row.primary_metric_id),
+      }
+      const cur = largest.get(id)
+      if (!cur || largestEvalFirst(candidate, cur) < 0) largest.set(id, candidate)
     }
+    for (const [id, row] of largest) ownLeadMetric.set(id, row.metric)
   }
 
   const extraByBenchmark = new Map<
@@ -3329,7 +3338,7 @@ async function loadBenchmarkIndex(evaluator?: string): Promise<BenchmarkIndexPay
     const lowerIsBetter = Boolean(row.metric_lower_is_better)
     const rawTop = optionalNumber(row.top_score)
     if (
-      (evaluator == null || asString(row.primary_metric_id) === ownLeadMetric.get(id)?.metric) &&
+      (evaluator == null || asString(row.primary_metric_id) === ownLeadMetric.get(id)) &&
       minScore === 0 &&
       maxScore === 1 &&
       !lowerIsBetter &&
@@ -3562,8 +3571,8 @@ function comparableReadingsSql(caps: EvalResultsViewCapabilities, hasMerged: boo
   const metricKey = caps.canonicalScale ? "COALESCE(r.metric_id_effective, r.metric_id)" : "r.metric_id"
   const unitScore = comparableUnitScoreSql(score, metricKey)
   const leadMetric = hasMerged
-    ? "COALESCE(any_value(m.preferred_metric_id), arg_max(e.primary_metric_id, e.models_count))"
-    : "arg_max(e.primary_metric_id, e.models_count)"
+    ? `COALESCE(any_value(m.preferred_metric_id), ${LARGEST_EVAL_METRIC})`
+    : LARGEST_EVAL_METRIC
   return `
     SELECT benchmark_id, model_key, model, developer, open_weights,
            released, evaluated, relationship, source, s
