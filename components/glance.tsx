@@ -58,7 +58,9 @@ function setBoundedCache<T>(map: Map<string, T>, key: string, value: T) {
   }
 }
 
-export function fetchGlanceCached<T>(url: string): Promise<T | null> {
+/** Resolves to the payload (null when the route answers null); rejects on an
+ *  HTTP or network failure, which is not cached so the next caller retries. */
+function fetchGlance<T>(url: string): Promise<T | null> {
   if (resolvedGlanceCache.has(url)) {
     return Promise.resolve(resolvedGlanceCache.get(url) as T | null)
   }
@@ -67,18 +69,23 @@ export function fetchGlanceCached<T>(url: string): Promise<T | null> {
     return existing as Promise<T | null>
   }
   const promise = fetch(url)
-    .then((r) => (r.ok ? r.json() : null))
+    .then((r) => {
+      if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`)
+      return r.json()
+    })
     .then((payload) => {
       setBoundedCache(resolvedGlanceCache, url, payload)
-      inflightGlanceCache.delete(url)
       return payload as T | null
     })
-    .catch(() => {
+    .finally(() => {
       inflightGlanceCache.delete(url)
-      return null
     })
   inflightGlanceCache.set(url, promise)
   return promise
+}
+
+export function fetchGlanceCached<T>(url: string): Promise<T | null> {
+  return fetchGlance<T>(url).catch(() => null)
 }
 
 export function fetchModelGlanceCached(routeId: string): Promise<ModelGlance | null> {
@@ -89,29 +96,36 @@ export function fetchBenchmarkGlanceCached(benchmarkId: string): Promise<Benchma
   return fetchGlanceCached<BenchmarkGlance>(`/api/benchmark-glance?id=${encodeURIComponent(benchmarkId)}`)
 }
 
-function useGlance<T>(url: string | null): T | null {
-  const [data, setData] = useState<T | null>(() =>
-    url && resolvedGlanceCache.has(url) ? (resolvedGlanceCache.get(url) as T | null) : null,
-  )
+type GlanceStatus = "idle" | "pending" | "loaded" | "failed"
+
+function useGlanceState<T>(url: string | null): { data: T | null; status: GlanceStatus } {
+  const cachedState = (u: string | null) =>
+    u && resolvedGlanceCache.has(u)
+      ? { url: u, data: resolvedGlanceCache.get(u) as T | null, status: "loaded" as GlanceStatus }
+      : { url: u, data: null, status: (u ? "pending" : "idle") as GlanceStatus }
+  const [state, setState] = useState(() => cachedState(url))
   useEffect(() => {
-    if (!url) {
-      setData(null)
-      return
-    }
-    if (resolvedGlanceCache.has(url)) {
-      setData(resolvedGlanceCache.get(url) as T | null)
-      return
-    }
-    setData(null)
+    const initial = cachedState(url)
+    setState(initial)
+    if (!url || initial.status === "loaded") return
     let active = true
-    fetchGlanceCached<T>(url).then((payload) => {
-      if (active) setData(payload)
-    })
+    fetchGlance<T>(url).then(
+      (payload) => {
+        if (active) setState({ url, data: payload, status: "loaded" })
+      },
+      () => {
+        if (active) setState({ url, data: null, status: "failed" })
+      },
+    )
     return () => {
       active = false
     }
   }, [url])
-  return data
+  return state.url === url ? { data: state.data, status: state.status } : cachedState(url)
+}
+
+function useGlance<T>(url: string | null): T | null {
+  return useGlanceState<T>(url).data
 }
 
 export function readStyleFromUrl(fallback: "beeswarm" | "histogram"): "beeswarm" | "histogram" {
@@ -205,17 +219,19 @@ export function BenchmarkGlanceBand({
   initialField?: BenchmarkField | null
 }) {
   const router = useRouter()
-  const fetchedGlance = useGlance<BenchmarkGlance>(
+  const fetchedGlance = useGlanceState<BenchmarkGlance>(
     !initialGlance && benchmarkId ? `/api/benchmark-glance?id=${encodeURIComponent(benchmarkId)}` : null,
   )
-  const g = initialGlance ?? fetchedGlance
+  const g = initialGlance ?? fetchedGlance.data
   // One fetch feeds both charts: every model's score and date.
-  const fetchedField = useGlance<BenchmarkField>(
+  const fetchedField = useGlanceState<BenchmarkField>(
     !initialField && benchmarkId
       ? `/api/benchmark-field?id=${encodeURIComponent(benchmarkId)}${metric ? `&metric=${encodeURIComponent(metric)}` : ""}`
       : null,
   )
-  const field = initialField ?? fetchedField
+  const field: FieldState = initialField
+    ? { data: initialField, status: "loaded" }
+    : fetchedField
   const [distStyle, setDistStyle] = useState<"beeswarm" | "histogram">(defaultDistributionStyle)
   useEffect(() => {
     const fromUrl = readStyleFromUrl(defaultDistributionStyle)
@@ -225,7 +241,11 @@ export function BenchmarkGlanceBand({
   if (!benchmarkId) return null
   // A placeholder holds the band's place while it loads, so a slow first
   // request reads as loading rather than as a page with no summary.
-  if (!g) return <section className="glance glance-pending" aria-busy="true" aria-label="At a glance" />
+  if (!g) {
+    return fetchedGlance.status === "pending" ? (
+      <section className="glance glance-pending" aria-busy="true" aria-label="At a glance" />
+    ) : null
+  }
   const { leader, runnerUp } = selectGlanceHeadline(g.top)
   const newestModelName = g.newestModelName ?? undefined
   const color = areaColor(g.area)
@@ -351,7 +371,7 @@ export function BenchmarkGlanceBand({
               embed ↗
             </a>
           </h3>
-          <FrontierChart field={field} color={color} />
+          <FrontierChart field={field.data} fieldStatus={field.status} color={color} />
         </div>
         <div>
           <h3 className="glance-h3">
@@ -387,7 +407,8 @@ export function BenchmarkGlanceBand({
             </span>
           </h3>
           <DistributionChart
-            field={field}
+            field={field.data}
+            fieldStatus={field.status}
             color={color}
             styleMode={distStyle}
             onSelectModel={(key) => router.push(`/models/${routeIdToPath(key)}`)}
@@ -436,7 +457,24 @@ const dayLabel = (value: string, kind: "release" | "run" | null) =>
  * best-score-so-far line stepped over them. The dots that set a record are
  * solid; hovering picks the nearest model, clicking opens its page.
  */
-function FrontierChart({ field, color }: { field: BenchmarkField | null; color: string }) {
+type FieldState = { data: BenchmarkField | null; status: GlanceStatus }
+
+/** The note a glance chart shows in place of a chart until it has points. */
+function fieldNote(status: GlanceStatus): string {
+  if (status === "failed") return "Could not load the scores for this chart."
+  if (status === "loaded") return "Nothing to chart: no model here has a score on a 0–100% scale where higher is better."
+  return "Loading…"
+}
+
+function FrontierChart({
+  field,
+  fieldStatus = "pending",
+  color,
+}: {
+  field: BenchmarkField | null
+  fieldStatus?: GlanceStatus
+  color: string
+}) {
   const router = useRouter()
   const [hover, setHover] = useState<number | null>(null)
   const points = useMemo(() => {
@@ -455,7 +493,7 @@ function FrontierChart({ field, color }: { field: BenchmarkField | null; color: 
       return { ...p, record, x: ((p.t - first) / span) * 100, y: 100 - p.score * 100 }
     })
   }, [field])
-  if (!field) return <p className="glance-note">Loading…</p>
+  if (!field) return <p className="glance-note">{fieldNote(fieldStatus)}</p>
   const undated = field.points.length - points.length
   if (points.length < 2 || points[0].t === points[points.length - 1].t) {
     return (
@@ -555,11 +593,13 @@ function FrontierChart({ field, color }: { field: BenchmarkField | null; color: 
  */
 export function DistributionChart({
   field,
+  fieldStatus = "pending",
   color,
   styleMode = "histogram",
   onSelectModel,
 }: {
   field: BenchmarkField | null
+  fieldStatus?: GlanceStatus
   color: string
   styleMode?: "beeswarm" | "histogram"
   onSelectModel?: (modelKey: string) => void
@@ -618,7 +658,7 @@ export function DistributionChart({
     return beeswarm(normXs, plotSize.w, Math.max(120, plotSize.h - 14), dotSize)
   }, [styleMode, density, shape, points, plotSize.w, plotSize.h])
 
-  if (!field) return <p className="glance-note">Loading…</p>
+  if (!field) return <p className="glance-note">{fieldNote(fieldStatus)}</p>
   if (!density || !shape) return <p className="glance-note">Too few models with a 0–100% score to chart.</p>
 
   const active = hover != null ? points[hover] : null
