@@ -436,7 +436,10 @@ async function buildTradeoffMeta(): Promise<TradeoffMetaPayload> {
             any_value(r.model_info.developer) AS developer,
             any_value(CAST(r.model_info.release_date AS VARCHAR)) AS release_date,
             any_value(r.model_info.open_weights) AS open_weights,
-            any_value(r.source_metadata.evaluator_relationship) AS relationship,
+            arg_max(
+              COALESCE(r.source_metadata.evaluator_relationship, ''),
+              [${scoreExpr}, ${relationshipRankExpr}]
+            ) AS relationship,
             MAX(${scoreExpr}) AS score
           FROM eval_results_view r
           JOIN lead_metrics lm
