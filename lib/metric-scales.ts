@@ -706,19 +706,21 @@ export function resolveMetricScale(query: MetricScaleQuery): CanonicalMetricScal
   const primaryMetricKey = metricIdKey || metricKeyNorm || metricNameKey
   const unitNorm = (query.unit ?? "").trim().toLowerCase()
   const { lo: obsLo, hi: obsHi } = observedRangeFrom(query)
+  // Layers 1 and 2 speak for a metric only where its own declaration does
+  // not fix another scale: declared bounds, or a fraction or percent unit, win.
+  const applies = (table: CanonicalMetricScale | undefined): table is CanonicalMetricScale =>
+    table != null && !declaresOtherScale(table, query, unitNorm)
 
   // Layer 1a: Explicit unbounded canonical metric id (always takes precedence over bogus [0, 1]).
   for (const key of [metricIdKey, metricKeyNorm, metricNameKey]) {
-    if (key && UNBOUNDED_METRIC_SCALES[key]) {
-      return UNBOUNDED_METRIC_SCALES[key]
-    }
+    const table = key ? UNBOUNDED_METRIC_SCALES[key] : undefined
+    if (applies(table)) return table
   }
 
   // Layer 1b: Explicit bounded canonical metric id (e.g. moralbench-human-weighted-score, AA index).
   for (const key of [metricIdKey, metricKeyNorm, metricNameKey]) {
-    if (key && BOUNDED_METRIC_SCALES[key]) {
-      return BOUNDED_METRIC_SCALES[key]
-    }
+    const table = key ? BOUNDED_METRIC_SCALES[key] : undefined
+    if (applies(table)) return table
   }
 
   // Layer 2: Authoritative benchmark-level scale (only when metric is catch-all `score`
@@ -731,7 +733,7 @@ export function resolveMetricScale(query: MetricScaleQuery): CanonicalMetricScal
 
   if (benchKey && allowBenchmarkScale) {
     const exact = BENCHMARK_METRIC_SCALES[benchKey]
-    if (exact) {
+    if (applies(exact)) {
       // Special guard for MT-Bench: if a source normalized to [0, 1] fraction (e.g. 0.0899..0.95),
       // don't force [1, 10] when every observed value is strictly <= 1.
       if (exact === MT_BENCH_1_10 && obsHi != null && obsHi <= 1.0001) {
@@ -741,12 +743,12 @@ export function resolveMetricScale(query: MetricScaleQuery): CanonicalMetricScal
     }
 
     const rawTotal = RAW_TOTAL_BENCHMARK_SCALES[benchKey]
-    if (rawTotal && obsHi != null && obsHi > 1.0001 && obsHi <= (rawTotal.max ?? Infinity) + 1e-6) {
+    if (applies(rawTotal) && obsHi != null && obsHi > 1.0001 && obsHi <= (rawTotal.max ?? Infinity) + 1e-6) {
       return rawTotal
     }
 
-    const prefixed = matchBenchmarkPrefixScale(benchKey)
-    if (prefixed) return prefixed
+    const prefixed = matchBenchmarkPrefixScale(benchKey) ?? undefined
+    if (applies(prefixed)) return prefixed
   }
 
   // Layer 3: Physical / unbounded units (seconds, ms, USD, tokens/sec, words, Elo).
@@ -850,6 +852,30 @@ export function resolveMetricScale(query: MetricScaleQuery): CanonicalMetricScal
   }
 
   return null
+}
+
+/**
+ * Whether a metric's own declaration fixes a scale other than `table`'s:
+ * declared bounds (an infinite one is an open side), else a unit that fixes
+ * the fraction or the percent scale.
+ */
+function declaresOtherScale(
+  table: CanonicalMetricScale,
+  query: MetricScaleQuery,
+  unitNorm: string,
+): boolean {
+  const { declaredMin: dMin, declaredMax: dMax } = query
+  const isInf = (v: number | null | undefined) => typeof v === "number" && Math.abs(v) === Infinity
+  const finite = (v: number | null | undefined): v is number => typeof v === "number" && Number.isFinite(v)
+  if (isInf(dMin) || isInf(dMax) || (finite(dMin) && finite(dMax) && dMax > dMin)) {
+    const side = (v: number | null | undefined) => (finite(v) ? v : null)
+    return side(dMin) !== table.min || side(dMax) !== table.max
+  }
+  if (unitNorm === "proportion") return !(table.min === 0 && table.max === 1)
+  if (isPercentUnit(unitNorm) || unitNorm === "percentage_points") {
+    return !(table.min === 0 && table.max === 100)
+  }
+  return false
 }
 
 /**
