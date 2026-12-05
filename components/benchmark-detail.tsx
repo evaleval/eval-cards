@@ -6657,7 +6657,7 @@ export function BenchmarkDetail({
           const readsLeadMetric = (r: (typeof visibleOverlapsRows)[number]) => {
             const leadMetric = metricToken(infoOf(r)?.metric)
             const lead = r.appearances[0]
-            return !leadMetric || metricToken(lead?.metricName) === leadMetric || metricToken(lead?.metricKey) === leadMetric
+            return Boolean(leadMetric) && (metricToken(lead?.metricName) === leadMetric || metricToken(lead?.metricKey) === leadMetric)
           }
           const holdsStanding = (r: (typeof visibleOverlapsRows)[number]) => {
             const best = infoOf(r)?.score

@@ -843,6 +843,25 @@ describe("BenchmarkDetail — flush-left suite alignment and RawDataButton heade
     } as unknown as BenchmarkEvaluation
   }
 
+  it("labels a row with its own reading's metric when no glance entry names the lead metric", () => {
+    const summary: ModelEvaluationSummary = {
+      model_info: { name: "Demo Frontier", id: "acme/demo-frontier", developer: "Acme" },
+      model_group_id: "acme/demo-frontier",
+      model_route_id: "acme%2Fdemo-frontier",
+      model_family_name: "Demo Frontier",
+      raw_model_ids: ["acme/demo-frontier"],
+      variants: [],
+      evaluations_by_tag: { legal: [makeEval("vals-ai%2Flegal-research-bench", "Legal Research Bench", 0.742, "legal")] },
+      total_evaluations: 1,
+      last_updated: "2026-05-01T00:00:00Z",
+      tags_covered: ["legal"],
+    }
+    const html = renderToStaticMarkup(
+      createElement(AudienceModeProvider, null, createElement(BenchmarkDetail, { summary })),
+    )
+    expect(html).toMatch(/<div class="suite-score-sub">Accuracy/)
+  })
+
   it("renders suite titles flush-left with chevron inside the subtasks pill button and mounts RawDataButton in model header", () => {
     const summary: ModelEvaluationSummary = {
       model_info: {
