@@ -2983,6 +2983,49 @@ export function EvalDetail({
     />
   ) : null
 
+
+  // The board's own chart, which reads its unit and direction.
+  const distributionChart = (points: Array<{ result: ModelResultForBenchmark; rank: number | null }>) =>
+    points.length >= 3 ? (
+      <ScoreDistribution
+        series={[{
+          key: "primary",
+          label: lb.metric_config.unit ?? "Score",
+          values: points.map((p) => p.result.score),
+          unit: lb.metric_config.unit,
+          lowerIsBetter: lb.metric_config.lower_is_better,
+          points: points.map(({ result, rank }) => ({
+            score: result.score,
+            releaseDate: result.model_info.release_date,
+            modelName: result.model_info.name,
+            developer: result.model_info.developer ?? null,
+            rank,
+            provenance:
+              result.source_metadata?.evaluator_relationship === "first_party"
+                ? "first_party"
+                : result.source_metadata?.evaluator_relationship === "third_party"
+                  ? "third_party"
+                  : "unspecified",
+          })),
+        }]}
+        context={scaffoldContext}
+        contextLoader={contextLoader}
+        contextApplies={contextApplies}
+      />
+    ) : null
+  const leaderboardDistribution = distributionChart(
+    unassistedLeaderboardRows.map((r) => ({ result: r.modelResult, rank: r.rank })),
+  )
+  // The glance band describes the whole benchmark, so where it has no
+  // comparable higher-is-better field (lower-is-better or unbounded boards)
+  // it draws this chart over every unassisted headline row, before the
+  // board's own filters; the chart ranks within what it draws.
+  const benchmarkDistribution = distributionChart(
+    sortedResults
+      .filter((result) => isHeadlineResult(result) && !isAssistedResult(result.protocol_condition))
+      .map((result) => ({ result, rank: null })),
+  )
+
   return (
     <div className="space-y-5">
       {/* COMPACT 2-COLUMN MASTHEAD (<= 130px) ----------------- */}
@@ -3243,6 +3286,9 @@ export function EvalDetail({
                 benchmarkId={summary.is_slice ? null : summary.benchmark_id}
                 metric={activeMetricParam}
                 metricSwitcher={glanceMetricSwitcher}
+                fieldFallback={
+                  SHOW_LEADERBOARD_DISTRIBUTION || scaffoldContext != null ? null : benchmarkDistribution
+                }
               />
             ) : null
           ) : canShowTradeoff ? (
@@ -3769,7 +3815,7 @@ export function EvalDetail({
           {/* The distribution / frontier panel moved to the at-a-glance band
               at the top of the page; the embeds render it on their own. */}
           {(SHOW_LEADERBOARD_DISTRIBUTION || scaffoldContext != null) &&
-            unassistedLeaderboardRows.length >= 3 && (
+            leaderboardDistribution && (
             <div className="mb-4">
               <div className="flex justify-end mb-2">
                 <EmbedButton
@@ -3779,31 +3825,7 @@ export function EvalDetail({
                   variants={evalChartEmbedVariants}
                 />
               </div>
-              <ScoreDistribution
-                series={[{
-                  key: "primary",
-                  label: lb.metric_config.unit ?? "Score",
-                  values: unassistedLeaderboardRows.map((r) => r.modelResult.score),
-                  unit: lb.metric_config.unit,
-                  lowerIsBetter: lb.metric_config.lower_is_better,
-                  points: unassistedLeaderboardRows.map((r) => ({
-                    score: r.modelResult.score,
-                    releaseDate: r.modelResult.model_info.release_date,
-                    modelName: r.modelResult.model_info.name,
-                    developer: r.modelResult.model_info.developer ?? null,
-                    rank: r.rank,
-                    provenance:
-                      r.modelResult.source_metadata?.evaluator_relationship === "first_party"
-                        ? "first_party"
-                        : r.modelResult.source_metadata?.evaluator_relationship === "third_party"
-                          ? "third_party"
-                          : "unspecified",
-                  })),
-                }]}
-                context={scaffoldContext}
-                contextLoader={contextLoader}
-                contextApplies={contextApplies}
-              />
+              {leaderboardDistribution}
             </div>
           )}
 

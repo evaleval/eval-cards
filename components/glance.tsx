@@ -209,6 +209,7 @@ export function BenchmarkGlanceBand({
   defaultDistributionStyle = "histogram",
   initialGlance,
   initialField,
+  fieldFallback,
 }: {
   benchmarkId: string | null | undefined
   /** The selected metric when it is not the benchmark's default. */
@@ -217,6 +218,9 @@ export function BenchmarkGlanceBand({
   defaultDistributionStyle?: "beeswarm" | "histogram"
   initialGlance?: BenchmarkGlance | null
   initialField?: BenchmarkField | null
+  /** Drawn in place of both charts when the benchmark has no comparable
+   *  higher-is-better field to plot. */
+  fieldFallback?: React.ReactNode
 }) {
   const router = useRouter()
   const fetchedGlance = useGlanceState<BenchmarkGlance>(
@@ -357,6 +361,9 @@ export function BenchmarkGlanceBand({
         />
       </div>
 
+      {field.status === "loaded" && !field.data && fieldFallback ? (
+        <div className="glance-fallback">{fieldFallback}</div>
+      ) : (
       <div className="glance-cols">
         <div>
           <h3 className="glance-h3">
@@ -415,6 +422,7 @@ export function BenchmarkGlanceBand({
           />
         </div>
       </div>
+      )}
 
       {g.claims && (
         <p className="glance-claims">
