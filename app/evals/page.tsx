@@ -50,6 +50,28 @@ function flag(value: string | null, fallback: boolean): boolean {
   return value === "1" || value === "true"
 }
 
+function filtersFromUrl(params: { get(name: string): string | null }) {
+  const style = params.get("style")
+  const group = params.get("group")
+  return {
+    tab: (params.get("tab") === "evaluators" || params.get("groupBy") === "evaluator"
+      ? "evaluators"
+      : "benchmarks") as Tab,
+    searchQuery: params.get("q") ?? "",
+    selectedArea: AREA_IDS.has(params.get("area") ?? "") ? (params.get("area") as AreaId) : null,
+    categories: (params.get("cat") ?? "").split(",").filter(Boolean),
+    source: params.get("source") ?? params.get("family") ?? "",
+    agentMode: (style === "agentic" || style === "non-agentic" ? style : "all") as AgentMode,
+    groupBy: (group === "category" || group === "az" ? group : "none") as GroupBy,
+    sort: SORT_IDS.has(params.get("sort") ?? "") ? (params.get("sort") as BenchmarkSort) : DEFAULT_BENCHMARK_SORT,
+    hideDormant: flag(params.get("hideDormant"), DEFAULT_HIDE_DORMANT),
+    hideSaturated: flag(params.get("hideSaturated"), DEFAULT_HIDE_SATURATED),
+    multiSourceOnly: flag(params.get("multi"), false),
+    groupVersions: flag(params.get("versions"), true),
+    verifiedOnly: flag(params.get("verified"), false),
+  }
+}
+
 /** A <details> dropdown that closes on outside click and Escape. */
 function FilterMenu({
   label,
@@ -90,45 +112,26 @@ function FilterMenu({
 function EvalsPageInner() {
   const router = useRouter()
   const searchParams = useSearchParams()
-  const initial = useRef(searchParams).current
+  const urlString = searchParams.toString()
+  const [initial] = useState(() => filtersFromUrl(searchParams))
 
   const [entries, setEntries] = useState<BenchmarkIndexEntry[] | null>(null)
   const [loadError, setLoadError] = useState(false)
   const [evaluatorGroups, setEvaluatorGroups] = useState<EvaluatorGroup[] | null>(null)
 
-  const [tab, setTab] = useState<Tab>(
-    initial.get("tab") === "evaluators" || initial.get("groupBy") === "evaluator"
-      ? "evaluators"
-      : "benchmarks",
-  )
-  const [searchQuery, setSearchQuery] = useState(initial.get("q") ?? "")
-  const [selectedArea, setSelectedArea] = useState<AreaId | null>(
-    AREA_IDS.has(initial.get("area") ?? "") ? (initial.get("area") as AreaId) : null,
-  )
-  const [categories, setCategories] = useState<string[]>(
-    (initial.get("cat") ?? "").split(",").filter(Boolean),
-  )
-  const [source, setSource] = useState<string>(initial.get("source") ?? initial.get("family") ?? "")
-  const [agentMode, setAgentMode] = useState<AgentMode>(
-    initial.get("style") === "agentic" || initial.get("style") === "non-agentic"
-      ? (initial.get("style") as AgentMode)
-      : "all",
-  )
-  const [groupBy, setGroupBy] = useState<GroupBy>(
-    initial.get("group") === "category" || initial.get("group") === "az"
-      ? (initial.get("group") as GroupBy)
-      : "none",
-  )
-  const [sort, setSort] = useState<BenchmarkSort>(
-    SORT_IDS.has(initial.get("sort") ?? "") ? (initial.get("sort") as BenchmarkSort) : DEFAULT_BENCHMARK_SORT,
-  )
-  const [hideDormant, setHideDormant] = useState(flag(initial.get("hideDormant"), DEFAULT_HIDE_DORMANT))
-  const [hideSaturated, setHideSaturated] = useState(
-    flag(initial.get("hideSaturated"), DEFAULT_HIDE_SATURATED),
-  )
-  const [multiSourceOnly, setMultiSourceOnly] = useState(flag(initial.get("multi"), false))
-  const [groupVersions, setGroupVersions] = useState(flag(initial.get("versions"), true))
-  const [verifiedOnly, setVerifiedOnly] = useState(flag(initial.get("verified"), false))
+  const [tab, setTab] = useState<Tab>(initial.tab)
+  const [searchQuery, setSearchQuery] = useState(initial.searchQuery)
+  const [selectedArea, setSelectedArea] = useState<AreaId | null>(initial.selectedArea)
+  const [categories, setCategories] = useState<string[]>(initial.categories)
+  const [source, setSource] = useState<string>(initial.source)
+  const [agentMode, setAgentMode] = useState<AgentMode>(initial.agentMode)
+  const [groupBy, setGroupBy] = useState<GroupBy>(initial.groupBy)
+  const [sort, setSort] = useState<BenchmarkSort>(initial.sort)
+  const [hideDormant, setHideDormant] = useState(initial.hideDormant)
+  const [hideSaturated, setHideSaturated] = useState(initial.hideSaturated)
+  const [multiSourceOnly, setMultiSourceOnly] = useState(initial.multiSourceOnly)
+  const [groupVersions, setGroupVersions] = useState(initial.groupVersions)
+  const [verifiedOnly, setVerifiedOnly] = useState(initial.verifiedOnly)
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE)
 
   const [evaluatorSortCol, setEvaluatorSortCol] = useState<EvaluatorTableSortCol>("evals")
@@ -160,6 +163,36 @@ function EvalsPageInner() {
     }
   }, [tab, verifiedOnly])
 
+  // A same-route navigation (link, back/forward) changes only the URL: load
+  // its filters. URLs this page wrote itself are skipped, so their late
+  // arrival does not overwrite newer typing.
+  const seenUrl = useRef(urlString)
+  const ownWrites = useRef<string[]>([])
+  useEffect(() => {
+    if (urlString === seenUrl.current) return
+    seenUrl.current = urlString
+    const own = ownWrites.current.indexOf(urlString)
+    if (own !== -1) {
+      ownWrites.current.splice(0, own + 1)
+      return
+    }
+    ownWrites.current = []
+    const next = filtersFromUrl(new URLSearchParams(urlString))
+    setTab(next.tab)
+    setSearchQuery(next.searchQuery)
+    setSelectedArea(next.selectedArea)
+    setCategories((current) => (current.join(",") === next.categories.join(",") ? current : next.categories))
+    setSource(next.source)
+    setAgentMode(next.agentMode)
+    setGroupBy(next.groupBy)
+    setSort(next.sort)
+    setHideDormant(next.hideDormant)
+    setHideSaturated(next.hideSaturated)
+    setMultiSourceOnly(next.multiSourceOnly)
+    setGroupVersions(next.groupVersions)
+    setVerifiedOnly(next.verifiedOnly)
+  }, [urlString])
+
   // Mirror controls into the URL so any filtered view is shareable.
   useEffect(() => {
     const params = new URLSearchParams()
@@ -177,6 +210,7 @@ function EvalsPageInner() {
     if (!groupVersions) params.set("versions", "0")
     if (verifiedOnly) params.set("verified", "1")
     const qs = params.toString()
+    ownWrites.current.push(qs)
     router.replace(qs ? `/evals?${qs}` : "/evals", { scroll: false })
   }, [
     router, tab, deferredQuery, selectedArea, categories, source, agentMode, groupBy, sort,
