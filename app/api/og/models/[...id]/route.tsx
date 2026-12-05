@@ -81,32 +81,6 @@ const SKIP_BENCHMARKS = new Set([
   "artificial-analysis",
 ])
 
-function canonicalFamilyKey(id: string, groupKey?: string | null): string {
-  const norm = (groupKey || id).toLowerCase().trim()
-  if (norm.startsWith("gpqa")) return "gpqa"
-  if (norm.startsWith("swe-bench") || norm.startsWith("swebench")) return "swe-bench"
-  if (norm.startsWith("aime")) return "aime"
-  if (norm.startsWith("livecodebench")) return "livecodebench"
-  if (norm.startsWith("terminalbench") || norm.startsWith("terminal-bench")) return "terminal-bench"
-  if (norm.startsWith("arc-agi")) return "arc-agi"
-  if (norm.startsWith("mmmu")) return "mmmu"
-  if (norm.startsWith("mmlu-pro")) return "mmlu-pro"
-  if (norm.startsWith("hle")) return "hle"
-  return norm
-}
-
-function cleanBenchmarkTitle(raw: string, id: string): string {
-  const normId = id.toLowerCase()
-  if (normId === "hle") return "Humanity's Last Exam"
-  if (normId === "gpqa" || normId === "gpqa-diamond") return "GPQA Diamond"
-  if (normId === "mmlu-pro") return "MMLU-Pro"
-  if (normId === "swe-bench-verified") return "SWE-bench Verified"
-  if (normId === "terminalbench-hard") return "Terminal-Bench Hard"
-  if (normId === "tau2-bench") return "Tau2-Bench"
-  if (normId === "ifbench") return "IFBench"
-  return raw.trim()
-}
-
 function pickDiverseTopBenchmarks(candidates: OgModelBenchmarkBar[], limit = 3): OgModelBenchmarkBar[] {
   const sorted = [...candidates].sort((a, b) => b.priority - a.priority)
   const picked: OgModelBenchmarkBar[] = []
@@ -191,6 +165,13 @@ export async function GET(
       paramsLabel = nameMentionsParams ? null : formatParamsChip(resolvedParams)
 
       const categories = summary.evaluations_by_tag ?? {}
+      // Registry family of each evaluation, so the bars are one per family.
+      const familyByEvaluation = new Map<string, string>()
+      for (const items of Object.values(categories)) {
+        for (const item of items ?? []) {
+          if (item.family_id) familyByEvaluation.set(item.evaluation_id, item.family_id)
+        }
+      }
 
       benchmarkCount = glance?.scored ?? null
       resultsCount = summary.total_evaluations ?? null
@@ -198,6 +179,8 @@ export async function GET(
       if (ratio != null && Number.isFinite(ratio)) {
         verifiedPct = Math.round(Math.max(0, Math.min(1, ratio)) * 100)
       }
+
+      const indexById = new Map((index?.entries ?? []).map((e) => [e.id, e]))
 
       // Primary path: pick 3 recognizable, area-diverse flagship benchmarks from canonical standings.
       const candidates: OgModelBenchmarkBar[] = []
@@ -212,21 +195,20 @@ export async function GET(
           .filter((k): k is string => Boolean(k))
           .find((k) => standings.has(k))
         const rows = matchedKey ? standings.get(matchedKey) ?? [] : []
-        const byId = new Map(index.entries.map((e) => [e.id, e]))
 
         for (const row of rows) {
           if (SKIP_BENCHMARKS.has(row.benchmark_id)) continue
           if (!Number.isFinite(row.score) || row.score <= 0 || row.score > 1) continue
-          const entry = byId.get(row.benchmark_id)
+          const entry = indexById.get(row.benchmark_id)
           if (!entry) continue
           if (entry.modelsCount < 5) continue
 
           const normId = entry.id.toLowerCase()
-          const famKey = canonicalFamilyKey(entry.id, entry.group?.key)
-          const flagship =
-            FLAGSHIP_BOOST[normId] ??
-            FLAGSHIP_BOOST[famKey] ??
-            0
+          const famKey =
+            entry.sources
+              .map((src) => (src.evaluationId ? familyByEvaluation.get(src.evaluationId) : undefined))
+              .find((f): f is string => Boolean(f)) ?? entry.id
+          const flagship = FLAGSHIP_BOOST[normId] ?? FLAGSHIP_BOOST[famKey] ?? 0
           const coverageScore = Math.min(45, Math.log10(Math.max(1, entry.modelsCount)) * 18)
           const sourceBonus = entry.sources.length >= 2 ? 12 : 0
           const thirdPartyBonus = row.third_party ? 10 : 0
@@ -258,7 +240,7 @@ export async function GET(
           candidates.push({
             id: entry.id,
             familyKey: famKey,
-            name: cleanBenchmarkTitle(entry.name, entry.id),
+            name: entry.name,
             area: areaOf(entry.category),
             scoreLabel: formatted.label,
             fraction: Math.max(0, Math.min(1, formatted.fraction ?? row.score)),
@@ -299,13 +281,15 @@ export async function GET(
             })
             if (formatted.fraction == null) continue
 
-            const famKey = canonicalFamilyKey(benchId)
+            const famKey = item.family_id ?? benchId
             const flagship = FLAGSHIP_BOOST[benchId] ?? FLAGSHIP_BOOST[famKey] ?? 0
             const tpBonus = item.source_metadata?.evaluator_relationship === "third_party" ? 10 : 0
-            const label = cleanBenchmarkTitle(
-              item.canonical_display_name ?? item.display_name ?? item.benchmark ?? benchId,
-              benchId,
-            )
+            const label =
+              indexById.get(benchId)?.name ??
+              item.canonical_display_name ??
+              item.display_name ??
+              item.benchmark ??
+              benchId
             fallbackCandidates.push({
               id: benchId,
               familyKey: famKey,
