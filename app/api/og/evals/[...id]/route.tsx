@@ -5,7 +5,6 @@ import {
   OG_CONTENT_TYPE,
   OG_PALETTE,
   areaHexForTag,
-  baseModelDedupeKey,
   ellipsize,
   formatCategoryLabel,
   formatOgModelName,
@@ -15,13 +14,21 @@ import {
   ogImageOptions,
 } from "@/app/api/og/_shared"
 import { getBenchmarkIndex, getEvalSummaryById, getMergedBenchmarkSummary } from "@/lib/data-backend"
-import { normalizeDeveloperName } from "@/lib/known-developers"
+import {
+  isAssistedResult,
+  isHeadlineResult,
+  modelGroupKey,
+  type ModelResultForBenchmark,
+} from "@/lib/eval-processing"
+import { isOfficialDeveloper, normalizeDeveloperName } from "@/lib/known-developers"
+import { mergedSummaryToEvalSummary } from "@/lib/merged-adapter"
 import { getEvalMetadataById } from "@/lib/view-data"
 import { isMergedEvalId, routeIdFromSegments } from "@/lib/utils"
 
 export const runtime = "nodejs"
 
 interface OgLeaderboardEntry {
+  id: string
   name: string
   developer: string | null
   logoDataUri: string | null
@@ -47,6 +54,7 @@ export async function GET(
   let modelsCount: number | null = null
   let sourcesCount: number | null = null
   let scaleHint: string | null = null
+  let lowerIsBetter: boolean | null = null
   const leaders: OgLeaderboardEntry[] = []
 
   try {
@@ -69,56 +77,69 @@ export async function GET(
       }
     }
 
+    // The leaders are the board's first three ranked models as the page
+    // opens: headline readings sorted by score in the metric's direction
+    // (ties keep payload order), assisted runs unranked, developers off the
+    // known-lab list hidden when known labs are on the board too, and no
+    // standings at all when the direction is not stated. A model listed
+    // twice (two sources) is drawn once, at its higher row.
+    const pickLeaders = (
+      results: ModelResultForBenchmark[],
+      lowerIsBetter: boolean | null | undefined,
+      format: (score: number) => ReturnType<typeof formatOgScore>,
+    ) => {
+      if (lowerIsBetter == null) return
+      const official = (r: ModelResultForBenchmark) => isOfficialDeveloper(r.model_info?.developer ?? "")
+      const otherCount = results.filter((r) => !official(r)).length
+      const hideOther = otherCount > 0 && otherCount < results.length
+      const ranked = results
+        .filter(
+          (r) =>
+            Number.isFinite(r.score) &&
+            isHeadlineResult(r) &&
+            !isAssistedResult(r.protocol_condition) &&
+            (!hideOther || official(r)),
+        )
+        .sort((a, b) => (lowerIsBetter ? a.score - b.score : b.score - a.score))
+      const seen = new Set<string>()
+      for (const row of ranked) {
+        if (leaders.length >= 3) break
+        const key = modelGroupKey(row)
+        if (!key || seen.has(key)) continue
+        seen.add(key)
+        const rawDev = row.model_info?.developer
+        const developer = rawDev && rawDev !== "unknown" ? normalizeDeveloperName(rawDev) : null
+        const formatted = format(row.score)
+        if (!scaleHint && formatted.scaleHint) scaleHint = formatted.scaleHint
+        leaders.push({
+          id: key,
+          name: formatOgModelName(row.model_info?.name ?? key, { modelId: row.model_info?.id ?? null, developer }),
+          developer,
+          logoDataUri: loadOrgLogoDataUri(developer),
+          scoreLabel: formatted.label,
+          rawScore: row.score,
+          fraction: formatted.fraction,
+        })
+      }
+    }
+
     if (merged) {
       evalName = merged.display_name
       modelsCount = merged.models_count ?? meta?.modelsCount ?? null
       sourcesCount = merged.all_sources_count ?? merged.sources_count ?? null
-
-      const lowerIsBetter = merged.selected_lower_is_better === true
-      const sorted = [...(merged.results ?? [])]
-        .filter((r) => {
-          const sortVal = r.score_canonical ?? r.score
-          return sortVal != null && Number.isFinite(sortVal)
-        })
-        .sort((a, b) => {
-          const va = (a.score_canonical ?? a.score) as number
-          const vb = (b.score_canonical ?? b.score) as number
-          return lowerIsBetter ? va - vb : vb - va
-        })
-
-      const seenBase = new Set<string>()
-      for (const row of sorted) {
-        if (leaders.length >= 3) break
-        const rawDev = row.model_info?.developer
-        const developer = rawDev && rawDev !== "unknown" ? normalizeDeveloperName(rawDev) : null
-        const rawName = row.model_info?.name ?? row.model_key ?? ""
-        if (!rawName) continue
-        const dedupeKey = baseModelDedupeKey(rawName, developer)
-        if (seenBase.has(dedupeKey)) continue
-        seenBase.add(dedupeKey)
-
-        const val = (row.score ?? row.score_canonical) as number
-        const formatted = formatOgScore(val, {
+      const lb = mergedSummaryToEvalSummary(merged)
+      lowerIsBetter = lb.metric_config.lower_is_better ?? null
+      pickLeaders(lb.model_results, lowerIsBetter, (score) =>
+        formatOgScore(score, {
           benchmarkId: merged.benchmark_id,
           evaluationId: merged.evaluation_id,
           metricId: merged.preferred_metric_id,
           metricName: merged.preferred_metric_display_name,
-          unit: null,
-        })
-        if (!scaleHint && formatted.scaleHint) scaleHint = formatted.scaleHint
-        const cleanName = formatOgModelName(rawName, {
-          modelId: row.model_key ?? row.model_route_id ?? null,
-          developer,
-        })
-        leaders.push({
-          name: cleanName,
-          developer,
-          logoDataUri: loadOrgLogoDataUri(developer),
-          scoreLabel: formatted.label,
-          rawScore: val,
-          fraction: formatted.fraction,
-        })
-      }
+          unit: lb.metric_config.unit ?? null,
+          minScore: lb.metric_config.min_score,
+          maxScore: lb.metric_config.max_score,
+        }),
+      )
     } else {
       const summary = await getEvalSummaryById(evalId)
       if (summary) {
@@ -130,45 +151,17 @@ export async function GET(
         category = category ?? summary.derived_tags?.[0] ?? null
         modelsCount = summary.models_count ?? null
         sourcesCount = 1
-
-        const lowerIsBetter = summary.metric_config?.lower_is_better === true
-        const sorted = [...(summary.model_results ?? [])]
-          .filter((r) => Number.isFinite(r.score))
-          .sort((a, b) => (lowerIsBetter ? a.score - b.score : b.score - a.score))
-
-        const seenBase = new Set<string>()
-        for (const row of sorted) {
-          if (leaders.length >= 3) break
-          const rawDev = row.model_info?.developer
-          const developer = rawDev && rawDev !== "unknown" ? normalizeDeveloperName(rawDev) : null
-          const rawName = row.model_info?.name ?? ""
-          if (!rawName) continue
-          const dedupeKey = baseModelDedupeKey(rawName, developer)
-          if (seenBase.has(dedupeKey)) continue
-          seenBase.add(dedupeKey)
-
-          const formatted = formatOgScore(row.score, {
+        lowerIsBetter = summary.metric_config?.lower_is_better ?? null
+        pickLeaders(summary.model_results ?? [], lowerIsBetter, (score) =>
+          formatOgScore(score, {
             benchmarkId: summary.benchmark_id ?? summary.evaluation_id,
             evaluationId: summary.evaluation_id,
             metricName: summary.metric_names?.[0] ?? summary.metric_config?.evaluation_description,
             unit: summary.metric_config?.unit,
             minScore: summary.metric_config?.min_score,
             maxScore: summary.metric_config?.max_score,
-          })
-          if (!scaleHint && formatted.scaleHint) scaleHint = formatted.scaleHint
-          const cleanName = formatOgModelName(rawName, {
-            modelId: row.model_info?.id ?? null,
-            developer,
-          })
-          leaders.push({
-            name: cleanName,
-            developer,
-            logoDataUri: loadOrgLogoDataUri(developer),
-            scoreLabel: formatted.label,
-            rawScore: row.score,
-            fraction: formatted.fraction,
-          })
-        }
+          }),
+        )
       }
     }
   } catch {
@@ -186,6 +179,7 @@ export async function GET(
     modelsCount != null ? `${modelsCount.toLocaleString("en-US")} models` : null,
     sourcesCount != null && sourcesCount >= 2 ? `${sourcesCount} sources` : null,
     scaleHint,
+    lowerIsBetter === true ? "Lower scores rank higher" : null,
   ]
     .filter(Boolean)
     .join(" · ")
@@ -250,7 +244,7 @@ export async function GET(
                 const isFirst = idx === 0
                 return (
                   <div
-                    key={`${leader.name}-${idx}`}
+                    key={leader.id}
                     style={{
                       display: "flex",
                       alignItems: "center",
