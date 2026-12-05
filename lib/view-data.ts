@@ -918,6 +918,7 @@ function reshapeCellToBenchmarkEvaluation(row: Row): BenchmarkEvaluation {
     display_name: optionalString(row.eval_evaluation_name),
     canonical_display_name: optionalString(row.eval_canonical_display_name),
     derived_tags: coerceTags(row.eval_derived_tags ?? row.derived_tags),
+    benchmark_id: optionalString(row.benchmark_id),
     family_id: optionalString(row.eval_family_id),
     composite_slug: optionalString(row.eval_composite_slug),
     benchmark_family_name: optionalString(row.eval_family_display_name),

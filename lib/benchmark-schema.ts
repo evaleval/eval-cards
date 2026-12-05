@@ -25,6 +25,8 @@ export interface BenchmarkEvaluation {
   display_name?: string
   canonical_display_name?: string
   derived_tags?: EvalTag[]
+  /** The registry benchmark this evaluation measures. */
+  benchmark_id?: string
   family_id?: string
   /** The composite (leaderboard or study) this result was published
    *  under, e.g. "helm-classic". Distinct from `family_id`, which is the
