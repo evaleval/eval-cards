@@ -6,11 +6,7 @@ import type {
 } from "@/lib/benchmark-schema"
 import { displayName } from "@/lib/benchmark-names"
 import { isAssistedResult } from "@/lib/eval-processing"
-import {
-  averageReadings,
-  formatReading,
-  type AverageableReading,
-} from "@/lib/headline-readings"
+import { formatReading } from "@/lib/headline-readings"
 import { normalizeDeveloperName } from "@/lib/known-developers"
 import {
   formatBoundedScaleScore,
@@ -54,9 +50,10 @@ export interface CompareCellValue {
   comparableScaleKey: string | null
   /** Direction when explicitly known. */
   lowerIsBetter: boolean | null
-  /** Number of source readings combined for this model cell. */
+  /** How many sources report this (benchmark, metric) for the model. The
+   *  cell shows one of their readings, never a combination. */
   sourceCount: number
-  /** Source organization / evaluator label for tooltips. */
+  /** The organisation whose reading the cell shows, for tooltips. */
   sourceLabel?: string
 }
 
@@ -505,80 +502,16 @@ function collapseModelReadings(candidates: RawCandidateReading[]): CompareCellVa
   const lowerIsBetter =
     typeof repConfig?.lower_is_better === "boolean" ? repConfig.lower_is_better : null
   const statedUnitless = isStatedUnitlessReading(rep.result, rep.evaluation)
-  const sourceNames = Array.from(
-    new Set(
-      sorted
-        .map(
-          (c) =>
-            cleanString(c.evaluation.source_metadata?.source_organization_name) ??
-            cleanString(c.evaluation.source_metadata?.source_name) ??
-            cleanString(c.evaluation.composite_slug),
-        )
-        .filter((s): s is string => Boolean(s)),
-    ),
-  )
-  const sourceLabel =
-    sourceNames.length > 0
-      ? sourceNames.slice(0, 3).join(", ") + (sourceNames.length > 3 ? ` +${sourceNames.length - 3}` : "")
-      : undefined
-
-  // If multiple sources report the exact same (benchmark, metric), average them
-  // only when `averageReadings` confirms they sit on one commensurable scale.
-  if (sorted.length > 1) {
-    const averageableInputs: AverageableReading[] = sorted.map((c) => ({
-      metricKey: c.result.metric_key || c.metricKey,
-      lowerIsBetter: c.result.metric_config?.lower_is_better,
-      split: c.result.split,
-      unit: c.result.metric_config?.unit,
-      score: c.result.score_details.score,
-      scoreCanonical: c.result.score_canonical,
-      scaleConversion: c.result.scale_conversion,
-      canonicalMinScore: c.result.metric_config?.min_score,
-      canonicalMaxScore: c.result.metric_config?.max_score,
-    }))
-    const averaged = averageReadings(averageableInputs)
-    if (averaged && Number.isFinite(averaged.mean)) {
-      const sameUnit =
-        new Set(sorted.map((c) => (c.result.metric_config?.unit ?? "").trim().toLowerCase())).size === 1
-      const avgUnit = averaged.unit ?? repConfig?.unit
-      const declaredMin =
-        !sameUnit && avgUnit === "percent"
-          ? 0
-          : !sameUnit && avgUnit === "proportion"
-            ? 0
-            : repConfig?.min_score
-      const declaredMax =
-        !sameUnit && avgUnit === "percent"
-          ? 100
-          : !sameUnit && avgUnit === "proportion"
-            ? 1
-            : repConfig?.max_score
-
-      const formattedResult = formatCompareScore({
-        score: averaged.mean,
-        benchmarkId: rep.benchmarkKey,
-        evaluationId: rep.evaluation.evaluation_id,
-        metricId: rep.result.metric_key ?? rep.metricKey,
-        metricName: rep.metricLabel,
-        unit: avgUnit,
-        declaredMin,
-        declaredMax,
-        lowerIsBetter,
-        statedUnitless,
-      })
-
-      return {
-        score: averaged.mean,
-        formatted: formattedResult.formatted,
-        scale: formattedResult.scale,
-        comparableScore: formattedResult.comparableScore,
-        comparableScaleKey: formattedResult.comparableScaleKey,
-        lowerIsBetter: formattedResult.scale?.lowerIsBetter ?? lowerIsBetter,
-        sourceCount: sorted.length,
-        sourceLabel,
-      }
-    }
-  }
+  // The cell shows one published reading, the highest-priority one, and
+  // says how many sources report this (benchmark, metric). A mean of the
+  // sources is a number none of them published, and two sources' runs
+  // need not be comparable (different harnesses, prompts or scales).
+  const sourceOf = (c: RawCandidateReading) =>
+    cleanString(c.evaluation.source_metadata?.source_organization_name) ??
+    cleanString(c.evaluation.source_metadata?.source_name) ??
+    cleanString(c.evaluation.composite_slug)
+  const sourceCount = new Set(sorted.map((c) => sourceOf(c) ?? c.evaluation.evaluation_id)).size
+  const sourceLabel = sourceOf(rep) ?? undefined
 
   const formattedResult = formatCompareScore({
     score: rep.result.score_details.score,
@@ -600,7 +533,7 @@ function collapseModelReadings(candidates: RawCandidateReading[]): CompareCellVa
     comparableScore: formattedResult.comparableScore,
     comparableScaleKey: formattedResult.comparableScaleKey,
     lowerIsBetter: formattedResult.scale?.lowerIsBetter ?? lowerIsBetter,
-    sourceCount: 1,
+    sourceCount,
     sourceLabel,
   }
 }

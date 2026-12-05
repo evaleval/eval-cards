@@ -85,7 +85,9 @@ import { BenchmarkGlanceBand, type GlanceMetricSwitcher, useBenchmarkDisplayName
 import {
   combineLabel,
   combineScores,
+  DEFAULT_SOURCE_COMBINE,
   effectiveCombine,
+  isOnCanonicalScale,
   SOURCE_COMBINE_OPTIONS,
   type SourceCombine,
 } from "@/lib/source-combine"
@@ -458,6 +460,13 @@ interface EvalDetailProps {
    *  selector above the leaderboard. Its presence is what offers the
    *  selector and the combine control. */
   mergedSources?: Array<{ slug: string; name: string; models: number; href?: string }>
+  /** Merged pages only: the source set (empty = all) and combine rule,
+   *  owned by the page so they live in the URL. Without them the table
+   *  keeps its own state, starting from the default. */
+  sourceSelection?: string[]
+  onSourceSelectionChange?: (next: string[]) => void
+  sourceCombine?: SourceCombine
+  onSourceCombineChange?: (next: SourceCombine) => void
   /** Merged pages only: raw MergedBenchmarkSummary so RawDataButton can
    *  surface every direct EEE JSON link (including slice context and any
    *  observations omitted from the converted leaderboard pool). */
@@ -1243,6 +1252,10 @@ export function EvalDetail({
   protocolPointsHref,
   leaderboardNotes,
   mergedSources,
+  sourceSelection: sourceSelectionProp,
+  onSourceSelectionChange,
+  sourceCombine: sourceCombineProp,
+  onSourceCombineChange,
   mergedSummary,
   crossSourceContextLoader,
   selectedMetricId,
@@ -1763,8 +1776,17 @@ export function EvalDetail({
   // reader never has to guess whether a number is one source's or a
   // statistic across several.
   const canCombineSources = Boolean(summary.merged_view && mergedSources && mergedSources.length > 1)
-  const [sourceCombine, setSourceCombine] = useState<SourceCombine>("mean")
-  const [sourceSelection, setSourceSelection] = useState<string[]>([])
+  const [localSourceCombine, setLocalSourceCombine] = useState<SourceCombine>(DEFAULT_SOURCE_COMBINE)
+  const [localSourceSelection, setLocalSourceSelection] = useState<string[]>([])
+  const sourceCombine = sourceCombineProp ?? localSourceCombine
+  const sourceSelection = sourceSelectionProp ?? localSourceSelection
+  const setSourceCombine = (next: SourceCombine) =>
+    onSourceCombineChange ? onSourceCombineChange(next) : setLocalSourceCombine(next)
+  const setSourceSelection = (next: string[] | ((current: string[]) => string[])) => {
+    const value = typeof next === "function" ? next(sourceSelection) : next
+    if (onSourceSelectionChange) onSourceSelectionChange(value)
+    else setLocalSourceSelection(value)
+  }
   const appliedCombine = effectiveCombine(sourceCombine, lb.metric_config.lower_is_better)
   const selectedSourceSet = useMemo(() => new Set(sourceSelection), [sourceSelection])
   const mergedSourceNames = useMemo(
@@ -2191,12 +2213,13 @@ export function EvalDetail({
    * A merged page's rows, one per model: the selected sources' readings of
    * that model combined by the rule the reader chose.
    *
-   * Unlike a study's protocol arms, these ARE repeated measurements of one
-   * quantity (the same model on the same benchmark and metric, each
-   * already on the page's common scale), so a statistic across them is
-   * meaningful, and the row says which statistic it is. Standings are
-   * recomputed over the combined numbers, because a rank assigned to one
-   * source's reading does not describe the mean of three.
+   * Only readings the backend placed on the metric's registry scale are
+   * combined: those are one quantity in one unit. A raw reading
+   * (`no_bounds`: the registry states no bounds, so nothing was converted)
+   * can be a fraction beside another source's percent or points total, so
+   * it keeps its own row. Standings are recomputed over the numbers the
+   * rows show, because a rank assigned to one source's reading does not
+   * describe the mean of three.
    *
    * Only headline, unassisted readings are combined; a model's other
    * readings stay listed behind its expander.
@@ -2217,10 +2240,13 @@ export function EvalDetail({
       if (row.modelResult.inferred_protocol_condition) {
         conditionParts.push(`inferred=${row.modelResult.inferred_protocol_condition}`)
       }
-      const key =
+      const modelKey =
         conditionParts.length > 0
           ? `${modelGroupKey(row.modelResult)}::${conditionParts.join("|")}`
           : modelGroupKey(row.modelResult)
+      const key = isOnCanonicalScale(row.modelResult.scale_conversion)
+        ? modelKey
+        : `${modelKey}::reading=${row.key}`
       const list = byModel.get(key)
       if (list) list.push(row)
       else byModel.set(key, [row])
@@ -3619,8 +3645,10 @@ export function EvalDetail({
                       One row per model, from {scope}. Where more than one source reports a model,
                       its score is <strong style={{ color: "var(--fg)" }}>{rule}</strong>, labelled
                       on the row with the range; a model only one source reports shows that
-                      source&apos;s score unchanged. Ranks follow the combined scores. Expand a row
-                      for each source&apos;s own number.
+                      source&apos;s score unchanged. Only scores on the metric&apos;s declared scale
+                      are combined; a score the source published on its own scale keeps its own
+                      row. Ranks follow the scores the rows show. Expand a row for each
+                      source&apos;s own number.
                       {sourceCombine === "best" && appliedCombine !== "best" && (
                         <> The sources disagree on this metric&apos;s direction, so there is no
                         &ldquo;best&rdquo; to pick and the mean is shown instead.</>

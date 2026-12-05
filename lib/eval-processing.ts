@@ -400,6 +400,9 @@ export interface ModelResultForBenchmark {
   /** Merged-page rows only (set by lib/merged-adapter): the observation's
    *  source composite slug, used for the ?source= row pre-highlight. */
   merged_source_slug?: string
+  /** Merged-page rows only: the backend's conversion of this reading onto
+   *  the metric's registry scale (`no_bounds` = the source's raw number). */
+  scale_conversion?: MergedScaleConversion | null
   /** Merged-page rows only: how `score` was rescaled to sit on the page's
    *  scale (see MergedObservationRow.scale_harmonized). */
   scale_harmonized?: "mul100" | "div100" | "of_total"
@@ -669,7 +672,7 @@ export type BenchmarkEvalListItem = Omit<BenchmarkEvalSummary, "model_results">
 /** 'flagged' rows have no canonical-scale score (never guessed); 'no_bounds'
  *  rows pass the raw score through unconverted; 'curated' rows were
  *  multiplied by a registry-declared factor (e.g. raw 1-10 onto 0-1). */
-export type MergedScaleConversion = "none" | "div100" | "mul100" | "curated" | "flagged" | "no_bounds"
+export type MergedScaleConversion = "none" | "div100" | "mul100" | "curated" | "mixed" | "flagged" | "no_bounds"
 
 export interface MergedAggregateSource {
   /** Per-source eval page id; null for slice-only sources (no top-level page target). */

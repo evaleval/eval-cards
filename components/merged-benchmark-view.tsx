@@ -41,6 +41,15 @@ import { protocolSourceRow, studySourceRow } from "@/lib/collections"
 import type { EvalHierarchy } from "@/lib/backend-artifacts"
 import { crossSuiteSiblingEvalIds } from "@/components/signals/benchmark-signals-strip"
 import { replaceUrlQueryParam } from "@/lib/metric-selection"
+import {
+  formatSourceCombine,
+  formatSourceSelection,
+  parseSourceCombine,
+  parseSourceSelection,
+  SOURCE_COMBINE_PARAM,
+  SOURCE_SELECTION_PARAM,
+  type SourceCombine,
+} from "@/lib/source-combine"
 import { useComparisonIndex } from "@/lib/use-comparison-index"
 import { routeIdToPath } from "@/lib/utils"
 
@@ -95,6 +104,45 @@ export function MergedBenchmarkView({
     }
     setRequestedSliceParam(urlSliceParam)
   }, [urlSliceParam])
+
+  // Which sources feed the leaderboard and how a model's readings combine
+  // live in the URL beside ?metric=, so a shared link opens on the same
+  // table and its ranks.
+  const urlCombineParam = searchParams.get(SOURCE_COMBINE_PARAM)
+  const urlSourcesParam = searchParams.get(SOURCE_SELECTION_PARAM)
+  const [sourceCombine, setSourceCombine] = useState<SourceCombine>(() =>
+    parseSourceCombine(urlCombineParam),
+  )
+  const [sourcesParam, setSourcesParam] = useState<string | null>(urlSourcesParam)
+  useEffect(() => {
+    if (typeof window !== "undefined" && window.location.pathname === pathnameRef.current) {
+      const live = new URLSearchParams(window.location.search).get(SOURCE_COMBINE_PARAM)
+      if (live !== urlCombineParam) return
+    }
+    setSourceCombine(parseSourceCombine(urlCombineParam))
+  }, [urlCombineParam])
+  useEffect(() => {
+    if (typeof window !== "undefined" && window.location.pathname === pathnameRef.current) {
+      const live = new URLSearchParams(window.location.search).get(SOURCE_SELECTION_PARAM)
+      if (live !== urlSourcesParam) return
+    }
+    setSourcesParam(urlSourcesParam)
+  }, [urlSourcesParam])
+  const changeSourceCombine = useCallback(
+    (next: SourceCombine) => {
+      setSourceCombine(next)
+      replaceUrlQueryParam(pathname, searchParams, SOURCE_COMBINE_PARAM, formatSourceCombine(next))
+    },
+    [pathname, searchParams],
+  )
+  const changeSourceSelection = useCallback(
+    (next: string[]) => {
+      const value = formatSourceSelection(next)
+      setSourcesParam(value)
+      replaceUrlQueryParam(pathname, searchParams, SOURCE_SELECTION_PARAM, value)
+    },
+    [pathname, searchParams],
+  )
 
   const [summary, setSummary] = useState<MergedBenchmarkSummary | null>(null)
   const summaryRef = useRef<MergedBenchmarkSummary | null>(null)
@@ -459,6 +507,11 @@ export function MergedBenchmarkView({
     .filter((source) => source.models > 0)
     .sort((a, b) => b.models - a.models)
 
+  const sourceSelection = parseSourceSelection(
+    sourcesParam,
+    mergedSources.map((source) => source.slug),
+  )
+
   const rowHighlight = preselectedSource
     ? (row: ModelResultForBenchmark) => row.merged_source_slug === preselectedSource
     : undefined
@@ -548,6 +601,10 @@ export function MergedBenchmarkView({
         protocolPointsHref={protocolPointsHref}
         leaderboardNotes={harmonizedNotes}
         mergedSources={mergedSources}
+        sourceSelection={sourceSelection}
+        onSourceSelectionChange={changeSourceSelection}
+        sourceCombine={sourceCombine}
+        onSourceCombineChange={changeSourceCombine}
       />
 
       {/* DISCLOSURE NOTES -------------------------------------------------- */}

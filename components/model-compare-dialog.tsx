@@ -370,10 +370,12 @@ export function ModelCompareContent({
 
                                 const cellTitle = value
                                   ? [
-                                      value.sourceCount > 1
-                                        ? `Mean across ${value.sourceCount} sources`
+                                      value.sourceLabel
+                                        ? `Reported by ${value.sourceLabel}`
                                         : "Reported score",
-                                      value.sourceLabel ? `(${value.sourceLabel})` : null,
+                                      value.sourceCount > 1
+                                        ? `(${value.sourceCount - 1} more ${value.sourceCount === 2 ? "source reports" : "sources report"} this metric)`
+                                        : null,
                                       isBest
                                         ? row.lowerIsBetter
                                           ? "· Lowest among selected"
@@ -402,7 +404,7 @@ export function ModelCompareContent({
                                         <span>{value.formatted}</span>
                                         {value.sourceCount > 1 && (
                                           <span className="text-[10px] font-normal text-[color:var(--fg-subtle)]">
-                                            ×{value.sourceCount}
+                                            +{value.sourceCount - 1}
                                           </span>
                                         )}
                                       </div>

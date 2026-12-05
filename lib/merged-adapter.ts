@@ -414,6 +414,7 @@ export function mergedSummaryToEvalSummary(merged: MergedBenchmarkSummary): Benc
       source_record_url: row.source_record_url,
       eee_record_url: row.eee_record_url,
       merged_source_slug: row.composite_slug,
+      scale_conversion: row.scale_conversion,
       is_verified_evaluator: row.is_verified_evaluator,
       evaluator_display_name: row.evaluator_display_name,
       collection_id: row.collection_id,

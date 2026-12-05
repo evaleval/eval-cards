@@ -8,11 +8,17 @@
 
 export type SourceCombine = "mean" | "best" | "separate"
 
+/** The default is the backend's readings as published: one row per model
+ *  and source, each ranked on its own number. The backend publishes no
+ *  per-model combined value, and its merged leader (`best_result`) is the
+ *  best single reading, which this view puts first. */
+export const DEFAULT_SOURCE_COMBINE: SourceCombine = "separate"
+
 export const SOURCE_COMBINE_OPTIONS: Array<{ id: SourceCombine; label: string; hint: string }> = [
   {
-    id: "mean",
-    label: "Mean of sources",
-    hint: "One row per model: the average of the selected sources' scores",
+    id: "separate",
+    label: "Every source separately",
+    hint: "One row per model and source, nothing combined",
   },
   {
     id: "best",
@@ -20,11 +26,59 @@ export const SOURCE_COMBINE_OPTIONS: Array<{ id: SourceCombine; label: string; h
     hint: "One row per model: the best score any selected source reports",
   },
   {
-    id: "separate",
-    label: "Every source separately",
-    hint: "One row per model and source, nothing combined",
+    id: "mean",
+    label: "Mean of sources",
+    hint: "One row per model: the average of the selected sources' scores",
   },
 ]
+
+/** Query parameters that carry the merged page's source set and combine
+ *  rule, so a shared link opens on the same table. */
+export const SOURCE_COMBINE_PARAM = "combine"
+export const SOURCE_SELECTION_PARAM = "sources"
+
+export function parseSourceCombine(value: string | null | undefined): SourceCombine {
+  return value === "mean" || value === "best" || value === "separate" ? value : DEFAULT_SOURCE_COMBINE
+}
+
+/** The URL value for a combine rule; null (no parameter) for the default. */
+export function formatSourceCombine(mode: SourceCombine): string | null {
+  return mode === DEFAULT_SOURCE_COMBINE ? null : mode
+}
+
+/** Source slugs from `?sources=a,b`, keeping only sources the page has.
+ *  Empty means all of them, as does naming every one. */
+export function parseSourceSelection(
+  value: string | null | undefined,
+  knownSlugs: readonly string[],
+): string[] {
+  if (!value) return []
+  const known = new Set(knownSlugs)
+  const picked = Array.from(new Set(value.split(",").map((s) => s.trim()).filter((s) => known.has(s))))
+  return picked.length >= known.size ? [] : picked
+}
+
+export function formatSourceSelection(selection: readonly string[]): string | null {
+  return selection.length > 0 ? selection.join(",") : null
+}
+
+/**
+ * Whether a reading sits on the metric's registry scale, the one scale on
+ * which readings from different sources are the same quantity in the same
+ * unit. `no_bounds` readings are the source's raw number (the registry
+ * states no bounds, so the backend converts nothing), and two of them can
+ * be a fraction and a percent, or a fraction and a points total, of the
+ * same result. `flagged` readings have no canonical value at all.
+ */
+export function isOnCanonicalScale(scaleConversion: string | null | undefined): boolean {
+  return (
+    scaleConversion === "none" ||
+    scaleConversion === "div100" ||
+    scaleConversion === "mul100" ||
+    scaleConversion === "curated" ||
+    scaleConversion === "mixed"
+  )
+}
 
 export interface CombinedScore {
   score: number
