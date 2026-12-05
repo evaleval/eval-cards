@@ -14,6 +14,7 @@ const nextConfig = {
   experimental: {
     // SWC server minifier miscompiles the detail pages → prod-only 500. Server-only flag.
     serverMinification: false,
+    optimizePackageImports: ["lucide-react", "recharts", "date-fns"],
   },
 }
 

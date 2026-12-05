@@ -28,23 +28,21 @@ export function Navigation() {
     },
     {
       href: "/evals",
-      label: "Evaluations",
+      label: "Benchmarks",
       isActive: pathname === "/evals" || pathname?.startsWith("/evals/"),
     },
     {
-      href: "/help",
-      label: "Help",
-      isActive: pathname === "/help" || pathname?.startsWith("/help/"),
+      href: "/insights",
+      label: "Insights",
+      isActive: pathname === "/insights",
     },
     {
       href: "/about",
       label: "About",
-      isActive: pathname === "/about",
-    },
-    {
-      href: "/feedback",
-      label: "Feedback",
-      isActive: pathname === "/feedback",
+      isActive:
+        pathname === "/about" ||
+        pathname === "/feedback" ||
+        pathname?.startsWith("/help/"),
     },
   ]
 
@@ -56,16 +54,24 @@ export function Navigation() {
     <>
       <header className="ec-topbar motion-academic-enter-soft">
         <div className="ec-topbar-inner">
-          <Link href="/" className="ec-brand">
+          <Link href="/" className="ec-brand" aria-label="Eval Cards home">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
-              src="https://evalevalai.com/assets/img/logo-square.png"
-              alt=""
-              className="ec-brand-mark-img h-7 w-7 shrink-0"
-              width={28}
-              height={28}
+              src="/branding/evalcards-logo-light.png"
+              alt="Eval Cards"
+              width={864}
+              height={355}
+              className="ec-brand-logo block dark:hidden"
             />
-            <span>Evaluation Cards</span>
-            <span className="ec-brand-sub hidden lg:inline">Beta · EvalEval</span>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/branding/evalcards-logo-dark.png"
+              alt="Eval Cards"
+              width={864}
+              height={355}
+              className="ec-brand-logo hidden dark:block"
+            />
+            <span className="ee-footer-badge">Beta</span>
           </Link>
 
           <nav className="ec-nav-links hidden lg:flex">

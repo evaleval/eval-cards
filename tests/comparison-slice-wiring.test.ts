@@ -65,7 +65,6 @@ vi.mock("@/components/eval-detail", () => ({
   },
 }))
 vi.mock("@/components/navigation", () => ({ Navigation: () => null }))
-vi.mock("@/components/reader-mode-bar", () => ({ ReaderModeBar: () => null }))
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 

@@ -1,6 +1,21 @@
 import type React from "react"
 import type { Metadata } from "next"
+import { Geist_Mono, Inter } from "next/font/google"
 import "./globals.css"
+
+const inter = Inter({
+  subsets: ["latin"],
+  weight: ["300", "400", "500", "600", "700"],
+  variable: "--font-sans-face",
+  display: "swap",
+})
+
+const geistMono = Geist_Mono({
+  subsets: ["latin"],
+  weight: ["400", "500", "600"],
+  variable: "--font-mono-face",
+  display: "swap",
+})
 import { AudienceModeProvider } from "@/components/audience-mode-provider"
 import { BackendRefreshListener } from "@/components/backend-refresh-listener"
 import { OrgMetadataProvider } from "@/components/org-metadata-provider"
@@ -37,9 +52,12 @@ export const metadata: Metadata = {
   creator: "EvalEval Coalition",
   publisher: "EvalEval Coalition",
   icons: {
-    icon: "https://evalevalai.com/assets/img/logo-square.png",
-    shortcut: "https://evalevalai.com/assets/img/logo-square.png",
-    apple: "https://evalevalai.com/assets/img/logo-square.png",
+    icon: [
+      { url: "/branding/evaleval-mark.svg", type: "image/svg+xml" },
+      { url: "/logo-square.png", type: "image/png" },
+    ],
+    shortcut: "/logo-square.png",
+    apple: "/logo-square.png",
   },
   openGraph: {
     type: "website",
@@ -71,7 +89,11 @@ export default async function RootLayout({
   // organizations sidecar. Drives rename-stable evaluator URLs (slug = id).
   const orgMetadata = await getOrganizationsData().catch(() => ({}))
   return (
-    <html lang="en" className="antialiased" suppressHydrationWarning>
+    <html
+      lang="en"
+      className={`${inter.variable} ${geistMono.variable} antialiased`}
+      suppressHydrationWarning
+    >
       <body className="font-sans">
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
           <AudienceModeProvider>

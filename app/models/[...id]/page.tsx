@@ -1,12 +1,10 @@
 "use client"
 
 import { startTransition, useCallback, useEffect, useMemo, useState } from "react"
+import dynamic from "next/dynamic"
 import { useParams, useRouter, useSearchParams } from "next/navigation"
-import { Button } from "@/components/ui/button"
 import { ArrowLeft } from "lucide-react"
 import { Navigation } from "@/components/navigation"
-import { ReaderModeBar } from "@/components/reader-mode-bar"
-import { BenchmarkDetail, comparisonRouteIdOf } from "@/components/benchmark-detail"
 import type { BenchmarkCard, ModelEvaluationSummary } from "@/lib/eval-processing"
 import {
   fetchBenchmarkMetadata,
@@ -18,6 +16,33 @@ import type { BenchmarkEvaluationCardData } from "@/components/benchmark-evaluat
 import type { EvalHierarchy } from "@/lib/backend-artifacts"
 import { useComparisonIndex } from "@/lib/use-comparison-index"
 import { routeIdFromSegments, routeIdToPath } from "@/lib/utils"
+
+const BenchmarkDetail = dynamic(
+  () => import("@/components/benchmark-detail").then((mod) => mod.BenchmarkDetail),
+  {
+    loading: () => (
+      <div className="flex items-center justify-center h-96">
+        <div className="kicker">Loading model record…</div>
+      </div>
+    ),
+  },
+)
+
+/** Mirrors `comparisonRouteIdOf` in `components/benchmark-detail.tsx` without
+ *  pulling the 10k-line detail bundle into the initial route chunk. */
+function comparisonRouteIdOf(summary: {
+  model_route_id?: string
+  variant_key?: string
+  model_info: { id?: string; model_route_id?: string }
+}): string {
+  const explicit =
+    summary.model_route_id ||
+    summary.model_info.model_route_id ||
+    summary.variant_key
+  if (typeof explicit === "string" && explicit.length > 0) return explicit
+  const id = summary.model_info.id || ""
+  return id ? encodeURIComponent(id) : ""
+}
 
 export default function ModelDetailPage() {
   const params = useParams()
@@ -107,6 +132,9 @@ export default function ModelDetailPage() {
 
     const loadCoreData = async () => {
       try {
+        // Warm the BenchmarkDetail chunk in parallel with the API requests so
+        // it is ready as soon as data arrives without delaying initial fetch.
+        void import("@/components/benchmark-detail")
         const [modelSummary, cards, hierarchy] = await Promise.all([
           fetchModelSummary(routeId),
           fetchBenchmarkMetadata(),
@@ -247,7 +275,6 @@ export default function ModelDetailPage() {
     return (
       <div className="min-h-screen bg-background">
         <Navigation />
-        <ReaderModeBar />
         <main className="ec-page">
           <div className="flex items-center justify-center h-96">
             <div className="kicker">Loading model record…</div>
@@ -261,7 +288,6 @@ export default function ModelDetailPage() {
     return (
       <div className="min-h-screen bg-background">
         <Navigation />
-        <ReaderModeBar />
         <main className="ec-page">
           <div className="flex flex-col items-center justify-center h-96 space-y-4">
             <div className="kicker">{error || "Model not found"}</div>
@@ -281,7 +307,6 @@ export default function ModelDetailPage() {
   return (
     <div className="min-h-screen bg-background">
       <Navigation />
-      <ReaderModeBar />
       <main className="ec-page">
         <button
           type="button"

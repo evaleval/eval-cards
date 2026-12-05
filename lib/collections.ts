@@ -83,12 +83,16 @@ export function parseProtocolCondition(
   }
 }
 
-/** The run conditions the pipeline reads off a model name
- *  (`o1-2024-12-17-low`, `…-thinking-16k`). Any source can state them, so
- *  on their own they do not mark a row as part of a study. */
+/** The run conditions the pipeline or leaderboard normalizer reads off a model
+ *  name (`o1-2024-12-17-low`, `…-thinking-16k`, `…-w-tools`, `…-no-thinking`,
+ *  `…-bf16`). Any source can state them, so on their own they do not mark a
+ *  row as part of a study. */
 const MODEL_NAME_CONDITION_KEYS: ReadonlySet<string> = new Set([
   "reasoning_effort",
   "reasoning_tokens",
+  "scaffold",
+  "thinking",
+  "precision",
 ])
 
 /** Whether a row's protocol point is a study's own protocol, as opposed to
@@ -220,6 +224,8 @@ const PROTOCOL_COLUMN_LABELS: Record<string, string> = {
   reasoning_effort: "Effort",
   compaction: "Compaction",
   scaffold: "Scaffold",
+  thinking: "Thinking",
+  precision: "Precision",
 }
 
 function humaniseProtocolKey(key: string): string {
@@ -265,18 +271,28 @@ function protocolValueKey(value: unknown): string {
 export function chooseProtocolColumns(
   protocolConditions: Array<string | null | undefined>,
   declaredAxes?: CollectionProtocolAxis[] | null,
+  alwaysIncludeKeys?: ReadonlySet<string>,
 ): ProtocolColumn[] {
-  const parsed = protocolConditions
-    .map((raw) => parseProtocolCondition(raw))
-    .filter((fields): fields is Record<string, unknown> => fields != null)
+  const allParsed = protocolConditions.map((raw) => parseProtocolCondition(raw))
+  const parsed = allParsed.filter(
+    (fields): fields is Record<string, unknown> => fields != null,
+  )
 
   const columns: ProtocolColumn[] = []
   for (const axis of orderedProtocolAxes(parsed, declaredAxes)) {
     if (PROTOCOL_COLUMN_EXCLUDED.has(axis.key)) continue
     const column = protocolColumnOf(axis)
     if (!column.quantitative) {
-      const values = new Set(parsed.map((fields) => protocolValueKey(fields[axis.key])))
-      if (values.size < 2) continue
+      const alwaysKeep = Boolean(
+        alwaysIncludeKeys?.has(axis.key) &&
+          parsed.some((fields) => fields[axis.key] != null),
+      )
+      if (!alwaysKeep) {
+        const values = new Set(
+          allParsed.map((fields) => protocolValueKey(fields?.[axis.key])),
+        )
+        if (values.size < 2) continue
+      }
     }
     columns.push(column)
   }
@@ -478,6 +494,7 @@ function formatCompactCount(value: number): string {
  *  the study's own wording and is shown as written, so an unrelated value
  *  such as "xml" is never rewritten into something it does not say. */
 const PROTOCOL_VALUE_LABELS: Record<string, string> = {
+  max: "Max",
   xhigh: "X-high",
   xlow: "X-low",
   high: "High",
@@ -487,6 +504,10 @@ const PROTOCOL_VALUE_LABELS: Record<string, string> = {
   none: "None",
   unknown: "Unknown",
   answer_feedback: "Answer feedback",
+  thinking: "Thinking",
+  "non-thinking": "Non-thinking",
+  reasoning: "Reasoning",
+  "non-reasoning": "Non-reasoning",
 }
 
 function labelCategorical(value: string): string {

@@ -1,8 +1,12 @@
 "use client"
 
+import "./detail-redesign.css"
+
 import { useEffect, useMemo, useRef, useState } from "react"
 
 import { type ScaffoldContextPayload } from "@/lib/collections"
+
+export type DistributionPlotStyle = "beeswarm" | "histogram"
 
 interface ScoreSeries {
   /** Stable key — used by the metric dropdown to switch series. */
@@ -16,15 +20,18 @@ interface ScoreSeries {
   /** Null or absent: the metric reports no direction. */
   lowerIsBetter?: boolean | null
   /**
-   * Per-model rows for the optional frontier-plot view. When provided
-   * (and at least one row carries a parseable releaseDate), the panel
-   * exposes a chip toggle that swaps the density curve for a
-   * release-date frontier (cumulative best score over time).
+   * Per-model rows for the optional frontier-plot & beeswarm views. When
+   * provided (and at least one row carries a parseable releaseDate), the panel
+   * exposes a chip toggle that swaps the distribution for a release-date
+   * frontier (cumulative best score over time).
    */
   points?: Array<{
     score: number
     releaseDate?: string | null
     modelName?: string | null
+    developer?: string | null
+    rank?: number | null
+    provenance?: "first_party" | "third_party" | "collaborative" | "unspecified" | null
   }>
 }
 
@@ -48,6 +55,10 @@ interface ScoreDistributionProps {
    *  to "distribution". The /embed/.../frontier route passes "frontier"
    *  to open directly on the Pareto-frontier view. */
   defaultView?: "distribution" | "frontier"
+  /** Initial distribution plot style ("beeswarm" | "histogram"). When omitted,
+   *  reads `?style=beeswarm|histogram` safely from the URL and defaults to
+   *  "histogram" so existing embed routes preserve their default rendering. */
+  defaultStyle?: DistributionPlotStyle
   /** When false, the Distribution/Frontier chip toggle is hidden so the
    *  caller can lock the panel to a single view (e.g. inside an embed
    *  iframe that the user explicitly chose to embed as Distribution
@@ -143,6 +154,54 @@ function formatValue(v: number, unit?: string) {
   return unit ? `${formatted} ${unit}` : formatted
 }
 
+function readStyleQueryParam(): DistributionPlotStyle | null {
+  if (typeof window === "undefined") return null
+  try {
+    const param = new URLSearchParams(window.location.search).get("style")?.toLowerCase()
+    if (param === "beeswarm" || param === "histogram") return param
+  } catch {
+    // Opaque-origin sandboxed iframe safety — fall back cleanly.
+  }
+  return null
+}
+
+/** Force-pack non-overlapping vertical offsets for a 1D beeswarm strip. */
+function packBeeswarmOffsets(
+  normXs: readonly number[],
+  widthPx: number,
+  heightPx: number,
+  diameter: number,
+): number[] {
+  const offsets = new Array<number>(normXs.length).fill(0)
+  if (widthPx <= 0 || normXs.length === 0) return offsets
+  const step = diameter + 1.2
+  const maxLevel = Math.max(0, Math.floor((heightPx / 2 - diameter / 2 - 2) / step))
+  const order = normXs.map((_, i) => i).sort((a, b) => normXs[a] - normXs[b])
+  const placed: Array<{ x: number; y: number }> = []
+  for (const idx of order) {
+    const x = normXs[idx] * widthPx
+    let chosen = 0
+    for (let level = 0; level <= maxLevel * 2; level++) {
+      const y = level === 0 ? 0 : (level % 2 === 1 ? 1 : -1) * Math.ceil(level / 2) * step
+      chosen = y
+      let clash = false
+      for (let j = placed.length - 1; j >= 0; j--) {
+        const dx = x - placed[j].x
+        if (dx > diameter) break
+        const dy = y - placed[j].y
+        if (dx * dx + dy * dy < diameter * diameter) {
+          clash = true
+          break
+        }
+      }
+      if (!clash) break
+    }
+    offsets[idx] = chosen
+    placed.push({ x, y: chosen })
+  }
+  return offsets
+}
+
 /**
  * Continuous-density distribution plot.
  *
@@ -166,11 +225,34 @@ export function ScoreDistribution({
   onActiveKeyChange,
   compact = false,
   defaultView,
+  defaultStyle,
   showViewToggle = true,
   context,
   contextLoader,
   contextApplies = true,
 }: ScoreDistributionProps) {
+  // Initialize deterministically for SSR; sync `?style=` inside useEffect so direct
+  // SSR hits to `?style=beeswarm` never trigger a React hydration mismatch.
+  const [plotStyle, setPlotStyle] = useState<DistributionPlotStyle>(defaultStyle ?? "histogram")
+  useEffect(() => {
+    if (defaultStyle) return
+    const fromUrl = readStyleQueryParam()
+    if (fromUrl) setPlotStyle(fromUrl)
+  }, [defaultStyle])
+  const [hoveredDot, setHoveredDot] = useState<number | null>(null)
+  const [hoveredBin, setHoveredBin] = useState<number | null>(null)
+  const [swarmNode, setSwarmNode] = useState<HTMLDivElement | null>(null)
+  const [swarmSize, setSwarmSize] = useState({ w: 460, h: 112 })
+
+  useEffect(() => {
+    if (!swarmNode || typeof ResizeObserver === "undefined") return
+    const observer = new ResizeObserver(() =>
+      setSwarmSize({ w: swarmNode.clientWidth || 460, h: swarmNode.clientHeight || 112 }),
+    )
+    observer.observe(swarmNode)
+    setSwarmSize({ w: swarmNode.clientWidth || 460, h: swarmNode.clientHeight || 112 })
+    return () => observer.disconnect()
+  }, [swarmNode])
   // Normalize: either we got a single series (via values) or many.
   const seriesList: ScoreSeries[] = useMemo(() => {
     if (series && series.length > 0) return series
@@ -356,6 +438,91 @@ export function ScoreDistribution({
     return { points, maxY }
   }, [active, stats, compact])
 
+  // Beeswarm dot payload with derived competition ranks & provenance classification.
+  const beeswarmPoints = useMemo(() => {
+    if (!active || !stats) return []
+    const rawItems: Array<{
+      score: number
+      modelName: string | null
+      developer: string | null
+      rank: number | null
+      provenance: "first_party" | "third_party" | "collaborative" | "unspecified"
+    }> =
+      active.points && active.points.length > 0
+        ? active.points
+            .filter((p) => Number.isFinite(p.score))
+            .map((p) => ({
+              score: p.score,
+              modelName: p.modelName ?? null,
+              developer: p.developer ?? null,
+              rank: p.rank ?? null,
+              provenance: p.provenance ?? "unspecified",
+            }))
+        : active.values
+            .filter((v) => Number.isFinite(v))
+            .map((v) => ({
+              score: v,
+              modelName: null,
+              developer: null,
+              rank: null,
+              provenance: "unspecified" as const,
+            }))
+
+    // Compute competition ranks when not explicitly supplied.
+    const rankedOrder = [...rawItems].sort((a, b) =>
+      active.lowerIsBetter ? a.score - b.score : b.score - a.score,
+    )
+    const rankByScore = new Map<number, number>()
+    rankedOrder.forEach((item, idx) => {
+      if (!rankByScore.has(item.score)) rankByScore.set(item.score, idx + 1)
+    })
+
+    const span = stats.max - stats.min || 1
+    return rawItems.map((item) => ({
+      ...item,
+      rank: item.rank ?? rankByScore.get(item.score) ?? null,
+      normX: stats.max === stats.min ? 0.5 : (item.score - stats.min) / span,
+    }))
+  }, [active, stats])
+
+  const beeswarmDotSize =
+    beeswarmPoints.length > 220 ? 5.5 : beeswarmPoints.length > 100 ? 6.5 : 8
+
+  const beeswarmOffsets = useMemo(() => {
+    if (plotStyle !== "beeswarm" || beeswarmPoints.length === 0) return []
+    return packBeeswarmOffsets(
+      beeswarmPoints.map((p) => p.normX),
+      swarmSize.w,
+      Math.max(84, swarmSize.h - 14),
+      beeswarmDotSize,
+    )
+  }, [plotStyle, beeswarmPoints, swarmSize.w, swarmSize.h, beeswarmDotSize])
+
+  // Binned histogram bars for Histogram mode.
+  const histogramBins = useMemo(() => {
+    if (!active || !stats || stats.max === stats.min) return []
+    const finite = active.values.filter((v) => Number.isFinite(v))
+    if (finite.length === 0) return []
+    const binCount = Math.min(22, Math.max(8, Math.round(Math.sqrt(finite.length))))
+    const counts = new Array<number>(binCount).fill(0)
+    const span = stats.max - stats.min
+    for (const v of finite) {
+      const ratio = Math.max(0, Math.min(0.999999, (v - stats.min) / span))
+      counts[Math.floor(ratio * binCount)] += 1
+    }
+    const maxCount = Math.max(...counts, 1)
+    const binW = 100 / binCount
+    return counts.map((count, idx) => ({
+      idx,
+      count,
+      x: idx * binW,
+      w: binW,
+      ratio: count / maxCount,
+      lo: stats.min + (idx / binCount) * span,
+      hi: stats.min + ((idx + 1) / binCount) * span,
+    }))
+  }, [active, stats])
+
   if (!active || !stats || !density) return null
 
   const width = 100
@@ -450,11 +617,43 @@ export function ScoreDistribution({
                 </div>
               )}
             </div>
-            <div
-              className="font-mono uppercase shrink-0"
-              style={{ fontSize: 9.5, letterSpacing: "0.12em", color: "var(--fg-subtle)" }}
-            >
-              {directionHint}
+            <div className="flex items-center gap-3 shrink-0">
+              {effectiveView === "distribution" && (
+                <div
+                  className="dist-style-toggle"
+                  role="group"
+                  aria-label="Distribution plot style"
+                >
+                  <button
+                    type="button"
+                    className={plotStyle === "beeswarm" ? "on" : ""}
+                    aria-pressed={plotStyle === "beeswarm"}
+                    onClick={() => {
+                      setPlotStyle("beeswarm")
+                      setHoveredBin(null)
+                    }}
+                  >
+                    Beeswarm
+                  </button>
+                  <button
+                    type="button"
+                    className={plotStyle === "histogram" ? "on" : ""}
+                    aria-pressed={plotStyle === "histogram"}
+                    onClick={() => {
+                      setPlotStyle("histogram")
+                      setHoveredDot(null)
+                    }}
+                  >
+                    Histogram
+                  </button>
+                </div>
+              )}
+              <div
+                className="font-mono uppercase shrink-0"
+                style={{ fontSize: 9.5, letterSpacing: "0.12em", color: "var(--fg-subtle)" }}
+              >
+                {directionHint}
+              </div>
             </div>
           </div>
 
@@ -543,95 +742,220 @@ export function ScoreDistribution({
           lowerIsBetter={frontier.lowerIsBetter}
           label={active.label}
         />
+      ) : !compact && plotStyle === "beeswarm" ? (
+        <div
+          ref={setSwarmNode}
+          className="beeswarm-plot"
+          style={{ height: 112 }}
+          role="img"
+          aria-label={`${active.label} beeswarm distribution: ${stats.n} models`}
+          onMouseLeave={() => setHoveredDot(null)}
+          onMouseMove={(e) => {
+            if (beeswarmPoints.length === 0) return
+            const rect = e.currentTarget.getBoundingClientRect()
+            const px = e.clientX - rect.left
+            const py = e.clientY - rect.top - rect.height / 2
+            let nearest = 0
+            let best = Infinity
+            beeswarmPoints.forEach((p, idx) => {
+              const xPx = p.normX * rect.width
+              const yPx = beeswarmOffsets[idx] ?? 0
+              const d = (xPx - px) ** 2 + (yPx - py) ** 2
+              if (d < best) {
+                best = d
+                nearest = idx
+              }
+            })
+            setHoveredDot(nearest)
+          }}
+        >
+          <span
+            className="beeswarm-iqr"
+            style={{
+              left: `${markerX(stats.q1)}%`,
+              width: `${Math.max(0.5, markerX(stats.q3) - markerX(stats.q1))}%`,
+            }}
+          />
+          <span className="beeswarm-med" style={{ left: `${markerX(stats.median)}%` }} />
+          <span className="beeswarm-mean" style={{ left: `${markerX(stats.mean)}%` }} />
+          {beeswarmPoints.map((p, idx) => {
+            const provClass =
+              p.provenance === "first_party"
+                ? "lab"
+                : p.provenance === "third_party"
+                  ? "third"
+                  : "third"
+            return (
+              <span
+                key={`${p.modelName ?? "pt"}-${idx}`}
+                className={`beeswarm-dot ${provClass}${hoveredDot === idx ? " on" : ""}`}
+                style={{
+                  left: `${p.normX * 100}%`,
+                  top: `calc(50% + ${beeswarmOffsets[idx] ?? 0}px)`,
+                  width: beeswarmDotSize,
+                  height: beeswarmDotSize,
+                  marginLeft: -beeswarmDotSize / 2,
+                  marginTop: -beeswarmDotSize / 2,
+                }}
+              />
+            )
+          })}
+          {hoveredDot != null && beeswarmPoints[hoveredDot] && (() => {
+            const pt = beeswarmPoints[hoveredDot]
+            const provLabel =
+              pt.provenance === "first_party"
+                ? "Lab self-reported"
+                : pt.provenance === "third_party"
+                  ? "3rd-party"
+                  : null
+            return (
+              <span
+                className="beeswarm-tip"
+                style={{
+                  left: `${pt.normX * 100}%`,
+                  transform: `translate(${pt.normX > 0.7 ? "-100%" : pt.normX < 0.3 ? "0" : "-50%"}, -100%)`,
+                }}
+              >
+                <strong>{pt.modelName || formatValue(pt.score, active.unit)}</strong>
+                <span>
+                  {formatValue(pt.score, active.unit)}
+                  {pt.rank != null ? ` · #${pt.rank} of ${stats.n}` : ""}
+                  {pt.developer ? ` · ${pt.developer}` : ""}
+                  {provLabel ? ` · ${provLabel}` : ""}
+                </span>
+              </span>
+            )
+          })()}
+        </div>
       ) : (
-      <svg
-        viewBox={`0 0 ${width} ${plotHeight + 8}`}
-        preserveAspectRatio="none"
-        style={{ width: "100%", height: compact ? 38 : 72, display: "block" }}
-        role="img"
-        aria-label={`${active.label} distribution: ${stats.n} models`}
-      >
-        {/* Filled density area */}
-        <path
-          d={fillPath}
-          fill="var(--bg-surface)"
-          stroke="none"
-          opacity={0.85}
-        />
-        {/* Density curve */}
-        <path
-          d={path}
-          fill="none"
-          stroke="var(--fg-muted)"
-          strokeWidth={0.7}
-          vectorEffect="non-scaling-stroke"
-          strokeLinejoin="round"
-          strokeLinecap="round"
-        />
+      <div className="relative">
+        <svg
+          viewBox={`0 0 ${width} ${plotHeight + 8}`}
+          preserveAspectRatio="none"
+          style={{ width: "100%", height: compact ? 38 : 84, display: "block" }}
+          role="img"
+          aria-label={`${active.label} distribution: ${stats.n} models`}
+          onMouseLeave={() => setHoveredBin(null)}
+        >
+          {/* Histogram bars */}
+          {!compact &&
+            histogramBins.map((bin) => {
+              const barH = bin.ratio * (plotHeight - 4)
+              return (
+                <rect
+                  key={bin.idx}
+                  x={bin.x + 0.35}
+                  y={plotHeight - barH}
+                  width={Math.max(0.4, bin.w - 0.7)}
+                  height={barH}
+                  fill="var(--accent)"
+                  opacity={hoveredBin === bin.idx ? 0.78 : 0.28}
+                  className="hist-bar-rect"
+                  onMouseEnter={() => setHoveredBin(bin.idx)}
+                />
+              )
+            })}
 
-        {/* Baseline */}
-        <line
-          x1={0}
-          x2={width}
-          y1={plotHeight}
-          y2={plotHeight}
-          stroke="var(--border-strong)"
-          strokeWidth={0.4}
-          vectorEffect="non-scaling-stroke"
-        />
+          {/* Filled density area */}
+          <path
+            d={fillPath}
+            fill="var(--bg-surface)"
+            stroke="none"
+            opacity={compact ? 0.85 : 0.35}
+            style={{ pointerEvents: "none" }}
+          />
+          {/* Density curve */}
+          <path
+            d={path}
+            fill="none"
+            stroke="var(--fg-muted)"
+            strokeWidth={0.75}
+            vectorEffect="non-scaling-stroke"
+            strokeLinejoin="round"
+            strokeLinecap="round"
+            style={{ pointerEvents: "none" }}
+          />
 
-        {/* IQR bracket along baseline */}
-        <line
-          x1={markerX(stats.q1)}
-          x2={markerX(stats.q3)}
-          y1={plotHeight + 3}
-          y2={plotHeight + 3}
-          stroke="var(--fg-muted)"
-          strokeWidth={0.7}
-          vectorEffect="non-scaling-stroke"
-        />
-        <line
-          x1={markerX(stats.q1)}
-          x2={markerX(stats.q1)}
-          y1={plotHeight + 1.5}
-          y2={plotHeight + 4.5}
-          stroke="var(--fg-muted)"
-          strokeWidth={0.7}
-          vectorEffect="non-scaling-stroke"
-        />
-        <line
-          x1={markerX(stats.q3)}
-          x2={markerX(stats.q3)}
-          y1={plotHeight + 1.5}
-          y2={plotHeight + 4.5}
-          stroke="var(--fg-muted)"
-          strokeWidth={0.7}
-          vectorEffect="non-scaling-stroke"
-        />
+          {/* Baseline */}
+          <line
+            x1={0}
+            x2={width}
+            y1={plotHeight}
+            y2={plotHeight}
+            stroke="var(--border-strong)"
+            strokeWidth={0.4}
+            vectorEffect="non-scaling-stroke"
+          />
 
-        {/* Median vertical rule (accent) */}
-        <line
-          x1={markerX(stats.median)}
-          x2={markerX(stats.median)}
-          y1={2}
-          y2={plotHeight}
-          stroke="var(--accent)"
-          strokeWidth={0.9}
-          vectorEffect="non-scaling-stroke"
-        />
+          {/* IQR bracket along baseline */}
+          <line
+            x1={markerX(stats.q1)}
+            x2={markerX(stats.q3)}
+            y1={plotHeight + 3}
+            y2={plotHeight + 3}
+            stroke="var(--fg-muted)"
+            strokeWidth={0.7}
+            vectorEffect="non-scaling-stroke"
+          />
+          <line
+            x1={markerX(stats.q1)}
+            x2={markerX(stats.q1)}
+            y1={plotHeight + 1.5}
+            y2={plotHeight + 4.5}
+            stroke="var(--fg-muted)"
+            strokeWidth={0.7}
+            vectorEffect="non-scaling-stroke"
+          />
+          <line
+            x1={markerX(stats.q3)}
+            x2={markerX(stats.q3)}
+            y1={plotHeight + 1.5}
+            y2={plotHeight + 4.5}
+            stroke="var(--fg-muted)"
+            strokeWidth={0.7}
+            vectorEffect="non-scaling-stroke"
+          />
 
-        {/* Mean tick (dashed) */}
-        <line
-          x1={markerX(stats.mean)}
-          x2={markerX(stats.mean)}
-          y1={2}
-          y2={plotHeight}
-          stroke="var(--fg)"
-          strokeWidth={0.6}
-          strokeDasharray="2 2"
-          vectorEffect="non-scaling-stroke"
-        />
-      </svg>
+          {/* Median vertical rule (accent) */}
+          <line
+            x1={markerX(stats.median)}
+            x2={markerX(stats.median)}
+            y1={2}
+            y2={plotHeight}
+            stroke="var(--accent)"
+            strokeWidth={0.9}
+            vectorEffect="non-scaling-stroke"
+          />
+
+          {/* Mean tick (dashed) */}
+          <line
+            x1={markerX(stats.mean)}
+            x2={markerX(stats.mean)}
+            y1={2}
+            y2={plotHeight}
+            stroke="var(--fg)"
+            strokeWidth={0.6}
+            strokeDasharray="2 2"
+            vectorEffect="non-scaling-stroke"
+          />
+        </svg>
+        {!compact && hoveredBin != null && histogramBins[hoveredBin] && (
+          <div
+            className="beeswarm-tip"
+            style={{
+              left: `${histogramBins[hoveredBin].x + histogramBins[hoveredBin].w / 2}%`,
+              transform: `translate(${histogramBins[hoveredBin].x > 70 ? "-100%" : histogramBins[hoveredBin].x < 30 ? "0" : "-50%"}, -100%)`,
+            }}
+          >
+            <strong>
+              {histogramBins[hoveredBin].count} {histogramBins[hoveredBin].count === 1 ? "model" : "models"}
+            </strong>
+            <span>
+              {formatValue(histogramBins[hoveredBin].lo, active.unit)} – {formatValue(histogramBins[hoveredBin].hi, active.unit)}
+            </span>
+          </div>
+        )}
+      </div>
       )}
 
       {/* Caption row — distribution view only; the frontier and compute
@@ -718,6 +1042,37 @@ export function ScoreDistribution({
             />
             IQR (q1–q3)
           </span>
+          {plotStyle === "beeswarm" && beeswarmPoints.some((p) => p.provenance === "first_party") && (
+            <>
+              <span className="inline-flex items-center gap-1">
+                <span
+                  aria-hidden
+                  style={{
+                    display: "inline-block",
+                    width: 7,
+                    height: 7,
+                    borderRadius: "50%",
+                    background: "var(--accent)",
+                  }}
+                />
+                3rd-party
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span
+                  aria-hidden
+                  style={{
+                    display: "inline-block",
+                    width: 7,
+                    height: 7,
+                    borderRadius: "50%",
+                    border: "1.5px solid var(--fg)",
+                    background: "var(--bg)",
+                  }}
+                />
+                lab reported
+              </span>
+            </>
+          )}
         </div>
       )}
     </div>

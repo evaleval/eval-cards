@@ -18,6 +18,10 @@ interface PolicyOverviewProps {
   }
   /** Models reporting the active metric when filtered on a multi-metric page. */
   modelsCount?: number
+  /** Full & short description text already shown in the masthead — deduplicated here so
+   *  the summary card never repeats the same description sentences verbatim. */
+  shownMastheadDescription?: string | null
+  shownMastheadShort?: string | null
 }
 
 const SUMMARY_PREVIEW_CHARS = 280
@@ -56,7 +60,18 @@ function normalizeId(value: string | undefined | null): string {
     .replace(/[\s_\-/]+/g, "")
 }
 
-export function PolicyOverview({ summary, activeMetric, modelsCount }: PolicyOverviewProps) {
+function normalizeDescForDedup(value: string | null | undefined): string {
+  if (!value) return ""
+  return value.toLowerCase().replace(/\s+/g, " ").replace(/[….\s]+$/g, "").trim()
+}
+
+export function PolicyOverview({
+  summary,
+  activeMetric,
+  modelsCount,
+  shownMastheadDescription = null,
+  shownMastheadShort = null,
+}: PolicyOverviewProps) {
   const displayedModelsCount = modelsCount ?? summary.models_count
   const card = summary.benchmark_card
 
@@ -219,7 +234,18 @@ export function PolicyOverview({ summary, activeMetric, modelsCount }: PolicyOve
   // Policy-note triple: What it measures · Main caveat · Intended for.
   // Filter the literal "Not specified" sentinel so the row collapses
   // entirely instead of rendering a placeholder.
-  const measuresText = visibleText
+  // Strictly deduplicate against the masthead description so the same
+  // benchmark overview/goal is never repeated right below the header.
+  const normSummary = normalizeDescForDedup(summaryText)
+  const normMastheadFull = normalizeDescForDedup(shownMastheadDescription)
+  const normMastheadShort = normalizeDescForDedup(shownMastheadShort)
+  const measuresDuplicatesMasthead =
+    Boolean(normSummary) &&
+    ((Boolean(normMastheadFull) &&
+      (normSummary === normMastheadFull || normMastheadFull.startsWith(normSummary))) ||
+      (Boolean(normMastheadShort) &&
+        (normSummary === normMastheadShort || normSummary.startsWith(normMastheadShort))))
+  const measuresText = measuresDuplicatesMasthead ? "" : visibleText
   const rawCaveat = card?.purpose_and_intended_users?.limitations?.trim() || ""
   const caveatText =
     rawCaveat && rawCaveat.toLowerCase() !== "not specified" ? rawCaveat : null
@@ -265,25 +291,29 @@ export function PolicyOverview({ summary, activeMetric, modelsCount }: PolicyOve
         className="grid gap-y-3 text-[14px]"
         style={{ gridTemplateColumns: "max-content 1fr", columnGap: 24 }}
       >
-        <dt
-          className="font-mono uppercase tracking-[0.14em]"
-          style={{ fontSize: 10, color: "var(--fg-subtle)", paddingTop: 3 }}
-        >
-          Measures
-        </dt>
-        <dd style={{ color: "var(--fg)", lineHeight: 1.6, margin: 0 }}>
-          {measuresText}
-          {isLong && (
-            <button
-              type="button"
-              onClick={() => setExpanded((v) => !v)}
-              className="ml-1 text-[13px] font-medium underline-offset-4 hover:underline"
-              style={{ color: "var(--accent)" }}
+        {measuresText && (
+          <>
+            <dt
+              className="font-mono uppercase tracking-[0.14em]"
+              style={{ fontSize: 10, color: "var(--fg-subtle)", paddingTop: 3 }}
             >
-              {expanded ? "Show less" : "Read more"}
-            </button>
-          )}
-        </dd>
+              Measures
+            </dt>
+            <dd style={{ color: "var(--fg)", lineHeight: 1.6, margin: 0 }}>
+              {measuresText}
+              {isLong && (
+                <button
+                  type="button"
+                  onClick={() => setExpanded((v) => !v)}
+                  className="ml-1 text-[13px] font-medium underline-offset-4 hover:underline"
+                  style={{ color: "var(--accent)" }}
+                >
+                  {expanded ? "Show less" : "Read more"}
+                </button>
+              )}
+            </dd>
+          </>
+        )}
 
         {caveatText && (
           <>

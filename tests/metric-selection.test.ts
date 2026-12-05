@@ -1608,7 +1608,7 @@ describe("Per-Source Benchmark View (EvalDetail) — Option 2A post-Hero Quick-C
           await act(async () => {
             btn.click()
           })
-          const textarea = btn.parentElement?.querySelector("textarea")
+          const textarea = document.querySelector<HTMLTextAreaElement>('[role="dialog"] textarea')
           if (textarea) snippets.push(textarea.value)
           await act(async () => {
             btn.click()

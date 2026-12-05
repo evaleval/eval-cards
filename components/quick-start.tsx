@@ -2,7 +2,6 @@
 
 import { createContext, useContext, useEffect, useMemo, useState } from "react"
 import Link from "next/link"
-import { usePathname } from "next/navigation"
 import {
   ArrowRight,
   BarChart3,
@@ -21,8 +20,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { cn } from "@/lib/utils"
-
-const STORAGE_KEY = "eval-cards-onboarding-seen"
 
 interface QuickStartContextValue {
   /** Open the welcome tour (used by the footer + Help page "replay" links). */
@@ -45,89 +42,61 @@ const SLIDES: Slide[] = [
     icon: BookOpen,
     kicker: "Welcome",
     title: "What this is",
-    body: "Evaluation Cards collects how AI models have been tested across lots of benchmarks. A single score rarely tells you much on its own, so we give you everything you need to read one: the evaluation results, the benchmark's metadata, how the run was set up, and our interpretive signals. And unlike any other artifact out there, you can see those results reported side by side, which makes them easy to compare.",
+    body: "Evaluation Cards collects how AI models have been tested across benchmarks. A single score rarely tells you much on its own, so we pair each leaderboard with its sources, run setup, benchmark metadata, and five interpretive signals.",
+  },
+  {
+    icon: BarChart3,
+    kicker: "Signals · R · S · P · C · X",
+    title: "Five signals we check",
+    body: "Every benchmark carries five color-coded signals — Reproducibility (R), Saturation (S), Provenance (P), Completeness (C), and Comparability (X) — showing whether a run can be reproduced, whether top models still separate, who reported it, how well it's documented, and whether sources agree.",
   },
   {
     icon: Layers,
     kicker: "Reader modes",
-    title: "Two ways to read",
-    body: "Use the toggle in the top bar to switch views. Research shows the methodology: the settings, the configs, and what's missing. Summary keeps it plain. Either way you're looking at the same data.",
-  },
-  {
-    icon: BarChart3,
-    kicker: "Signals",
-    title: "Four things we check",
-    body: "Each result is scored on four things: whether it can be reproduced, how complete it is, where it came from, and whether it's fair to compare with other scores. Together they tell you how much to trust a number.",
+    title: "Research & Policy views",
+    body: "Switch between Research and Policy modes in the reader banner on detail pages. Research surfaces full run configurations, protocol axes, and missing items; Policy highlights concise summaries and trustworthiness cues over the exact same data.",
   },
   {
     icon: Boxes,
     kicker: "Models",
-    title: "The Models tab",
-    body: "This is every model we track. Search or sort by developer, size, or release date, open one to see its full page, and pick up to four to compare.",
+    title: "The Models directory",
+    body: "Browse every indexed model with its capability coverage across all seven evaluation areas, independent verification mix, and reproducibility disclosure. Filter by weights or parameter size, and pin up to four models to compare side by side.",
   },
   {
     icon: FlaskConical,
-    kicker: "Evaluations",
-    title: "The Evaluations tab",
-    body: "Here you'll find the benchmarks, grouped from broad families down to single metrics. Filter by risk area or agentic tasks, and open any benchmark to see what it tests, where it falls short, and who's reported results on it.",
-  },
-  {
-    icon: MessageSquare,
-    kicker: "Beta",
-    title: "We're in Beta — tell us what you think",
-    body: "Evaluation Cards is new and still evolving. Found a bug, want a feature, or hit something confusing? We'd genuinely love to hear it. You can reach the feedback form from any page via Feedback in the top bar.",
-    link: { href: "/feedback", label: "Send feedback" },
+    kicker: "Benchmarks",
+    title: "The Benchmarks directory",
+    body: "Every benchmark sits on one row with its reporting sources combined onto a single leaderboard. Filter by capability area, source, or interaction style, and inspect multi-metric or multi-source breakdowns on any benchmark page.",
   },
   {
     icon: ShieldQuestion,
     kicker: "How we handle gaps",
     title: "We don't fill in the blanks",
-    body: "If something wasn't reported, we leave it blank instead of guessing or estimating. A missing safety test tells you something too, so we'd rather show the gap than hide it.",
+    body: "If a setup parameter, weights verdict, or safety evaluation was not reported, we show the gap directly rather than guessing or estimating.",
+  },
+  {
+    icon: MessageSquare,
+    kicker: "Beta",
+    title: "Tell us what you think",
+    body: "Evaluation Cards is actively evolving. Found a bug, spotted a data issue, or want a new view? Reach the feedback form from any page via Feedback in the top bar.",
+    link: { href: "/feedback", label: "Send feedback" },
   },
 ]
 
+/**
+ * Provides manual access to the Quick Start guide via `useQuickStart().open()`
+ * (footer and Help page triggers). Deliberately does NOT auto-open a blocking
+ * modal on first visit so visitors land directly on the data.
+ */
 export function QuickStartProvider({ children }: { children: React.ReactNode }) {
   const [open, setOpen] = useState(false)
-  const pathname = usePathname()
-
-  // Auto-open on a visitor's first time, mirroring the audience-mode pattern.
-  useEffect(() => {
-    // Embed surfaces never get the tour. Two independent guards:
-    //  1. Route-based — anything under /embed/* is a self-contained card meant
-    //     for iframing, so the tour must not appear even if the URL is opened
-    //     directly as a top-level tab (e.g. a "preview" link).
-    //  2. Frame-based — when iframed, storage partitioning means the seen-flag
-    //     can't persist, so the tour would replay on every load.
-    if (pathname?.startsWith("/embed")) return
-    if (window.self !== window.top) return
-    try {
-      if (!window.localStorage.getItem(STORAGE_KEY)) {
-        setOpen(true)
-      }
-    } catch {
-      // localStorage unavailable (e.g. privacy mode) — skip the tour silently.
-    }
-  }, [pathname])
-
-  const markSeen = () => {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, "1")
-    } catch {
-      // ignore
-    }
-  }
-
-  const handleOpenChange = (next: boolean) => {
-    setOpen(next)
-    if (!next) markSeen()
-  }
 
   const value = useMemo<QuickStartContextValue>(() => ({ open: () => setOpen(true) }), [])
 
   return (
     <QuickStartContext.Provider value={value}>
       {children}
-      <QuickStartDialog open={open} onOpenChange={handleOpenChange} />
+      <QuickStartDialog open={open} onOpenChange={setOpen} />
     </QuickStartContext.Provider>
   )
 }
@@ -162,7 +131,7 @@ function QuickStartDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="gap-0 p-0 sm:max-w-[480px]">
         <div className="p-7">
-          <div className="mb-5 flex h-11 w-11 items-center justify-center border border-[color:var(--border-soft)] bg-[color:var(--bg-warm)]">
+          <div className="mb-5 flex h-11 w-11 items-center justify-center border border-[color:var(--border-soft)] bg-[color:var(--bg-ice)]">
             <Icon className="h-5 w-5 text-[color:var(--accent)]" />
           </div>
           <div className="kicker mb-2">{slide.kicker}</div>
@@ -193,7 +162,7 @@ function QuickStartDialog({
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden />
               </Link>
               <Link href="/evals" className="btn-ec outline" onClick={() => onOpenChange(false)}>
-                Explore evaluations
+                Explore benchmarks
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden />
               </Link>
             </div>
@@ -208,7 +177,7 @@ function QuickStartDialog({
                 key={i}
                 className={cn(
                   "h-1.5 w-1.5 rounded-full transition-colors",
-                  i === step ? "bg-[color:var(--fg)]" : "bg-[color:var(--border-strong)]"
+                  i === step ? "bg-[color:var(--accent)]" : "bg-[color:var(--border-strong)]",
                 )}
               />
             ))}
@@ -225,7 +194,7 @@ function QuickStartDialog({
               </button>
             ) : (
               <button type="button" className="btn-ec ghost" onClick={() => onOpenChange(false)}>
-                Skip
+                Close
               </button>
             )}
 

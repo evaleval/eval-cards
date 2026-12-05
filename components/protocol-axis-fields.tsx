@@ -90,13 +90,18 @@ export function ProtocolValueText({
   style?: React.CSSProperties
 }) {
   const missing = reading.state !== "value"
+  const titleText = missing
+    ? reading.state === "not_applicable"
+      ? `${column.label} not reported by this source`
+      : `${column.label} not reported`
+    : protocolValueTitle(reading, column)
   return (
     <span
       className={className}
-      title={protocolValueTitle(reading, column)}
+      title={titleText}
       style={{ color: missing ? "var(--fg-subtle)" : "var(--fg)", ...style }}
     >
-      {formatProtocolValue(reading, column)}
+      {missing ? "—" : formatProtocolValue(reading, column)}
     </span>
   )
 }

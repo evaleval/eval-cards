@@ -1,43 +1,61 @@
 "use client"
 
-import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react"
-import { ArrowRightLeft, Search, X } from "lucide-react"
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react"
+import dynamic from "next/dynamic"
+import { ArrowRightLeft, ChevronDown, Search, SlidersHorizontal, X } from "lucide-react"
 
 import { type BenchmarkEvaluationCardData } from "@/components/benchmark-evaluation-card"
 import { DeveloperTable, type DeveloperTableSortCol } from "@/components/developer-table"
 import { InfiniteScrollSentinel } from "@/components/infinite-scroll"
-import { ModelCompareDialog } from "@/components/model-compare-dialog"
-import { ModelTable, type ModelTableSortCol } from "@/components/model-table"
+import { ModelTable, type ModelTableExtendedSortCol } from "@/components/model-table"
 import { Navigation } from "@/components/navigation"
+import { PageHeader, type PageHeaderMetaItem } from "@/components/page-header"
 import { PageLoadingState, type PageLoadingStage } from "@/components/page-loading-state"
 import { ParamRangePicker } from "@/components/param-range-picker"
-import { fetchCorpusAggregates, fetchDevelopers, fetchModelCards, fetchBenchmarkMetadata, type DeveloperListItem } from "@/lib/dashboard-data-client"
-import type { BenchmarkCard } from "@/lib/benchmark-schema"
-import { isOfficialDeveloper } from "@/lib/known-developers"
-import { PARAM_RANGE_MAX_INDEX, paramStepToNumeric } from "@/lib/param-range"
-import { OpennessFilter } from "@/components/openness-filter"
 import {
+  fetchBenchmarkMetadata,
+  fetchDevelopers,
+  fetchModelCards,
+  type DeveloperListItem,
+} from "@/lib/dashboard-data-client"
+import { isOfficialDeveloper } from "@/lib/known-developers"
+import { groupModelVariants } from "@/lib/model-variant-parser"
+import {
+  formatParamRangeLabel,
+  PARAM_RANGE_MAX_INDEX,
+  PARAM_RANGE_VALUES,
+  paramStepToNumeric,
+} from "@/lib/param-range"
+import {
+  MODEL_OPENNESS_DESCRIPTIONS,
   MODEL_OPENNESS_ORDER,
   matchesOpenness,
   modelOpenness,
   type ModelOpenness,
 } from "@/lib/model-openness"
 
-const PAGE_SIZE = 40
+const ModelCompareDialog = dynamic(
+  () => import("@/components/model-compare-dialog").then((mod) => mod.ModelCompareDialog),
+  { ssr: false },
+)
+
+const PAGE_SIZE = 50
 const MAX_COMPARE_MODELS = 4
 
-type ModelSort = ModelTableSortCol
+type ModelSort = ModelTableExtendedSortCol
 type DevSort = DeveloperTableSortCol
 type SortDir = "asc" | "desc"
 type DevScope = "official" | "community" | "all"
+type ParamPreset = "all" | "le10" | "10-70" | "gt70" | "custom"
 
-// Default sort direction per column when the user first clicks it. Numeric /
-// recency columns descend (newest, biggest first); name columns ascend.
 const MODEL_DEFAULT_DIR: Record<ModelSort, SortDir> = {
   name: "asc",
   developer: "asc",
   released: "desc",
   params: "desc",
+  coverage: "desc",
+  verified: "desc",
+  repro: "desc",
   results: "desc",
 }
 const DEV_DEFAULT_DIR: Record<DevSort, SortDir> = {
@@ -46,6 +64,22 @@ const DEV_DEFAULT_DIR: Record<DevSort, SortDir> = {
   benchmarks: "desc",
   results: "desc",
 }
+
+const PARAM_PRESETS: Array<{ id: Exclude<ParamPreset, "custom">; label: string }> = [
+  { id: "all", label: "All" },
+  { id: "le10", label: "≤10B" },
+  { id: "10-70", label: "10–70B" },
+  { id: "gt70", label: "70B+" },
+]
+
+const OPENNESS_SHORT: Record<ModelOpenness, string> = {
+  open: "Open",
+  closed: "Closed",
+  unknown: "Unknown",
+}
+
+const STEP_10B = PARAM_RANGE_VALUES.indexOf(10)
+const STEP_64B = PARAM_RANGE_VALUES.indexOf(64)
 
 function safeTimestamp(value: string | null | undefined) {
   if (!value) return 0
@@ -60,20 +94,101 @@ function safeTimestamp(value: string | null | undefined) {
 export default function ModelsPage() {
   const [evaluations, setEvaluations] = useState<BenchmarkEvaluationCardData[]>([])
   const [developers, setDevelopers] = useState<DeveloperListItem[]>([])
-  const [benchmarkCards, setBenchmarkCards] = useState<Record<string, BenchmarkCard>>({})
-  const [totalBenchmarksFromHeadline, setTotalBenchmarksFromHeadline] = useState<number | null>(null)
   const [modelsStageDone, setModelsStageDone] = useState(false)
-  const [metadataStageDone, setMetadataStageDone] = useState(false)
-  const [headlineStageDone, setHeadlineStageDone] = useState(false)
   const [loadingModels, setLoadingModels] = useState(true)
   const [loadingDevelopers, setLoadingDevelopers] = useState(false)
   const [developersReady, setDevelopersReady] = useState(false)
+  const [metadataPrefetched, setMetadataPrefetched] = useState(false)
   const [groupByDeveloper, setGroupByDeveloper] = useState(false)
+  // Default sort by newest (`released desc`) and filter to Popular developers.
   const [modelSortBy, setModelSortBy] = useState<ModelSort>("released")
   const [modelSortDir, setModelSortDir] = useState<SortDir>("desc")
   const [developerSortBy, setDeveloperSortBy] = useState<DevSort>("models")
   const [developerSortDir, setDeveloperSortDir] = useState<SortDir>("desc")
   const [developerScope, setDeveloperScope] = useState<DevScope>("official")
+  const [popularDevelopersOnly, setPopularDevelopersOnly] = useState(true)
+  const [groupVariants, setGroupVariants] = useState(true)
+
+  const [searchQuery, setSearchQuery] = useState("")
+  const [selectedModelIds, setSelectedModelIds] = useState<string[]>([])
+  const [compareOpen, setCompareOpen] = useState(false)
+  const [compareMounted, setCompareMounted] = useState(false)
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE)
+
+  // Compact parameter filter: quick presets + custom dual-handle slider popover.
+  const [paramPreset, setParamPreset] = useState<ParamPreset>("all")
+  const [minParamStep, setMinParamStep] = useState(0)
+  const [maxParamStep, setMaxParamStep] = useState(PARAM_RANGE_MAX_INDEX)
+  const [showUnknownSize, setShowUnknownSize] = useState(true)
+  const [openness, setOpenness] = useState<ModelOpenness[]>([...MODEL_OPENNESS_ORDER])
+  const paramPopoverRef = useRef<HTMLDetailsElement>(null)
+
+  const deferredSearchQuery = useDeferredValue(searchQuery)
+
+  const { numericMinParams, numericMaxParams } = useMemo(() => {
+    if (paramPreset === "all") return { numericMinParams: null, numericMaxParams: null }
+    if (paramPreset === "le10") return { numericMinParams: null, numericMaxParams: 10 }
+    if (paramPreset === "10-70") return { numericMinParams: 10, numericMaxParams: 70 }
+    if (paramPreset === "gt70") return { numericMinParams: 70, numericMaxParams: null }
+    return {
+      numericMinParams: paramStepToNumeric(minParamStep, "min"),
+      numericMaxParams: paramStepToNumeric(maxParamStep, "max"),
+    }
+  }, [paramPreset, minParamStep, maxParamStep])
+
+  // Close the custom param slider popover on outside click or Escape.
+  useEffect(() => {
+    const close = (event: Event) => {
+      const el = paramPopoverRef.current
+      if (!el?.open) return
+      if (event instanceof KeyboardEvent ? event.key === "Escape" : !el.contains(event.target as Node)) {
+        el.open = false
+      }
+    }
+    document.addEventListener("mousedown", close)
+    document.addEventListener("keydown", close)
+    return () => {
+      document.removeEventListener("mousedown", close)
+      document.removeEventListener("keydown", close)
+    }
+  }, [])
+
+  // Mount: fetch ONLY model cards — skip corpus-aggregates entirely and defer
+  // benchmark-metadata until the Compare dialog actually opens.
+  useEffect(() => {
+    fetchModelCards()
+      .then((cards) => {
+        setEvaluations(cards)
+        setModelsStageDone(true)
+      })
+      .catch((error) => {
+        console.error("Failed to load models:", error)
+      })
+      .finally(() => setLoadingModels(false))
+  }, [])
+
+  // Defer benchmark-metadata fetch until Compare opens.
+  useEffect(() => {
+    if (!compareOpen || metadataPrefetched) return
+    setMetadataPrefetched(true)
+    fetchBenchmarkMetadata().catch((error) => {
+      console.error("Failed to load benchmark metadata:", error)
+    })
+  }, [compareOpen, metadataPrefetched])
+
+  useEffect(() => {
+    if (!groupByDeveloper || developersReady || loadingDevelopers) return
+    setLoadingDevelopers(true)
+    fetchDevelopers()
+      .then(setDevelopers)
+      .catch((error) => {
+        console.error("Failed to load developers:", error)
+      })
+      .finally(() => {
+        setLoadingDevelopers(false)
+        setDevelopersReady(true)
+      })
+  }, [developersReady, groupByDeveloper, loadingDevelopers])
 
   const handleModelSort = useCallback((col: ModelSort) => {
     setModelSortBy((current) => {
@@ -96,94 +211,54 @@ export default function ModelsPage() {
       return col
     })
   }, [])
-  const [searchQuery, setSearchQuery] = useState("")
-  const [selectedModelIds, setSelectedModelIds] = useState<string[]>([])
-  const [compareOpen, setCompareOpen] = useState(false)
-  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE)
-  const [minParamStep, setMinParamStep] = useState(0)
-  const [maxParamStep, setMaxParamStep] = useState(PARAM_RANGE_MAX_INDEX)
-  const [showUnknownSize, setShowUnknownSize] = useState(true)
-  // All three on by default: the filter narrows, it never hides by surprise.
-  const [openness, setOpenness] = useState<ModelOpenness[]>([...MODEL_OPENNESS_ORDER])
-  const deferredSearchQuery = useDeferredValue(searchQuery)
-  const numericMinParams = useMemo(() => paramStepToNumeric(minParamStep, "min"), [minParamStep])
-  const numericMaxParams = useMemo(() => paramStepToNumeric(maxParamStep, "max"), [maxParamStep])
 
-  useEffect(() => {
-    const modelCardsRequest = fetchModelCards()
-      .then((cards) => {
-        setEvaluations(cards)
-        setModelsStageDone(true)
-      })
-      .catch((error) => {
-        console.error("Failed to load evaluations:", error)
-      })
-
-    const benchmarkMetadataRequest = fetchBenchmarkMetadata()
-      .then((metadata) => {
-        setBenchmarkCards(metadata)
-        setMetadataStageDone(true)
-      })
-      .catch((error) => {
-        console.error("Failed to load benchmark metadata:", error)
-      })
-
-    const corpusAggregatesRequest = fetchCorpusAggregates()
-      .then((aggregates) => {
-        if (typeof aggregates?.total_benchmarks === "number") {
-          setTotalBenchmarksFromHeadline(aggregates.total_benchmarks)
-        }
-        setHeadlineStageDone(true)
-      })
-      .catch((error) => {
-        console.error("Failed to load corpus aggregates:", error)
-        setHeadlineStageDone(true)
-      })
-
-    Promise.allSettled([modelCardsRequest, benchmarkMetadataRequest, corpusAggregatesRequest])
-      .finally(() => setLoadingModels(false))
+  const selectParamPreset = useCallback((preset: Exclude<ParamPreset, "custom">) => {
+    setParamPreset(preset)
+    if (preset === "all") {
+      setMinParamStep(0)
+      setMaxParamStep(PARAM_RANGE_MAX_INDEX)
+      setShowUnknownSize(true)
+    } else if (preset === "le10") {
+      setMinParamStep(0)
+      setMaxParamStep(STEP_10B)
+      setShowUnknownSize(false)
+    } else if (preset === "10-70") {
+      setMinParamStep(STEP_10B)
+      setMaxParamStep(STEP_64B)
+      setShowUnknownSize(false)
+    } else if (preset === "gt70") {
+      setMinParamStep(STEP_64B)
+      setMaxParamStep(PARAM_RANGE_MAX_INDEX)
+      setShowUnknownSize(false)
+    }
   }, [])
 
-  const totalBenchmarks = useMemo(
-    () => totalBenchmarksFromHeadline ?? Object.keys(benchmarkCards).length,
-    [totalBenchmarksFromHeadline, benchmarkCards],
-  )
-
-  useEffect(() => {
-    if (!groupByDeveloper || developersReady || loadingDevelopers) return
-    setLoadingDevelopers(true)
-    fetchDevelopers()
-      .then(setDevelopers)
-      .catch((error) => {
-        console.error("Failed to load developers:", error)
-      })
-      .finally(() => {
-        setLoadingDevelopers(false)
-        setDevelopersReady(true)
-      })
-  }, [developersReady, groupByDeveloper, loadingDevelopers])
+  const toggleOpenness = useCallback((bucket: ModelOpenness) => {
+    setOpenness((current) =>
+      current.includes(bucket)
+        ? current.filter((item) => item !== bucket)
+        : MODEL_OPENNESS_ORDER.filter((item) => item === bucket || current.includes(item)),
+    )
+  }, [])
 
   const loadingStages = useMemo<PageLoadingStage[]>(() => {
     if (groupByDeveloper && !developersReady) {
       return [
         { label: "Model index", done: modelsStageDone },
-        { label: "Benchmark metadata", done: metadataStageDone },
-        { label: "Corpus totals", done: headlineStageDone },
         { label: "Developer rollups", done: developersReady },
       ]
     }
-
-    return [
-      { label: "Model index", done: modelsStageDone },
-      { label: "Benchmark metadata", done: metadataStageDone },
-      { label: "Corpus totals", done: headlineStageDone },
-    ]
-  }, [developersReady, groupByDeveloper, headlineStageDone, metadataStageDone, modelsStageDone])
+    return [{ label: "Model index", done: modelsStageDone }]
+  }, [developersReady, groupByDeveloper, modelsStageDone])
 
   // Models — filter + sort
   const sortedEvaluations = useMemo(() => {
     const query = deferredSearchQuery.trim().toLowerCase()
     let filtered = evaluations
+
+    if (popularDevelopersOnly) {
+      filtered = filtered.filter((row) => isOfficialDeveloper(row.developer))
+    }
 
     filtered = filtered.filter((row) => matchesOpenness(row.open_weights, openness))
 
@@ -223,23 +298,51 @@ export default function ModelsPage() {
         case "params":
           cmp = (a.params_billions ?? -1) - (b.params_billions ?? -1)
           break
+        case "coverage":
+          cmp = (a.benchmarks_count ?? 0) - (b.benchmarks_count ?? 0)
+          break
+        case "verified":
+          cmp = (a.independent_verification_ratio ?? -1) - (b.independent_verification_ratio ?? -1)
+          break
+        case "repro":
+          cmp =
+            (a.reproducibility_summary?.populated_ratio_avg ?? -1) -
+            (b.reproducibility_summary?.populated_ratio_avg ?? -1)
+          break
         case "results":
           cmp = a.evaluations_count - b.evaluations_count
           break
       }
-      // Stable tie-break by model name so equal rows don't shuffle.
       if (cmp === 0) return nameOf(a).localeCompare(nameOf(b))
       return cmp * dirMul
     })
-  }, [evaluations, deferredSearchQuery, modelSortBy, modelSortDir, numericMinParams, numericMaxParams, showUnknownSize, openness])
+  }, [
+    evaluations,
+    deferredSearchQuery,
+    modelSortBy,
+    modelSortDir,
+    numericMinParams,
+    numericMaxParams,
+    showUnknownSize,
+    openness,
+    popularDevelopersOnly,
+  ])
 
-  // Counts for the weights filter. Computed with every OTHER filter applied
-  // but not this one, so the numbers describe what ticking a box would add
-  // rather than collapsing to zero as boxes come off.
+  const groupedEvaluations = useMemo(() => {
+    if (!groupVariants) return null
+    return groupModelVariants(sortedEvaluations, {
+      getModelName: (row) => row.model_name ?? "",
+      getDeveloper: (row) => row.developer ?? null,
+      getModelId: (row) => row.route_id ?? row.id,
+      getPriorityScore: (row) => row.evaluations_count ?? 0,
+    })
+  }, [groupVariants, sortedEvaluations])
+
   const opennessCounts = useMemo(() => {
     const query = deferredSearchQuery.trim().toLowerCase()
     const tally: Partial<Record<ModelOpenness, number>> = {}
     for (const row of evaluations) {
+      if (popularDevelopersOnly && !isOfficialDeveloper(row.developer)) continue
       if (row.params_billions == null) {
         if (!showUnknownSize) continue
       } else {
@@ -258,7 +361,7 @@ export default function ModelsPage() {
       tally[bucket] = (tally[bucket] ?? 0) + 1
     }
     return tally
-  }, [evaluations, deferredSearchQuery, numericMinParams, numericMaxParams, showUnknownSize])
+  }, [evaluations, deferredSearchQuery, numericMinParams, numericMaxParams, showUnknownSize, popularDevelopersOnly])
 
   // Developers — filter + sort
   const sortedDevelopers = useMemo(() => {
@@ -304,15 +407,37 @@ export default function ModelsPage() {
     })
   }, [developers, deferredSearchQuery, developerSortBy, developerSortDir, developerScope])
 
-  // Reset visible window when filter/sort changes
   useEffect(() => {
     setVisibleCount(PAGE_SIZE)
-  }, [groupByDeveloper, modelSortBy, modelSortDir, developerSortBy, developerSortDir, developerScope, deferredSearchQuery, minParamStep, maxParamStep, showUnknownSize, openness])
+  }, [
+    groupByDeveloper,
+    modelSortBy,
+    modelSortDir,
+    developerSortBy,
+    developerSortDir,
+    developerScope,
+    popularDevelopersOnly,
+    groupVariants,
+    deferredSearchQuery,
+    paramPreset,
+    minParamStep,
+    maxParamStep,
+    showUnknownSize,
+    openness,
+  ])
 
-  const totalCount = groupByDeveloper ? sortedDevelopers.length : sortedEvaluations.length
+  const totalCount = groupByDeveloper
+    ? sortedDevelopers.length
+    : groupedEvaluations
+      ? groupedEvaluations.length
+      : sortedEvaluations.length
   const visibleEvaluations = useMemo(
     () => sortedEvaluations.slice(0, visibleCount),
     [sortedEvaluations, visibleCount],
+  )
+  const visibleGroups = useMemo(
+    () => (groupedEvaluations ? groupedEvaluations.slice(0, visibleCount) : undefined),
+    [groupedEvaluations, visibleCount],
   )
   const visibleDevelopers = useMemo(
     () => sortedDevelopers.slice(0, visibleCount),
@@ -341,61 +466,85 @@ export default function ModelsPage() {
 
   const loading = loadingModels || (groupByDeveloper && !developersReady)
   const totalResults = useMemo(
-    () => sortedEvaluations.reduce((sum, row) => sum + row.evidence_count, 0),
+    () => sortedEvaluations.reduce((sum, row) => sum + (row.evaluations_count ?? row.evidence_count ?? 0), 0),
     [sortedEvaluations],
   )
+  const developerCount = useMemo(
+    () => new Set(evaluations.map((row) => row.developer).filter(Boolean)).size,
+    [evaluations],
+  )
+
+  const customParamActive = paramPreset === "custom"
+  const filtersActive =
+    Boolean(deferredSearchQuery.trim()) ||
+    paramPreset !== "all" ||
+    !showUnknownSize ||
+    openness.length !== MODEL_OPENNESS_ORDER.length ||
+    !popularDevelopersOnly ||
+    !groupVariants
+
+  const resetFilters = useCallback(() => {
+    setSearchQuery("")
+    setParamPreset("all")
+    setMinParamStep(0)
+    setMaxParamStep(PARAM_RANGE_MAX_INDEX)
+    setShowUnknownSize(true)
+    setOpenness([...MODEL_OPENNESS_ORDER])
+    setPopularDevelopersOnly(true)
+    setGroupVariants(true)
+    setModelSortBy("released")
+    setModelSortDir("desc")
+    setDeveloperSortBy("models")
+    setDeveloperSortDir("desc")
+    setDeveloperScope("official")
+  }, [])
+
+  const headerMetaItems = useMemo<PageHeaderMetaItem[]>(() => {
+    const items: PageHeaderMetaItem[] = [
+      {
+        value: totalCount,
+        label: groupByDeveloper ? "developers" : "models",
+      },
+    ]
+    if (!groupByDeveloper) {
+      items.push(
+        { value: totalResults, label: "results" },
+        { value: developerCount, label: "developers", className: "hidden sm:inline-flex" },
+      )
+      if (selectedModels.length > 0) {
+        items.push({
+          value: `${selectedModels.length}/${MAX_COMPARE_MODELS}`,
+          label: "compare",
+          accent: true,
+        })
+      }
+    }
+    return items
+  }, [totalCount, groupByDeveloper, totalResults, developerCount, selectedModels.length])
 
   return (
     <div className="min-h-screen bg-background">
       <Navigation />
 
-      <main className="mx-auto w-full max-w-[96rem] px-4 pt-12 pb-24 sm:px-8">
-        {/* HEADER --------------------------------------------------- */}
-        <div className="kicker">Index</div>
-        <h1 className="ec-page-h1">{groupByDeveloper ? "Model developers" : "Models"}</h1>
-        <p className="ec-page-lede">
-          {groupByDeveloper
-            ? "Every reporting organization in the corpus and the breadth of evaluation it ships."
-            : (
-              <>
-                Every indexed model and the shape of its published evaluation record across{" "}
-                <span className="font-mono text-[13px]">
-                  {totalBenchmarks.toLocaleString()}
-                </span>{" "}
-                benchmarks reported on by the developer (or a third party).
-              </>
-            )}
-        </p>
+      <main className="ee-page-shell">
+        <PageHeader
+          variant="compact"
+          title={groupByDeveloper ? "Model developers" : "Models"}
+          description={
+            groupByDeveloper
+              ? "Reporting organizations and the breadth of evaluations they ship."
+              : "Capability coverage across seven areas, independent verification share, and setup disclosure."
+          }
+          metaItems={headerMetaItems}
+        />
 
-        {/* META + FILTER BAR — single row -------------------------- */}
-        <div className="mb-6 flex flex-wrap items-center gap-x-8 gap-y-3 border-y border-[color:var(--border-soft)] py-4">
-          {/* Inline meta — mono kicker stat strip */}
-          <div className="flex shrink-0 flex-wrap items-baseline gap-x-4 gap-y-1 font-mono text-[11px] tracking-[0.1em] uppercase text-[color:var(--fg-subtle)]">
-            <span>
-              <span className="text-[color:var(--fg)] tabular-nums font-semibold mr-1">
-                {totalCount.toLocaleString()}
-              </span>
-              {groupByDeveloper ? "developers" : "models"}
-            </span>
-            {!groupByDeveloper && (
-              <span>
-                · <span className="text-[color:var(--fg)] tabular-nums font-semibold mr-1">{totalResults.toLocaleString()}</span>
-                results
-              </span>
-            )}
-            {!groupByDeveloper && (
-              <span>
-                · <span className="text-[color:var(--fg)] tabular-nums font-semibold mr-1">{selectedModels.length}/{MAX_COMPARE_MODELS}</span>
-                selected to compare
-              </span>
-            )}
-          </div>
-
-          <span className="hidden h-5 w-px bg-[color:var(--border-soft)] sm:block" />
-
-          <div className="ec-mode-toggle">
+        {/* SINGLE STICKY TOOLBAR ------------------------------------ */}
+        <div className="ec-dir-toolbar">
+          <div className="ec-mode-toggle shrink-0" role="tablist" aria-label="Models view">
             <button
               type="button"
+              role="tab"
+              aria-selected={!groupByDeveloper}
               className={!groupByDeveloper ? "on" : ""}
               onClick={() => setGroupByDeveloper(false)}
             >
@@ -403,6 +552,8 @@ export default function ModelsPage() {
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={groupByDeveloper}
               className={groupByDeveloper ? "on" : ""}
               onClick={() => setGroupByDeveloper(true)}
             >
@@ -410,14 +561,153 @@ export default function ModelsPage() {
             </button>
           </div>
 
-          {groupByDeveloper && (
+          <div className="relative min-w-[170px] flex-1 sm:max-w-[260px]">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[color:var(--fg-subtle)]" />
+            <input
+              className="ec-input"
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              placeholder={groupByDeveloper ? "Search developers…" : "Search model or developer…"}
+              aria-label={groupByDeveloper ? "Search developers" : "Search models"}
+            />
+          </div>
+
+          {!groupByDeveloper ? (
+            <>
+              {/* Parameter preset chips + custom slider popover */}
+              <div className="inline-flex items-center gap-1" role="group" aria-label="Parameter size">
+                <div className="ec-chip-group">
+                  {PARAM_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className={`ec-chip-btn${paramPreset === preset.id ? " on" : ""}`}
+                      onClick={() => selectParamPreset(preset.id)}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+                <details
+                  ref={paramPopoverRef}
+                  className={`ec-filter${customParamActive ? " active" : ""}`}
+                >
+                  <summary style={{ padding: "4px 8px", fontSize: 11, fontFamily: "var(--font-mono)" }}>
+                    <SlidersHorizontal className="h-3 w-3" aria-hidden />
+                    {customParamActive
+                      ? formatParamRangeLabel(minParamStep, maxParamStep)
+                      : "Custom"}
+                    <ChevronDown className="h-3 w-3" aria-hidden />
+                  </summary>
+                  <div
+                    className="ec-filter-menu"
+                    style={{ minWidth: 420, maxWidth: "90vw", padding: "12px 14px" }}
+                  >
+                    <ParamRangePicker
+                      variant="inline"
+                      headline="Params"
+                      minStep={minParamStep}
+                      maxStep={maxParamStep}
+                      onMinChange={(step) => {
+                        setMinParamStep(step)
+                        setParamPreset("custom")
+                      }}
+                      onMaxChange={(step) => {
+                        setMaxParamStep(step)
+                        setParamPreset("custom")
+                      }}
+                      onReset={() => selectParamPreset("all")}
+                      showUnknownSize={showUnknownSize}
+                      onShowUnknownSizeChange={setShowUnknownSize}
+                    />
+                  </div>
+                </details>
+              </div>
+
+              {/* Inline Weights pills */}
+              <div className="ec-chip-group" role="group" aria-label="Model weights">
+                {MODEL_OPENNESS_ORDER.map((bucket) => {
+                  const active = openness.includes(bucket)
+                  const count = opennessCounts[bucket]
+                  return (
+                    <button
+                      key={bucket}
+                      type="button"
+                      aria-pressed={active}
+                      title={MODEL_OPENNESS_DESCRIPTIONS[bucket]}
+                      className={`ec-chip-btn ${bucket}${active ? " on" : ""}`}
+                      onClick={() => toggleOpenness(bucket)}
+                    >
+                      <span>{OPENNESS_SHORT[bucket]}</span>
+                      {count != null && (
+                        <span className="opacity-70 tabular-nums">{count.toLocaleString()}</span>
+                      )}
+                    </button>
+                  )
+                })}
+              </div>
+
+              {/* Grouped / Flat variant toggle + Popular / All developers toggle */}
+              <div className="inline-flex items-center gap-1.5 ml-auto">
+                <div className="ec-chip-group" role="group" aria-label="Variant grouping">
+                  <button
+                    type="button"
+                    aria-pressed={groupVariants}
+                    className={`ec-chip-btn${groupVariants ? " on" : ""}`}
+                    onClick={() => setGroupVariants(true)}
+                    title="Group run configurations (effort, tools, snapshots) under their base model"
+                  >
+                    Grouped
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={!groupVariants}
+                    className={`ec-chip-btn${!groupVariants ? " on" : ""}`}
+                    onClick={() => setGroupVariants(false)}
+                    title="Show every model configuration as a flat row"
+                  >
+                    Flat
+                  </button>
+                </div>
+
+                <div className="ec-chip-group" role="group" aria-label="Developer filter">
+                  <button
+                    type="button"
+                    aria-pressed={popularDevelopersOnly}
+                    className={`ec-chip-btn${popularDevelopersOnly ? " on" : ""}`}
+                    onClick={() => setPopularDevelopersOnly(true)}
+                  >
+                    Popular developers
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={!popularDevelopersOnly}
+                    className={`ec-chip-btn${!popularDevelopersOnly ? " on" : ""}`}
+                    onClick={() => setPopularDevelopersOnly(false)}
+                  >
+                    All developers
+                  </button>
+                </div>
+              </div>
+
+              {filtersActive && (
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  className="font-mono text-[10.5px] uppercase tracking-[0.08em] text-[color:var(--accent-hover)] hover:underline cursor-pointer px-1"
+                >
+                  Reset
+                </button>
+              )}
+            </>
+          ) : (
             <div className="ec-mode-toggle" role="group" aria-label="Developer scope">
               <button
                 type="button"
                 className={developerScope === "official" ? "on" : ""}
                 onClick={() => setDeveloperScope("official")}
               >
-                Official
+                Popular developers
               </button>
               <button
                 type="button"
@@ -431,52 +721,11 @@ export default function ModelsPage() {
                 className={developerScope === "all" ? "on" : ""}
                 onClick={() => setDeveloperScope("all")}
               >
-                All
+                All developers
               </button>
             </div>
           )}
-
-          <div className="relative ml-auto min-w-[180px] flex-1 sm:max-w-[360px]">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[color:var(--fg-subtle)]" />
-            <input
-              className="ec-input pl-9"
-              value={searchQuery}
-              onChange={(event) => setSearchQuery(event.target.value)}
-              placeholder={
-                groupByDeveloper ? "Search developers…" : "Search model or developer…"
-              }
-            />
-          </div>
-
         </div>
-
-        {/* PARAM RANGE — its own row so the rail has room to breathe.
-            Sharing the toolbar with stats / search / sort squished it. */}
-        {!groupByDeveloper && (
-          <div className="mb-6 -mt-2">
-            <ParamRangePicker
-              variant="inline"
-              headline="Params"
-              minStep={minParamStep}
-              maxStep={maxParamStep}
-              onMinChange={setMinParamStep}
-              onMaxChange={setMaxParamStep}
-              onReset={() => {
-                setMinParamStep(0)
-                setMaxParamStep(PARAM_RANGE_MAX_INDEX)
-              }}
-              showUnknownSize={showUnknownSize}
-              onShowUnknownSizeChange={setShowUnknownSize}
-            />
-            <div className="mt-3">
-              <OpennessFilter
-                selected={openness}
-                onChange={setOpenness}
-                counts={opennessCounts}
-              />
-            </div>
-          </div>
-        )}
 
         {/* TABLE ---------------------------------------------------- */}
         {loading ? (
@@ -484,33 +733,33 @@ export default function ModelsPage() {
             title={groupByDeveloper ? "Loading developers" : "Loading models"}
             description={
               groupByDeveloper
-                ? "Refreshing the model index, benchmark metadata, and developer rollups."
-                : "Refreshing the model index, benchmark metadata, and corpus totals."
+                ? "Refreshing the model index and developer rollups."
+                : "Refreshing the model index."
             }
             stages={loadingStages}
             className="py-14"
           />
         ) : totalCount === 0 ? (
-          <div className="py-16 text-center border border-dashed border-[color:var(--border-soft)] bg-[color:var(--bg-warm)]">
+          <div className="rounded-[6px] py-16 text-center border border-dashed border-[color:var(--border-soft)] bg-[color:var(--bg-warm)]">
             <p className="mb-4 text-base text-[color:var(--fg-muted)]">
               {groupByDeveloper
                 ? "No developers found matching your filters."
                 : "No models found matching your filters."}
             </p>
-            <button
-              type="button"
-              className="btn-ec outline"
-              onClick={() => {
-                setSearchQuery("")
-                setModelSortBy("released")
-                setModelSortDir("desc")
-                setDeveloperSortBy("models")
-                setDeveloperSortDir("desc")
-                setDeveloperScope("all")
-              }}
-            >
-              Reset filters
-            </button>
+            <div className="inline-flex items-center justify-center gap-2">
+              {!groupByDeveloper && popularDevelopersOnly && (
+                <button
+                  type="button"
+                  className="btn-ec"
+                  onClick={() => setPopularDevelopersOnly(false)}
+                >
+                  Show all developers
+                </button>
+              )}
+              <button type="button" className="btn-ec outline" onClick={resetFilters}>
+                Reset filters
+              </button>
+            </div>
           </div>
         ) : groupByDeveloper ? (
           <DeveloperTable
@@ -522,12 +771,14 @@ export default function ModelsPage() {
         ) : (
           <ModelTable
             rows={visibleEvaluations}
+            groups={visibleGroups}
             selectedIds={selectedModelIds}
             onToggleSelect={toggleModelSelection}
             maxCompare={MAX_COMPARE_MODELS}
             sortCol={modelSortBy}
             sortDir={modelSortDir}
             onSort={handleModelSort}
+            sortableExtras
           />
         )}
 
@@ -541,15 +792,15 @@ export default function ModelsPage() {
         {/* COMPARE TRAY (sticky bottom) ---------------------------- */}
         {!groupByDeveloper && selectedModels.length > 0 && (
           <div className="pointer-events-none fixed inset-x-0 bottom-4 z-40 flex justify-center px-4">
-            <div className="pointer-events-auto w-full max-w-5xl border border-[color:var(--fg)] bg-[color:var(--bg)] p-4 shadow-[var(--shadow-card)]">
+            <div className="pointer-events-auto w-full max-w-5xl border border-[color:var(--ink-active)] border-t-2 border-t-[color:var(--accent)] bg-[color:var(--bg)] p-3.5 shadow-[var(--shadow-card)]">
               <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-                <div className="space-y-2">
+                <div className="space-y-1.5">
                   <div className="kicker">Models selected to compare</div>
                   <div className="flex flex-wrap gap-2">
                     {selectedModels.map((model) => (
                       <span
                         key={model.id}
-                        className="inline-flex items-center gap-2 border border-[color:var(--border-soft)] bg-[color:var(--bg-warm)] px-3 py-1.5 text-sm"
+                        className="inline-flex items-center gap-2 border border-[color:var(--border-soft)] bg-[color:var(--bg-ice)] px-2.5 py-1 text-sm"
                       >
                         <span className="font-medium text-[color:var(--fg)]">
                           {model.model_name}
@@ -577,7 +828,10 @@ export default function ModelsPage() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setCompareOpen(true)}
+                    onClick={() => {
+                      setCompareMounted(true)
+                      setCompareOpen(true)
+                    }}
                     disabled={selectedModels.length < 2}
                     className="btn-ec disabled:opacity-50 disabled:cursor-not-allowed"
                   >
@@ -591,11 +845,13 @@ export default function ModelsPage() {
         )}
       </main>
 
-      <ModelCompareDialog
-        models={selectedModels}
-        open={compareOpen}
-        onOpenChange={setCompareOpen}
-      />
+      {(compareMounted || compareOpen) && (
+        <ModelCompareDialog
+          models={selectedModels}
+          open={compareOpen}
+          onOpenChange={setCompareOpen}
+        />
+      )}
     </div>
   )
 }

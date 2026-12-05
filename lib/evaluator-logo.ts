@@ -54,6 +54,8 @@ export function monogramHue(name: string): number {
   return h
 }
 
+import { labLogoSrc } from "@/lib/lab-logos"
+
 /**
  * Normalise an org/evaluator name to the key used by the organizations.json
  * sidecar. MUST stay in sync with the pipeline's `_normalize_org_key`
@@ -63,4 +65,20 @@ export function monogramHue(name: string): number {
  */
 export function normalizeOrgKey(name: string): string {
   return name.trim().toLowerCase().replace(/\s+/g, " ")
+}
+
+/**
+ * Resolve an evaluator/organization's brand mark path. Prefers the registry
+ * `organizations.json` sidecar logo when present, and falls back to the local
+ * `public/org-logos/` registry (`labLogoSrc`) when the sidecar omits `logo`
+ * (e.g. OpenAI, Google, ByteDance, Scale, Vals.ai, Allen Institute for AI).
+ */
+export function resolveOrgLogoSrc(
+  name: string | null | undefined,
+  orgMeta?: Record<string, { logo?: string }>,
+): string | null {
+  if (!name) return null
+  const registryLogo = orgMeta?.[normalizeOrgKey(name)]?.logo?.trim()
+  if (registryLogo) return registryLogo
+  return labLogoSrc(name)
 }

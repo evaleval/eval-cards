@@ -47,6 +47,10 @@ export interface BenchmarkEvaluation {
 
   source_data: string[] | SourceData
   source_metadata: SourceMetadata
+  /** Deep-link to the processed record JSON in the card_backend HF dataset, when known. */
+  source_record_url?: string
+  /** Deep-link to the raw evaleval/EEE_datastore JSON record, when known. */
+  eee_record_url?: string
   eval_library?: EvalLibrary
   model_info: ModelInfo
   generation_config?: GenerationConfig
@@ -156,6 +160,7 @@ export interface MetricConfig {
   score_type: 'continuous' | 'discrete' | 'binary'
   min_score?: number
   max_score?: number
+  scale_kind?: 'bounded' | 'unbounded'
   unit?: string
 }
 
@@ -267,13 +272,15 @@ export function getTagColor(tag: string): string {
 // didn't supply derived_tags. Mirrors the producer's _FALLBACK_RULES
 // (evalcard_tags.py). Returns 1+ tags; defaults to ['general'].
 const TAG_FALLBACK_RULES: Array<[RegExp, EvalTag]> = [
-  [/\b(?:safety|harmful|toxic|truthful|unsafe|civilcomments|civil_comments|jailbreak|red[-_]?team|adversarial)\b/i, 'safety'],
+  [/\b(?:safety|harmful|toxic|truthful|unsafe|civil[-_\s]?comments|jailbreak|red[-_]?team|adversarial)\b/i, 'safety'],
   [/\b(?:agent|swe[-_]?bench\b|terminal[-_]?bench\b|tau[-_]?bench\b|appworld\b|browsecomp\b)/i, 'agentic'],
   [/\b(?:math|gsm|aime|minerva|olympiad|arithmetic)\b/i, 'mathematics'],
   [/\b(?:code|humaneval|livecodebench|mbpp|codecontests|apps|bigcodebench|swe)\b/i, 'software_engineering'],
-  [/\b(?:reasoning|bbh|musr|gpqa|arc[-_]?c|logiqa|winogrande)\b/i, 'applied_reasoning'],
+  [/\b(?:winogrande|commonsense)\b/i, 'commonsense_reasoning'],
+  [/\b(?:logiqa|mlogiqa|logical)\b/i, 'logical_reasoning'],
+  [/\b(?:reasoning|bbh|bbeh|musr|gpqa|arc[-_]?c)\b/i, 'applied_reasoning'],
   [/\b(?:mmlu|knowledge|trivia|medqa|legalbench|theory[-_]?of[-_]?mind)\b/i, 'knowledge'],
-  [/\b(?:multimodal|vision|vqa|mmmu|image|video|visual)\b/i, 'multimodal'],
+  [/\b(?:multimodal|vision|vqa|mmmu|image|video|visual|audio|speech|asr|tts)\b/i, 'multimodal'],
   [/(?:hallucin|\bfaithful|\bfactual)/i, 'hallucination'],
   [/(?:robust|\bperturbation|\bnoisy|\bcorrupted)/i, 'robustness'],
   [/\b(?:legal|law|jurisprudence)\b/i, 'law'],
@@ -286,10 +293,14 @@ const TAG_FALLBACK_RULES: Array<[RegExp, EvalTag]> = [
  * warehouse left untagged.
  */
 export function inferTagsFromBenchmark(benchmarkName: string): EvalTag[] {
+  // Replace underscores with spaces so \b boundaries work on snake_case slugs
+  // like `mmlu_clinical_knowledge` or `winogrande_af` without loosening
+  // word boundaries on compounds like "Reagents" or "Anti-Corruption".
+  const normalized = benchmarkName.replace(/_/g, ' ')
   // First matching rule wins, exactly as the producer's resolve_benchmark_tags
   // does; a union here made the two repos tag the same fallback name
   // differently (SWE-bench-Live: agentic vs agentic + software_engineering).
-  const hit = TAG_FALLBACK_RULES.find(([re]) => re.test(benchmarkName))
+  const hit = TAG_FALLBACK_RULES.find(([re]) => re.test(normalized))
   return hit ? [hit[1]] : ['general']
 }
 

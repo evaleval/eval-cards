@@ -22,5 +22,8 @@ export default defineConfig({
     // tests/e2e/ is the Playwright (@playwright/test) suite — a different runner.
     // Excluded so `pnpm test` (vitest) doesn't try to collect its *.spec.ts.
     exclude: ["**/node_modules/**", "**/dist/**", "**/tests/e2e/**"],
+    // Fixture snapshots are read exactly as built: no source is withheld
+    // (lib/excluded-sources). The exclusion has its own tests.
+    env: { EXCLUDED_SOURCES: "" },
   },
 })

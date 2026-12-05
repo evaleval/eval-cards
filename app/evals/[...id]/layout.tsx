@@ -1,12 +1,9 @@
 import type { Metadata } from "next"
 
 import { EvaluatorIndexProvider } from "@/components/org-metadata-provider"
-import {
-  getEvalSummaryById,
-  getEvaluatorNameIndex,
-  getMergedBenchmarkSummary,
-} from "@/lib/data-backend"
-import { isMergedEvalId, routeIdFromSegments, routeIdToPath } from "@/lib/utils"
+import { getEvaluatorNameIndex } from "@/lib/data-backend"
+import { getEvalMetadataById } from "@/lib/view-data"
+import { routeIdFromSegments, routeIdToPath } from "@/lib/utils"
 
 /**
  * Server-side metadata for the eval/benchmark detail page. Mirrors
@@ -14,6 +11,10 @@ import { isMergedEvalId, routeIdFromSegments, routeIdToPath } from "@/lib/utils"
  * component, so this sibling owns the OpenGraph payload so unfurls
  * surface the specific benchmark's name + per-benchmark thumbnail
  * (rendered by /api/og/evals/<id>).
+ *
+ * Uses the lightweight `getEvalMetadataById` query (reads only identity +
+ * count from `merged_evals_view` / `evals_view`) so SSR never scans
+ * `eval_results_view` or loads eval matrices just for `<title>`/OG tags.
  */
 export async function generateMetadata(props: {
   params: Promise<{ id: string | string[] }>
@@ -25,23 +26,11 @@ export async function generateMetadata(props: {
   let modelsCount: number | null = null
 
   try {
-    // Single-segment ids are merged all-sources benchmark pages (spec
-    // F2); their identity lives in merged_evals_view, not evals_view.
-    const merged = isMergedEvalId(routeId) ? await getMergedBenchmarkSummary(routeId) : null
-    if (merged) {
-      evalName = merged.display_name
-      modelsCount = merged.models_count ?? null
-    } else {
-      const summary = await getEvalSummaryById(routeId)
-      if (summary) {
-        evalName =
-          summary.canonical_display_name ??
-          summary.evaluation_name ??
-          summary.composite_display_name ??
-          evalName
-        category = summary.derived_tags?.[0] ?? null
-        modelsCount = summary.models_count ?? null
-      }
+    const meta = await getEvalMetadataById(routeId)
+    if (meta) {
+      evalName = meta.name ?? evalName
+      category = meta.category ?? null
+      modelsCount = meta.modelsCount ?? null
     }
   } catch {
     // Fall through to generic copy.

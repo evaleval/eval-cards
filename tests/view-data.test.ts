@@ -1193,6 +1193,10 @@ describe("Stage J view-layer backend", () => {
         evals: [{ evaluation_id: "mmlu", evaluation_name: "MMLU", models_count: 1 }],
       })
       expect(modelSummary?.evaluations_by_tag.applied_reasoning).toHaveLength(1)
+      expect(modelSummary?.evaluations_by_tag.applied_reasoning[0]).toMatchObject({
+        source_record_url: "https://example.test/record.json",
+        eee_record_url: "https://example.test/eee-record.json",
+      })
       expect(modelSummary?.evaluations_by_tag.applied_reasoning[0]?.generation_config).toMatchObject({
         temperature: 0.2,
         top_p: 0.95,
@@ -1333,6 +1337,10 @@ describe("merged benchmark accessor (merged-benchmark-view F1)", () => {
         model_name: "Llama 4",
         score_canonical: 0.9,
         composite_slug: "src-a",
+      })
+      expect(merged!.results[0]).toMatchObject({
+        source_record_url: "https://example.test/record.json",
+        eee_record_url: "https://example.test/eee-record.json",
       })
 
       // Observation grain, canonical-score order, echoes NOT deduped:

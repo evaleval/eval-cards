@@ -1,331 +1,636 @@
-import { Fragment } from "react"
 import Link from "next/link"
 import { ArrowRight } from "lucide-react"
 
-import { Navigation } from "@/components/navigation"
-import { CorpusSignalsStrip } from "@/components/signals/corpus-signals-strip"
-import { getDeveloperList, getEvalList } from "@/lib/data-backend"
+import "@/components/home-polish.css"
 import {
-  fetchBackendManifest,
-  fetchCorpusAggregates,
-  fetchEvalHierarchy,
-} from "@/lib/hf-data"
-import { familyEvalsHref } from "@/lib/utils"
+  AreaShareChart,
+  type AreaCorpusSummary,
+  type AreaSharePeriod,
+} from "@/components/area-share-chart"
+import { HomeBenchmarkTabs } from "@/components/home-benchmark-tabs"
+import { LabLogo } from "@/components/lab-logo"
+import { Navigation } from "@/components/navigation"
+import { PageHeader } from "@/components/page-header"
+import {
+  computeCorpusSaturationRollup,
+  CorpusSignalsStrip,
+} from "@/components/signals/corpus-signals-strip"
+import { AREAS, areaOf, type AreaId } from "@/lib/benchmark-areas"
+import { DORMANT_AFTER_MONTHS, type BenchmarkIndexEntry } from "@/lib/benchmark-index"
+import {
+  getBenchmarkIndex,
+  getBenchmarkSpreads,
+  getDeveloperList,
+  getOrganizationsData,
+  getResultsByReleasePeriod,
+} from "@/lib/data-backend"
+import { monogramFor } from "@/lib/evaluator-logo"
+import { rollupReportingOrgs } from "@/lib/evaluator-rollup"
+import { fetchBackendManifest, fetchCorpusAggregates } from "@/lib/hf-data"
+import { isOfficialDeveloper } from "@/lib/known-developers"
 
-function formatGeneratedAt(value: string | null | undefined) {
-  if (!value) return null
-  try {
-    const date = new Date(value)
-    if (Number.isNaN(date.getTime())) return value
-    return date.toLocaleDateString("en-US", {
-      year: "numeric",
-      month: "long",
-      day: "numeric",
-    })
-  } catch {
-    return value
-  }
-}
-
-function formatNumber(value: number | undefined | null): string {
+function n(value: number | undefined | null): string {
   if (value == null || !Number.isFinite(value)) return "—"
   return value.toLocaleString("en-US")
 }
 
-const FAMILY_KIND_LABELS: Record<string, string> = {
-  General: "General capability",
-  Reasoning: "Reasoning",
-  Agentic: "Agentic",
-  Safety: "Safety",
-  Code: "Code",
-  Math: "Math",
-  Multilingual: "Multilingual",
+const pct = (part: number, whole: number) => (whole > 0 ? Math.round((part / whole) * 100) : 0)
+
+type WaffleCellKind = "primary" | "secondary" | "other"
+
+function buildWaffleCells(
+  primary: number,
+  secondary: number,
+  total: number,
+  cellCount = 50,
+): WaffleCellKind[] {
+  if (total <= 0) return Array.from({ length: cellCount }, () => "other")
+  const primaryCells = Math.max(0, Math.min(cellCount, Math.round((primary / total) * cellCount)))
+  const secondaryCells = Math.max(
+    0,
+    Math.min(cellCount - primaryCells, Math.round((secondary / total) * cellCount)),
+  )
+  const otherCells = Math.max(0, cellCount - primaryCells - secondaryCells)
+  return [
+    ...Array.from({ length: primaryCells }, (): WaffleCellKind => "primary"),
+    ...Array.from({ length: secondaryCells }, (): WaffleCellKind => "secondary"),
+    ...Array.from({ length: otherCells }, (): WaffleCellKind => "other"),
+  ]
 }
 
 export default async function HomePage() {
-  const [aggregates, manifest, hierarchy, developers, evals] = await Promise.all([
+  const [aggregates, manifest, index, developers, byPeriod, spreads, orgMeta] = await Promise.all([
     fetchCorpusAggregates(),
     fetchBackendManifest(),
-    fetchEvalHierarchy(),
+    getBenchmarkIndex().catch(() => ({ asOf: null, entries: [] as BenchmarkIndexEntry[] })),
     getDeveloperList().catch(() => []),
-    getEvalList().catch(() => [] as Awaited<ReturnType<typeof getEvalList>>),
+    getResultsByReleasePeriod().catch(() => []),
+    getBenchmarkSpreads().catch(() => new Map<string, { max: number }>()),
+    getOrganizationsData().catch(() => ({})),
   ])
 
-  const stats = hierarchy.stats
-  const familyCount = stats?.family_count ?? hierarchy.families.length
-  const compositeCount = stats?.composite_count ?? 0
-  // v3 hierarchy ships `benchmark_count` directly. The legacy
-  // `single_benchmark_count` / `standalone_benchmark_count` synthesis
-  // is gone with the adapter; v3's `benchmark_count` is the
-  // distinct (composite, benchmark) row count from the dim.
-  const benchmarkLeafCount = stats?.benchmark_count ?? 0
-  const sliceCount = stats?.slice_count ?? 0
-  const metricCount = stats?.metric_count ?? 0
-  const tripleCount = stats?.metric_rows_scanned ?? 0
-  const modelCount = manifest?.model_count ?? 0
-  const developerCount = developers.length
-  // Distinct eval-provider organizations across the corpus. Sourced from
-  // `headline.reporting_org_count` (precomputed in the producer's
-  // sidecars.py) so the page doesn't have to scan parquet at request
-  // time. The producer derives this from `eval_results_view.reporting_orgs`
-  // which carries the de-aliased identity per fact row — canonical
-  // display_name when the registry has the org (folds Ai2 ≡ Allen
-  // Institute for AI), raw upstream string otherwise. Falls back to
-  // evals.length only if a pre-sidecar snapshot is loaded.
-  const evaluatorCount = aggregates?.reporting_org_count ?? evals.length
-  const generatedAt = formatGeneratedAt(manifest?.generated_at)
+  const entries = index.entries
+  const corpusSaturation = computeCorpusSaturationRollup(entries, spreads)
 
-  // Featured family cards — pick the first six families with summaries.
-  // Curated multi-benchmark families (BFCL, MMLU, JudgeBench, …) put
-  // their benchmarks under composites[].benchmarks[] after the adapter;
-  // singletons land in standalone_benchmarks[] or benchmarks[]. Pull
-  // from all four shapes so the count reflects the union (matches
-  // the benchmark-counting logic in family-table.tsx).
-  const featuredFamilies = hierarchy.families.slice(0, 6).map((family) => {
-    // v3 family layouts: exactly one of standalone_benchmarks / benchmarks /
-    // composites is present per family. Walk all three to count benchmarks.
-    const benches: unknown[] = [
-      ...(family.standalone_benchmarks ?? []),
-      ...(family.benchmarks ?? []),
-      ...((family.composites ?? []).flatMap((c) => c.benchmarks ?? [])),
-    ]
-    let slices = 0
-    for (const b of benches) {
-      const benchSlices = (b as { slices?: unknown[] }).slices
-      if (Array.isArray(benchSlices)) slices += benchSlices.length
-    }
-    return {
-      key: family.key,
-      name: family.display_name,
-      kind: FAMILY_KIND_LABELS[family.category] ?? family.category ?? "Benchmark family",
-      benchCount: benches.length,
-      sliceCount: slices,
-    }
-  })
+  // ---- Canonical reporting organizations (unified aiXamine, filtered single-model runs) ----
+  const orgRollup = rollupReportingOrgs(entries, { orgMeta, limit: 8, minMaxModels: 2 })
+  const topReportingOrgs = orgRollup.topOrgs
+
+  const multiSource = entries.filter((e) => e.sources.length >= 2)
+  const active = entries.filter((e) => e.activity === "active")
+  const dormant = entries.filter((e) => e.activity === "dormant")
+  const undated = entries.filter((e) => e.activity === "unknown")
+
+  // ---- Provenance split (for "Who runs evaluations" ratio bar) -----------
+  const prov = aggregates?.provenance?.overall ?? null
+  const totalTriples = prov?.total_triples ?? 0
+  const thirdPartyTriples = prov?.source_type_distribution?.third_party ?? 0
+  const firstPartyTriples = prov?.source_type_distribution?.first_party ?? 0
+  const otherTriples = Math.max(0, totalTriples - thirdPartyTriples - firstPartyTriples)
+  const hasProvenanceSplit = totalTriples > 0
+  const thirdPartyPct = pct(thirdPartyTriples, totalTriples)
+  const firstPartyPct = pct(firstPartyTriples, totalTriples)
+
+  // ---- Hero 10×5 Reproducibility Waffle Grid -----------------------------
+  const repro = aggregates?.reproducibility?.overall ?? null
+  const reproGapRate = repro?.reproducibility_gap_rate ?? null
+  const hasReproSplit = reproGapRate != null && Number.isFinite(reproGapRate)
+  const reproDocumentedPct = hasReproSplit
+    ? Math.max(0, Math.min(100, Math.round((1 - reproGapRate) * 100)))
+    : 0
+  const reproGapPct = hasReproSplit ? Math.max(0, 100 - reproDocumentedPct) : 0
+
+  const waffleCells = hasReproSplit
+    ? buildWaffleCells(reproDocumentedPct, reproGapPct, 100, 50)
+    : hasProvenanceSplit
+      ? buildWaffleCells(thirdPartyTriples, firstPartyTriples, totalTriples, 50)
+      : buildWaffleCells(active.length, dormant.length, entries.length, 50)
+
+  // ---- Capability areas (fused into "What newer models get tested on") ---
+  const areaStats = new Map<AreaId, { total: number; active: number; results: number }>()
+  for (const entry of entries) {
+    const areaId = areaOf(entry.category)
+    const stat = areaStats.get(areaId) ?? { total: 0, active: 0, results: 0 }
+    stat.total += 1
+    if (entry.activity === "active") stat.active += 1
+    stat.results += entry.resultsCount ?? 0
+    areaStats.set(areaId, stat)
+  }
+  const areaCorpusSummary: AreaCorpusSummary[] = [
+    ...AREAS.map((a) => {
+      const s = areaStats.get(a.id) ?? { total: 0, active: 0, results: 0 }
+      return {
+        id: a.id as AreaId,
+        label: a.label,
+        benchmarks: s.total,
+        active: s.active,
+        results: s.results,
+        sharePct: pct(s.total, entries.length),
+        href: `/evals?area=${encodeURIComponent(a.id)}`,
+      }
+    }),
+    ...(areaStats.get("other")?.total
+      ? [
+          {
+            id: "other" as AreaId,
+            label: "General & other",
+            benchmarks: areaStats.get("other")!.total,
+            active: areaStats.get("other")!.active,
+            results: areaStats.get("other")!.results,
+            sharePct: pct(areaStats.get("other")!.total, entries.length),
+            href: "/evals?group=category",
+          },
+        ]
+      : []),
+  ]
+    .filter((a) => a.benchmarks > 0)
+    .sort((a, b) => b.benchmarks - a.benchmarks)
+
+  // ---- Over time: where evaluation effort goes, by model generation ------
+  const areaById = new Map(entries.map((e) => [e.id, areaOf(e.category)]))
+  const periodMap = new Map<string, AreaSharePeriod>()
+  for (const row of byPeriod) {
+    const area = areaById.get(row.benchmark_id)
+    if (!area) continue
+    const p = periodMap.get(row.period) ?? { period: row.period, total: 0, byArea: {} }
+    p.total += row.results
+    p.byArea[area] = (p.byArea[area] ?? 0) + row.results
+    periodMap.set(row.period, p)
+  }
+  const periods = [...periodMap.values()]
+    .filter((p) => p.total >= 200)
+    .sort((a, b) => a.period.localeCompare(b.period))
+    .slice(-8)
+
+  // ---- Band 2 Right: Tabbed Benchmark Spotlight (Top 7 each) -------------
+  const SPOTLIGHT_LIMIT = 7
+  const MIN_CHECKS = 20
+
+  const mostReported = [...entries]
+    .sort((a, b) => b.modelsCount - a.modelsCount)
+    .slice(0, SPOTLIGHT_LIMIT)
+    .map((e) => ({
+      id: e.id,
+      name: e.name,
+      href: e.href,
+      area: areaOf(e.category),
+      modelsCount: e.modelsCount,
+    }))
+
+  const mostIndependent = [...entries]
+    .filter((e) => e.sources.length >= 2)
+    .sort((a, b) => b.sources.length - a.sources.length || b.modelsCount - a.modelsCount)
+    .slice(0, SPOTLIGHT_LIMIT)
+    .map((e) => ({
+      id: e.id,
+      name: e.name,
+      href: e.href,
+      area: areaOf(e.category),
+      sourcesCount: e.sources.length,
+    }))
+
+  const disagreements = [...entries]
+    .filter((e) => e.signals.comparability.checks >= MIN_CHECKS)
+    .map((e) => ({
+      entry: e,
+      rate: e.signals.comparability.divergent / e.signals.comparability.checks,
+    }))
+    .filter((x) => x.rate > 0)
+    .sort((a, b) => b.rate - a.rate)
+    .slice(0, SPOTLIGHT_LIMIT)
+    .map(({ entry, rate }) => ({
+      id: entry.id,
+      name: entry.name,
+      href: entry.href,
+      area: areaOf(entry.category),
+      ratePct: Math.round(rate * 100),
+      checks: entry.signals.comparability.checks,
+    }))
+
+  // ---- Band 4 Left: Official labs only (curated registry set) ------------
+  const topDevelopers = developers
+    .filter((d) => isOfficialDeveloper(d.developer))
+    .sort((a, b) => b.model_count - a.model_count)
+    .slice(0, 8)
 
   return (
     <div className="min-h-screen bg-background">
       <Navigation />
 
-      <main className="mx-auto w-full max-w-[96rem] px-4 pb-24 pt-12 sm:px-8 lg:pt-12">
-        {/* HERO ----------------------------------------------------------- */}
-        <section className="home-hero">
-          <div>
-            <h1 className="home-hero-h1">
-              A reporting layer
-              <br />
-              over evaluation
-              <br />
-              infrastructure.
-            </h1>
-            <p className="home-hero-lede">
-              <strong>Evaluation Cards</strong> is a collection of reported model–benchmark results,
-              organized under a five-level rollout hierarchy and four interpretive signals
-              computed over the joined record.
-            </p>
-            <div className="flex flex-wrap items-center gap-3">
-              <Link href="/models" className="btn-ec">
-                Browse models
+      <main className="ee-page-shell">
+        {/* BAND 1 — CALM EDITORIAL HERO (unified PageHeader hero variant) --- */}
+        <PageHeader
+          variant="hero"
+          leading={
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src="/branding/evalcards-avatar.svg"
+              alt="Eval Cards mascot"
+              width={146}
+              height={196}
+              className="hp-hero-avatar"
+            />
+          }
+          title={
+            <>
+              Every reported AI benchmark result,{" "}
+              <span className="hp-h1-accent">in one place.</span>
+            </>
+          }
+          description={
+            <>
+              <strong>Evaluation Cards</strong> brings scores from labs, leaderboards, and papers
+              onto one comparable record—and shows how far each number can be trusted.
+            </>
+          }
+          actions={
+            <div className="hp-cta-row">
+              <Link href="/models" className="hp-cta-primary">
+                Explore models
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden />
               </Link>
-              <Link href="/evals" className="btn-ec outline">
-                Browse evaluations
+              <Link href="/evals" className="hp-cta-secondary">
+                Browse benchmarks
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden />
               </Link>
-              <Link href="/about" className="btn-ec ghost">
-                About
+              <Link href="/help" className="hp-cta-ghost">
+                How to read this
               </Link>
             </div>
-          </div>
+          }
+          aside={
+            <div className="hp-snapshot">
+              <div className="hp-kpi-row">
+                <Link href="/evals" className="hp-kpi">
+                  <div className="hp-kpi-val">{n(entries.length)}</div>
+                  <div className="hp-kpi-label">Benchmarks</div>
+                  <div className="hp-kpi-sub">{n(multiSource.length)} by 2+ sources</div>
+                </Link>
+                <Link href="/models" className="hp-kpi">
+                  <div className="hp-kpi-val">{n(manifest?.model_count)}</div>
+                  <div className="hp-kpi-label">Models</div>
+                  <div className="hp-kpi-sub">from {n(developers.length)} developers</div>
+                </Link>
+                <div className="hp-kpi">
+                  <div className="hp-kpi-val">{n(totalTriples || null)}</div>
+                  <div className="hp-kpi-label">Reported results</div>
+                  <div className="hp-kpi-sub">
+                    {n(aggregates?.reporting_org_count ?? orgRollup.totalOrgs)} reporting orgs
+                  </div>
+                </div>
+              </div>
 
-          <div>
-            <div className="corpus-meta">
-              <div className="kicker">
-                Corpus snapshot{generatedAt ? (
-                  <>
-                    {" · "}
-                    <span style={{ color: "var(--accent)" }}>{generatedAt}</span>
-                  </>
-                ) : ""}
-              </div>
-              <div className="corpus-grid">
-                <CorpusStat
-                  value={formatNumber(modelCount)}
-                  label="Models"
-                  detail="Tracked across reporting sources"
-                />
-                <CorpusStat
-                  value={formatNumber(tripleCount)}
-                  label="Reported results"
-                  detail="(model, benchmark, metric) triples"
-                />
-                <CorpusStat
-                  value={formatNumber(evaluatorCount)}
-                  label="Reporting organizations"
-                  detail="Distinct evaluator initiatives in this corpus"
-                />
-                <CorpusStat
-                  value={formatNumber(developerCount)}
-                  label="Model developers"
-                  detail="Distinct model-publishing organizations"
-                />
-                <CorpusStat
-                  value={formatNumber(familyCount)}
-                  label="Benchmark families"
-                  detail="Top of the rollout hierarchy"
-                />
-                <CorpusStat
-                  value={formatNumber(benchmarkLeafCount)}
-                  label="Single benchmarks"
-                  detail={`${formatNumber(sliceCount)} slices · ${formatNumber(metricCount)} metrics`}
-                />
+              <div className="hp-waffle-block">
+                <div
+                  className="hp-waffle-grid"
+                  role="img"
+                  aria-label={
+                    hasReproSplit
+                      ? `Reproducibility waffle: ${reproDocumentedPct}% of reported results disclose all applicable setup items, ${reproGapPct}% leave at least one setup item undisclosed`
+                      : hasProvenanceSplit
+                        ? `Evaluation provenance waffle: ${thirdPartyPct}% independent third-party, ${firstPartyPct}% lab self-reported`
+                        : `Corpus currency waffle: ${pct(active.length, entries.length)}% active, ${pct(dormant.length, entries.length)}% dormant`
+                  }
+                >
+                  {waffleCells.map((kind, i) => (
+                    <span key={i} className={`hp-waffle-cell is-${kind}`} aria-hidden />
+                  ))}
+                </div>
+
+                <div className="hp-waffle-meta">
+                  <h2 className="hp-waffle-title">
+                    {hasReproSplit
+                      ? "How much reported evidence is reproducible"
+                      : hasProvenanceSplit
+                        ? "Who reports the scores"
+                        : "Corpus benchmark currency"}
+                  </h2>
+                  <p className="hp-waffle-caption">
+                    {hasReproSplit
+                      ? "Each square represents 2% of scored model–benchmark results."
+                      : hasProvenanceSplit
+                        ? "Each square represents 2% of all reported model–benchmark results."
+                        : `Each square represents 2% of benchmarks (active within ${DORMANT_AFTER_MONTHS} months).`}
+                  </p>
+                  <div className="hp-waffle-legend">
+                    {hasReproSplit ? (
+                      <>
+                        <span className="hp-waffle-legend-item">
+                          <span
+                            className="hp-waffle-swatch"
+                            style={{ background: "var(--accent, #2A82C4)" }}
+                            aria-hidden
+                          />
+                          Setup disclosed <strong>{reproDocumentedPct}%</strong>
+                        </span>
+                        <span className="hp-waffle-legend-item">
+                          <span className="hp-waffle-swatch hp-waffle-swatch-ochre" aria-hidden />
+                          Setup gap <strong>{reproGapPct}%</strong>
+                        </span>
+                      </>
+                    ) : hasProvenanceSplit ? (
+                      <>
+                        <span className="hp-waffle-legend-item">
+                          <span
+                            className="hp-waffle-swatch"
+                            style={{ background: "var(--accent, #2A82C4)" }}
+                            aria-hidden
+                          />
+                          Third-party <strong>{thirdPartyPct}%</strong>
+                        </span>
+                        <span className="hp-waffle-legend-item">
+                          <span className="hp-waffle-swatch hp-waffle-swatch-ochre" aria-hidden />
+                          Lab-reported <strong>{firstPartyPct}%</strong>
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="hp-waffle-legend-item">
+                          <span
+                            className="hp-waffle-swatch"
+                            style={{ background: "var(--accent, #2A82C4)" }}
+                            aria-hidden
+                          />
+                          Active <strong>{pct(active.length, entries.length)}%</strong>
+                        </span>
+                        <span className="hp-waffle-legend-item">
+                          <span className="hp-waffle-swatch hp-waffle-swatch-ochre" aria-hidden />
+                          Dormant <strong>{pct(dormant.length, entries.length)}%</strong>
+                        </span>
+                      </>
+                    )}
+                  </div>
+                </div>
               </div>
             </div>
-          </div>
+          }
+        />
+
+        {/* BAND 2 — INTERESTING PLOTS FIRST (60% AreaShare + 40% Spotlight) */}
+        <section className="hp-feature-band" aria-label="Evaluation trends and benchmark spotlight">
+          <article className="hp-card">
+            <div className="hp-card-head">
+              <h2 className="hp-card-title">What newer models get tested on</h2>
+              <Link href="/evals?group=category" className="hp-section-link">
+                Browse by area
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden />
+              </Link>
+            </div>
+            <p className="hp-card-desc">
+              Share of reported results across capability areas by model release period, paired with
+              overall corpus domain shares.
+            </p>
+            <div className="hp-card-body">
+              {periods.length >= 3 ? (
+                <AreaShareChart
+                  periods={periods}
+                  areaTotals={areaCorpusSummary}
+                  totalBenchmarks={entries.length}
+                />
+              ) : (
+                <p className="hp-card-note">
+                  Release-period history is unavailable in this snapshot.
+                </p>
+              )}
+            </div>
+          </article>
+
+          <HomeBenchmarkTabs
+            mostReported={mostReported}
+            mostIndependent={mostIndependent}
+            disagreements={disagreements}
+            multiSourceCount={multiSource.length}
+            totalBenchmarks={entries.length}
+            minChecks={MIN_CHECKS}
+          />
         </section>
 
-        {/* FOUR INTERPRETIVE SIGNALS -------------------------------------- */}
-        <section className="signals-section">
-          <h2 className="signals-h2">Interpretive signals</h2>
-          <p className="signals-lede">
-            Four signals computed over each <em>(model, benchmark, metric-path)</em> record and
-            aggregated to the corpus level. Per-record instances appear on every model and
-            benchmark page.
+        {/* BAND 3 — 5-CARD R · S · P · C · X TRUST STRIP ------------------- */}
+        <section className="hp-signals-section">
+          <h2 className="hp-signals-h2">How far to trust a score</h2>
+          <p className="hp-signals-lede">
+            Every benchmark page carries five interpretive signals, shown as{" "}
+            <em>R · S · P · C · X</em>: reproducibility, saturation, provenance, completeness and
+            comparability. All five roll up across the corpus below.
           </p>
 
           {aggregates ? (
-            <CorpusSignalsStrip aggregates={aggregates} />
+            <CorpusSignalsStrip aggregates={aggregates} saturation={corpusSaturation} />
           ) : (
-            <div className="border border-dashed border-[color:var(--border-soft)] bg-[color:var(--bg-warm)] p-8 text-center">
+            <div className="rounded-md border border-dashed border-[color:var(--border-soft)] bg-[color:var(--bg-warm)] p-8 text-center">
               <h3 className="text-lg font-semibold tracking-tight">
                 Corpus aggregates unavailable
               </h3>
               <p className="mx-auto mt-2 max-w-2xl text-sm leading-6 text-[color:var(--fg-muted)]">
-                The current backend snapshot does not include{" "}
-                <code className="rounded-sm bg-[color:var(--bg-surface)] px-1.5 py-0.5 font-mono text-xs">
-                  headline.json
-                </code>
-                . When it does, this section will render the four corpus-level rollups.
+                The current snapshot does not include the corpus-level rollups.
               </p>
             </div>
           )}
         </section>
 
-        {/* FEATURED BENCHMARK FAMILIES ------------------------------------ */}
-        {featuredFamilies.length > 0 && (
-          <section className="mb-24">
-            <div className="section-head">
-              <h2>Benchmark families</h2>
-              <Link href="/evals" className="micro-meta-link">
-                All {formatNumber(familyCount)} →
-              </Link>
-            </div>
-            <div className="fam-grid">
-              {featuredFamilies.map((fam) => (
-                <Link
-                  key={fam.key}
-                  href={familyEvalsHref(fam.key)}
-                  className="fam-card"
-                >
-                  <div className="mb-3 flex items-center justify-between">
-                    <div className="fam-card-kind">{fam.kind}</div>
-                    <div className="fam-card-counts">
-                      {fam.benchCount} bench · {fam.sliceCount} slices
+        {/* BAND 4 — COMPACT ECOSYSTEM BAND (Developers + Evaluators) ------- */}
+        <section className="hp-section">
+          <div className="hp-section-head">
+            <h2>Who builds &amp; who evaluates</h2>
+            <Link href="/developers" className="hp-section-link">
+              All {n(developers.length)} developers
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden />
+            </Link>
+          </div>
+
+          <div className="hp-split-section">
+            {/* Left: Top Developers (logo-forward grid) */}
+            <article className="hp-card">
+              <div className="hp-card-head">
+                <h3 className="hp-card-title">Top developers</h3>
+                <span className="hp-card-count">Top {topDevelopers.length} official labs</span>
+              </div>
+              <p className="hp-card-desc">
+                Canonical model developers ranked by distinct models tracked in the corpus.
+              </p>
+              <div className="hp-card-body">
+                <div className="hp-dev-grid">
+                  {topDevelopers.map((developer) => (
+                    <Link
+                      key={developer.route_id}
+                      href={`/developers/${developer.route_id}`}
+                      className="hp-dev-tile"
+                    >
+                      <LabLogo developer={developer.developer} size={26} />
+                      <div className="hp-dev-info">
+                        <div className="hp-dev-name">{developer.developer}</div>
+                        <div className="hp-dev-meta">
+                          {n(developer.model_count)} models · {n(developer.benchmark_count)} evals
+                        </div>
+                      </div>
+                    </Link>
+                  ))}
+                </div>
+              </div>
+              <div className="hp-card-foot">
+                <Link href="/developers" className="hp-card-cta">
+                  Browse all {n(developers.length)} developers
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden />
+                </Link>
+              </div>
+            </article>
+
+            {/* Right: Who runs evaluations (3rd-party vs lab bar + canonical orgs with logos) */}
+            <article className="hp-card">
+              <div className="hp-card-head">
+                <h3 className="hp-card-title">Who runs evaluations</h3>
+                <span className="hp-card-count">
+                  {n(aggregates?.reporting_org_count ?? orgRollup.totalOrgs)} organizations
+                </span>
+              </div>
+              <p className="hp-card-desc">
+                Balance of independent third-party reporting versus first-party lab disclosures, and
+                the largest multi-model reporting organizations.
+              </p>
+              <div className="hp-card-body">
+                {hasProvenanceSplit && (
+                  <div className="hp-ratio-wrap">
+                    <div
+                      className="hp-ratio-bar"
+                      role="img"
+                      aria-label={`${thirdPartyPct}% third-party vs ${firstPartyPct}% first-party lab evaluations`}
+                    >
+                      <span
+                        className="hp-ratio-tp"
+                        style={{ flexGrow: Math.max(1, thirdPartyTriples) }}
+                      />
+                      <span
+                        className="hp-ratio-fp"
+                        style={{ flexGrow: Math.max(1, firstPartyTriples) }}
+                      />
+                      {otherTriples > 0 && (
+                        <span
+                          style={{
+                            flexGrow: otherTriples,
+                            background: "var(--border-strong)",
+                          }}
+                        />
+                      )}
+                    </div>
+                    <div className="hp-ratio-legend">
+                      <span className="hp-waffle-legend-item">
+                        <span className="hp-waffle-swatch hp-ratio-tp" aria-hidden />
+                        Third-party <strong>{thirdPartyPct}%</strong>
+                      </span>
+                      <span className="hp-waffle-legend-item">
+                        <span className="hp-waffle-swatch hp-ratio-fp" aria-hidden />
+                        Lab-reported <strong>{firstPartyPct}%</strong>
+                      </span>
                     </div>
                   </div>
-                  <h3 className="fam-card-name">{fam.name}</h3>
-                  <p className="fam-card-summary">
-                    {fam.benchCount > 0
-                      ? `${fam.benchCount} reported benchmark${fam.benchCount === 1 ? "" : "s"} across this family.`
-                      : "No reported results yet for this family."}
-                  </p>
-                </Link>
-              ))}
-            </div>
-          </section>
-        )}
-
-        {/* FIVE-LEVEL HIERARCHY STRIP -------------------------------------- */}
-        <section className="hierarchy-strip">
-          <div className="kicker">Five-level rollout hierarchy</div>
-          <div className="hierarchy-row">
-            {[
-              {
-                name: "Family",
-                count: formatNumber(familyCount),
-                ex: "SWE-bench family, MMLU family",
-                def: "A curated group of related benchmarks under one umbrella.",
-                href: "/evals",
-              },
-              {
-                name: "Composite",
-                count: formatNumber(compositeCount),
-                ex: "Open LLM Leaderboard v2, HELM Instruct",
-                def: "A leaderboard or suite that bundles several benchmarks into one report.",
-                href: "/evals",
-              },
-              {
-                name: "Single benchmark",
-                count: formatNumber(benchmarkLeafCount),
-                ex: "GSM8K, IFEval, MMLU-Pro",
-                def: "An individual evaluation dataset with its own protocol.",
-                href: "/benchmarks",
-              },
-              {
-                name: "Slice",
-                count: formatNumber(sliceCount),
-                ex: "algebra (within MATH), level-5, multi-turn",
-                def: "A subset of a benchmark scored separately (e.g. a category or difficulty).",
-                href: "/benchmarks",
-              },
-              {
-                name: "Metric",
-                count: formatNumber(metricCount),
-                ex: "pass@1, accuracy, F1",
-                def: "The number reported for a slice, i.e. what was actually measured.",
-                href: "/benchmarks",
-              },
-            ].map((node, i, arr) => (
-              <Fragment key={node.name}>
-                <Link href={node.href} className="hierarchy-node">
-                  <div className="hier-num">{String(i + 1).padStart(2, "0")}</div>
-                  <div className="hier-name">{node.name}</div>
-                  <div className="hier-count">{node.count}</div>
-                  <div className="hier-ex">{node.ex}</div>
-                  <div className="hier-def">{node.def}</div>
-                </Link>
-                {i < arr.length - 1 && (
-                  <div className="hier-arrow" aria-hidden>
-                    →
-                  </div>
                 )}
-              </Fragment>
-            ))}
+
+                <div className="hp-list">
+                  {topReportingOrgs.map((org) => (
+                    <Link
+                      key={org.slug}
+                      href={org.href}
+                      className="hp-list-row"
+                      title={
+                        org.suitesCount > 1
+                          ? `${org.name}: ${n(org.benchmarks)} benchmarks across ${org.suitesCount} evaluation suites`
+                          : `${org.name}: ${n(org.benchmarks)} benchmarks`
+                      }
+                    >
+                      <span className="hp-list-left">
+                        <OrgMark name={org.name} logoSrc={org.logoSrc} />
+                        <span className="hp-list-name">{org.name}</span>
+                        {org.suitesCount > 1 && (
+                          <span className="hp-suite-tag">· {org.suitesCount} suites</span>
+                        )}
+                      </span>
+                      <span className="hp-list-right">
+                        {n(org.benchmarks)}{" "}
+                        <span className="hp-list-unit">
+                          benchmarks ({pct(org.benchmarks, entries.length)}%)
+                        </span>
+                      </span>
+                    </Link>
+                  ))}
+                </div>
+              </div>
+              <div className="hp-card-foot">
+                <Link href="/evals?tab=evaluators" className="hp-card-cta">
+                  All reporting organizations
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden />
+                </Link>
+              </div>
+            </article>
           </div>
-          <p className="hierarchy-note">
-            Every score resolves to an explicit path through this hierarchy, so aggregate claims
-            drill down to the evidence supporting them.
-          </p>
+
+          {/* Subtle inline Corpus Currency ribbon */}
+          <div
+            className="hp-currency-strip"
+            title={`Dormant: no newly released model and no new evaluation run in ${DORMANT_AFTER_MONTHS} months.`}
+          >
+            <span className="hp-currency-label">Corpus currency</span>
+            <div className="hp-currency-items">
+              <span className="hp-currency-item">
+                <span
+                  className="hp-currency-dot"
+                  style={{ background: "var(--accent, #2A82C4)" }}
+                  aria-hidden
+                />
+                Active <strong>{n(active.length)}</strong> ({pct(active.length, entries.length)}%)
+              </span>
+              <span className="hp-currency-item">
+                <span
+                  className="hp-currency-dot"
+                  style={{ background: "var(--accent-ochre, #E0A526)" }}
+                  aria-hidden
+                />
+                Dormant <strong>{n(dormant.length)}</strong> ({pct(dormant.length, entries.length)}
+                %)
+              </span>
+              <span className="hp-currency-item">
+                <span
+                  className="hp-currency-dot"
+                  style={{ background: "var(--fg-subtle)" }}
+                  aria-hidden
+                />
+                Undated <strong>{n(undated.length)}</strong> ({pct(undated.length, entries.length)}
+                %)
+              </span>
+            </div>
+            <Link href="/evals?hideDormant=1" className="hp-section-link ml-auto">
+              Hide dormant
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden />
+            </Link>
+          </div>
+
+          {/* Crisp sky-blue brand CTA linking to /insights */}
+          <Link href="/insights" className="hp-insights-cta">
+            <div>
+              <span className="hp-insights-cta-eyebrow">Analytics &amp; Deep Dives</span>
+              <span className="hp-insights-cta-title">
+                Explore Analytics: Frontier trajectories, headroom &amp; blind-spot matrix
+              </span>
+            </div>
+            <span className="hp-insights-cta-arrow">
+              Open Insights
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden />
+            </span>
+          </Link>
         </section>
       </main>
     </div>
   )
 }
 
-function CorpusStat({
-  label,
-  value,
-  detail,
-}: {
-  label: string
-  value: string
-  detail: string
-}) {
+function OrgMark({ name, logoSrc }: { name: string; logoSrc: string | null }) {
   return (
-    <div>
-      <div className="corpus-stat-n">{value}</div>
-      <div className="corpus-stat-l">{label}</div>
-      <div className="corpus-stat-sub">{detail}</div>
-    </div>
+    <span className="hp-org-mark" aria-hidden>
+      {logoSrc ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={logoSrc} alt="" width={16} height={16} loading="lazy" />
+      ) : (
+        monogramFor(name)
+      )}
+    </span>
   )
 }

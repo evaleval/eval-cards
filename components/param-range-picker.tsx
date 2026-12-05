@@ -6,7 +6,7 @@ import {
   PARAM_RANGE_MARKERS,
   PARAM_RANGE_MAX_INDEX,
   PARAM_RANGE_VALUES,
-  formatParamBoundLabel,
+  formatParamRangeLabel,
 } from "@/lib/param-range"
 
 export type ParamRangeVariant = "default" | "inline" | "promo"
@@ -14,7 +14,7 @@ export type ParamRangeVariant = "default" | "inline" | "promo"
 interface ParamRangePickerProps {
   /** Index into PARAM_RANGE_VALUES for the lower handle (0 = "< 1B"). */
   minStep: number
-  /** Index into PARAM_RANGE_VALUES for the upper handle (max = "> 500B"). */
+  /** Index into PARAM_RANGE_VALUES for the upper handle (max = "> 1T"). */
   maxStep: number
   onMinChange: (next: number) => void
   onMaxChange: (next: number) => void
@@ -48,9 +48,10 @@ interface ParamRangePickerProps {
 }
 
 /**
- * Themed dual-handle parameter-range picker. Shape and colour come from the
- * design system: hairline rail, square outline thumbs, mono uppercase tick
- * labels above the rail, and a boxed mono readout for the explicit bounds.
+ * Themed dual-handle parameter-range picker: a rail whose chosen span is
+ * filled in the accent colour, ringed round handles (the same mark the
+ * charts use for a selected point), stop labels under the rail that can be
+ * clicked to jump a handle there, and a chip that states the range in words.
  *
  * The two `<input type="range">` elements provide native dragging + arrow-key
  * a11y. The visual rail/fill/ticks/thumbs are absolutely-positioned overlays;
@@ -80,38 +81,18 @@ export function ParamRangePicker({
   const maxPercent = (maxStep / PARAM_RANGE_MAX_INDEX) * 100
   const isConstrained = minStep > 0 || maxStep < PARAM_RANGE_MAX_INDEX
 
+  const inRange = (step: number) => step >= minStep && step <= maxStep
+
+  // A labelled stop moves whichever handle is nearer to it.
+  const jumpTo = (step: number) => {
+    const toMin = Math.abs(step - minStep)
+    const toMax = Math.abs(step - maxStep)
+    if (toMin < toMax || (toMin === toMax && step < minStep)) onMinChange(Math.min(step, maxStep))
+    else onMaxChange(Math.max(step, minStep))
+  }
+
   const track = (
     <div className="pr-track-wrap">
-      <div className="pr-ticks" aria-hidden>
-        {PARAM_RANGE_MARKERS.map((marker, idx) => {
-          const isFirst = idx === 0
-          const isLast = idx === PARAM_RANGE_MARKERS.length - 1
-          const active = marker.step === minStep || marker.step === maxStep
-          return (
-            <div
-              key={marker.label}
-              className={`pr-tick${active ? " on" : ""}`}
-              style={{
-                left: `${(marker.step / PARAM_RANGE_MAX_INDEX) * 100}%`,
-              }}
-            >
-              <span
-                style={{
-                  transform: isFirst
-                    ? "translateX(0)"
-                    : isLast
-                    ? "translateX(-100%)"
-                    : "translateX(-50%)",
-                  marginLeft: 0,
-                }}
-              >
-                {marker.label}
-              </span>
-            </div>
-          )
-        })}
-      </div>
-
       <div className="pr-rail" />
       <div
         className="pr-fill"
@@ -121,18 +102,19 @@ export function ParamRangePicker({
         }}
       />
 
-      {/* Hidden inter-bucket micro-ticks to give the rail a metered feel */}
       <div className="pr-microticks" aria-hidden>
         {PARAM_RANGE_VALUES.map((_, stepIndex) => (
           <span
             key={`pr-micro-${stepIndex}`}
+            className={inRange(stepIndex) ? "on" : undefined}
             style={{ left: `${(stepIndex / PARAM_RANGE_MAX_INDEX) * 100}%` }}
           />
         ))}
       </div>
 
-      {/* Native inputs provide a11y + drag; we hide them visually and rely
-          on the .param-range-input thumb styling for the visible handles. */}
+      {/* Native inputs provide a11y + drag; only their thumbs are visible
+          (see .param-range-input). When both handles meet at the top of
+          the scale the lower one is raised, so it can be dragged back. */}
       <input
         id={minId}
         type="range"
@@ -145,6 +127,7 @@ export function ParamRangePicker({
           onMinChange(Math.min(next, maxStep))
         }}
         className="param-range-input"
+        style={{ zIndex: minStep === maxStep && minStep > PARAM_RANGE_MAX_INDEX / 2 ? 3 : 2 }}
         aria-label={`Minimum ${headline.toLowerCase()}`}
       />
       <input
@@ -159,21 +142,30 @@ export function ParamRangePicker({
           onMaxChange(Math.max(next, minStep))
         }}
         className="param-range-input"
+        style={{ zIndex: 2 }}
         aria-label={`Maximum ${headline.toLowerCase()}`}
       />
+
+      <div className="pr-ticks">
+        {PARAM_RANGE_MARKERS.map((marker, idx) => {
+          const edge = idx === 0 ? " first" : idx === PARAM_RANGE_MARKERS.length - 1 ? " last" : ""
+          return (
+            <button
+              key={marker.label}
+              type="button"
+              tabIndex={-1}
+              className={`pr-tick${inRange(marker.step) ? " on" : ""}${edge}`}
+              style={{ left: `${(marker.step / PARAM_RANGE_MAX_INDEX) * 100}%` }}
+              onClick={() => jumpTo(marker.step)}
+              title={`Move the nearer handle to ${marker.label}`}
+            >
+              {marker.label}
+            </button>
+          )
+        })}
+      </div>
     </div>
   )
-
-  const resetBtn = onReset && isConstrained ? (
-    <button
-      type="button"
-      onClick={onReset}
-      className="pr-reset"
-      aria-label="Reset parameter range"
-    >
-      Reset
-    </button>
-  ) : null
 
   const unknownToggle =
     onShowUnknownSizeChange != null ? (
@@ -182,7 +174,7 @@ export function ParamRangePicker({
         onClick={() => onShowUnknownSizeChange(!showUnknownSize)}
         className={`pr-unknown-toggle${showUnknownSize ? " on" : ""}`}
         aria-pressed={Boolean(showUnknownSize)}
-        title="Models without a reported parameter count"
+        title="Include models without a reported parameter count"
       >
         <span className="pr-unknown-toggle-box" aria-hidden>
           {showUnknownSize ? "✓" : ""}
@@ -193,13 +185,15 @@ export function ParamRangePicker({
 
   const readout = (
     <div className="pr-readout-cell">
-      <div className={`pr-readout${isInline ? " inline" : ""}`}>
-        <span>{formatParamBoundLabel(minStep, "min")}</span>
-        <span className="arrow">{isInline ? "–" : "→"}</span>
-        <span>{formatParamBoundLabel(maxStep, "max")}</span>
-      </div>
+      <span className={`pr-readout${isConstrained ? " on" : ""}`} aria-live="polite">
+        {formatParamRangeLabel(minStep, maxStep)}
+        {onReset && isConstrained && (
+          <button type="button" onClick={onReset} className="pr-reset" aria-label="Reset parameter range">
+            ×
+          </button>
+        )}
+      </span>
       {unknownToggle}
-      {resetBtn}
     </div>
   )
 
@@ -218,14 +212,11 @@ export function ParamRangePicker({
   if (isPromo) {
     return (
       <div className={`pr-promo${className ? ` ${className}` : ""}`}>
-        <div className="pr-promo-head">
-          <span className="kicker">{headline}</span>
-          <p>{subline}</p>
-        </div>
-        <div className="pr-slider pr-slider-track-only">
-          {track}
-          {readout}
-        </div>
+        <span className="pr-label inline-label" title={subline}>
+          <strong>{headline}</strong>
+        </span>
+        {track}
+        {readout}
       </div>
     )
   }

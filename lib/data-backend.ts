@@ -88,6 +88,34 @@ export async function getMergedBenchmarkSummary(
   return (await viewBackend()).getMergedBenchmarkSummary(benchmarkId, metricId, sliceId)
 }
 
+export async function getBenchmarkBrief(benchmarkId: string) {
+  return (await viewBackend()).getBenchmarkBrief(benchmarkId)
+}
+
+export async function getBenchmarkFields() {
+  return (await viewBackend()).getBenchmarkFields()
+}
+
+export async function getBenchmarkSpreads() {
+  return (await viewBackend()).getBenchmarkSpreads()
+}
+
+export async function getModelStandings() {
+  return (await viewBackend()).getModelStandings()
+}
+
+export async function getInsights() {
+  return (await viewBackend()).getInsights()
+}
+
+export async function getResultsByReleasePeriod() {
+  return (await viewBackend()).getResultsByReleasePeriod()
+}
+
+export async function getBenchmarkIndex() {
+  return (await viewBackend()).getBenchmarkIndex()
+}
+
 export async function getEvalTrajectories(evalId: string) {
   return (await viewBackend()).getEvalTrajectories(evalId)
 }
