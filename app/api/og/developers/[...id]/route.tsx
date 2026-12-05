@@ -9,8 +9,7 @@ import {
   loadOrgLogoDataUri,
   ogImageOptions,
 } from "@/app/api/og/_shared"
-import { getDeveloperSummaryById, getModelCardsLite } from "@/lib/data-backend"
-import { normalizeDeveloperName } from "@/lib/known-developers"
+import { getDeveloperSummaryById } from "@/lib/data-backend"
 import { routeIdFromSegments } from "@/lib/utils"
 
 export const runtime = "nodejs"
@@ -30,24 +29,14 @@ export async function GET(
   let evaluationCount: number | null = null
 
   try {
+    // The developer page's header: its name, its model list and the sum
+    // of those models' results. An id the page cannot resolve gets the
+    // generic card.
     const summary = await getDeveloperSummaryById(routeId).catch(() => null)
     if (summary) {
-      developerName = summary.developer ? normalizeDeveloperName(summary.developer) : developerName
-      modelCount = summary.model_count ?? summary.models?.length ?? null
-      evaluationCount = summary.evaluation_count ?? null
-    } else {
-      const normalizedTarget = normalizeDeveloperName(decodeURIComponent(routeId)).toLowerCase()
-      const cards = await getModelCardsLite().catch(() => [])
-      const matching = cards.filter(
-        (c) => c.developer && normalizeDeveloperName(c.developer).toLowerCase() === normalizedTarget,
-      )
-      if (matching.length > 0) {
-        developerName = normalizeDeveloperName(matching[0].developer ?? routeId)
-        modelCount = matching.length
-        evaluationCount = matching.reduce((acc, c) => acc + (c.evaluations_count ?? 0), 0)
-      } else if (routeId.trim()) {
-        developerName = normalizeDeveloperName(decodeURIComponent(routeId))
-      }
+      developerName = summary.developer || developerName
+      modelCount = summary.models.length
+      evaluationCount = summary.models.reduce((sum, m) => sum + (m.evaluations_count ?? 0), 0)
     }
   } catch {
     // Fall through to generic developer card.
