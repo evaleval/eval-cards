@@ -1233,9 +1233,10 @@ function formatAggregateComponentLabel(
 }
 
 /** The leaderboard's own distribution / frontier panel. Off on the page,
- *  where the at-a-glance band carries both charts; kept for reference and
- *  because the /embed/eval/distribution and /frontier routes render the
- *  same chart component directly. */
+ *  where the at-a-glance band carries both charts, except on a page whose
+ *  collection publishes a curated context payload: only this panel draws
+ *  the Distribution / Context switch. The /embed/eval/distribution and
+ *  /frontier routes render the same chart component directly. */
 const SHOW_LEADERBOARD_DISTRIBUTION: boolean = false
 
 export function EvalDetail({
@@ -2550,9 +2551,15 @@ export function EvalDetail({
   const effectiveHeroScoreType = isNonPrimaryRootMetric
     ? (activeRootMetric?.unit || "score")
     : lb.metric_config.score_type
+  // "Score scale" states what the source declares; the scale the bars are
+  // drawn on (effectiveMetricScaleConfig) may be inferred from the unit.
   const effectiveSpecScaleConfig = isNonPrimaryRootMetric
     ? { min_score: null, max_score: null, scale_kind: null }
-    : effectiveMetricScaleConfig
+    : {
+        min_score: lb.metric_config.min_score ?? null,
+        max_score: lb.metric_config.max_score ?? null,
+        scale_kind: lb.metric_config.scale_kind ?? null,
+      }
   const scoreDirectionLabel = `${primaryMetricPrefix}${
     effectiveHeroLowerIsBetter == null
       ? lb.merged_view
@@ -3766,7 +3773,8 @@ export function EvalDetail({
               <>
           {/* The distribution / frontier panel moved to the at-a-glance band
               at the top of the page; the embeds render it on their own. */}
-          {SHOW_LEADERBOARD_DISTRIBUTION && unassistedLeaderboardRows.length >= 3 && (
+          {(SHOW_LEADERBOARD_DISTRIBUTION || scaffoldContext != null) &&
+            unassistedLeaderboardRows.length >= 3 && (
             <div className="mb-4">
               <div className="flex justify-end mb-2">
                 <EmbedButton
