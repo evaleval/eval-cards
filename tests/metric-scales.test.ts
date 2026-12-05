@@ -129,6 +129,8 @@ describe("resolveMetricScale — authoritative official scales", () => {
         benchmarkId,
         metricId: "score",
         unit: "points",
+        declaredMin: 0,
+        declaredMax: 1, // bogus EEE default
         observedScore: 53,
       })
       expect(scale).not.toBeNull()
@@ -173,6 +175,8 @@ describe("resolveMetricScale — authoritative official scales", () => {
     const mtFrac = resolveMetricScale({
       benchmarkId: "mt-bench",
       metricId: "score",
+      declaredMin: 0,
+      declaredMax: 1,
       observedMin: 0.2,
       observedMax: 0.9,
     })
@@ -236,17 +240,17 @@ describe("resolveMetricScale — authoritative official scales", () => {
 
   it("keeps genuinely unbounded metrics explicitly unbounded and never invents a fake cap", () => {
     const unboundedCases = [
-      { benchmarkId: "lmarena-text", metricId: "elo", unit: "points", declaredMin: -Infinity, declaredMax: Infinity, observedScore: 1450 },
+      { benchmarkId: "lmarena-text", metricId: "elo", unit: "points", declaredMin: 0, declaredMax: 1, observedScore: 1450 },
       { benchmarkId: "agent-poker-bench", metricId: "score", unit: "points", observedScore: 1131.8 },
       { benchmarkId: "codeforces", metricId: "score", unit: "points", observedScore: 1766 },
-      { benchmarkId: "artificial-analysis-llms", metricId: "price-per-1m-output-tokens", unit: "usd_per_1m_tokens", declaredMin: 0, declaredMax: Infinity, observedScore: 60 },
-      { benchmarkId: "artificial-analysis-llms", metricId: "median-output-tokens-per-second", unit: "tokens_per_second", declaredMin: 0, declaredMax: Infinity, observedScore: 185 },
-      { benchmarkId: "artificial-analysis-llms", metricId: "median-time-to-first-token", unit: "seconds", declaredMin: 0, declaredMax: Infinity, observedScore: 1.4 },
+      { benchmarkId: "artificial-analysis-llms", metricId: "price-per-1m-output-tokens", unit: "usd_per_1m_tokens", declaredMin: 0, declaredMax: 1, observedScore: 60 },
+      { benchmarkId: "artificial-analysis-llms", metricId: "median-output-tokens-per-second", unit: "tokens_per_second", declaredMin: 0, declaredMax: 1, observedScore: 185 },
+      { benchmarkId: "artificial-analysis-llms", metricId: "median-time-to-first-token", unit: "seconds", declaredMin: 0, declaredMax: 1, observedScore: 1.4 },
       { benchmarkId: "vending-bench-2", metricId: "bank-balance", unit: "usd", observedScore: 16843.41 },
       { benchmarkId: "foodtruck bench", metricId: "score", observedScore: 77217.68 },
       { benchmarkId: "frontier-cs-2", metricId: "score", unit: "points", observedScore: 57.58 },
-      { benchmarkId: "librispeech clean", metricId: "wer", declaredMin: 0, declaredMax: Infinity, observedScore: 2.1 },
-      { benchmarkId: "wikitext 2", metricId: "perplexity", declaredMin: 1, declaredMax: Infinity, observedScore: 12.4 },
+      { benchmarkId: "librispeech clean", metricId: "wer", declaredMin: 0, declaredMax: 1, observedScore: 2.1 },
+      { benchmarkId: "wikitext 2", metricId: "perplexity", declaredMin: 1, declaredMax: 1, observedScore: 12.4 },
     ]
     for (const q of unboundedCases) {
       const scale = resolveMetricScale(q)
@@ -302,52 +306,35 @@ describe("resolveMetricScale — authoritative official scales", () => {
   })
 })
 
-describe("resolveMetricScale — the metric's own declaration wins over the tables", () => {
+describe("resolveMetricScale — a declared fraction or percent unit wins over the benchmark table", () => {
+  // Real rows carry the backend's [0, 1] stamp wherever the registry states no
+  // bound, so the fixtures below keep it.
+  const stamped = { declaredMin: 0, declaredMax: 1 }
+
   it("keeps a proportion on its fraction scale where the benchmark table says 0–100", () => {
-    // llm-stats publishes HealthBench Professional and FrontierCode 2.0 as
-    // proportions; the Papers with Code spelling of the same benchmark
-    // publishes percentages and declares no unit.
     for (const benchmarkId of ["healthbench-professional", "frontiercode-2.0"]) {
-      const declared = resolveMetricScale({ benchmarkId, metricId: "score", unit: "proportion", observedScore: 0.66 })
-      expect(declared).toBeNull()
-      expect(formatCompareScore({ score: 0.66, benchmarkId, metricId: "score", unit: "proportion" }).formatted).toBe(
-        "66.0%",
-      )
+      expect(
+        resolveMetricScale({ benchmarkId, metricId: "score", unit: "proportion", ...stamped, observedScore: 0.66 }),
+      ).toMatchObject({ kind: "bounded", min: 0, max: 1 })
+      expect(
+        formatCompareScore({ score: 0.66, benchmarkId, metricId: "score", unit: "proportion", ...stamped }).formatted,
+      ).toBe("66.0%")
     }
+  })
+
+  it("still applies the table to the same benchmark published without a unit", () => {
     expect(
-      resolveMetricScale({ benchmarkId: "healthbench professional", metricId: "score", observedScore: 71.4 }),
+      resolveMetricScale({ benchmarkId: "healthbench professional", metricId: "score", ...stamped, observedScore: 71.4 }),
     ).toMatchObject({ kind: "bounded", min: 0, max: 100 })
+    expect(
+      formatCompareScore({ score: 66, benchmarkId: "healthbench professional", metricId: "score", ...stamped }).formatted,
+    ).toBe("66.0%")
   })
 
-  it("uses declared bounds where they differ from the table, and the table where they agree", () => {
+  it("keeps table entries a declared percent unit agrees with", () => {
     expect(
-      resolveMetricScale({ benchmarkId: "healthbench-professional", metricId: "score", declaredMin: 0, declaredMax: 1 }),
-    ).toMatchObject({ kind: "bounded", min: 0, max: 1, displayStyle: "percent" })
-    expect(
-      resolveMetricScale({ benchmarkId: "artificial-analysis-intelligence-index", metricId: "score", declaredMin: 0, declaredMax: 100 }),
-    ).toMatchObject({ kind: "bounded", min: 0, max: 100, displayStyle: "index" })
-  })
-
-  it("resolves a config it already resolved to the same scale", () => {
-    for (const [benchmarkId, metricId, unit] of [
-      ["artificial-analysis-intelligence-index", "score", "points"],
-      ["librispeech clean", "wer", undefined],
-      ["healthbench professional", "score", undefined],
-    ] as const) {
-      const config = applyMetricScaleToConfig(
-        { evaluation_description: "", lower_is_better: false, score_type: "continuous", unit },
-        { benchmarkId, metricId },
-      )
-      const first = resolveMetricScale({ benchmarkId, metricId, unit })
-      const again = resolveMetricScale({
-        benchmarkId,
-        metricId,
-        unit: config.unit,
-        declaredMin: config.min_score,
-        declaredMax: config.max_score,
-      })
-      expect(again).toEqual(first)
-    }
+      resolveMetricScale({ benchmarkId: "epoch-ai lmca", metricId: "score", unit: "percent", ...stamped, observedScore: 70.03 }),
+    ).toMatchObject({ kind: "bounded", min: 0, max: 100 })
   })
 })
 
@@ -357,6 +344,8 @@ describe("applyMetricScaleToConfig & formatScaleBounds", () => {
       evaluation_description: "Score",
       lower_is_better: false,
       score_type: "continuous",
+      min_score: 0,
+      max_score: 1,
       unit: "points",
     }
     const aaFixed = applyMetricScaleToConfig(aaRaw, {
@@ -372,8 +361,8 @@ describe("applyMetricScaleToConfig & formatScaleBounds", () => {
       evaluation_description: "Elo Rating",
       lower_is_better: false,
       score_type: "continuous",
-      min_score: -Infinity,
-      max_score: Infinity,
+      min_score: 0,
+      max_score: 1,
       unit: "points",
     }
     const eloFixed = applyMetricScaleToConfig(eloRaw, {

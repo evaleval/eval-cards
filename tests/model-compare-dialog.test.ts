@@ -449,6 +449,8 @@ describe("lib/model-compare — canonical ID resolution, scale formatting, and d
       score: 9.15,
       benchmarkId: "mt-bench",
       metricId: "score",
+      declaredMin: 0,
+      declaredMax: 1, // bogus default must be overridden
     })
     expect(mtBench.formatted).toBe("9.15")
     expect(mtBench.scale?.label).toBe("1–10")
