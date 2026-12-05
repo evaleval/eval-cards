@@ -7098,7 +7098,7 @@ export function BenchmarkDetail({
                             !suite.officialAggregate.plainUnit &&
                             !suite.officialAggregate.statedUnitless,
                         ),
-                        rank: suite.officialAggregate?.rank ?? suite.medianRank ?? null,
+                        rank: suite.officialAggregate?.rank ?? null,
                         embedPath: null,
                       }
                     }
@@ -7331,15 +7331,6 @@ export function BenchmarkDetail({
                                   <span className="font-mono text-[11.5px] font-medium text-[color:var(--fg-muted)]">
                                     {suite.subtasks.length} subtasks
                                   </span>
-                                  {suite.medianRank && (
-                                    <span
-                                      className={`font-mono text-[11px] ${suite.medianRank.position <= 3 ? "model-rank top" : "model-rank"}`}
-                                      title="Median rank across ranked subtasks"
-                                    >
-                                      med #{suite.medianRank.position}
-                                      <span>/{suite.medianRank.total}</span>
-                                    </span>
-                                  )}
                                 </div>
                                 {suite.subtaskSpread && (
                                   <div

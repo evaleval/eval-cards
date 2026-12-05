@@ -298,7 +298,7 @@ describe("groupModelRowsIntoSuites — explicit slices, heterogeneous units & op
     expect(groups[0].subtasks.map((s) => s.label)).toEqual(["English Split", "French Split"])
   })
 
-  it("never fabricates an average across heterogeneous units and falls back to medianRank", () => {
+  it("never fabricates an average or a rank across heterogeneous subtasks", () => {
     const rows: ModelMetricRowInput[] = [
       makeRow("Robo Bench Task Accuracy", 0.74, {
         isSlice: true,
@@ -338,7 +338,8 @@ describe("groupModelRowsIntoSuites — explicit slices, heterogeneous units & op
     const suite = groups[0]
     expect(suite.officialAggregate).toBeNull()
     expect(suite.subtaskSpread).toBeNull()
-    expect(suite.medianRank).toEqual({ position: 5, total: 30 })
+    expect(suite.subtasks.map((s) => s.primary.rank?.position).sort()).toEqual([2, 5, 8])
+    expect(suite).not.toHaveProperty("medianRank")
   })
 
   it("attaches operational metrics horizontally and keeps secondary metrics as pivot chips", () => {

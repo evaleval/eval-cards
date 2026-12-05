@@ -158,8 +158,6 @@ export interface ModelSuiteGroup<TRaw = unknown> {
   subtasks: SuiteSubtaskRow<TRaw>[]
   /** Homogeneous min..max spread + sparkbar points across subtasks (null if heterogeneous). */
   subtaskSpread: SubtaskSpreadSummary | null
-  /** Median rank across ranked subtasks when no official aggregate rank exists. */
-  medianRank: { position: number; total: number } | null
   /** Distinct secondary + operational column headers across subtasks for the Subtask Matrix. */
   matrixColumns: Array<{
     key: string
@@ -595,17 +593,6 @@ function formatSpreadBound(val: number, sample: MetricReading, sig: string): str
   return abs >= 100 ? val.toFixed(1) : abs >= 10 ? val.toFixed(2) : val.toFixed(2)
 }
 
-function computeMedianRank(
-  ranks: Array<{ position: number; total: number }>,
-): { position: number; total: number } | null {
-  if (ranks.length === 0) return null
-  const sorted = [...ranks].sort(
-    (a, b) => a.position / Math.max(1, a.total) - b.position / Math.max(1, b.total),
-  )
-  const mid = Math.floor(sorted.length / 2)
-  return sorted[mid]
-}
-
 // ---------------------------------------------------------------------------
 // 4. Compact operational metric formatting (e.g. "$0.42/task · 18.4s · 12k tok")
 // ---------------------------------------------------------------------------
@@ -885,7 +872,6 @@ export function groupModelRowsIntoSuites<TRaw = unknown>(
         uncertainty,
         subtasks: [],
         subtaskSpread: null,
-        medianRank: firstRow.primary.rank ?? null,
         matrixColumns: [],
         sources,
         sourcesUniform: true,
@@ -971,7 +957,6 @@ export function groupModelRowsIntoSuites<TRaw = unknown>(
         uncertainty,
         subtasks: [],
         subtaskSpread: null,
-        medianRank: primaryCandidate.reading.rank ?? null,
         matrixColumns: [],
         sources,
         sourcesUniform: true,
@@ -1174,7 +1159,6 @@ export function groupModelRowsIntoSuites<TRaw = unknown>(
           uncertainty: onlySub.uncertainty,
           subtasks: [],
           subtaskSpread: null,
-          medianRank: onlySub.primary.rank ?? null,
           matrixColumns: [],
           sources: soloSources,
           sourcesUniform: true,
@@ -1219,7 +1203,6 @@ export function groupModelRowsIntoSuites<TRaw = unknown>(
         uncertainty: suiteUncertainty,
         subtasks: [],
         subtaskSpread: null,
-        medianRank: officialAggregate.rank ?? onlySub.primary.rank ?? null,
         matrixColumns: [],
         sources: mergedSources,
         sourcesUniform: true,
@@ -1274,13 +1257,6 @@ export function groupModelRowsIntoSuites<TRaw = unknown>(
         scores: points,
       }
     }
-
-    // Never fabricate an average if officialAggregate is null!
-    // Compute medianRank across ranked subtasks as the honest summary standing.
-    const rankedSubtasks = subtasks
-      .map((s) => s.primary.rank)
-      .filter((r): r is { position: number; total: number } => Boolean(r && r.total > 0))
-    const medianRank = officialAggregate?.rank ?? computeMedianRank(rankedSubtasks)
 
     // Collect distinct matrix columns across subtasks (secondary first, then operational)
     const colMap = new Map<
@@ -1345,7 +1321,6 @@ export function groupModelRowsIntoSuites<TRaw = unknown>(
       uncertainty: suiteUncertainty,
       subtasks,
       subtaskSpread,
-      medianRank,
       matrixColumns: Array.from(colMap.values()),
       sources,
       sourcesUniform,
