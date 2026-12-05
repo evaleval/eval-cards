@@ -973,6 +973,7 @@ function modelSummaryFromRows(
     model_info: modelInfo,
     evaluations_by_tag: evaluationsByTag,
     total_evaluations: totalEvaluations,
+    independent_verification_ratio: optionalNumber(modelRow.independent_verification_ratio) ?? null,
     last_updated: lastUpdated,
     tags_covered: tagsCovered.length > 0 ? tagsCovered : Object.keys(evaluationsByTag),
     reproducibility_summary: modelRow.reproducibility_summary,

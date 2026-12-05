@@ -311,6 +311,9 @@ export interface ModelSummaryCore extends SignalSummaries {
   model_info: ModelInfo
   evaluations_by_tag: Record<string, BenchmarkEvaluation[]>
   total_evaluations: number
+  /** models_view.independent_verification_ratio: the share the /models
+   *  table shows as Verified. */
+  independent_verification_ratio?: number | null
   last_updated: string
   tags_covered: EvalTag[]
   // model-resolution-rework (additive, all nullable). Server-provided model

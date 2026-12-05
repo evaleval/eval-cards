@@ -192,7 +192,6 @@ export async function GET(
       const seenBench = new Set<string>()
       const seenEvalRows = new Set<string>()
       let total = 0
-      let thirdParty = 0
 
       for (const items of Object.values(categories)) {
         for (const item of items ?? []) {
@@ -202,21 +201,15 @@ export async function GET(
           if (!seenEvalRows.has(rowKey)) {
             seenEvalRows.add(rowKey)
             total += 1
-            if (item.source_metadata?.evaluator_relationship === "third_party") {
-              thirdParty += 1
-            }
           }
         }
       }
 
       benchmarkCount = seenBench.size > 0 ? seenBench.size : total > 0 ? total : null
       resultsCount = summary.total_evaluations ?? (total > 0 ? total : null)
-      const provDist = summary.provenance_summary?.source_type_distribution
-      const provTotal = summary.provenance_summary?.total_results ?? 0
-      if (provDist && provTotal > 0) {
-        verifiedPct = Math.round(((provDist.third_party ?? 0) / provTotal) * 100)
-      } else if (total > 0) {
-        verifiedPct = Math.round((thirdParty / total) * 100)
+      const ratio = summary.independent_verification_ratio
+      if (ratio != null && Number.isFinite(ratio)) {
+        verifiedPct = Math.round(Math.max(0, Math.min(1, ratio)) * 100)
       }
 
       // Primary path: pick 3 recognizable, area-diverse flagship benchmarks from canonical standings.
