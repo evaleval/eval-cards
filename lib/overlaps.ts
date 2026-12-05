@@ -72,6 +72,9 @@ export interface OverlapAppearance {
   displayScore: string
   unit: string | null
   statedUnitless?: boolean
+  /** The model's rank on this reading's own metric; null when the pipeline
+   *  did not rank it or the appearance is made of parts. */
+  rank?: { position: number; total: number } | null
   /** Set when the source reports the benchmark only through its parts:
    *  `score` is their mean when they are averageable. */
   parts?: OverlapPart[]
@@ -162,6 +165,8 @@ export interface OverlapSummaryCandidate {
   metricKey: string | null
   lowerIsBetter: boolean
   split: string | null
+  /** The own eval's lead reading's rank; absent on parts. */
+  rank?: { position: number; total: number } | null
   /** Set when the group has no eval of its own; `score` is their mean. */
   parts?: Array<Omit<OverlapPart, "displayScore">>
   /** The group's parts beside its own eval, listed under its reading. */
@@ -570,6 +575,7 @@ export function buildOverlapRows(input: BuildOverlapRowsInput): OverlapRow[] {
               lowerIsBetter: Boolean(targetMetric.lower_is_better),
               split: lead.split,
               score,
+              rank: lead.rank,
               displayScore: statedUnitless ? formatReading(score, null) : formatHeuristicPercent(score, unit),
               unit,
               ...(statedUnitless ? { statedUnitless: true } : {}),
@@ -620,6 +626,7 @@ export function buildOverlapRows(input: BuildOverlapRowsInput): OverlapRow[] {
             annotations: null,
             evalSummaryId: "",
             metricSummaryId: "",
+            rank: null,
             scoreCanonical: undefined,
             scaleConversion: undefined,
             canonicalMinScore: undefined,
@@ -735,6 +742,7 @@ export function buildOverlapRows(input: BuildOverlapRowsInput): OverlapRow[] {
           lowerIsBetter: c.lowerIsBetter,
           split: c.split,
           score: c.score,
+          rank: c.parts ? null : c.rank ?? null,
           displayScore: Number.isFinite(c.score)
             ? statedUnitless
               ? formatReading(c.score, null)

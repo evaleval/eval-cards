@@ -1210,10 +1210,6 @@ export function groupModelRowsIntoSuites<TRaw = unknown>(
           } else if (!officialAggregate) {
             officialAggregate = row.primary
             officialAggregateRaw = row.raw
-          } else if (officialAggregate.rank == null && row.primary.rank != null) {
-            suiteSecondary.push({ ...officialAggregate, role: "secondary" })
-            officialAggregate = row.primary
-            officialAggregateRaw = row.raw
           } else {
             suiteSecondary.push({ ...row.primary, role: "secondary" })
           }
@@ -1241,15 +1237,7 @@ export function groupModelRowsIntoSuites<TRaw = unknown>(
         const subKeyNorm = nameTokens(stripped).join("-") || row.rowKey
         const existingSub = subtaskMap.get(subKeyNorm)
         if (existingSub) {
-          if (existingSub.primary.rank == null && row.primary.rank != null) {
-            existingSub.secondary.push({ ...existingSub.primary, role: "secondary" })
-            existingSub.primary = row.primary
-            existingSub.evalSummaryId = row.evalSummaryId
-            existingSub.evalHref = row.evalHref
-            existingSub.raw = row.raw
-          } else {
-            existingSub.secondary.push({ ...row.primary, role: "secondary" })
-          }
+          existingSub.secondary.push({ ...row.primary, role: "secondary" })
           existingSub.secondary.push(...rowSecs)
           existingSub.operational.push(...rowOps)
           if (rowUnc && !existingSub.uncertainty) existingSub.uncertainty = rowUnc

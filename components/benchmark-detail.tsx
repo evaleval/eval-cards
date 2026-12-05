@@ -2513,6 +2513,7 @@ export function buildOverlapSummaryInputs(benchmarkGroups: BenchmarkGroup[]) {
         metricKey: result.metric_key ?? null,
         lowerIsBetter: Boolean(result.metric_config.lower_is_better),
         split: result.split ?? null,
+        rank: readingRank(result),
         temperature: gc?.generation_args?.temperature ?? null,
         maxTokens: gc?.generation_args?.max_tokens ?? null,
         annotations: result.evalcards?.annotations ?? null,
@@ -3221,9 +3222,6 @@ export function BenchmarkDetail({
   )
   const router = useRouter()
   const pathname = usePathname()
-  // Where this model stands on each benchmark (rank among all models with
-  // a comparable score), for the Rank column of the list below.
-  const [standings, setStandings] = useState<Map<string, { rank: number; total: number }>>(new Map())
   const [benchmarkOrder, setBenchmarkOrder] = useState<Map<string, number>>(new Map())
   const [benchmarkInfo, setBenchmarkInfo] = useState<Map<string, ModelGlance["benchmarks"][number]>>(new Map())
   const [fieldModelKey, setFieldModelKey] = useState("")
@@ -3252,14 +3250,10 @@ export function BenchmarkDetail({
     fetchModelGlanceCached(standingsRouteId)
       .then((g: ModelGlance | null) => {
         if (!live) return
-        const map = new Map<string, { rank: number; total: number }>()
         const order = new Map<string, number>()
         ;(g?.benchmarks ?? []).forEach((b, i) => {
           order.set(b.id, i)
-          // A rank needs a field: fewer than five models is not a standing.
-          if (b.total >= 5) map.set(b.id, { rank: b.rank, total: b.total })
         })
-        setStandings(map)
         setBenchmarkOrder(order)
         setBenchmarkInfo(new Map((g?.benchmarks ?? []).map((b) => [b.id, b])))
         // Older cached payloads carry no modelKey; the route id is the same key.
@@ -6590,7 +6584,6 @@ export function BenchmarkDetail({
             return norm
           }
           const benchmarkInfoNorm = buildNormalizedMap(benchmarkInfo)
-          const standingsNorm = buildNormalizedMap(standings)
           const benchmarkOrderNorm = buildNormalizedMap(benchmarkOrder)
           const benchmarkCategoriesNorm = buildNormalizedMap(benchmarkCategories)
           const relatedGroupNorm = buildNormalizedMap(relatedGroupById)
@@ -6656,9 +6649,10 @@ export function BenchmarkDetail({
           const groupOf = (r: (typeof visibleOverlapsRows)[number]) =>
             infoOf(r)?.groupKey ?? lookupWithNorm(relatedGroupById, relatedGroupNorm, r) ?? null
           const nameOf = (r: (typeof visibleOverlapsRows)[number]) => infoOf(r)?.name ?? r.canonicalDisplayName
-          // A benchmark's standing (score, rank, field) describes one reading:
-          // the model's best on the lead metric (`info.metric`, `info.score`).
-          // Only a row whose shown number is that reading carries it.
+          // A benchmark's standing (score, field, spread) describes one
+          // reading: the model's best on the lead metric (`info.metric`,
+          // `info.score`). Only a row whose shown number is that reading
+          // carries it.
           const metricToken = (raw: string | null | undefined) => (raw ?? "").toLowerCase().replace(/[^a-z0-9@]+/g, "")
           const readsLeadMetric = (r: (typeof visibleOverlapsRows)[number]) => {
             const leadMetric = metricToken(infoOf(r)?.metric)
@@ -6669,8 +6663,13 @@ export function BenchmarkDetail({
             const best = infoOf(r)?.score
             return readsLeadMetric(r) && best != null && Number.isFinite(best) && rowShowsScore(r, best)
           }
-          const standingOf = (r: (typeof visibleOverlapsRows)[number]) =>
-            holdsStanding(r) ? lookupWithNorm(standings, standingsNorm, r) : null
+          // A row's rank is the backend's rank of the one reading it shows
+          // (`position`/`total` on that source's metric). A mean of sources or
+          // of parts is no one reading and has no rank.
+          const rankOf = (r: (typeof visibleOverlapsRows)[number]) => {
+            const only = r.appearances.length === 1 ? r.appearances[0] : null
+            return only && !only.parts ? only.rank ?? null : null
+          }
 
           const describeMissingPeerStrip = (opts: {
             row?: OverlapRow | null
@@ -6747,7 +6746,6 @@ export function BenchmarkDetail({
           const rowInputs: ModelMetricRowInput<OverlapRow>[] = visibleOverlapsRows.map((row) => {
             const info = infoOf(row)
             const cat = categoryOf(row)
-            const standing = standingOf(row)
             const leadApp = row.appearances[0]
             const evalId = leadApp?.evalSummaryId ?? ""
             const evalObj = evalId ? evaluationById.get(evalId) : undefined
@@ -6788,7 +6786,7 @@ export function BenchmarkDetail({
               plainUnit: row.plainUnit,
               statedUnitless: row.statedUnitless,
               lowerIsBetter: leadApp?.lowerIsBetter ?? null,
-              rank: standing ? { position: standing.rank, total: standing.total } : null,
+              rank: rankOf(row),
               provenance: prov,
               sourceName: leadApp?.familyName ?? "Unknown",
               evalHref,
@@ -7031,14 +7029,8 @@ export function BenchmarkDetail({
                     if (suite.hasSubtasks) {
                       const aggregateRaw = suite.officialAggregateRaw
                       const aggregateInfo = aggregateRaw ? infoOf(aggregateRaw) : null
-                      const aggregateRawStanding = aggregateRaw
-                        ? standingOf(aggregateRaw)
-                        : null
                       const aggregateStanding =
-                        suite.officialAggregate?.rank ??
-                        (aggregateRawStanding
-                          ? { position: aggregateRawStanding.rank, total: aggregateRawStanding.total }
-                          : null)
+                        suite.officialAggregate?.rank ?? (aggregateRaw ? rankOf(aggregateRaw) : null)
                       const baseHref =
                         aggregateInfo?.href ??
                         suite.officialAggregate?.evalHref ??
@@ -7111,7 +7103,6 @@ export function BenchmarkDetail({
                       }
                     }
                     const info = infoOf(row)
-                    const standing = standingOf(row)
                     const baseHref =
                       info?.href ??
                       `/evals/${routeIdToPath(row.appearances[0]?.evalSummaryId ?? row.canonicalKey)}`
@@ -7155,9 +7146,7 @@ export function BenchmarkDetail({
                       score,
                       displayScore,
                       isProportionScore,
-                      rank: standing
-                        ? { position: standing.rank, total: standing.total }
-                        : null,
+                      rank: rankOf(row),
                       embedPath,
                     }
                   })
@@ -7538,7 +7527,7 @@ export function BenchmarkDetail({
                                       {suite.officialAggregate.displayValue}
                                     </span>
                                     <div>
-                                      {aggregateInfo && fieldModelKey ? (
+                                      {aggregateInfo && aggregateRaw && holdsStanding(aggregateRaw) && fieldModelKey ? (
                                         <InlineField benchmark={aggregateInfo} modelKey={fieldModelKey} styleMode="beeswarm" />
                                       ) : (
                                         <span className="font-mono text-[10px] text-[color:var(--fg-subtle)]">—</span>
@@ -7566,7 +7555,7 @@ export function BenchmarkDetail({
                                         {sub.primary.displayValue}
                                       </span>
                                       <div>
-                                        {subInfo && fieldModelKey ? (
+                                        {subInfo && sub.raw && holdsStanding(sub.raw) && fieldModelKey ? (
                                           <InlineField benchmark={subInfo} modelKey={fieldModelKey} styleMode="beeswarm" />
                                         ) : (() => {
                                           const missing = describeMissingPeerStrip({
@@ -7820,7 +7809,7 @@ export function BenchmarkDetail({
                   const isSingle = row.appearances.length < 2
                   const parts = row.appearances[0]?.parts ?? null
                   const hasNumber = Number.isFinite(row.mean)
-                  const standing = standingOf(row)
+                  const rank = rankOf(row)
                   const info = infoOf(row)
                   const activePivotId = activePivotBySuite[suite.suiteKey] ?? null
                   const activePivotReading = activePivotId
@@ -7950,10 +7939,10 @@ export function BenchmarkDetail({
                             {suite.uncertainty && !activePivotReading && Number.isFinite(suite.uncertainty.value) && (
                               <span className="suite-stderr">±{suite.uncertainty.displayValue}</span>
                             )}
-                            {standing && !activePivotReading && (
-                              <span className={`text-[11px] ${standing.rank <= 3 ? "model-rank top" : "model-rank"}`}>
-                                #{standing.rank}
-                                <span>/{standing.total}</span>
+                            {rank && !activePivotReading && (
+                              <span className={`text-[11px] ${rank.position <= 3 ? "model-rank top" : "model-rank"}`}>
+                                #{rank.position}
+                                <span>/{rank.total}</span>
                               </span>
                             )}
                           </div>
@@ -8029,7 +8018,7 @@ export function BenchmarkDetail({
                                   row,
                                   reading: activePivotReading ?? suite.officialAggregate,
                                   isSecondaryPivot: Boolean(activePivotReading),
-                                  peerCount: info?.total ?? standing?.total ?? null,
+                                  peerCount: info?.total ?? rank?.total ?? null,
                                 })
                                 return (
                                   <span
@@ -8113,7 +8102,7 @@ export function BenchmarkDetail({
                               borderBottom: isLast ? "none" : "1px solid var(--border-soft)",
                             }}
                           >
-                            {!embedReportedMetricsOnly && info && fieldModelKey && (
+                            {!embedReportedMetricsOnly && info && holdsStanding(row) && fieldModelKey && (
                               <div className="model-drawer-beeswarm" data-drawer-beeswarm={row.rowKey}>
                                 <div className="model-drawer-beeswarm-head">
                                   <span>Peer distribution</span>
