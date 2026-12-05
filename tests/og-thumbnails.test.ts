@@ -9,6 +9,7 @@ import { GET as getEvaluatorOg } from "@/app/api/og/evaluators/[...id]/route"
 import { GET as getModelOg } from "@/app/api/og/models/[...id]/route"
 import {
   areaHexForTag,
+  distinctLeaderLabels,
   formatOgModelName,
   formatOgScore,
   formatParamsChip,
@@ -103,6 +104,21 @@ describe("OG thumbnail shared helpers", () => {
     })
     expect(elo.label).toContain("1,412")
     expect(elo.fraction).toBeNull()
+  })
+
+  it("keeps leader names that differ after the cut distinguishable", () => {
+    const names = [
+      "Mistral Large 3 675B Instruct 2512",
+      "Mistral Large 3 675B Instruct 2512 NVFP4",
+      "Claude Fable 5.2",
+    ]
+    const labels = distinctLeaderLabels(names, 20)
+    expect(new Set(labels).size).toBe(3)
+    expect(labels[2]).toBe("Claude Fable 5.2")
+    expect(distinctLeaderLabels(["claude-fable-5.2-w-tools", "Claude Fable 5.2"], 20)).toEqual([
+      "claude-fable-5.2-w-…",
+      "Claude Fable 5.2",
+    ])
   })
 
   it("normalizes raw leaderboard model slugs and formats parameter chips cleanly", () => {

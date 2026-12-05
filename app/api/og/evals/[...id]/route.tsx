@@ -5,9 +5,9 @@ import {
   OG_CONTENT_TYPE,
   OG_PALETTE,
   areaHexForTag,
+  distinctLeaderLabels,
   ellipsize,
   formatCategoryLabel,
-  formatOgModelName,
   formatOgScore,
   headlineFontSize,
   loadOrgLogoDataUri,
@@ -22,6 +22,7 @@ import {
 } from "@/lib/eval-processing"
 import { isOfficialDeveloper, normalizeDeveloperName } from "@/lib/known-developers"
 import { mergedSummaryToEvalSummary } from "@/lib/merged-adapter"
+import { stripDeveloperPrefix } from "@/lib/model-variant-parser"
 import { getEvalMetadataById } from "@/lib/view-data"
 import { isMergedEvalId, routeIdFromSegments } from "@/lib/utils"
 
@@ -113,7 +114,7 @@ export async function GET(
         if (!scaleHint && formatted.scaleHint) scaleHint = formatted.scaleHint
         leaders.push({
           id: key,
-          name: formatOgModelName(row.model_info?.name ?? key, { modelId: row.model_info?.id ?? null, developer }),
+          name: stripDeveloperPrefix(row.model_info?.name ?? key, rawDev) || key,
           developer,
           logoDataUri: loadOrgLogoDataUri(developer),
           scoreLabel: formatted.label,
@@ -175,6 +176,7 @@ export async function GET(
 
   // For unbounded scores (e.g. Elo), compute relative bar widths against the top leader.
   const maxRaw = leaders.reduce((m, l) => Math.max(m, Math.abs(l.rawScore)), 0)
+  const leaderLabels = distinctLeaderLabels(leaders.map((l) => l.name), 20)
   const metaRight = [
     modelsCount != null ? `${modelsCount.toLocaleString("en-US")} models` : null,
     sourcesCount != null && sourcesCount >= 2 ? `${sourcesCount} sources` : null,
@@ -274,7 +276,7 @@ export async function GET(
                           color: isFirst ? OG_PALETTE.ink : OG_PALETTE.inkSoft,
                         }}
                       >
-                        {ellipsize(leader.name, 20)}
+                        {leaderLabels[idx]}
                       </span>
                     </div>
 

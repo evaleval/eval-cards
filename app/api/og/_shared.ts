@@ -288,6 +288,21 @@ export function baseModelDedupeKey(rawName: string, developer?: string | null): 
   return base || rawName.toLowerCase()
 }
 
+/** Shortened leader names that stay distinct: when two different names
+ *  would read the same after the cut, keep both ends of each name, and
+ *  if that still collides show them whole. */
+export function distinctLeaderLabels(names: string[], max: number): string[] {
+  const half = Math.floor((max - 1) / 2)
+  const ends = (n: string) => (n.length <= max ? n : `${n.slice(0, half).trimEnd()}…${n.slice(-half).trimStart()}`)
+  const distinct = (labels: string[]) =>
+    labels.every((l, i) => labels.every((m, j) => l !== m || names[i] === names[j]))
+  for (const shorten of [(n: string) => ellipsize(n, max), ends]) {
+    const labels = names.map(shorten)
+    if (distinct(labels)) return labels
+  }
+  return names
+}
+
 export interface FormattedOgScore {
   label: string
   fraction: number | null
