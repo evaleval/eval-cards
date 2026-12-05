@@ -54,6 +54,20 @@ describe("displayName", () => {
     expect(displayName("emb-v1-1 comps", lexicon)).toBe("EMB v1.1 Comps")
   })
 
+  it("keeps split codes, joined names and lost apostrophes", () => {
+    expect(displayName("factqa HE")).toBe("FactQA HE")
+    expect(displayName("sspbench-safety OR")).toBe("SspBench Safety OR")
+    expect(displayName("wild-guard VAN")).toBe("WildGuard VAN")
+    expect(displayName("adv-glue-mnli TEXTFOOLER")).toBe("AdvGLUE MNLI TEXTFOOLER")
+    expect(displayName("cybersec-eval-3-instruct CSHARP")).toBe("CyberSecEval 3 Instruct C#")
+    expect(displayName("privacy-leakage-enron ZERO SHOT")).toBe("Privacy Leakage Enron Zero Shot")
+    expect(displayName("humanity-s-last-exam-with-tools")).toBe("Humanity's Last Exam with Tools")
+    expect(displayName("science s last exam sle")).toMatch(/^Science's Last Exam /)
+    expect(displayName("ijb s")).not.toContain("'")
+    expect(displayName("radiology s last exam 2 0 radle 2 0")).toBe("Radiology's Last Exam 2.0 Radle 2.0")
+    expect(displayName("epoch-ai frontiermath-tiers-1-3-v2-private")).toContain("1 3")
+  })
+
   it("styles machine-title-cased hyphenated tokens while preserving hyphens", () => {
     expect(displayName("Pii-Bench")).toBe("PII-Bench")
     expect(displayName("Osworld-2.0")).toBe("OSWorld-2.0")

@@ -39,7 +39,7 @@ const PROPER: Record<string, string> = {
   cyberseceval: "CyberSecEval", graphwalks: "GraphWalks", humaneval: "HumanEval",
   truthfulqa: "TruthfulQA", wildguard: "WildGuard", androidworld: "AndroidWorld",
   squad: "SQuAD", gpqa: "GPQA", bbh: "BBH", ifeval: "IFEval", swebench: "SWE-bench",
-  terminalbench: "TerminalBench", longmemeval: "LongMemEval", claimbench: "ClaimBench",
+  terminalbench: "Terminal-Bench", longmemeval: "LongMemEval", claimbench: "ClaimBench",
   musique: "MuSiQue", charxiv: "CharXiv", biomysterybench: "BioMysteryBench",
   gdpval: "GDPval", fabv2: "FABv2", elo: "Elo", pdes: "PDEs", aethercode: "AetherCode",
   longcodebench: "LongCodeBench", pubmedqa: "PubMedQA", hotpotqa: "HotpotQA",
@@ -245,9 +245,35 @@ export function normalizeSpacedDecimalVersion(text: string, counts?: ReadonlySet
     (full, prefix: string, prevWord: string, major: string, minor: string) => {
       // "v0 0 3" is not "v0 0.3": a version word already started the number.
       if (NON_VERSION_PRECEDERS.has(prevWord.toLowerCase()) || /^v\d+$/i.test(prevWord)) return full
-      return `${prefix} ${major}.${minor}`
+      // The same number written earlier in the name is the same version
+      // ("radiology s last exam 2 0 radle 2 0").
+      const earlier = prefix.replace(
+        new RegExp(`(?<=[A-Za-z][\\s_-]+)${major}[\\s_-]+${minor}(?=[\\s_-]+[A-Za-z])`, "g"),
+        `${major}.${minor}`,
+      )
+      return `${earlier} ${major}.${minor}`
     },
   )
+  return out
+}
+
+/** Adjacent slug parts that a curated spelling names as one word ("adv",
+ *  "glue" → "advglue" → AdvGLUE) are joined before styling. */
+function joinSlugParts(parts: string[]): string[] {
+  const out: string[] = []
+  for (let i = 0; i < parts.length; i++) {
+    let joined = false
+    for (let j = parts.length; j > i + 1; j--) {
+      const key = parts.slice(i, j).join("")
+      if (PROPER[key]) {
+        out.push(key)
+        i = j - 1
+        joined = true
+        break
+      }
+    }
+    if (!joined) out.push(parts[i])
+  }
   return out
 }
 
@@ -267,14 +293,20 @@ export function displayName(name: string, lexicon?: NameLexicon): string {
   return words
     .map((word, wi) => {
       if (!/[A-Za-z]/.test(word)) return word
+      // A lone "s" inside a slugged name is a lost apostrophe ("humanity s last exam").
+      if (word === "s" && wi > 0 && wi < words.length - 1) return "\u0001"
       if (isMachineTitledHyphenated(word)) {
         // Pure lowercase slugs still expand separators to spaces; mixed-case
         // hyphenated words like "Pii-Bench" or "Osworld-2.0" preserve "-".
         if (word === word.toLowerCase()) {
-          return word
-            .split(/[-_]+/)
-            .filter(Boolean)
-            .map((part, pi) => (pi > 0 && MINOR_WORDS.has(part) ? part : styleToken(part, lexicon, false)))
+          return joinSlugParts(word.split(/[-_]+/).filter(Boolean))
+            .map((part, pi, parts) =>
+              part === "s" && pi > 0 && pi < parts.length - 1
+                ? "\u0001"
+                : pi > 0 && MINOR_WORDS.has(part)
+                  ? part
+                  : styleToken(part, lexicon, false),
+            )
             .join(" ")
         }
         return word
@@ -287,6 +319,16 @@ export function displayName(name: string, lexicon?: NameLexicon): string {
           .join("")
       }
       if (isStyledWord(word)) return word
+      // A short capitalised last word after words the source left lower case
+      // is a split code ("factqa HE", "wild-guard VAN", "sspbench-safety OR"),
+      // kept as written.
+      if (
+        wi > 0 &&
+        wi === words.length - 1 &&
+        /^[A-Z]{2,3}$/.test(word) &&
+        !PROPER[word.toLowerCase()] &&
+        words.slice(0, wi).every((w) => w === w.toLowerCase())
+      ) return word
       const fromTitle = isNaiveCapital(word)
       return word
         .split(/[-_]+/)
@@ -299,6 +341,8 @@ export function displayName(name: string, lexicon?: NameLexicon): string {
         .join(" ")
     })
     .join(" ")
+    .replace(/(\w) \u0001(?= )/g, "$1's")
+    .replace(/\u0001/g, "s")
 }
 
 // ---------------------------------------------------------------------------
