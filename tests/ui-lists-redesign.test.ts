@@ -249,7 +249,7 @@ describe("deriveSaturation multi-source deduplication (HLE fix)", () => {
 })
 
 describe("BenchmarkIndexEntry optional capability & headroom fields", () => {
-  it("propagates optional metricsCount, hasCostMetric, hasLatencyMetric, and topScore cleanly", () => {
+  it("propagates optional metricsCount and topScore cleanly", () => {
     const evalRow: BenchmarkIndexEvalRow = {
       evaluation_id: "bfcl%2Fbfcl",
       composite_slug: "bfcl",
@@ -280,8 +280,6 @@ describe("BenchmarkIndexEntry optional capability & headroom fields", () => {
       cmp_variant_divergent: 0,
       cmp_cross_divergent: 0,
       metrics_count: 6,
-      has_cost_metric: true,
-      has_latency_metric: true,
     }
 
     const index = buildBenchmarkIndex({
@@ -310,8 +308,6 @@ describe("BenchmarkIndexEntry optional capability & headroom fields", () => {
 
     expect(index.entries).toHaveLength(1)
     expect(index.entries[0].metricsCount).toBe(6)
-    expect(index.entries[0].hasCostMetric).toBe(true)
-    expect(index.entries[0].hasLatencyMetric).toBe(true)
     expect(index.entries[0].topScore).toBeCloseTo(0.724)
   })
 })

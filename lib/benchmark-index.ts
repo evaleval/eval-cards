@@ -179,8 +179,6 @@ export interface BenchmarkIndexEvalRow {
   cmp_variant_divergent: number
   cmp_cross_divergent: number
   metrics_count?: number
-  has_cost_metric?: boolean
-  has_latency_metric?: boolean
 }
 
 export interface BenchmarkIndexMergedRow {
@@ -210,8 +208,6 @@ export interface BenchmarkIndexResultRow {
   last_run_date: string | null
   completeness: number | null
   metrics_count?: number
-  has_cost_metric?: boolean
-  has_latency_metric?: boolean
   top_score?: number | null
 }
 
@@ -448,14 +444,6 @@ export function buildBenchmarkIndex(input: {
         : rowMaxMetrics > 0
           ? rowMaxMetrics
           : undefined
-    const hasCostMetric =
-      agg?.has_cost_metric === true || rows.some((r) => r.has_cost_metric === true)
-        ? true
-        : undefined
-    const hasLatencyMetric =
-      agg?.has_latency_metric === true || rows.some((r) => r.has_latency_metric === true)
-        ? true
-        : undefined
     const satTop = saturationRow?.top?.[0]
     const topScore =
       typeof agg?.top_score === "number" && Number.isFinite(agg.top_score)
@@ -499,8 +487,6 @@ export function buildBenchmarkIndex(input: {
       slicesCount: slicesByParent.get(id) ?? 0,
       metric: merged?.metric_name || lead.metric_name || null,
       ...(metricsCount !== undefined ? { metricsCount } : {}),
-      ...(hasCostMetric ? { hasCostMetric } : {}),
-      ...(hasLatencyMetric ? { hasLatencyMetric } : {}),
       ...(topScore !== undefined ? { topScore } : {}),
       newestModelDate,
       newestModelName: agg?.newest_model_name ?? null,
