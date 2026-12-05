@@ -205,6 +205,26 @@ describe("carryForwardRedirects", () => {
     expect(dropped.get("org%2Fshared")).toBe("ambiguous")
   })
 
+  it("follows a renamed target through its raw id to the new page in one hop", () => {
+    const next: ModelsViewRow[] = [
+      { model_route_id: "Qwen%2FQwen3-8B-next", model_id: "Qwen/Qwen3-8B-next", raw_model_ids: ["qwen/qwen3-8b"] },
+    ]
+    const { redirects, carried, dropped } = carryForwardRedirects(
+      next,
+      buildRedirectsFromModelsView(next),
+      new Map([["alibaba%2Fqwen3-8b", "Qwen%2FQwen3-8B"]]),
+    )
+    expect(redirects.get("alibaba%2Fqwen3-8b")).toBe("Qwen%2FQwen3-8B-next")
+    expect(carried.get("alibaba%2Fqwen3-8b")).toBe("Qwen%2FQwen3-8B-next")
+    expect(dropped.size).toBe(0)
+  })
+
+  it("drops a previous key whose target's raw id has more than one owner", () => {
+    const { redirects, dropped } = carry([["x%2Fto-shared", "ORG%2FSHARED"]])
+    expect(redirects.has("x%2Fto-shared")).toBe(false)
+    expect(dropped.get("x%2Fto-shared")).toBe("ambiguous")
+  })
+
   it("never yields a target that is also a key, or a self-redirect", () => {
     const { redirects } = carry([
       ["vendor%2Fold-alias", "org%2Fold-group"],

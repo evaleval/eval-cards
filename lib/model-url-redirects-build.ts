@@ -117,9 +117,10 @@ export interface CarryForwardResult {
  * that 301'd before keeps working after the snapshot stops listing its
  * spelling. Keys of the built map win. A previous key is dropped when it is
  * now a live page or an ambiguous spelling, or when its target no longer
- * reaches a live page. A kept key points straight at the final page: its old
- * target is followed through the built map, then the previous map, until it
- * reaches an addressable route, so the result never chains or loops.
+ * reaches a live page or reaches more than one. A kept key points straight at
+ * the final page: its old target is followed through the built map, the page
+ * lookup's raw-id fallback, then the previous map, until it reaches an
+ * addressable route, so the result never chains or loops.
  */
 export function carryForwardRedirects(
   rows: ModelsViewRow[],
@@ -127,7 +128,8 @@ export function carryForwardRedirects(
   previous: Map<string, string>,
 ): CarryForwardResult {
   const addressable = addressableRoutes(rows)
-  // getModelSummaryById also serves any case-insensitive raw_model_ids match.
+  // getModelSummaryById also serves any case-insensitive raw_model_ids match of
+  // the decoded id, its `__` form, or the id as given.
   const rawOwners = new Map<string, Set<string>>()
   for (const r of rows) {
     for (const raw of r.raw_model_ids ?? []) {
@@ -135,11 +137,20 @@ export function carryForwardRedirects(
       rawOwners.set(k, (rawOwners.get(k) ?? new Set()).add(r.model_route_id))
     }
   }
+  const servedBy = (id: string): Set<string> | undefined => {
+    const decoded = decodeLoose(id)
+    const owners = new Set<string>()
+    for (const c of [decoded, decoded.replace(/__/g, "/"), id, id.replace(/__/g, "/")]) {
+      for (const o of rawOwners.get(c.toLowerCase()) ?? []) owners.add(o)
+    }
+    return owners.size ? owners : undefined
+  }
   const redirects = new Map(built.redirects)
   const carried = new Map<string, string>()
   const dropped: CarryForwardResult["dropped"] = new Map()
 
-  const resolve = (start: string): string | undefined => {
+  // null: the target reaches more than one page.
+  const resolve = (start: string): string | null | undefined => {
     const seen = new Set<string>()
     let t = start
     while (!seen.has(t)) {
@@ -147,6 +158,8 @@ export function carryForwardRedirects(
       const next = built.redirects.get(t)
       if (next) return next
       if (addressable.has(t)) return t
+      const owners = servedBy(t)
+      if (owners) return owners.size === 1 ? [...owners][0] : null
       const prev = previous.get(t)
       if (!prev) return undefined
       t = prev
@@ -166,13 +179,13 @@ export function carryForwardRedirects(
     }
     const final = resolve(target)
     if (!final) {
-      dropped.set(old, "dead-target")
+      dropped.set(old, final === null ? "ambiguous" : "dead-target")
       continue
     }
     // A key the raw-id fallback already serves keeps its 301 only when the
     // 301 lands on that same page.
-    const servedBy = rawOwners.get(decodeLoose(old).toLowerCase())
-    if (servedBy && !(servedBy.size === 1 && servedBy.has(final))) {
+    const owners = servedBy(old)
+    if (owners && !(owners.size === 1 && owners.has(final))) {
       dropped.set(old, "live")
       continue
     }
