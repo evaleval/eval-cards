@@ -3032,7 +3032,8 @@ export async function getBenchmarkIndex(): Promise<BenchmarkIndexPayload> {
 /**
  * The index over one reporting org's own evaluations (eval-level
  * attribution, as `getEvalsForEvaluator`): every figure counts only its
- * runs. Names, groups and categories are the benchmark's, from the full
+ * runs, and the metric label and top score both read the org's own lead
+ * metric. Names, groups and categories are the benchmark's, from the full
  * index, so rows read the same as on /evals.
  */
 export async function getEvaluatorBenchmarkIndex(evaluator: string): Promise<BenchmarkIndexPayload> {
@@ -3065,7 +3066,7 @@ async function loadBenchmarkIndex(evaluator?: string): Promise<BenchmarkIndexPay
   const headline = caps.isHeadline ? "\n       AND r.is_headline" : ""
 
   const evalRows = await readRows<Row>(
-    `SELECT evaluation_id, composite_slug, composite_display_name, benchmark_id,
+    `SELECT evaluation_id, composite_slug, composite_display_name, benchmark_id, primary_metric_id,
             is_slice, parent_benchmark_id, evaluation_name, canonical_display_name,
             derived_tags, models_count,
             ${evalCols.has("metrics_count") ? "metrics_count" : "CAST(NULL AS INTEGER) AS metrics_count"},
@@ -3155,16 +3156,21 @@ async function loadBenchmarkIndex(evaluator?: string): Promise<BenchmarkIndexPay
   // producer's own reconciliation of the two. A reading that still lands
   // outside its bounds is dropped on its own rather than disqualifying
   // the benchmark.
+  //
+  // The lead metric is the one the row's label names: the merged board's
+  // preferred metric, else the largest eval's primary metric. An org's own
+  // index has no merged rows, so its lead is its own largest eval's metric.
   const reading = caps.canonicalScale ? "COALESCE(r.score_canonical, r.score)" : "r.score"
-  const leadMetric = hasMerged
+  const useMerged = hasMerged && evaluator == null
+  const leadMetric = useMerged
     ? `COALESCE(any_value(m.preferred_metric_id), arg_max(e.primary_metric_id, e.models_count))`
     : `arg_max(e.primary_metric_id, e.models_count)`
   const saturationRows = await readRows<Row>(
     `WITH lead AS (
        SELECT e.benchmark_id, ${leadMetric} AS metric
        FROM evals_view e
-       ${hasMerged ? "LEFT JOIN merged_evals_view m ON m.benchmark_id = e.benchmark_id" : ""}
-       WHERE NOT e.is_slice
+       ${useMerged ? "LEFT JOIN merged_evals_view m ON m.benchmark_id = e.benchmark_id" : ""}
+       WHERE NOT e.is_slice${evaluator == null ? "" : " AND list_contains(e.evaluator_names, ?)"}
        GROUP BY 1
      ),
      per_model AS (
@@ -3216,7 +3222,7 @@ async function loadBenchmarkIndex(evaluator?: string): Promise<BenchmarkIndexPay
      LEFT JOIN card ON card.benchmark_id = p.benchmark_id
      GROUP BY 1
      HAVING COUNT(*) >= 5 AND COALESCE(any_value(rec.n), any_value(card.n)) IS NOT NULL`,
-    scopeParams,
+    [...scopeParams, ...scopeParams],
     { contextLabel: "benchmark_index=saturation" },
   ).catch((err) => {
     // Saturation is an annotation on the index, not a reason to lose it.
@@ -3234,6 +3240,20 @@ async function loadBenchmarkIndex(evaluator?: string): Promise<BenchmarkIndexPay
   const costPattern = /(cost|price|usd|\$|dollar)/i
   const latencyPattern =
     /(latency|ttft|time[_ -]?to[_ -]?first|tokens?[_ -]?per[_ -]?second|tok\/s|throughput|duration|(?:^|[^a-z])(?:ms|seconds?)(?:[^a-z]|$))/i
+
+  // An org's own index takes its fallback top score only from evals that
+  // lead with the metric its label names (its largest eval's, as in
+  // buildBenchmarkIndex), never from another metric.
+  const ownLeadMetric = new Map<string, { models: number; metric: string }>()
+  if (evaluator != null) {
+    for (const row of evalRows) {
+      if (row.is_slice) continue
+      const id = asString(row.benchmark_id)
+      const models = asNumber(row.models_count)
+      const cur = ownLeadMetric.get(id)
+      if (!cur || models > cur.models) ownLeadMetric.set(id, { models, metric: asString(row.primary_metric_id) })
+    }
+  }
 
   const extraByBenchmark = new Map<
     string,
@@ -3280,6 +3300,7 @@ async function loadBenchmarkIndex(evaluator?: string): Promise<BenchmarkIndexPay
     const lowerIsBetter = Boolean(row.metric_lower_is_better)
     const rawTop = optionalNumber(row.top_score)
     if (
+      (evaluator == null || asString(row.primary_metric_id) === ownLeadMetric.get(id)?.metric) &&
       minScore === 0 &&
       maxScore === 1 &&
       !lowerIsBetter &&
