@@ -3561,10 +3561,22 @@ export function BenchmarkDetail({
   }, [allEvaluations])
 
   const evaluationById = useMemo(() => {
+    // One evaluation arrives as several objects (one per tag, or per group of its results);
+    // the entry keeps every result once.
     const map = new Map<string, BenchmarkEvaluation>()
+    const resultKey = (r: BenchmarkEvaluation["evaluation_results"][number]) =>
+      JSON.stringify([r.metric_summary_id, r.metric_key, r.split ?? null, r.score_details?.score])
     for (const evaluation of allEvaluations) {
-      for (const id of [evaluation.eval_summary_id, evaluation.evaluation_id]) {
-        if (id && !map.has(id)) map.set(id, evaluation)
+      for (const id of new Set([evaluation.eval_summary_id, evaluation.evaluation_id])) {
+        if (!id) continue
+        const seen = map.get(id)
+        if (!seen) {
+          map.set(id, evaluation)
+          continue
+        }
+        const have = new Set(seen.evaluation_results.map(resultKey))
+        const more = evaluation.evaluation_results.filter((r) => !have.has(resultKey(r)))
+        if (more.length > 0) map.set(id, { ...seen, evaluation_results: [...seen.evaluation_results, ...more] })
       }
     }
     return map
@@ -6768,6 +6780,53 @@ export function BenchmarkDetail({
                   ? "collaborative"
                   : "unspecified"
 
+          // Every other metric an evaluation reports for the model, beside the reading a row shows.
+          const otherReadingsOf = (
+            evalObj: BenchmarkEvaluation | undefined,
+            shown: { metricSummaryId?: string; metricKey?: string | null } | undefined,
+            from: Pick<MetricReading, "provenance" | "sourceName" | "evalHref" | "evalSummaryId">,
+          ): MetricReading[] => {
+            const readings: MetricReading[] = []
+            for (const res of evalObj?.evaluation_results ?? []) {
+              if (
+                (shown?.metricSummaryId && res.metric_summary_id === shown.metricSummaryId) ||
+                (shown?.metricKey && res.metric_key === shown.metricKey)
+              ) {
+                continue
+              }
+              const scoreVal = res.score_details?.score
+              if (typeof scoreVal !== "number" || !Number.isFinite(scoreVal)) continue
+              const mLabel = getMetricDisplayLabel(res)
+              const mUnit = res.metric_config?.unit ?? null
+              const mRole = classifyMetricRole({
+                metricId: res.metric_summary_id ?? res.metric_key ?? res.evaluation_name,
+                label: mLabel,
+                unit: mUnit,
+                isPrimaryHint: false,
+              })
+              const roleNormalized = mRole === "primary" ? "secondary" : mRole
+              const mIsPercent = !mUnit || mUnit === "%" || mUnit === "percent" || mUnit === "proportion"
+              const mDisplay = mRole === "operational"
+                ? formatRawScoreValue(scoreVal, mUnit ?? undefined)
+                : mIsPercent && scoreVal >= 0 && scoreVal <= 1
+                  ? `${(scoreVal * 100).toFixed(1)}%`
+                  : formatRawScoreValue(scoreVal, mUnit ?? undefined)
+              readings.push({
+                metricId: res.metric_key ?? res.metric_summary_id ?? mLabel,
+                label: mLabel,
+                role: roleNormalized,
+                value: scoreVal,
+                displayValue: mDisplay,
+                unit: mUnit,
+                isPercentScale: mIsPercent && scoreVal > 1.5,
+                plainUnit: mRole === "operational" ? mUnit : null,
+                lowerIsBetter: res.metric_config?.lower_is_better ?? null,
+                ...from,
+              })
+            }
+            return readings
+          }
+
           const rowInputs: ModelMetricRowInput<OverlapRow>[] = visibleOverlapsRows.map((row) => {
             const info = infoOf(row)
             const cat = categoryOf(row)
@@ -6818,52 +6877,29 @@ export function BenchmarkDetail({
               evalSummaryId: evalId,
             }
 
-            // Collect companion secondary / operational / uncertainty metrics from the underlying evaluation
-            const extraMetrics: MetricReading[] = []
-            if (evalObj && evalObj.evaluation_results.length > 1) {
-              const leadMetricSummaryId = leadApp?.metricSummaryId
-              const leadMetricKey = leadApp?.metricKey
-              for (const res of evalObj.evaluation_results) {
-                if (
-                  (leadMetricSummaryId && res.metric_summary_id === leadMetricSummaryId) ||
-                  (leadMetricKey && res.metric_key === leadMetricKey)
-                ) {
-                  continue
-                }
-                const scoreVal = res.score_details?.score
-                if (typeof scoreVal !== "number" || !Number.isFinite(scoreVal)) continue
-                const mLabel = getMetricDisplayLabel(res)
-                const mUnit = res.metric_config?.unit ?? null
-                const mRole = classifyMetricRole({
-                  metricId: res.metric_summary_id ?? res.metric_key ?? res.evaluation_name,
-                  label: mLabel,
-                  unit: mUnit,
-                  isPrimaryHint: false,
-                })
-                const roleNormalized = mRole === "primary" ? "secondary" : mRole
-                const mIsPercent = !mUnit || mUnit === "%" || mUnit === "percent" || mUnit === "proportion"
-                const mDisplay = mRole === "operational"
-                  ? formatRawScoreValue(scoreVal, mUnit ?? undefined)
-                  : mIsPercent && scoreVal >= 0 && scoreVal <= 1
-                    ? `${(scoreVal * 100).toFixed(1)}%`
-                    : formatRawScoreValue(scoreVal, mUnit ?? undefined)
-                extraMetrics.push({
-                  metricId: res.metric_key ?? res.metric_summary_id ?? mLabel,
-                  label: mLabel,
-                  role: roleNormalized,
-                  value: scoreVal,
-                  displayValue: mDisplay,
-                  unit: mUnit,
-                  isPercentScale: mIsPercent && scoreVal > 1.5,
-                  plainUnit: mRole === "operational" ? mUnit : null,
-                  lowerIsBetter: res.metric_config?.lower_is_better ?? null,
-                  provenance: prov,
-                  sourceName: leadApp?.familyName ?? "Unknown",
-                  evalHref,
-                  evalSummaryId: evalId,
-                })
-              }
-            }
+            // Every other metric of every source's evaluation and of its parts, each under
+            // its own evaluation.
+            const extraMetrics = row.appearances.flatMap((app) => {
+              const from = (id: string) => ({
+                provenance: toProvenance(relationshipByEvalId.get(id)),
+                sourceName: app.familyName,
+                evalHref: app === leadApp && id === evalId ? evalHref : `/evals/${routeIdToPath(id)}`,
+                evalSummaryId: id,
+              })
+              const own = app.evalSummaryId
+                ? otherReadingsOf(evaluationById.get(app.evalSummaryId), app, from(app.evalSummaryId))
+                : []
+              const ofParts = (app.parts ?? app.ownEvalParts ?? []).flatMap((part) => {
+                const partEval = evaluationById.get(part.evalSummaryId)
+                const partLead = partEval?.evaluation_results.find((r) => r.is_lead_metric)
+                return otherReadingsOf(
+                  partEval,
+                  { metricSummaryId: partLead?.metric_summary_id, metricKey: partLead?.metric_key },
+                  from(part.evalSummaryId),
+                )
+              })
+              return [...own, ...ofParts]
+            })
 
             const rowSources = row.appearances.map((a) => ({
               key: a.familyKey,
@@ -8212,6 +8248,12 @@ export function BenchmarkDetail({
                               }
 
                               const signalBadges = buildDrawerSignalBadges(app.annotations)
+                              const otherMetrics = otherReadingsOf(evalObj, app, {
+                                provenance: "unspecified",
+                                sourceName: app.familyName,
+                                evalHref: "",
+                                evalSummaryId: app.evalSummaryId,
+                              })
 
                               const drawerLogoSrc = resolveSourceChipLogoSrc(
                                 app.familyName,
@@ -8297,6 +8339,20 @@ export function BenchmarkDetail({
                                           </span>
                                         )}
                                       </div>
+                                      {otherMetrics.length > 0 && (
+                                        <div className="model-drawer-meta-line" data-drawer-other-metrics="">
+                                          <span className="model-drawer-config">
+                                            {otherMetrics.map((m, mIdx) => (
+                                              <Fragment key={`${m.metricId}-${mIdx}`}>
+                                                {mIdx > 0 && <span className="sep">·</span>}
+                                                <span>
+                                                  <i>{m.label}:</i> {m.displayValue}
+                                                </span>
+                                              </Fragment>
+                                            ))}
+                                          </span>
+                                        </div>
+                                      )}
                                     </div>
 
                                     {appIdx === 0 && !embedReportedMetricsOnly && (
@@ -8385,6 +8441,26 @@ export function BenchmarkDetail({
                                                   </span>
                                                 </div>
                                               </div>
+                                              {(() => {
+                                                const partEval = evaluationById.get(part.evalSummaryId)
+                                                const partLead = partEval?.evaluation_results.find((r) => r.is_lead_metric)
+                                                const partOther = otherReadingsOf(
+                                                  partEval,
+                                                  { metricSummaryId: partLead?.metric_summary_id, metricKey: partLead?.metric_key },
+                                                  { provenance: "unspecified", sourceName: app.familyName, evalHref: "", evalSummaryId: part.evalSummaryId },
+                                                )
+                                                if (partOther.length === 0) return null
+                                                return (
+                                                  <div className="mt-0.5 font-mono text-[10.5px] text-[color:var(--fg-muted)]" data-part-other-metrics="">
+                                                    {partOther.map((m, mIdx) => (
+                                                      <Fragment key={`${m.metricId}-${mIdx}`}>
+                                                        {mIdx > 0 && " · "}
+                                                        {m.label}: {m.displayValue}
+                                                      </Fragment>
+                                                    ))}
+                                                  </div>
+                                                )
+                                              })()}
                                             </li>
                                           ))}
                                         </ul>
