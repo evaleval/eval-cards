@@ -8,7 +8,7 @@ import {
   loadEvalooDataUri,
   ogImageOptions,
 } from "@/app/api/og/_shared"
-import { getBenchmarkIndex, getDeveloperList, getModelCardsLite } from "@/lib/data-backend"
+import { fetchBackendManifest, fetchCorpusAggregates } from "@/lib/hf-data"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -29,31 +29,13 @@ export default async function OpenGraphImage() {
   let resultsCount: number | null = null
 
   try {
-    const [index, developers] = await Promise.all([
-      withTimeout(getBenchmarkIndex(), 5000),
-      withTimeout(getDeveloperList(), 5000),
+    const [aggregates, manifest] = await Promise.all([
+      withTimeout(fetchCorpusAggregates(), 5000),
+      withTimeout(fetchBackendManifest(), 5000),
     ])
-    if (index?.entries?.length) {
-      benchmarksCount = index.entries.length
-    }
-    if (developers?.length) {
-      let models = 0
-      let results = 0
-      for (const dev of developers) {
-        models += dev.model_count ?? 0
-        results += dev.evaluation_count ?? 0
-      }
-      if (models > 0) modelsCount = models
-      if (results > 0) resultsCount = results
-    }
-    if (modelsCount == null || resultsCount == null) {
-      const cards = await withTimeout(getModelCardsLite(), 5000)
-      if (cards?.length) {
-        modelsCount = modelsCount ?? cards.length
-        const totalEvalRows = cards.reduce((acc, c) => acc + (c.evaluations_count ?? 0), 0)
-        if (totalEvalRows > 0) resultsCount = resultsCount ?? totalEvalRows
-      }
-    }
+    benchmarksCount = aggregates?.total_benchmarks ?? null
+    modelsCount = manifest?.model_count ?? null
+    resultsCount = aggregates?.provenance?.overall?.total_triples || null
   } catch {
     // Graceful static fallback.
   }
