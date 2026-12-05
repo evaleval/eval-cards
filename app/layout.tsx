@@ -1,18 +1,21 @@
 import type React from "react"
 import type { Metadata } from "next"
-import { Geist_Mono, Inter } from "next/font/google"
+import localFont from "next/font/local"
 import "./globals.css"
 
-const inter = Inter({
-  subsets: ["latin"],
-  weight: ["300", "400", "500", "600", "700"],
+// Self-hosted so the build needs no network. Files are the Google Fonts
+// releases (Inter 4.001, Geist Mono 1.701), wght axis only, same weight ranges as
+// before; licences beside them.
+const inter = localFont({
+  src: "./fonts/InterVariable.woff2",
+  weight: "300 700",
   variable: "--font-sans-face",
   display: "swap",
 })
 
-const geistMono = Geist_Mono({
-  subsets: ["latin"],
-  weight: ["400", "500", "600"],
+const geistMono = localFont({
+  src: "./fonts/GeistMonoVariable.woff2",
+  weight: "400 600",
   variable: "--font-mono-face",
   display: "swap",
 })

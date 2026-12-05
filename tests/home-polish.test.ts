@@ -157,11 +157,14 @@ describe("CorpusSignalsStrip de-striped editorial presentation", () => {
 })
 
 describe("evalevalai.com exact Inter sans-serif font alignment", () => {
-  it("loads Inter via next/font/google in app/layout.tsx and wires --font-sans in app/globals.css", () => {
+  it("loads self-hosted Inter and Geist Mono in app/layout.tsx and wires --font-sans in app/globals.css", () => {
     const layoutSrc = fs.readFileSync(path.join(process.cwd(), "app/layout.tsx"), "utf8")
     const globalsSrc = fs.readFileSync(path.join(process.cwd(), "app/globals.css"), "utf8")
-    expect(layoutSrc).toContain("Inter")
-    expect(layoutSrc).toContain("Geist_Mono")
+    expect(layoutSrc).toContain("./fonts/InterVariable.woff2")
+    expect(layoutSrc).toContain("./fonts/GeistMonoVariable.woff2")
+    expect(layoutSrc).not.toContain("next/font/google")
+    expect(fs.existsSync(path.join(process.cwd(), "app/fonts/Inter-OFL.txt"))).toBe(true)
+    expect(fs.existsSync(path.join(process.cwd(), "app/fonts/GeistMono-OFL.txt"))).toBe(true)
     expect(layoutSrc).not.toContain("Plus_Jakarta_Sans")
     expect(globalsSrc).toContain("'Inter'")
     expect(globalsSrc).not.toContain("Plus Jakarta Sans")
