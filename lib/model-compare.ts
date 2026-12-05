@@ -181,6 +181,10 @@ function extractBenchmarkDisplayName(ev: BenchmarkEvaluation): string {
   return displayName(leaf)
 }
 
+/** A short stem counts only as a word of its own: "Decoding Trust", "Codec
+ *  Reconstruction" and "TAR Revision" are not code or vision benchmarks. */
+const hasWord = (lower: string, word: string) => new RegExp(`(?<![a-z])${word}(?![a-z])`).test(lower)
+
 function classifyCompareSection(benchmarkName: string, tags: readonly string[]): CompareSection {
   const tagSet = new Set(tags.map((t) => t.toLowerCase().trim()))
   const lower = benchmarkName.toLowerCase()
@@ -208,8 +212,8 @@ function classifyCompareSection(benchmarkName: string, tags: readonly string[]):
     lower.includes("codeforces") ||
     lower.includes("frontiercode") ||
     lower.includes("bigcodebench") ||
-    lower.includes("coding") ||
-    lower.includes("code")
+    hasWord(lower, "coding") ||
+    hasWord(lower, "code")
   ) {
     return "Code"
   }
@@ -231,7 +235,7 @@ function classifyCompareSection(benchmarkName: string, tags: readonly string[]):
     return "Reasoning"
   }
 
-  if (tagSet.has("multimodal") || lower.includes("mmmu") || lower.includes("vision") || lower.includes("vqa")) {
+  if (tagSet.has("multimodal") || lower.includes("mmmu") || hasWord(lower, "vision") || lower.includes("vqa")) {
     return "Multimodal"
   }
 
