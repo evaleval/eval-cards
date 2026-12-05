@@ -83,10 +83,10 @@ async function detectCapabilities(): Promise<{
   hasMergedView: boolean
 }> {
   const [cols, tables] = await Promise.all([
-    queryRows("DESCRIBE eval_results_view").catch(() => []),
+    queryRows("DESCRIBE eval_results_view"),
     queryRows(
       "SELECT table_name FROM information_schema.tables WHERE table_name = 'merged_evals_view'",
-    ).catch(() => []),
+    ),
   ])
   const colSet = new Set(cols.map((r) => asStr(r.column_name)))
   return {
@@ -101,8 +101,8 @@ async function buildTradeoffMeta(): Promise<TradeoffMetaPayload> {
   const generatedAt = new Date().toISOString()
   const [caps, index, headline] = await Promise.all([
     detectCapabilities(),
-    getBenchmarkIndex().catch(() => ({ asOf: null, entries: [] })),
-    fetchHeadline().catch(() => null),
+    getBenchmarkIndex(),
+    fetchHeadline(),
   ])
 
   const headlineClause = caps.hasIsHeadline ? "AND r.is_headline" : ""
@@ -122,7 +122,7 @@ async function buildTradeoffMeta(): Promise<TradeoffMetaPayload> {
     WHERE (r.benchmark_id = 'artificial-analysis-llms' OR starts_with(r.evaluation_id, 'artificial-analysis-llms'))
       AND r.score IS NOT NULL
       ${headlineClause}
-  `).catch(() => [])
+  `)
 
   const rawAaByModel: Record<string, RawAaModelMetrics> = {}
   for (const row of aaRows) {
@@ -157,7 +157,7 @@ async function buildTradeoffMeta(): Promise<TradeoffMetaPayload> {
       COALESCE(benchmarks_count, 0) AS benchmarks_count,
       COALESCE(evaluations_count, 0) AS evaluations_count
     FROM models_view
-  `).catch(() => [])
+  `)
 
   const modelMeta: Record<string, ModelMetadataLite> = {}
   const modelOrderMeta = new Map<
@@ -214,7 +214,7 @@ async function buildTradeoffMeta(): Promise<TradeoffMetaPayload> {
       (SELECT COUNT(DISTINCT benchmark_id) FROM evals_view WHERE NOT COALESCE(is_slice, FALSE)) AS total_benchmarks,
       (SELECT COUNT(DISTINCT COALESCE(model_route_id, model_key) || '|' || benchmark_id)
        FROM eval_results_view WHERE NOT COALESCE(is_slice, FALSE)) AS observed_pairs
-  `).catch(() => [])
+  `)
 
   const totalCorpusModels = asNum(densityRows[0]?.total_models) ?? modelRows.length
   const totalCorpusBenchmarks = asNum(densityRows[0]?.total_benchmarks) ?? index.entries.length
@@ -305,7 +305,7 @@ async function buildTradeoffMeta(): Promise<TradeoffMetaPayload> {
             AND r.score IS NOT NULL
             ${headlineClause}
           GROUP BY 1, 2
-        `).catch(() => [])
+        `)
       : []
 
   const cellsByModel = new Map<string, Record<string, CoverageMatrixCell>>()
@@ -450,7 +450,7 @@ async function buildTradeoffMeta(): Promise<TradeoffMetaPayload> {
             AND r.model_info.release_date IS NOT NULL
             ${headlineClause}
           GROUP BY 1, 2
-        `).catch(() => [])
+        `)
       : []
 
   const obsByBench = new Map<string, CostFrontierObservation[]>()
@@ -498,9 +498,9 @@ async function buildTradeoffMeta(): Promise<TradeoffMetaPayload> {
     .slice(0, 14)
 
   // 6. Reproducibility gap strip payload from headline.json
-  const overallRepro = buildReproducibilitySlice(headline?.reproducibility?.overall)
+  const overallRepro = buildReproducibilitySlice(headline.reproducibility?.overall)
   const byCategoryRepro: Record<string, ReproducibilitySlice> = {}
-  for (const [cat, block] of Object.entries(headline?.reproducibility?.by_category ?? {})) {
+  for (const [cat, block] of Object.entries(headline.reproducibility?.by_category ?? {})) {
     byCategoryRepro[cat] = buildReproducibilitySlice(block)
   }
 
