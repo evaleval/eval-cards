@@ -1,5 +1,7 @@
 import type React from "react"
 
+import { EmbedLinksOpenOutside } from "@/components/embed-links-open-outside"
+
 /**
  * Minimal layout for embed routes — no Navigation, no AudienceModeProvider
  * audience bar. Designed for iframe embedding on third-party sites.
@@ -73,6 +75,7 @@ export default function EmbedLayout({
           · EvalEval
         </span>
       </a>
+      <EmbedLinksOpenOutside />
       {children}
     </div>
   )
