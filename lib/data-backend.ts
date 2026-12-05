@@ -164,14 +164,14 @@ export const getEvaluatorSummaryBySlug = cache(async (slug: string) => {
   }
 
   const evalIds = evals.map((ev) => ev.evaluation_id).filter(Boolean)
-  const distinctModels = await (await viewBackend())
-    .getDistinctModelCountForEvaluations(evalIds)
-    .catch(() => null)
-  const fallbackModels = evals.reduce((max, ev) => Math.max(max, ev.models_count ?? 0), 0)
-  const modelsCount = distinctModels ?? (fallbackModels > 0 ? fallbackModels : null)
-
-  return { name, isVerified, evalCount: evals.length, verifiedCount, modelsCount }
+  return { name, isVerified, evalCount: evals.length, verifiedCount, evalIds }
 })
+
+/** Distinct models across an evaluator's own evaluations, for the OG card,
+ *  which is the only surface that shows it. Null when the query fails. */
+export async function getEvaluatorModelCount(evalIds: readonly string[]): Promise<number | null> {
+  return (await viewBackend()).getDistinctModelCountForEvaluations(evalIds).catch(() => null)
+}
 
 export async function getBackendManifestData() {
   return (await sidecars()).fetchManifest()

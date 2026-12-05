@@ -9,7 +9,7 @@ import {
   loadOrgLogoDataUri,
   ogImageOptions,
 } from "@/app/api/og/_shared"
-import { getEvaluatorSummaryBySlug } from "@/lib/data-backend"
+import { getEvaluatorModelCount, getEvaluatorSummaryBySlug } from "@/lib/data-backend"
 import { routeIdFromSegments } from "@/lib/utils"
 
 export const runtime = "nodejs"
@@ -36,7 +36,7 @@ export async function GET(
     if (summary) {
       evaluatorName = summary.name ?? evaluatorName
       evalCount = summary.evalCount ?? null
-      modelsCount = summary.modelsCount ?? null
+      modelsCount = await getEvaluatorModelCount(summary.evalIds)
       isVerified = summary.isVerified === true
     } else {
       resolved = false
