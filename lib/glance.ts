@@ -38,7 +38,8 @@ export interface BenchmarkGlance {
   /** Related benchmarks (versions, sub-scores), this one included. */
   related: Array<{ id: string; label: string; href: string; models: number; current: boolean }>
   relatedLabel: string | null
-  top: Array<{ model: string; developer: string | null; score: number; source: string }>
+  /** Best first, one per model; `key` is the model's route id. */
+  top: Array<{ key: string; model: string; developer: string | null; score: number; source: string }>
   /** Best score so far by month of model release, with who held it. */
   frontier: Array<{ month: string; best: number; model: string | null; record: boolean }>
   recordHolders: number
@@ -109,7 +110,7 @@ export async function getBenchmarkGlance(benchmarkId: string): Promise<Benchmark
     top: insights.topModels
       .filter((t) => t.benchmark_id === benchmarkId)
       .sort((a, b) => b.score - a.score)
-      .map((t) => ({ model: t.model, developer: t.developer, score: t.score, source: t.source })),
+      .map((t) => ({ key: t.model_key, model: t.model, developer: t.developer, score: t.score, source: t.source })),
     frontier,
     recordHolders,
     claims:

@@ -14,7 +14,7 @@ import { useRouter } from "next/navigation"
 
 import { LabLogo } from "@/components/lab-logo"
 import { AREAS, areaColor, areaLabel, type AreaId } from "@/lib/benchmark-areas"
-import { selectGlanceHeadline } from "@/lib/benchmark-glance"
+import { glanceHeadlineName, selectGlanceHeadline } from "@/lib/benchmark-glance"
 import { categoryLabel } from "@/lib/benchmark-tags"
 import type { BenchmarkField, BenchmarkGlance, ModelGlance } from "@/lib/glance"
 import { routeIdToPath } from "@/lib/utils"
@@ -264,7 +264,7 @@ export function BenchmarkGlanceBand({
           {leader ? (
             <h2 className="glance-finding">
               <strong>{leader.model}</strong> leads with <strong>{pct(leader.score)}</strong>
-              {runnerUp && <span>, ahead of {runnerUp.model} ({pct(runnerUp.score)})</span>}.
+              {runnerUp && <span>, ahead of {glanceHeadlineName(runnerUp, leader)} ({pct(runnerUp.score)})</span>}.
             </h2>
           ) : (
             <h2 className="glance-finding">

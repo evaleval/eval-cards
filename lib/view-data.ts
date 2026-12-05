@@ -3517,7 +3517,7 @@ export interface InsightsPayload {
     best_developer: string | null
   }>
   openClosed: Array<{ benchmark_id: string; open_best: number; open_model: string; closed_best: number; closed_model: string; open_n: number; closed_n: number }>
-  topModels: Array<{ benchmark_id: string; model: string; developer: string | null; score: number; source: string; released: string | null }>
+  topModels: Array<{ benchmark_id: string; model_key: string; model: string; developer: string | null; score: number; source: string; released: string | null }>
 }
 
 let insightsCache: Promise<InsightsPayload> | undefined
@@ -3846,7 +3846,8 @@ async function loadInsights(): Promise<InsightsPayload> {
          FROM r GROUP BY 1, 2
        )
        SELECT * FROM per_model
-       QUALIFY row_number() OVER (PARTITION BY benchmark_id ORDER BY s DESC, model) <= 5`,
+       QUALIFY row_number() OVER (PARTITION BY benchmark_id ORDER BY s DESC, model, model_key) <= 5
+       ORDER BY benchmark_id, s DESC, model, model_key`,
       [],
       { contextLabel: "insights=top_models" },
     ),
@@ -3880,6 +3881,7 @@ async function loadInsights(): Promise<InsightsPayload> {
     })),
     topModels: topModels.map((row) => ({
       benchmark_id: asString(row.benchmark_id),
+      model_key: asString(row.model_key),
       model: asString(row.model),
       developer: optionalString(row.developer) ?? null,
       score: asNumber(row.s),

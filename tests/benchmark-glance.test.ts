@@ -16,7 +16,7 @@ const mockBackend = vi.hoisted(() => ({
 vi.mock("@/lib/data-backend", () => mockBackend)
 
 import { BenchmarkGlanceBand } from "@/components/glance"
-import { selectGlanceHeadline } from "@/lib/benchmark-glance"
+import { glanceHeadlineName, selectGlanceHeadline } from "@/lib/benchmark-glance"
 import {
   getBenchmarkField,
   getBenchmarkGlance,
@@ -47,9 +47,9 @@ function makeGlance(overrides: Partial<BenchmarkGlance> = {}): BenchmarkGlance {
     related: [],
     relatedLabel: null,
     top: [
-      { model: "Claude Fable 5.2", developer: "Anthropic", score: 0.743, source: "Anthropic" },
-      { model: "claude-fable-5.2-w-tools", developer: "Anthropic", score: 0.742, source: "Scale" },
-      { model: "kimi-k3.1-pro-max-w-tools", developer: "Moonshot AI", score: 0.7, source: "Moonshot" },
+      { key: "anthropic%2Fclaude-fable-5.2", model: "Claude Fable 5.2", developer: "Anthropic", score: 0.743, source: "Anthropic" },
+      { key: "claude-fable-5.2-w-tools", model: "claude-fable-5.2-w-tools", developer: "Anthropic", score: 0.742, source: "Scale" },
+      { key: "kimi-k3.1-pro-max-w-tools", model: "kimi-k3.1-pro-max-w-tools", developer: "Moonshot AI", score: 0.7, source: "Moonshot" },
     ],
     frontier: [{ month: "2025-01", best: 0.25, model: "o3-mini", record: true }],
     recordHolders: 5,
@@ -68,11 +68,11 @@ function makeField(points: FieldPoint[]): BenchmarkField {
 }
 
 describe("benchmark-glance headline and names", () => {
-  it("takes the best entry as leader and the next differently named entry as runner-up", () => {
+  it("takes the best entry as leader and the next model's entry as runner-up", () => {
     const result = selectGlanceHeadline([
-      { model: "Claude Fable 5.2", developer: "Anthropic", score: 0.743, source: "Anthropic" },
-      { model: "claude-fable-5.2-w-tools", developer: "Anthropic", score: 0.742, source: "Scale" },
-      { model: "kimi-k3.1-pro-max-w-tools", developer: "Moonshot AI", score: 0.7, source: "Moonshot" },
+      { key: "anthropic%2Fclaude-fable-5.2", model: "Claude Fable 5.2", developer: "Anthropic", score: 0.743 },
+      { key: "claude-fable-5.2-w-tools", model: "claude-fable-5.2-w-tools", developer: "Anthropic", score: 0.742 },
+      { key: "kimi-k3.1-pro-max-w-tools", model: "kimi-k3.1-pro-max-w-tools", developer: "Moonshot AI", score: 0.7 },
     ])
     // A raw name is its own row: the registry has not said it is the same
     // model as "Claude Fable 5.2", so the headline does not skip it.
@@ -81,20 +81,19 @@ describe("benchmark-glance headline and names", () => {
     expect(result.runnerUp?.score).toBe(0.742)
   })
 
-  it("skips an entry carrying the leader's exact name and omits a runner-up when none differs", () => {
-    expect(
-      selectGlanceHeadline([
-        { model: "GPT-5.2", developer: "OpenAI", score: 0.81, source: "A" },
-        { model: "gpt-5.2 ", developer: "OpenAI", score: 0.805, source: "B" },
-        { model: "o3", developer: "OpenAI", score: 0.7, source: "C" },
-      ]).runnerUp?.model,
-    ).toBe("o3")
-    expect(
-      selectGlanceHeadline([
-        { model: "GPT-5.2", developer: "OpenAI", score: 0.81, source: "A" },
-        { model: "GPT-5.2", developer: "OpenAI", score: 0.805, source: "B" },
-      ]).runnerUp,
-    ).toBeNull()
+  it("names a distinct model that shares the leader's name as runner-up, and tells the two apart", () => {
+    // llama-guard-1 CS on the prod snapshot: two registry models, one name.
+    const allam = { key: "ALLaM-AI%2FALLaM-7B-Instruct-preview", model: "ALLaM 7B Instruct Preview", developer: "ALLaM-AI", score: 0.9 }
+    const humain = { key: "humain-ai%2FALLaM-7B-Instruct-preview", model: "ALLaM 7B Instruct Preview", developer: "humain-ai", score: 0.9 }
+    const other = { key: "swiss-ai%2Fapertus-8b", model: "Apertus 8B", developer: "Swiss AI", score: 0.8 }
+    const { leader, runnerUp } = selectGlanceHeadline([allam, humain, other])
+    expect(leader).toBe(allam)
+    expect(runnerUp).toBe(humain)
+    expect(glanceHeadlineName(runnerUp!, leader)).toBe("ALLaM 7B Instruct Preview (humain-ai)")
+    expect(glanceHeadlineName(other, leader)).toBe("Apertus 8B")
+    const twin = { ...humain, developer: "ALLaM-AI", key: "allam-ai%2Fallam-7b-instruct-preview" }
+    expect(glanceHeadlineName(twin, allam)).toBe("ALLaM 7B Instruct Preview (allam-ai/allam-7b-instruct-preview)")
+    expect(selectGlanceHeadline([allam]).runnerUp).toBeNull()
     expect(selectGlanceHeadline([])).toEqual({ leader: null, runnerUp: null })
   })
 
@@ -201,6 +200,7 @@ describe("benchmark-glance headline and names", () => {
       topModels: [
         {
           benchmark_id: "hle",
+          model_key: "anthropic%2Fclaude-fable-5.2",
           model: "Claude Fable 5.2",
           developer: "Anthropic",
           score: 0.743,
@@ -209,6 +209,7 @@ describe("benchmark-glance headline and names", () => {
         },
         {
           benchmark_id: "hle",
+          model_key: "claude-fable-5.2-w-tools",
           model: "claude-fable-5.2-w-tools",
           developer: "Anthropic",
           score: 0.742,
@@ -217,6 +218,7 @@ describe("benchmark-glance headline and names", () => {
         },
         {
           benchmark_id: "hle",
+          model_key: "kimi-k3.1-pro-max-w-tools",
           model: "kimi-k3.1-pro-max-w-tools",
           developer: "Moonshot AI",
           score: 0.7,
