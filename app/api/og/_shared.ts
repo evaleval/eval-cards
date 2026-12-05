@@ -11,8 +11,6 @@ import {
   resolveMetricScale,
   type MetricScaleQuery,
 } from "@/lib/metric-scales"
-import { cleanModelDisplayName } from "@/lib/model-display-name"
-import { formatNormalizedLeaderboardName, parseModelVariant } from "@/lib/model-variant-parser"
 
 export const OG_SIZE = { width: 1200, height: 630 } as const
 export const OG_CONTENT_TYPE = "image/png"
@@ -261,31 +259,6 @@ export function headlineFontSize(text: string, maxPx = 76, minPx = 46): number {
   if (len <= 28) return Math.max(minPx, maxPx - 10)
   if (len <= 40) return Math.max(minPx, maxPx - 20)
   return minPx
-}
-
-export function formatOgModelName(
-  rawName: string | null | undefined,
-  opts?: { modelId?: string | null; developer?: string | null },
-): string {
-  if (!rawName?.trim()) return "Model"
-  const normalized = formatNormalizedLeaderboardName(
-    rawName,
-    opts?.developer ?? null,
-    opts?.modelId ?? null,
-  )
-  return cleanModelDisplayName(normalized, opts?.developer ?? null)
-}
-
-export function baseModelDedupeKey(rawName: string, developer?: string | null): string {
-  const clean = formatOgModelName(rawName, { developer })
-  const parsed = parseModelVariant(clean, developer ?? null)
-  const stripped = (parsed.baseDisplayName || clean)
-    .replace(/\([^)]*\)/g, " ")
-    .replace(/\b(?:x?high|max|medium|low|minimal)\s*(?:effort|thinking|reasoning)?\b/gi, "")
-    .replace(/\b(?:non[-\s]?reasoning|reasoning|thinking|non[-\s]?thinking|with\s+tools|no\s+tools|adaptive|default|fallback)\b/gi, "")
-    .trim()
-  const base = (stripped || clean).toLowerCase().replace(/[^a-z0-9]+/g, "")
-  return base || rawName.toLowerCase()
 }
 
 /** Shortened leader names that stay distinct: when two different names

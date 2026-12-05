@@ -10,7 +10,6 @@ import { GET as getModelOg } from "@/app/api/og/models/[...id]/route"
 import {
   areaHexForTag,
   distinctLeaderLabels,
-  formatOgModelName,
   formatOgScore,
   formatParamsChip,
   headlineFontSize,
@@ -121,11 +120,7 @@ describe("OG thumbnail shared helpers", () => {
     ])
   })
 
-  it("normalizes raw leaderboard model slugs and formats parameter chips cleanly", () => {
-    expect(formatOgModelName("claude-fable-5.2-w-tools", { developer: "Anthropic" })).toBe(
-      "Claude Fable 5.2",
-    )
-    expect(formatOgModelName("inclusionAI: Ling 3.2 Air")).toBe("Ling 3.2 Air")
+  it("formats parameter chips cleanly", () => {
     expect(formatParamsChip(27)).toBe("27B")
     expect(formatParamsChip(1.5)).toBe("1.5B")
     expect(formatParamsChip(1200)).toBe("1.2T")
