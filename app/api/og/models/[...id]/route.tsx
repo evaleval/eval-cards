@@ -6,7 +6,6 @@ import {
   OG_CONTENT_TYPE,
   OG_PALETTE,
   ellipsize,
-  formatOgModelName,
   formatOgScore,
   formatParamsChip,
   headlineFontSize,
@@ -24,6 +23,7 @@ import { normalizeDeveloperName } from "@/lib/known-developers"
 import { resolveMetricScale } from "@/lib/metric-scales"
 import { inferMissingDeveloper } from "@/lib/model-display-name"
 import { resolveOpenModelParamsBillions } from "@/lib/model-params"
+import { stripDeveloperPrefix } from "@/lib/model-variant-parser"
 import { routeIdFromSegments } from "@/lib/utils"
 
 export const runtime = "nodejs"
@@ -144,10 +144,9 @@ export async function GET(
           ? info.developer
           : inferMissingDeveloper(info?.id ?? routeId, info?.name ?? null)
       developer = rawDev ? normalizeDeveloperName(rawDev) : null
-      modelName = formatOgModelName(info?.name ?? modelName, {
-        modelId: info?.id ?? routeId,
-        developer,
-      })
+      // The model page's own name: the published name without a baked
+      // "<Developer>: " prefix.
+      modelName = stripDeveloperPrefix(info?.name ?? "", info?.developer) || modelName
       openWeights = info?.open_weights ?? null
       if (openWeights == null && summary.resolution_source === "hf") {
         openWeights = true
