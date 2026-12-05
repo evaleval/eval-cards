@@ -345,6 +345,36 @@ describe("X-axis cascade and buildTradeoffDataset", () => {
     expect(ds.activeXAxis?.sourceKind).toBe("model_metadata")
     expect(ds.points).toHaveLength(3)
   })
+
+  it("attaches SE only to the observation that reported it, not to the model's other sources", () => {
+    const base = makeSummary()
+    const gpt5 = base.leaderboard_rows![0]
+    const otherSource = {
+      ...gpt5,
+      source_metadata: { ...gpt5.source_metadata, source_name: "Other Lab", source_organization_name: "Other Lab" },
+      values: { "pass-at-1": 80, "pass-pow-4": 60 },
+    }
+    const ds = buildTradeoffDataset(
+      makeSummary({
+        leaderboard_rows: [gpt5, otherSource],
+        model_results: [
+          {
+            model_info: gpt5.model_info,
+            model_route_id: gpt5.model_route_id,
+            score: 0.84,
+            score_details: { score: 0.84, sample_size: 1000 },
+            evaluation_timestamp: gpt5.evaluation_timestamp,
+            source_metadata: gpt5.source_metadata,
+            source_data: gpt5.source_data,
+          },
+        ] as BenchmarkEvalSummary["model_results"],
+      }),
+      { requestedX: "date" },
+    )
+    const bySource = Object.fromEntries(ds.points.map((p) => [p.sourceName, p.ySe]))
+    expect(bySource["Tau-Bench"]).toBeGreaterThan(0)
+    expect(bySource["Other Lab"]).toBeNull()
+  })
 })
 
 describe("Iso-cost frontier and reproducibility slice builders", () => {

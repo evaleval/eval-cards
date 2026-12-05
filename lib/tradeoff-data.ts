@@ -819,15 +819,17 @@ function extractUnifiedRows(
   const lbMetrics = summary.leaderboard_metrics ?? []
   const lbRows = summary.leaderboard_rows ?? []
 
-  // Build SE lookup from model_results where available.
-  const seByModelKey = new Map<string, number>()
+  // Build SE lookup from model_results, keyed by observation so a row only
+  // gets the SE of its own source's run.
+  const seByObservation = new Map<string, number>()
   const headlineModelResults = (summary.model_results ?? []).filter(isHeadlineResult)
   for (const r of headlineModelResults) {
-    const key = r.model_route_id ?? r.model_info?.id ?? r.model_info?.name ?? ""
-    if (!key) continue
+    const modelKey = r.model_route_id ?? r.model_info?.id ?? r.model_info?.name ?? ""
+    if (!modelKey) continue
+    const key = observationKey(modelKey, r)
     const se = extractStandardError(r)
-    if (se !== null && !seByModelKey.has(key)) {
-      seByModelKey.set(key, se)
+    if (se !== null && !seByObservation.has(key)) {
+      seByObservation.set(key, se)
     }
   }
 
@@ -838,7 +840,10 @@ function extractUnifiedRows(
       const modelId = r.model_route_id ?? r.model_info?.id ?? r.model_info?.name ?? ""
       const extraMeta = lookupMetaForModel(modelId, meta?.modelMeta)
       const seMap: Record<string, number | null> = {}
-      const primarySe = seByModelKey.get(modelId) ?? seByModelKey.get(decodeSafe(modelId)) ?? null
+      const primarySe =
+        seByObservation.get(observationKey(modelId, r)) ??
+        seByObservation.get(observationKey(decodeSafe(modelId), r)) ??
+        null
       if (primaryKey && primarySe !== null) seMap[primaryKey] = primarySe
       return {
         modelId,
@@ -910,6 +915,21 @@ function extractUnifiedRows(
   }
 
   return { metrics: [syntheticMetric], rows: [...deduped.values()] }
+}
+
+function observationKey(
+  modelKey: string,
+  r: Pick<BenchmarkLeaderboardRow, "source_metadata" | "evaluation_timestamp">,
+): string {
+  const source = r.source_metadata
+  return JSON.stringify([
+    modelKey,
+    source?.source_name ?? null,
+    source?.source_organization_name ?? null,
+    source?.evaluator_relationship ?? null,
+    source?.source_url ?? null,
+    r.evaluation_timestamp ?? null,
+  ])
 }
 
 function extractStandardError(r: ModelResultForBenchmark): number | null {
