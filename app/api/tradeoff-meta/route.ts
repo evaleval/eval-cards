@@ -259,6 +259,21 @@ async function buildTradeoffMeta(): Promise<TradeoffMetaPayload> {
 
   const matrixSqlIds = matrixBenchIds.map((id) => `'${id.replace(/'/g, "''")}'`).join(", ")
 
+  const comparableScoreExpr = `CASE
+              WHEN r.min_score = 0 AND r.max_score = 1 AND NOT COALESCE(r.lower_is_better, FALSE)
+                   AND ${scoreExpr} BETWEEN 0 AND 1
+              THEN ${scoreExpr}
+              WHEN r.min_score = 0 AND r.max_score = 100 AND NOT COALESCE(r.lower_is_better, FALSE)
+                   AND ${scoreExpr} BETWEEN 0 AND 100
+              THEN ${scoreExpr} / 100.0
+              ELSE NULL
+            END`
+  // The cell's party is the one whose score it shows; equal scores prefer
+  // the same order as the fallback below.
+  const relationshipRankExpr = `CASE r.source_metadata.evaluator_relationship
+              WHEN 'third_party' THEN 3 WHEN 'collaborative' THEN 2 WHEN 'first_party' THEN 1 ELSE 0
+            END`
+
   const matrixObsRows =
     matrixBenchIds.length > 0
       ? await queryRows(`
@@ -273,15 +288,11 @@ async function buildTradeoffMeta(): Promise<TradeoffMetaPayload> {
           SELECT
             r.benchmark_id,
             COALESCE(r.model_route_id, r.model_key) AS model_id,
-            MAX(CASE
-              WHEN r.min_score = 0 AND r.max_score = 1 AND NOT COALESCE(r.lower_is_better, FALSE)
-                   AND ${scoreExpr} BETWEEN 0 AND 1
-              THEN ${scoreExpr}
-              WHEN r.min_score = 0 AND r.max_score = 100 AND NOT COALESCE(r.lower_is_better, FALSE)
-                   AND ${scoreExpr} BETWEEN 0 AND 100
-              THEN ${scoreExpr} / 100.0
-              ELSE NULL
-            END) AS score,
+            MAX(${comparableScoreExpr}) AS score,
+            arg_max(
+              COALESCE(r.source_metadata.evaluator_relationship, ''),
+              [${comparableScoreExpr}, ${relationshipRankExpr}]
+            ) FILTER (WHERE ${comparableScoreExpr} IS NOT NULL) AS score_relationship,
             BOOL_OR(r.source_metadata.evaluator_relationship = 'third_party') AS has_third_party,
             BOOL_OR(r.source_metadata.evaluator_relationship = 'first_party') AS has_first_party,
             BOOL_OR(r.source_metadata.evaluator_relationship = 'collaborative') AS has_collab,
@@ -308,13 +319,16 @@ async function buildTradeoffMeta(): Promise<TradeoffMetaPayload> {
     const hasThird = Boolean(row.has_third_party)
     const hasFirst = Boolean(row.has_first_party)
     const hasCollab = Boolean(row.has_collab)
-    const provenance: ProvenanceClass = hasThird
-      ? "third_party"
-      : hasCollab
-        ? "collaborative"
-        : hasFirst
-          ? "first_party"
-          : "unspecified"
+    const provenance: ProvenanceClass =
+      score !== null
+        ? normalizeProvenance(asOptStr(row.score_relationship))
+        : hasThird
+          ? "third_party"
+          : hasCollab
+            ? "collaborative"
+            : hasFirst
+              ? "first_party"
+              : "unspecified"
     const sourceCount = asNum(row.source_count) ?? 1
 
     const map = cellsByModel.get(modelId) ?? {}
