@@ -304,7 +304,10 @@ function fetchTradeoffMetaLazy(): Promise<TradeoffMetaPayload | null> {
   }
   if (!tradeoffMetaPromise) {
     tradeoffMetaPromise = fetch("/api/tradeoff-meta")
-      .then((res) => (res.ok ? (res.json() as Promise<TradeoffMetaPayload>) : null))
+      .then((res) => {
+        if (!res.ok) throw new Error(`/api/tradeoff-meta: HTTP ${res.status}`)
+        return res.json() as Promise<TradeoffMetaPayload>
+      })
       .then((data) => {
         tradeoffMetaResolved = data
         return data

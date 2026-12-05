@@ -3045,15 +3045,23 @@ export async function getBenchmarkMetadataMap(): Promise<Record<string, Benchmar
 // ---------------------------------------------------------------------------
 
 let benchmarkIndexCache: Promise<BenchmarkIndexPayload> | undefined
+/** Indexes built without their saturation annotations after a failed query. */
+const partialBenchmarkIndexes = new WeakSet<BenchmarkIndexPayload>()
 
 export async function getBenchmarkIndex(): Promise<BenchmarkIndexPayload> {
   if (!benchmarkIndexCache) {
     const pending = loadBenchmarkIndex()
     benchmarkIndexCache = pending
-    // Don't pin a transient failure for the process lifetime.
-    pending.catch(() => {
-      if (benchmarkIndexCache === pending) benchmarkIndexCache = undefined
-    })
+    // Don't pin a transient failure, or an index missing its annotations,
+    // for the process lifetime.
+    pending.then(
+      (payload) => {
+        if (partialBenchmarkIndexes.has(payload) && benchmarkIndexCache === pending) benchmarkIndexCache = undefined
+      },
+      () => {
+        if (benchmarkIndexCache === pending) benchmarkIndexCache = undefined
+      },
+    )
   }
   return benchmarkIndexCache
 }
@@ -3083,6 +3091,7 @@ export async function getEvaluatorBenchmarkIndex(evaluator: string): Promise<Ben
 const LARGEST_EVAL_METRIC = "first(e.primary_metric_id ORDER BY e.models_count DESC, e.evaluation_id)"
 
 async function loadBenchmarkIndex(evaluator?: string): Promise<BenchmarkIndexPayload> {
+  let saturationFailed = false
   const hasMerged = await hasMergedEvalsView()
   const scopeParams = evaluator == null ? [] : [evaluator]
   const inScope =
@@ -3258,6 +3267,7 @@ async function loadBenchmarkIndex(evaluator?: string): Promise<BenchmarkIndexPay
     { contextLabel: "benchmark_index=saturation" },
   ).catch((err) => {
     // Saturation is an annotation on the index, not a reason to lose it.
+    saturationFailed = true
     console.warn(
       `[view-data] benchmark index saturation unavailable: ${
         err instanceof Error ? err.message : String(err)
@@ -3451,6 +3461,7 @@ async function loadBenchmarkIndex(evaluator?: string): Promise<BenchmarkIndexPay
     })
   }
 
+  if (saturationFailed) partialBenchmarkIndexes.add(payload)
   return payload
 }
 
