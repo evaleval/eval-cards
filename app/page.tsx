@@ -262,7 +262,7 @@ export default async function HomePage() {
             <div className="hp-snapshot">
               <div className="hp-kpi-row">
                 <Link href="/evals" className="hp-kpi">
-                  <div className="hp-kpi-val">{n(entries.length)}</div>
+                  <div className="hp-kpi-val">{n(aggregates?.total_benchmarks)}</div>
                   <div className="hp-kpi-label">Benchmarks</div>
                   <div className="hp-kpi-sub">{n(multiSource.length)} by 2+ sources</div>
                 </Link>
@@ -286,7 +286,7 @@ export default async function HomePage() {
                   role="img"
                   aria-label={
                     hasReproSplit
-                      ? `Reproducibility waffle: ${reproDocumentedPct}% of reported results disclose all applicable setup items, ${reproGapPct}% leave at least one setup item undisclosed`
+                      ? `Reproducibility waffle: ${reproDocumentedPct}% of results, by model, benchmark, split and metric, disclose every setup item that applies, ${reproGapPct}% leave at least one setup item undisclosed`
                       : hasProvenanceSplit
                         ? `Evaluation provenance waffle: ${thirdPartyPct}% independent third-party, ${firstPartyPct}% lab self-reported`
                         : `Corpus currency waffle: ${pct(active.length, entries.length)}% active, ${pct(dormant.length, entries.length)}% dormant`
@@ -307,7 +307,7 @@ export default async function HomePage() {
                   </h2>
                   <p className="hp-waffle-caption">
                     {hasReproSplit
-                      ? "Each square represents 2% of scored model–benchmark results."
+                      ? "Each square represents 2% of results, by model, benchmark, split and metric."
                       : hasProvenanceSplit
                         ? "Each square represents 2% of all reported model–benchmark results."
                         : `Each square represents 2% of benchmarks (active within ${DORMANT_AFTER_MONTHS} months).`}
@@ -321,11 +321,11 @@ export default async function HomePage() {
                             style={{ background: "var(--accent, #2A82C4)" }}
                             aria-hidden
                           />
-                          Setup disclosed <strong>{reproDocumentedPct}%</strong>
+                          Every setup item disclosed <strong>{reproDocumentedPct}%</strong>
                         </span>
                         <span className="hp-waffle-legend-item">
                           <span className="hp-waffle-swatch hp-waffle-swatch-ochre" aria-hidden />
-                          Setup gap <strong>{reproGapPct}%</strong>
+                          At least one setup item undisclosed <strong>{reproGapPct}%</strong>
                         </span>
                       </>
                     ) : hasProvenanceSplit ? (

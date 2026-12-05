@@ -158,10 +158,10 @@ export function CorpusSignalsStrip({
         id="reproducibility"
         statValue={pctNum(reproDocumented)}
         statUnit="%"
-        headline="of results disclose every setup item that applies. The rest cannot be independently re-run."
+        headline="of results, by model, benchmark, split and metric, disclose every setup item that applies. The rest cannot be independently re-run."
         detail={
           reproDetail
-            ? `${formatPct(reproGapRate)} leave ≥1 item undisclosed. Top gaps: ${reproDetail}.`
+            ? `${formatPct(reproGapRate)} leave at least one setup item undisclosed. Most often undisclosed: ${reproDetail}.`
             : `${formatPct(reproGapRate)} leave at least one setup item undisclosed.`
         }
         asks="Can someone else run this evaluation and get the same number?"
