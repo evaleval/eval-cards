@@ -85,12 +85,16 @@ export function buildRedirectsFromModelsView(rows: ModelsViewRow[]): BuildResult
     if (!target) continue
     for (const raw of r.raw_model_ids ?? []) {
       if (!raw) continue
-      const old = routeId(raw)
-      if (old === target) continue // already the canonical route
-      if (addressable.has(old)) continue // has its own page; don't hijack it
-      const set = candidates.get(old) ?? new Set<string>()
-      set.add(target)
-      candidates.set(old, set)
+      // Next.js strips a trailing slash from the decoded path before the
+      // middleware runs, so `/models/my_model/` arrives as `my_model`.
+      const trimmed = raw.trim().replace(/\/+$/, "")
+      for (const old of new Set([routeId(raw), routeId(trimmed)])) {
+        if (!trimmed || old === target) continue // already the canonical route
+        if (addressable.has(old)) continue // has its own page; don't hijack it
+        const set = candidates.get(old) ?? new Set<string>()
+        set.add(target)
+        candidates.set(old, set)
+      }
     }
   }
 

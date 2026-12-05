@@ -119,6 +119,26 @@ describe("buildRedirectsFromModelsView", () => {
     expect(ambiguous.get(routeId("org/shared"))?.size).toBe(2)
   })
 
+  it("also maps a raw id with a trailing slash in the form the middleware receives", () => {
+    // Next.js drops the trailing slash of the decoded path `/models/my_model/`.
+    const rows: ModelsViewRow[] = [
+      { model_route_id: "my-model", model_id: "my-model", raw_model_ids: ["my_model/"] },
+    ]
+    const { redirects } = buildRedirectsFromModelsView(rows)
+    expect(redirects.get(routeId("my_model/"))).toBe("my-model")
+    expect(redirects.get("my_model")).toBe("my-model")
+  })
+
+  it("does not take a live page's id for the slash-trimmed form", () => {
+    const rows: ModelsViewRow[] = [
+      { model_route_id: "my-model", model_id: "my-model", raw_model_ids: ["my_model/"] },
+      { model_route_id: "my_model", model_id: "my_model", raw_model_ids: [] },
+    ]
+    const { redirects } = buildRedirectsFromModelsView(rows)
+    expect(redirects.has("my_model")).toBe(false)
+    expect(redirects.get(routeId("my_model/"))).toBe("my-model")
+  })
+
   it("is idempotent when the same spelling appears repeatedly", () => {
     const rows: ModelsViewRow[] = [
       { model_route_id: "org%2Fg", model_id: "org/g", raw_model_ids: ["org/snap", "org/snap"] },

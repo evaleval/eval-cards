@@ -7,7 +7,7 @@
 // versions of this map are kept while they still reach a live page. Every
 // target is an addressable model_route_id by construction.
 //
-// Entries: 2578.
+// Entries: 2579.
 //
 // Old encoded route id -> canonical encoded route id (RFC 3986, `/` -> %2F).
 // middleware.ts looks up the incoming route here and issues a 301 (query params
@@ -1688,6 +1688,7 @@ export const MODEL_URL_REDIRECTS = new Map<string, string>([
   ["mosaicml%2Fmpt-30b", "mosaicml%2FMPT-30B"],
   ["mosaicml%2Fmpt-instruct-30b", "mosaicml%2FMPT-Instruct-30B"],
   ["motif-technologies%2Fmotif-3", "Motif-Technologies%2FMotif-3"],
+  ["my_model", "my-model"],
   ["my_model%2F", "my-model"],
   ["nex-agi%2Fnex-n2-pro", "nex-agi%2FNex-N2-Pro"],
   ["nexusflow%2Fathene-v2-chat", "Nexusflow%2FAthene-V2-Chat"],
