@@ -103,9 +103,10 @@ const MODEL_CARD_COLUMNS = `
 
 // Lightweight projection for `/api/model-cards-lite` (/models index & model
 // detail pickers): drops bloated per-model arrays (`top_scores`,
-// `benchmark_names`, `source_urls`, `detail_urls`, `evaluator_names`,
-// `eval_libraries`) and unused detail metadata while keeping every column read
-// by the directory table, filters, and coverage/signal visualizers.
+// `source_urls`, `detail_urls`, `evaluator_names`, `eval_libraries`) and
+// unused detail metadata while keeping every column read by the directory
+// table, filters (incl. `benchmark_names` for search), and coverage/signal
+// visualizers.
 const MODEL_CARD_LITE_COLUMNS = `
   id, model_key, route_id, model_name, model_id, canonical_model_name, developer,
   evaluations_count, benchmarks_count, variant_count,
@@ -113,7 +114,7 @@ const MODEL_CARD_LITE_COLUMNS = `
   evaluator_count, source_types,
   evidence_count, third_party_eval_count, independent_verification_ratio,
   reproducibility_status, latest_source_name,
-  params_billions, params, release_date, open_weights,
+  params_billions, params, release_date, open_weights, benchmark_names,
   reproducibility_summary, comparability_summary
 `
 

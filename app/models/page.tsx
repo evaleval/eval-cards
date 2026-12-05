@@ -93,6 +93,7 @@ function safeTimestamp(value: string | null | undefined) {
 
 export default function ModelsPage() {
   const [evaluations, setEvaluations] = useState<BenchmarkEvaluationCardData[]>([])
+  const [benchmarkNames, setBenchmarkNames] = useState<string[]>([])
   const [developers, setDevelopers] = useState<DeveloperListItem[]>([])
   const [modelsStageDone, setModelsStageDone] = useState(false)
   const [loadingModels, setLoadingModels] = useState(true)
@@ -157,8 +158,9 @@ export default function ModelsPage() {
   // benchmark-metadata until the Compare dialog actually opens.
   useEffect(() => {
     fetchModelCards()
-      .then((cards) => {
-        setEvaluations(cards)
+      .then((payload) => {
+        setEvaluations(payload.models)
+        setBenchmarkNames(payload.benchmark_names)
         setModelsStageDone(true)
       })
       .catch((error) => {
@@ -275,7 +277,7 @@ export default function ModelsPage() {
           (row.model_name ?? "").toLowerCase().includes(query) ||
           (row.canonical_model_name ?? "").toLowerCase().includes(query) ||
           (row.developer ?? "").toLowerCase().includes(query) ||
-          (row.benchmark_names ?? []).some((b) => (b ?? "").toLowerCase().includes(query))
+          (row.benchmark_ids ?? []).some((i) => (benchmarkNames[i] ?? "").toLowerCase().includes(query))
         )
       })
     }
@@ -318,6 +320,7 @@ export default function ModelsPage() {
     })
   }, [
     evaluations,
+    benchmarkNames,
     deferredSearchQuery,
     modelSortBy,
     modelSortDir,
@@ -354,14 +357,14 @@ export default function ModelsPage() {
           (row.model_name ?? "").toLowerCase().includes(query) ||
           (row.canonical_model_name ?? "").toLowerCase().includes(query) ||
           (row.developer ?? "").toLowerCase().includes(query) ||
-          (row.benchmark_names ?? []).some((b) => (b ?? "").toLowerCase().includes(query))
+          (row.benchmark_ids ?? []).some((i) => (benchmarkNames[i] ?? "").toLowerCase().includes(query))
         if (!hit) continue
       }
       const bucket = modelOpenness(row.open_weights)
       tally[bucket] = (tally[bucket] ?? 0) + 1
     }
     return tally
-  }, [evaluations, deferredSearchQuery, numericMinParams, numericMaxParams, showUnknownSize, popularDevelopersOnly])
+  }, [evaluations, benchmarkNames, deferredSearchQuery, numericMinParams, numericMaxParams, showUnknownSize, popularDevelopersOnly])
 
   // Developers — filter + sort
   const sortedDevelopers = useMemo(() => {

@@ -176,7 +176,7 @@ export default function ModelDetailPage() {
     let isCancelled = false
 
     const loadAuxiliaryData = async () => {
-      const allModelCards = await fetchModelCards().catch((err) => {
+      const allModelCards = await fetchModelCards().then((payload) => payload.models).catch((err) => {
         console.warn("Failed to load model cards:", err)
         return [] as BenchmarkEvaluationCardData[]
       })

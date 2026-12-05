@@ -159,7 +159,7 @@ describe("dashboard-data-client in-memory promise/TTL cache", () => {
   it("deduplicates concurrent and repeat index/detail fetches and retries after errors", async () => {
     const fetchMock = vi.fn().mockImplementation(async (url: string) => {
       if (url === "/api/model-cards-lite") {
-        return new Response(JSON.stringify([{ id: "m1" }]), { status: 200 })
+        return new Response(JSON.stringify({ models: [{ id: "m1" }], benchmark_names: [] }), { status: 200 })
       }
       if (url === "/api/benchmark-index") {
         return new Response(JSON.stringify({ asOf: "2026-12-04", entries: [] }), { status: 200 })
@@ -176,7 +176,7 @@ describe("dashboard-data-client in-memory promise/TTL cache", () => {
 
     const [c1, c2] = await Promise.all([fetchModelCards(), fetchModelCards()])
     const c3 = await fetchModelCards()
-    expect(c1).toEqual([{ id: "m1" }])
+    expect(c1).toEqual({ models: [{ id: "m1" }], benchmark_names: [] })
     expect(c2).toBe(c1)
     expect(c3).toBe(c1)
 
@@ -193,10 +193,10 @@ describe("dashboard-data-client in-memory promise/TTL cache", () => {
     clearClientDataCache()
     fetchMock
       .mockResolvedValueOnce(new Response("boom", { status: 500 }))
-      .mockResolvedValueOnce(new Response(JSON.stringify([{ id: "recovered" }]), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ models: [{ id: "recovered" }], benchmark_names: [] }), { status: 200 }))
 
     await expect(fetchModelCards()).rejects.toThrow("Request failed: 500")
-    expect(await fetchModelCards()).toEqual([{ id: "recovered" }])
+    expect(await fetchModelCards()).toEqual({ models: [{ id: "recovered" }], benchmark_names: [] })
   })
 })
 
@@ -621,6 +621,7 @@ describe("v2 view-data perf optimizations (lite models, developer aliases, evalu
     const developersRoute = await import("@/app/api/developers/route")
     const modelSummaryRoute = await import("@/app/api/model-summary/route")
     const evalSummaryRoute = await import("@/app/api/eval-summary/route")
+    const modelCardsLiteRoute = await import("@/app/api/model-cards-lite/route")
 
     // 1. Slim getModelCardsLite()
     const lite = await viewData.getModelCardsLite()
@@ -638,9 +639,23 @@ describe("v2 view-data perf optimizations (lite models, developer aliases, evalu
       source_urls: [],
       detail_urls: [],
     })
-    expect(lite[0].benchmark_names).toBeUndefined()
+    expect(lite[0].benchmark_names).toEqual(["MMLU", "GPQA", "HLE"])
     expect(lite[0].eval_libraries).toBeUndefined()
     expect(lite[0].score_summary).toBeUndefined()
+
+    const liteRes = await modelCardsLiteRoute.GET(
+      new Request("http://localhost/api/model-cards-lite", { headers: { "accept-encoding": "gzip" } }),
+    )
+    const litePayload = await decodeResponseJson<{
+      models: Array<Record<string, unknown> & { benchmark_ids: number[] }>
+      benchmark_names: string[]
+    }>(liteRes)
+    expect(litePayload.benchmark_names).toEqual(["GPQA", "HLE", "MMLU"])
+    expect(litePayload.models.map((m) => m.benchmark_ids.map((i) => litePayload.benchmark_names[i]))).toEqual([
+      ["MMLU", "GPQA", "HLE"],
+      ["MMLU"],
+    ])
+    expect(litePayload.models[0].benchmark_names).toBeUndefined()
 
     // 2. Aggregated developers + old alias slug preservation
     const devs = await viewData.getDeveloperList()

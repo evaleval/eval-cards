@@ -156,7 +156,7 @@ if (evalId) {
   console.warn("No eval id found in /api/eval-list-lite; skipping eval summary parity")
 }
 
-const modelId = modelCardsLite?.[0]?.route_id ?? modelCardsLite?.[0]?.model_route_id ?? modelCardsLite?.[0]?.id
+const modelId = modelCardsLite?.models?.[0]?.route_id ?? modelCardsLite?.models?.[0]?.model_route_id ?? modelCardsLite?.models?.[0]?.id
 if (modelId) {
   await compareEndpoint(`/api/model-summary?id=${encodeURIComponent(modelId)}`)
 } else {

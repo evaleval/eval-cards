@@ -44,7 +44,7 @@ vi.mock("@/lib/dashboard-data-client", () => ({
   fetchMergedBenchmarkSummary: async () => client.mergedSummary,
   fetchEvalHierarchy: async () => client.hierarchy,
   fetchBenchmarkMetadata: async () => ({}),
-  fetchModelCards: async () => [],
+  fetchModelCards: async () => ({ models: [], benchmark_names: [] }),
   fetchPeerRanks: async () => ({}),
   fetchComparisonIndexForModel,
   fetchComparisonIndexForEvals,

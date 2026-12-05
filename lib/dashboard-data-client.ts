@@ -51,6 +51,12 @@ export interface DeveloperSummaryResponse {
   models: BenchmarkEvaluationCardData[]
 }
 
+export interface ModelCardsLitePayload {
+  models: BenchmarkEvaluationCardData[]
+  // Shared table for each model's `benchmark_ids`.
+  benchmark_names: string[]
+}
+
 // In-memory client-side promise/TTL cache so SPA navigations across /models,
 // /evals, and detail pages reuse already-parsed index and detail payloads
 // without re-fetching or re-running `parseJsonWithBounds` on the main thread.
@@ -133,7 +139,7 @@ async function fetchJson<T>(input: string, init?: RequestInit): Promise<T> {
 
 export function fetchModelCards() {
   return getCachedOrFetch(indexCache, "model-cards-lite", INDEX_CACHE_TTL_MS, () =>
-    fetchJson<BenchmarkEvaluationCardData[]>("/api/model-cards-lite"),
+    fetchJson<ModelCardsLitePayload>("/api/model-cards-lite"),
   )
 }
 
