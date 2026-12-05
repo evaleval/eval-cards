@@ -117,8 +117,9 @@ describe("Top-level navigation & 5-tab header/shell unification", () => {
   })
 
   it("redirects /feedback to /about#feedback and embeds the #feedback section cleanly inside /about", () => {
-    const feedbackSrc = readProjectFile("app/feedback/page.tsx")
-    expect(feedbackSrc).toContain('redirect("/about#feedback")')
+    const configSrc = readProjectFile("next.config.mjs")
+    expect(configSrc).toContain('{ source: "/feedback", destination: "/about#feedback", permanent: true }')
+    expect(configSrc).toContain('{ source: "/help", destination: "/about", permanent: true }')
 
     const aboutSrc = readProjectFile("app/about/page.tsx")
     expect(aboutSrc).toContain('id="feedback"')

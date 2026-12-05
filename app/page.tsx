@@ -253,7 +253,7 @@ export default async function HomePage() {
                 Browse benchmarks
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden />
               </Link>
-              <Link href="/help" className="hp-cta-ghost">
+              <Link href="/about#guides" className="hp-cta-ghost">
                 How to read this
               </Link>
             </div>

@@ -199,7 +199,7 @@ function QuickStartDialog({
             )}
 
             {isLast ? (
-              <Link href="/help" className="btn-ec" onClick={() => onOpenChange(false)}>
+              <Link href="/about#guides" className="btn-ec" onClick={() => onOpenChange(false)}>
                 Open the full guide
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden />
               </Link>
