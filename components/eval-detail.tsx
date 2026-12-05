@@ -62,14 +62,12 @@ import type { BenchmarkCard, SourceData } from "@/lib/benchmark-schema"
 import { tagLabel } from "@/lib/benchmark-schema"
 import { formatScaleBounds, resolveMetricScale } from "@/lib/metric-scales"
 import {
-  effectiveProtocolCondition,
   groupByHeadlineModel,
   isAssistedResult,
   isHeadlineResult,
   judgeCellSummary,
   judgeConditionSummary,
   modelGroupKey,
-  normalizeBenchmarkEvalSummary,
   observationKey,
   primaryMetricColumnKey,
   scoreSortBaseDirection,
@@ -1268,8 +1266,7 @@ export function EvalDetail({
   // The leaderboard section reads from `lb` (the active split when one is
   // selected, else the page-level summary). Hero / cards / signals continue to
   // read from `summary` so the rich info above the leaderboard stays stable.
-  const rawLb = activeSummary ?? summary
-  const lb = useMemo(() => normalizeBenchmarkEvalSummary(rawLb), [rawLb])
+  const lb = activeSummary ?? summary
   const rawDataEvalSummary = useMemo<BenchmarkEvalSummary>(() => {
     if (lb === summary) return lb
     if (lb.benchmark_card != null || summary.benchmark_card == null) return lb
@@ -1664,25 +1661,13 @@ export function EvalDetail({
         : summary.collection?.protocol_axes,
     [axesByCollection, summary.collection?.protocol_axes]
   )
-  const inferredProtocolAxisKeys = useMemo(() => {
-    const keys = new Set<string>()
-    for (const result of lb.model_results) {
-      const fields = parseProtocolCondition(result.inferred_protocol_condition)
-      if (!fields) continue
-      for (const [key, value] of Object.entries(fields)) {
-        if (value != null && value !== "") keys.add(key)
-      }
-    }
-    return keys
-  }, [lb.model_results])
   const protocolColumns = useMemo<ProtocolColumn[]>(
     () =>
       chooseProtocolColumns(
-        lb.model_results.map((result) => effectiveProtocolCondition(result)),
+        lb.model_results.map((result) => result.protocol_condition),
         declaredAxes,
-        inferredProtocolAxisKeys,
       ),
-    [lb.model_results, declaredAxes, inferredProtocolAxisKeys]
+    [lb.model_results, declaredAxes]
   )
 
   // A per-source study page declares one axis list for every row, so a
@@ -1698,7 +1683,7 @@ export function EvalDetail({
   const protocolReading = useMemo(
     () => (result: ModelResultForBenchmark, column: ProtocolColumn): ProtocolAxisReading =>
       readProtocolAxis(
-        effectiveProtocolCondition(result),
+        result.protocol_condition,
         column,
         axesByCollection
           ? declaredAxisKeys(axesByCollection, result.collection_id)
@@ -1744,8 +1729,8 @@ export function EvalDetail({
     const orderSecondary = (rows: ModelResultForBenchmark[]) =>
       [...rows].sort((a, b) =>
         compareProtocolTuples(
-          effectiveProtocolCondition(a),
-          effectiveProtocolCondition(b),
+          a.protocol_condition,
+          b.protocol_condition,
           protocolColumns,
         ),
       )
@@ -2229,20 +2214,11 @@ export function EvalDetail({
     const mode = appliedCombine === "best" ? "best" : "mean"
     const byModel = new Map<string, LeaderboardRow[]>()
     for (const row of rows) {
-      // Never silently merge runs that differ in scaffold/tool or slug-inferred
-      // inference conditions (e.g. `-w-tools`, `-high`, `-no-thinking` vs base).
-      const parsedEff = parseProtocolCondition(effectiveProtocolCondition(row.modelResult))
-      const scaffoldVal = parsedEff?.scaffold
-      const conditionParts: string[] = []
-      if (typeof scaffoldVal === "string" && scaffoldVal.trim()) {
-        conditionParts.push(`scaffold=${scaffoldVal.trim().toLowerCase()}`)
-      }
-      if (row.modelResult.inferred_protocol_condition) {
-        conditionParts.push(`inferred=${row.modelResult.inferred_protocol_condition}`)
-      }
+      // Never silently merge runs that differ in scaffold/tool conditions.
+      const scaffoldVal = parseProtocolCondition(row.modelResult.protocol_condition)?.scaffold
       const modelKey =
-        conditionParts.length > 0
-          ? `${modelGroupKey(row.modelResult)}::${conditionParts.join("|")}`
+        typeof scaffoldVal === "string" && scaffoldVal.trim()
+          ? `${modelGroupKey(row.modelResult)}::scaffold=${scaffoldVal.trim().toLowerCase()}`
           : modelGroupKey(row.modelResult)
       const key = isOnCanonicalScale(row.modelResult.scale_conversion)
         ? modelKey
@@ -2630,8 +2606,7 @@ export function EvalDetail({
   )
   const showAdditionalDetailsColumn =
     !showSparseProtocolColumns &&
-    (sparseProtocolColumns.length >= 2 ||
-      sparseProtocolColumns.some((c) => inferredProtocolAxisKeys.has(c.key)))
+    sparseProtocolColumns.length >= 2
   const sparseProtocolColumnKeySet = useMemo(
     () => new Set(sparseProtocolColumns.map((c) => c.key)),
     [sparseProtocolColumns],

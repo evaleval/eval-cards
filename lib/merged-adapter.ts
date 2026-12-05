@@ -22,7 +22,6 @@ import type {
 import {
   isAssistedResult,
   isHeadlineResult,
-  normalizeBenchmarkEvalSummary,
 } from "@/lib/eval-processing"
 import { gapFromItemStates } from "@/lib/setup-items"
 import type { ProtocolAxesByCollection, StudyRef } from "@/lib/collections"
@@ -478,7 +477,7 @@ export function mergedSummaryToEvalSummary(merged: MergedBenchmarkSummary): Benc
     ? { name: rows[0].model_info.name, score: rows[0].score_canonical as number }
     : null
 
-  return normalizeBenchmarkEvalSummary({
+  return {
     evaluation_id: merged.evaluation_id,
     snapshot_id: merged.snapshot_id,
     evaluation_name: merged.display_name,
@@ -534,5 +533,5 @@ export function mergedSummaryToEvalSummary(merged: MergedBenchmarkSummary): Benc
       },
     ],
     leaderboard_rows,
-  })
+  }
 }

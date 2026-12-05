@@ -14,11 +14,7 @@ import { useRouter } from "next/navigation"
 
 import { LabLogo } from "@/components/lab-logo"
 import { AREAS, areaColor, areaLabel, type AreaId } from "@/lib/benchmark-areas"
-import {
-  normalizeGlanceFieldPoints,
-  normalizeGlanceModelName,
-  selectGlanceHeadline,
-} from "@/lib/benchmark-glance"
+import { selectGlanceHeadline } from "@/lib/benchmark-glance"
 import { categoryLabel } from "@/lib/benchmark-tags"
 import type { BenchmarkField, BenchmarkGlance, ModelGlance } from "@/lib/glance"
 import { routeIdToPath } from "@/lib/utils"
@@ -219,7 +215,7 @@ export function BenchmarkGlanceBand({
   // request reads as loading rather than as a page with no summary.
   if (!g) return <section className="glance glance-pending" aria-busy="true" aria-label="At a glance" />
   const { leader, runnerUp } = selectGlanceHeadline(g.top)
-  const newestModelName = g.newestModelName ? normalizeGlanceModelName(g.newestModelName) : undefined
+  const newestModelName = g.newestModelName ?? undefined
   const color = areaColor(g.area)
 
   const showMetricSwitcher = Boolean(metricSwitcher && metricSwitcher.items.length > 1)
@@ -432,8 +428,7 @@ function FrontierChart({ field, color }: { field: BenchmarkField | null; color: 
   const router = useRouter()
   const [hover, setHover] = useState<number | null>(null)
   const points = useMemo(() => {
-    const normalized = normalizeGlanceFieldPoints(field?.points ?? [])
-    const dated = normalized
+    const dated = (field?.points ?? [])
       .filter((p) => p.date)
       .map((p) => ({ ...p, t: Date.parse(`${p.date}T00:00:00Z`) }))
       .filter((p) => Number.isFinite(p.t))
@@ -600,7 +595,7 @@ export function DistributionChart({
   }, [density])
 
   const points = useMemo(
-    () => [...normalizeGlanceFieldPoints(field?.points ?? [])].sort((a, b) => a.score - b.score),
+    () => [...(field?.points ?? [])].sort((a, b) => a.score - b.score),
     [field],
   )
 
@@ -1250,7 +1245,7 @@ export function InlineField({
       : null,
   )
   const field = initialField ?? fetchedField
-  const points = useMemo(() => normalizeGlanceFieldPoints(field?.points ?? []), [field])
+  const points = useMemo(() => field?.points ?? [], [field])
   const active = hover != null ? points[hover] : null
   const s = b.spread
 

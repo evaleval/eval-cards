@@ -15,13 +15,7 @@ const mockBackend = vi.hoisted(() => ({
 vi.mock("@/lib/data-backend", () => mockBackend)
 
 import { BenchmarkGlanceBand } from "@/components/glance"
-import {
-  formatModelVariantQualifier,
-  normalizeGlanceFieldPoints,
-  normalizeGlanceModelEntries,
-  normalizeGlanceModelName,
-  selectGlanceHeadline,
-} from "@/lib/benchmark-glance"
+import { selectGlanceHeadline } from "@/lib/benchmark-glance"
 import {
   getBenchmarkField,
   getBenchmarkGlance,
@@ -72,160 +66,38 @@ function makeField(points: FieldPoint[]): BenchmarkField {
   }
 }
 
-describe("benchmark-glance model name normalization", () => {
-  it("formats variant modifiers into concise human qualifiers", () => {
-    expect(formatModelVariantQualifier({})).toBeNull()
-    expect(formatModelVariantQualifier({ scaffold: "with tools" })).toBe("with tools")
-    expect(formatModelVariantQualifier({ effort: "high" })).toBe("high effort")
-    expect(formatModelVariantQualifier({ thinking: "thinking", budget: "16K" })).toBe("16K thinking")
-    expect(
-      formatModelVariantQualifier({ scaffold: "with tools", effort: "high", precision: "FP8" }),
-    ).toBe("with tools, high effort, FP8")
-    // Snapshots are already kept in the display name, not duplicated in qualifier parens
-    expect(formatModelVariantQualifier({ snapshot: "2025-09-29" })).toBeNull()
-  })
-
-  it("cleans catalog leaks and humanizes raw slugs via normalizeGlanceModelName", () => {
-    expect(normalizeGlanceModelName("claude-fable-5.2-w-tools", "Anthropic")).toBe("Claude Fable 5.2")
-    expect(normalizeGlanceModelName("kimi-k3.1-pro-max-w-tools", "Moonshot AI")).toBe("Kimi K3.1 Pro Max")
-    expect(normalizeGlanceModelName("anthropic/claude-opus-5.5", "Anthropic")).toBe("Claude Opus 5.5")
-    expect(normalizeGlanceModelName("OpenAI: GPT-4 Turbo (free)", "OpenAI")).toBe("GPT-4 Turbo")
-    expect(normalizeGlanceModelName("unknown/mistral-large-4-0", null)).toBe("Mistral Large 4.0")
-    expect(normalizeGlanceModelName("Mistral Large 4 0", "Mistral AI")).toBe("Mistral Large 4.0")
-    expect(normalizeGlanceModelName("Gemma3:12b", "Google")).toBe("Gemma3 12B")
-    expect(normalizeGlanceModelName("DeepSeek V4 Pro 0813", "DeepSeek")).toBe("DeepSeek V4 Pro 0813")
-    expect(normalizeGlanceModelName("Claude Mythos Preview", "Anthropic")).toBe("Claude Mythos Preview")
-  })
-
-  it("disambiguates colliding base-model variants with clean qualifiers while keeping unique models clean", () => {
-    const entries = normalizeGlanceModelEntries([
+describe("benchmark-glance headline and names", () => {
+  it("takes the best entry as leader and the next differently named entry as runner-up", () => {
+    const result = selectGlanceHeadline([
       { model: "Claude Fable 5.2", developer: "Anthropic", score: 0.743, source: "Anthropic" },
       { model: "claude-fable-5.2-w-tools", developer: "Anthropic", score: 0.742, source: "Scale" },
       { model: "kimi-k3.1-pro-max-w-tools", developer: "Moonshot AI", score: 0.7, source: "Moonshot" },
     ])
-
-    expect(entries.map((e) => e.model)).toEqual([
-      "Claude Fable 5.2",
-      "Claude Fable 5.2 (with tools)",
-      "Kimi K3.1 Pro Max",
-    ])
-    expect(entries.map((e) => e.baseKey)).toEqual([
-      "claude-fable-5.2",
-      "claude-fable-5.2",
-      "kimi-k3.1-pro-max",
-    ])
-
-    // Idempotent when called again on already-normalized entries
-    const secondPass = normalizeGlanceModelEntries(entries)
-    expect(secondPass.map((e) => e.model)).toEqual(entries.map((e) => e.model))
-  })
-
-  it("prefers the first distinct base model as headline runner-up when #1 and #2 share the same base model", () => {
-    const rawTop = [
-      { model: "Claude Fable 5.2", developer: "Anthropic", score: 0.743, source: "Anthropic" },
-      { model: "claude-fable-5.2-w-tools", developer: "Anthropic", score: 0.742, source: "Scale" },
-      { model: "kimi-k3.1-pro-max-w-tools", developer: "Moonshot AI", score: 0.7, source: "Moonshot" },
-    ]
-
-    // Works on raw entries directly
-    const fromRaw = selectGlanceHeadline(rawTop)
-    expect(fromRaw.leader?.model).toBe("Claude Fable 5.2")
-    expect(fromRaw.leader?.score).toBe(0.743)
-    expect(fromRaw.runnerUp?.model).toBe("Kimi K3.1 Pro Max")
-    expect(fromRaw.runnerUp?.score).toBe(0.7)
-
-    // Works identically on pre-normalized entries carrying baseKey (from getBenchmarkGlance)
-    const fromNormalized = selectGlanceHeadline(normalizeGlanceModelEntries(rawTop))
-    expect(fromNormalized.leader?.model).toBe("Claude Fable 5.2")
-    expect(fromNormalized.runnerUp?.model).toBe("Kimi K3.1 Pro Max")
-  })
-
-  it("surfaces the qualifier when leader itself is a qualified variant colliding with its base model", () => {
-    const result = selectGlanceHeadline([
-      { model: "claude-fable-5.2-w-tools", developer: "Anthropic", score: 0.743, source: "Scale" },
-      { model: "Claude Fable 5.2", developer: "Anthropic", score: 0.742, source: "Anthropic" },
-      { model: "gpt-5.4", developer: "OpenAI", score: 0.71, source: "OpenAI" },
-    ])
-
-    expect(result.leader?.model).toBe("Claude Fable 5.2 (with tools)")
-    expect(result.runnerUp?.model).toBe("GPT-5.4")
-  })
-
-  it("falls back to disambiguated variant name when every entry shares the leader's base model", () => {
-    const result = selectGlanceHeadline([
-      { model: "Claude Fable 5.2", developer: "Anthropic", score: 0.743, source: "Anthropic" },
-      { model: "claude-fable-5.2-w-tools", developer: "Anthropic", score: 0.742, source: "Scale" },
-    ])
-
+    // A raw name is its own row: the registry has not said it is the same
+    // model as "Claude Fable 5.2", so the headline does not skip it.
     expect(result.leader?.model).toBe("Claude Fable 5.2")
-    expect(result.runnerUp?.model).toBe("Claude Fable 5.2 (with tools)")
+    expect(result.runnerUp?.model).toBe("claude-fable-5.2-w-tools")
     expect(result.runnerUp?.score).toBe(0.742)
   })
 
-  it("omits runner-up rather than repeating an identical normalized name when no qualifier distinguishes them", () => {
-    const result = selectGlanceHeadline([
-      { model: "OpenAI: GPT-5.2 (free)", developer: "OpenAI", score: 0.81, source: "A" },
-      { model: "gpt-5.2", developer: "OpenAI", score: 0.805, source: "B" },
-    ])
-
-    expect(result.leader?.model).toBe("GPT-5.2")
-    expect(result.runnerUp).toBeNull()
+  it("skips an entry carrying the leader's exact name and omits a runner-up when none differs", () => {
+    expect(
+      selectGlanceHeadline([
+        { model: "GPT-5.2", developer: "OpenAI", score: 0.81, source: "A" },
+        { model: "gpt-5.2 ", developer: "OpenAI", score: 0.805, source: "B" },
+        { model: "o3", developer: "OpenAI", score: 0.7, source: "C" },
+      ]).runnerUp?.model,
+    ).toBe("o3")
+    expect(
+      selectGlanceHeadline([
+        { model: "GPT-5.2", developer: "OpenAI", score: 0.81, source: "A" },
+        { model: "GPT-5.2", developer: "OpenAI", score: 0.805, source: "B" },
+      ]).runnerUp,
+    ).toBeNull()
+    expect(selectGlanceHeadline([])).toEqual({ leader: null, runnerUp: null })
   })
 
-  it("handles developer-missing variants of the same base model cleanly", () => {
-    const result = selectGlanceHeadline([
-      { model: "Claude Fable 5.2", developer: "Anthropic", score: 0.743, source: "Anthropic" },
-      { model: "claude-fable-5.2-w-tools", developer: null, score: 0.742, source: "Scale" },
-      { model: "Qwen3.6-35B-A3B_no_thinking", developer: "Alibaba", score: 0.65, source: "Qwen" },
-    ])
-
-    expect(result.leader?.model).toBe("Claude Fable 5.2")
-    expect(result.runnerUp?.model).toBe("Qwen3.6 35B A3B")
-  })
-
-  it("normalizes BenchmarkField points without mutating the source array", () => {
-    const source: FieldPoint[] = [
-      {
-        key: "anthropic/claude-fable-5.2",
-        model: "Claude Fable 5.2",
-        developer: "Anthropic",
-        score: 0.743,
-        rank: 1,
-        date: "2026-09-01",
-        dateKind: "release",
-      },
-      {
-        key: "anthropic/claude-fable-5.2-w-tools",
-        model: "claude-fable-5.2-w-tools",
-        developer: "Anthropic",
-        score: 0.742,
-        rank: 2,
-        date: "2026-09-15",
-        dateKind: "release",
-      },
-      {
-        key: "moonshot/kimi-k3.1-pro-max-w-tools",
-        model: "kimi-k3.1-pro-max-w-tools",
-        developer: "Moonshot AI",
-        score: 0.7,
-        rank: 3,
-        date: "2026-08-10",
-        dateKind: "release",
-      },
-    ]
-
-    const normalized = normalizeGlanceFieldPoints(source)
-    expect(normalized.map((p) => p.model)).toEqual([
-      "Claude Fable 5.2",
-      "Claude Fable 5.2 (with tools)",
-      "Kimi K3.1 Pro Max",
-    ])
-    // Source objects remain untouched
-    expect(source[1].model).toBe("claude-fable-5.2-w-tools")
-    expect(source[2].model).toBe("kimi-k3.1-pro-max-w-tools")
-  })
-
-  it("renders clean hero headline, newest-model tile, and frontier caption in BenchmarkGlanceBand", () => {
+  it("renders the published names in the hero headline, newest-model tile and frontier caption", () => {
     const glance = makeGlance()
     const field = makeField([
       {
@@ -268,43 +140,15 @@ describe("benchmark-glance model name normalization", () => {
     const headlineMatch = html.match(/<h2 class="glance-finding">([\s\S]*?)<\/h2>/)
     expect(headlineMatch).not.toBeNull()
     expect(stripTags(headlineMatch![1])).toBe(
-      "Claude Fable 5.2 leads with 74.3%, ahead of Kimi K3.1 Pro Max (70.0%).",
+      "Claude Fable 5.2 leads with 74.3%, ahead of claude-fable-5.2-w-tools (74.2%).",
     )
-
-    // No raw slugs anywhere in the rendered glance band
-    expect(html).not.toContain("claude-fable-5.2-w-tools")
-    expect(html).not.toContain("kimi-k3.1-pro-max-w-tools")
-    // Newest model tile normalized cleanly
-    expect(html).toContain('title="Claude Fable 5.2"')
-    // Frontier chart "Best:" caption normalized cleanly
+    expect(html).toContain('title="claude-fable-5.2-w-tools"')
     expect(html).toContain("Best: <strong>Claude Fable 5.2</strong>")
+    // No run condition is appended to a name.
+    expect(html).not.toContain("(with tools)")
   })
 
-  it("renders disambiguated variant in BenchmarkGlanceBand when only one base model is present", () => {
-    const glance = makeGlance({
-      top: [
-        { model: "Claude Fable 5.2", developer: "Anthropic", score: 0.743, source: "Anthropic" },
-        { model: "claude-fable-5.2-w-tools", developer: "Anthropic", score: 0.742, source: "Scale" },
-      ],
-    })
-
-    const html = renderToStaticMarkup(
-      createElement(BenchmarkGlanceBand, {
-        benchmarkId: "hle",
-        initialGlance: glance,
-        initialField: null,
-      }),
-    )
-
-    const headlineMatch = html.match(/<h2 class="glance-finding">([\s\S]*?)<\/h2>/)
-    expect(headlineMatch).not.toBeNull()
-    expect(stripTags(headlineMatch![1])).toBe(
-      "Claude Fable 5.2 leads with 74.3%, ahead of Claude Fable 5.2 (with tools) (74.2%).",
-    )
-    expect(html).not.toContain("claude-fable-5.2-w-tools")
-  })
-
-  it("normalizes server payloads from getBenchmarkGlance and getBenchmarkField", async () => {
+  it("passes the published names through getBenchmarkGlance and getBenchmarkField", async () => {
     mockBackend.getBenchmarkIndex.mockResolvedValue({
       entries: [
         {
@@ -419,28 +263,28 @@ describe("benchmark-glance model name normalization", () => {
 
     const glance = await getBenchmarkGlance("hle")
     expect(glance).not.toBeNull()
-    expect(glance!.newestModelName).toBe("Claude Fable 5.2")
+    expect(glance!.newestModelName).toBe("claude-fable-5.2-w-tools")
     expect(glance!.top.map((t) => t.model)).toEqual([
       "Claude Fable 5.2",
-      "Claude Fable 5.2 (with tools)",
-      "Kimi K3.1 Pro Max",
+      "claude-fable-5.2-w-tools",
+      "kimi-k3.1-pro-max-w-tools",
     ])
     expect(glance!.frontier.map((f) => f.model)).toEqual([
-      "o3-mini",
-      "Claude Fable 5.2",
+      "openai/o3-mini",
+      "claude-fable-5.2-w-tools",
       "Claude Fable 5.2",
     ])
-    expect(glance!.recordHolders).toBe(2)
+    // Three different published models held the record.
+    expect(glance!.recordHolders).toBe(3)
 
     const field = await getBenchmarkField("hle")
     expect(field).not.toBeNull()
     expect(field!.points.map((p) => p.model)).toEqual([
       "Claude Fable 5.2",
-      "Claude Fable 5.2 (with tools)",
-      "Kimi K3.1 Pro Max",
+      "claude-fable-5.2-w-tools",
+      "kimi-k3.1-pro-max-w-tools",
     ])
 
-    // Rendering the real server payloads produces the exact expected hero headline
     const html = renderToStaticMarkup(
       createElement(BenchmarkGlanceBand, {
         benchmarkId: "hle",
@@ -451,7 +295,7 @@ describe("benchmark-glance model name normalization", () => {
     const headlineMatch = html.match(/<h2 class="glance-finding">([\s\S]*?)<\/h2>/)
     expect(headlineMatch).not.toBeNull()
     expect(stripTags(headlineMatch![1])).toBe(
-      "Claude Fable 5.2 leads with 74.3%, ahead of Kimi K3.1 Pro Max (70.0%).",
+      "Claude Fable 5.2 leads with 74.3%, ahead of claude-fable-5.2-w-tools (74.2%).",
     )
   })
 })

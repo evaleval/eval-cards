@@ -19,7 +19,6 @@ import {
   type DeveloperListItem,
 } from "@/lib/dashboard-data-client"
 import { isOfficialDeveloper } from "@/lib/known-developers"
-import { groupModelVariants } from "@/lib/model-variant-parser"
 import {
   formatParamRangeLabel,
   PARAM_RANGE_MAX_INDEX,
@@ -108,7 +107,6 @@ export default function ModelsPage() {
   const [developerSortDir, setDeveloperSortDir] = useState<SortDir>("desc")
   const [developerScope, setDeveloperScope] = useState<DevScope>("official")
   const [popularDevelopersOnly, setPopularDevelopersOnly] = useState(true)
-  const [groupVariants, setGroupVariants] = useState(true)
 
   const [searchQuery, setSearchQuery] = useState("")
   const [selectedModelIds, setSelectedModelIds] = useState<string[]>([])
@@ -331,16 +329,6 @@ export default function ModelsPage() {
     popularDevelopersOnly,
   ])
 
-  const groupedEvaluations = useMemo(() => {
-    if (!groupVariants) return null
-    return groupModelVariants(sortedEvaluations, {
-      getModelName: (row) => row.model_name ?? "",
-      getDeveloper: (row) => row.developer ?? null,
-      getModelId: (row) => row.route_id ?? row.id,
-      getPriorityScore: (row) => row.evaluations_count ?? 0,
-    })
-  }, [groupVariants, sortedEvaluations])
-
   const opennessCounts = useMemo(() => {
     const query = deferredSearchQuery.trim().toLowerCase()
     const tally: Partial<Record<ModelOpenness, number>> = {}
@@ -420,7 +408,6 @@ export default function ModelsPage() {
     developerSortDir,
     developerScope,
     popularDevelopersOnly,
-    groupVariants,
     deferredSearchQuery,
     paramPreset,
     minParamStep,
@@ -429,18 +416,10 @@ export default function ModelsPage() {
     openness,
   ])
 
-  const totalCount = groupByDeveloper
-    ? sortedDevelopers.length
-    : groupedEvaluations
-      ? groupedEvaluations.length
-      : sortedEvaluations.length
+  const totalCount = groupByDeveloper ? sortedDevelopers.length : sortedEvaluations.length
   const visibleEvaluations = useMemo(
     () => sortedEvaluations.slice(0, visibleCount),
     [sortedEvaluations, visibleCount],
-  )
-  const visibleGroups = useMemo(
-    () => (groupedEvaluations ? groupedEvaluations.slice(0, visibleCount) : undefined),
-    [groupedEvaluations, visibleCount],
   )
   const visibleDevelopers = useMemo(
     () => sortedDevelopers.slice(0, visibleCount),
@@ -483,8 +462,7 @@ export default function ModelsPage() {
     paramPreset !== "all" ||
     !showUnknownSize ||
     openness.length !== MODEL_OPENNESS_ORDER.length ||
-    !popularDevelopersOnly ||
-    !groupVariants
+    !popularDevelopersOnly
 
   const resetFilters = useCallback(() => {
     setSearchQuery("")
@@ -494,7 +472,6 @@ export default function ModelsPage() {
     setShowUnknownSize(true)
     setOpenness([...MODEL_OPENNESS_ORDER])
     setPopularDevelopersOnly(true)
-    setGroupVariants(true)
     setModelSortBy("released")
     setModelSortDir("desc")
     setDeveloperSortBy("models")
@@ -650,29 +627,8 @@ export default function ModelsPage() {
                 })}
               </div>
 
-              {/* Grouped / Flat variant toggle + Popular / All developers toggle */}
+              {/* Popular / All developers toggle */}
               <div className="inline-flex items-center gap-1.5 ml-auto">
-                <div className="ec-chip-group" role="group" aria-label="Variant grouping">
-                  <button
-                    type="button"
-                    aria-pressed={groupVariants}
-                    className={`ec-chip-btn${groupVariants ? " on" : ""}`}
-                    onClick={() => setGroupVariants(true)}
-                    title="Group run configurations (effort, tools, snapshots) under their base model"
-                  >
-                    Grouped
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={!groupVariants}
-                    className={`ec-chip-btn${!groupVariants ? " on" : ""}`}
-                    onClick={() => setGroupVariants(false)}
-                    title="Show every model configuration as a flat row"
-                  >
-                    Flat
-                  </button>
-                </div>
-
                 <div className="ec-chip-group" role="group" aria-label="Developer filter">
                   <button
                     type="button"
@@ -774,7 +730,6 @@ export default function ModelsPage() {
         ) : (
           <ModelTable
             rows={visibleEvaluations}
-            groups={visibleGroups}
             selectedIds={selectedModelIds}
             onToggleSelect={toggleModelSelection}
             maxCompare={MAX_COMPARE_MODELS}

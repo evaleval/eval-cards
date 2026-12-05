@@ -654,7 +654,7 @@ describe("EvalDetail leaderboard — folded model rows", () => {
     ])
   })
 
-  it("normalizes HLE-style raw `-w-tools` slugs, keeps them distinct from no-tools runs, and surfaces Scaffold: with tools in Additional details without triggering study cautions", () => {
+  it("shows HLE-style `-w-tools` rows under the name the snapshot publishes, as their own rows, with no condition the source did not report", () => {
     const hleRow = (
       overrides: Partial<MergedObservationRow>,
     ): MergedObservationRow => ({
@@ -815,51 +815,34 @@ describe("EvalDetail leaderboard — folded model rows", () => {
       ),
     )
 
-    // Clean normalized display names appear for every HLE example
-    for (const cleanName of [
+    // Every row shows its published name; a raw `-w-tools` name is not turned
+    // into the registry name of another model.
+    for (const name of [
       "Claude Fable 5.2",
-      "Kimi K3.1 Pro Max",
-      "Claude Opus 5.5",
-      "Claude Fable 5.1",
-      "Claude Opus 5",
-      "Claude Mythos 5",
-      "Claude Sonnet 5.5",
+      "claude-fable-5.2-w-tools",
+      "kimi-k3.1-pro-max-w-tools",
+      "claude-opus-5.5-w-tools",
       "Claude Mythos Preview",
       "DeepSeek V4 Pro 0813",
       "GPT-6.2 Astra",
     ]) {
-      expect(html, `expected normalized name ${cleanName}`).toContain(`>${cleanName}<`)
+      expect(html, `expected published name ${name}`).toContain(`>${name}<`)
     }
+    // One model's name per row: the name appears exactly as often as any other
+    // single model's (desktop and mobile layouts each render it once).
+    expect((html.match(/>Claude Fable 5\.2</g) ?? []).length).toBe((html.match(/>GPT-6\.2 Astra</g) ?? []).length)
 
-    // Raw hyphenated `-w-tools` slugs never leak into visible link labels
-    for (const rawSlug of [
-      "claude-fable-5.2-w-tools",
-      "kimi-k3.1-pro-max-w-tools",
-      "claude-opus-5.5-w-tools",
-      "claude-fable-5.1-w-tools",
-      "claude-opus-5-w-tools",
-      "claude-mythos-5-w-tools",
-      "claude-sonnet-5.5-w-tools",
-    ]) {
-      expect(html, `raw slug ${rawSlug} must not appear as visible display text`).not.toContain(`>${rawSlug}<`)
-    }
-
-    // Scientific honesty: `-w-tools` run and no-tools run stay distinct rows (both render on desktop)
+    // The `-w-tools` run and the no-tools run stay distinct rows
     expect(html.match(/id="row-anthropic%2Fclaude-fable-5\.2-w-tools"/g) ?? []).toHaveLength(1)
     expect(html.match(/id="row-anthropic%2Fclaude-fable-5\.2"/g) ?? []).toHaveLength(1)
 
-    // Stripped scaffold qualifier surfaces in the Additional details column
-    expect(html).toContain("data-additional-details-header")
-    expect(html).toContain(">Additional details<")
-    expect(html).toContain("Scaffold:")
-    expect(html).toContain("with tools")
-
-    // Slug-parsed scaffold does NOT falsely fire the study-specific inference-budget banner
+    // No source reported a scaffold, so no Scaffold column or value is invented
+    expect(html).not.toContain("Scaffold:")
+    expect(html).not.toContain("with tools")
     expect(html).not.toContain("Study-specific protocol.")
 
-    // Tradeoff scatter chart labels & dataset also receive clean normalized names
-    expect(formatFrontierLabel("claude-fable-5.2-w-tools", "Anthropic")).toBe("Claude Fable 5.2")
-    expect(formatFrontierLabel("kimi-k3.1-pro-max-w-tools", "Moonshot AI")).toBe("Kimi K3.1 Pro Max")
+    // Tradeoff chart labels keep the published name too
+    expect(formatFrontierLabel("gpt-oss-120b-w-tools", "OpenAI")).toBe("gpt-oss-120b-w-tools")
     const ds = buildTradeoffDataset(adapted, {
       meta: {
         modelMeta: {
@@ -882,9 +865,7 @@ describe("EvalDetail leaderboard — folded model rows", () => {
       requestedX: "params",
     })
     const plottedNames = ds.points.map((p) => p.modelName)
-    expect(plottedNames).toContain("Claude Fable 5.2")
-    expect(plottedNames).toContain("Kimi K3.1 Pro Max")
-    expect(plottedNames).not.toContain("claude-fable-5.2-w-tools")
-    expect(plottedNames).not.toContain("kimi-k3.1-pro-max-w-tools")
+    expect(plottedNames).toContain("claude-fable-5.2-w-tools")
+    expect(plottedNames).toContain("kimi-k3.1-pro-max-w-tools")
   })
 })

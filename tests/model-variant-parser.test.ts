@@ -2,10 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import {
   formatNormalizedLeaderboardName,
-  groupModelVariants,
   isRawModelSlug,
-  mergeProtocolConditionFields,
-  normalizeLeaderboardModelRows,
   parseModelVariant,
 } from "@/lib/model-variant-parser"
 
@@ -447,50 +444,7 @@ describe("parseModelVariant — inference, scaffold, effort, snapshot, precision
   })
 })
 
-describe("groupModelVariants", () => {
-  it("groups variant overlays under their canonical base model and merges aliased developers", () => {
-    interface Row {
-      id: string
-      name: string
-      developer: string
-      evals: number
-    }
-
-    const rows: Row[] = [
-      { id: "x-ai/grok-4-fast-2025-09-28", name: "grok-4-fast-2025-09-28", developer: "x-ai", evals: 255 },
-      { id: "xai/grok-4-fast", name: "Grok 4 Fast", developer: "xAI", evals: 120 },
-      { id: "google-deepmind/gemini-3-flash-thinking", name: "gemini-3-flash-thinking", developer: "Google DeepMind", evals: 90 },
-      { id: "google/gemini-3-flash", name: "Gemini 3 Flash", developer: "Google", evals: 210 },
-      { id: "google/gemini-3-flash-minimal", name: "gemini-3-flash_thinking-minimal", developer: "Google", evals: 45 },
-      { id: "mistral/mistral-medium-3.5", name: "Mistral Medium 3.5", developer: "Mistral AI", evals: 80 },
-    ]
-
-    const groups = groupModelVariants(rows, {
-      getModelName: (r) => r.name,
-      getDeveloper: (r) => r.developer,
-      getModelId: (r) => r.id,
-      getPriorityScore: (r) => r.evals,
-    })
-
-    expect(groups).toHaveLength(3)
-
-    const grokGroup = groups.find((g) => g.baseModelKey === "grok-4-fast")!
-    expect(grokGroup.developer).toBe("xAI")
-    expect(grokGroup.primary.id).toBe("xai/grok-4-fast")
-    expect(grokGroup.hasVariants).toBe(true)
-    expect(grokGroup.variants).toHaveLength(1)
-    expect(grokGroup.variants[0].parsed.modifiers.snapshot).toBe("2025-09-28")
-
-    const geminiGroup = groups.find((g) => g.baseModelKey === "gemini-3-flash")!
-    expect(geminiGroup.developer).toBe("Google")
-    expect(geminiGroup.primary.id).toBe("google/gemini-3-flash")
-    expect(geminiGroup.variants).toHaveLength(2)
-
-    const mistralGroup = groups.find((g) => g.baseModelKey === "mistral-medium-3.5")!
-    expect(mistralGroup.hasVariants).toBe(false)
-    expect(mistralGroup.variants).toHaveLength(0)
-  })
-
+describe("parseModelVariant — parenthesized blocks", () => {
   it("does not leak modifiers from partially-matched non-modifier parenthesized blocks like (32K context)", () => {
     const ctx = parseModelVariant("Llama 3.1 8B (32K context)")
     expect(ctx.modifiers.budget).toBeUndefined()
@@ -505,83 +459,8 @@ describe("groupModelVariants", () => {
   })
 })
 
-describe("normalizeLeaderboardModelRows & leaderboard display helpers", () => {
-  it("normalizes all HLE raw slug examples, inherits curated sibling names, and preserves already-clean display names untouched", () => {
-    const hleRows = [
-      { id: "anthropic/claude-fable-5.2-w-tools", name: "claude-fable-5.2-w-tools", developer: "Anthropic" },
-      { id: "anthropic/claude-fable-5.2", name: "Claude Fable 5.2", developer: "Anthropic" },
-      { id: "moonshot/kimi-k3.1-pro-max-w-tools", name: "kimi-k3.1-pro-max-w-tools", developer: "Moonshot AI" },
-      { id: "anthropic/claude-opus-5.5-w-tools", name: "claude-opus-5.5-w-tools", developer: "Anthropic" },
-      { id: "anthropic/claude-fable-5.1-w-tools", name: "claude-fable-5.1-w-tools", developer: "Anthropic" },
-      { id: "anthropic/claude-mythos-preview", name: "Claude Mythos Preview", developer: "Anthropic" },
-      { id: "anthropic/claude-opus-5-w-tools", name: "claude-opus-5-w-tools", developer: "Anthropic" },
-      { id: "anthropic/claude-mythos-5-w-tools", name: "claude-mythos-5-w-tools", developer: "Anthropic" },
-      { id: "anthropic/claude-sonnet-5.5-w-tools", name: "claude-sonnet-5.5-w-tools", developer: "Anthropic" },
-      { id: "anthropic/claude-fable-5.1", name: "Claude Fable 5.1", developer: "Anthropic" },
-      { id: "anthropic/claude-opus-5.5", name: "Claude Opus 5.5", developer: "Anthropic" },
-      { id: "google/gemini-4-carbon", name: "Gemini 4 Carbon", developer: "Google" },
-      { id: "deepseek/deepseek-v4-pro-0813", name: "DeepSeek V4 Pro 0813", developer: "DeepSeek" },
-      { id: "anthropic/claude-opus-5", name: "Claude Opus 5", developer: "Anthropic" },
-      { id: "openai/gpt-6.2-astra", name: "GPT-6.2 Astra", developer: "OpenAI" },
-    ]
-
-    const normalized = normalizeLeaderboardModelRows(hleRows, {
-      getModelName: (r) => r.name,
-      getDeveloper: (r) => r.developer,
-      getModelId: (r) => r.id,
-    })
-
-    expect(normalized.map((n) => n.displayName)).toEqual([
-      "Claude Fable 5.2",
-      "Claude Fable 5.2",
-      "Kimi K3.1 Pro Max",
-      "Claude Opus 5.5",
-      "Claude Fable 5.1",
-      "Claude Mythos Preview",
-      "Claude Opus 5",
-      "Claude Mythos 5",
-      "Claude Sonnet 5.5",
-      "Claude Fable 5.1",
-      "Claude Opus 5.5",
-      "Gemini 4 Carbon",
-      "DeepSeek V4 Pro 0813",
-      "Claude Opus 5",
-      "GPT-6.2 Astra",
-    ])
-
-    // All 7 `-w-tools` rows surface `scaffold: "with tools"` in protocol metadata
-    for (const idx of [0, 2, 3, 4, 6, 7, 8]) {
-      expect(normalized[idx].inferredProtocolFields).toEqual({ scaffold: "with tools" })
-      expect(normalized[idx].inferredProtocolCondition).toBe('{"scaffold":"with tools"}')
-      expect(normalized[idx].wasNormalized).toBe(true)
-    }
-
-    // Already-clean display names (including snapshot/stage tokens like `0813` and `Preview`) stay untouched
-    for (const idx of [1, 5, 9, 10, 11, 12, 13, 14]) {
-      expect(normalized[idx].inferredProtocolFields).toBeNull()
-      expect(normalized[idx].inferredProtocolCondition).toBeNull()
-      expect(normalized[idx].wasNormalized).toBe(false)
-    }
-  })
-
-  it("inherits exact curated sibling display name even when casing or punctuation differs from generic humanization", () => {
-    const rows = [
-      { name: "deepseek-v4-pro-0813-w-tools", developer: "DeepSeek" },
-      { name: "DeepSeek V4 Pro 0813", developer: "DeepSeek" },
-      { name: "minimax-m2.5-w-tools", developer: "MiniMax" },
-      { name: "MiniMax M2.5", developer: "MiniMax" },
-    ]
-    const out = normalizeLeaderboardModelRows(rows, {
-      getModelName: (r) => r.name,
-      getDeveloper: (r) => r.developer,
-    })
-    expect(out[0].displayName).toBe("DeepSeek V4 Pro 0813")
-    expect(out[0].inferredProtocolFields).toEqual({ scaffold: "with tools" })
-    expect(out[2].displayName).toBe("MiniMax M2.5")
-    expect(out[2].inferredProtocolFields).toEqual({ scaffold: "with tools" })
-  })
-
-  it("extracts scaffold, effort, thinking, budget, and precision qualifiers and humanizes model families cleanly", () => {
+describe("formatNormalizedLeaderboardName (OG images) and isRawModelSlug", () => {
+  it("formats a single raw name for an OG image without the run-condition tail", () => {
     const cases: Array<{
       raw: string
       expectedName: string
@@ -612,15 +491,7 @@ describe("normalizeLeaderboardModelRows & leaderboard display helpers", () => {
       { raw: "o4-mini", expectedName: "o4-mini", expectedFields: null },
     ]
 
-    const normalized = normalizeLeaderboardModelRows(cases, {
-      getModelName: (c) => c.raw,
-    })
-
-    cases.forEach((c, idx) => {
-      expect(normalized[idx].displayName, `displayName for ${c.raw}`).toBe(c.expectedName)
-      expect(normalized[idx].inferredProtocolFields, `protocol fields for ${c.raw}`).toEqual(
-        c.expectedFields,
-      )
+    cases.forEach((c) => {
       expect(formatNormalizedLeaderboardName(c.raw), `standalone format for ${c.raw}`).toBe(
         c.expectedName,
       )
@@ -638,27 +509,5 @@ describe("normalizeLeaderboardModelRows & leaderboard display helpers", () => {
     expect(isRawModelSlug("GPT-6.2 Astra")).toBe(false)
     expect(isRawModelSlug("Claude Mythos Preview")).toBe(false)
     expect(isRawModelSlug("Llama-3.3-70B-Instruct")).toBe(false)
-  })
-
-  it("merges slug-inferred protocol fields without overwriting source-provided values", () => {
-    expect(
-      mergeProtocolConditionFields(null, '{"scaffold":"with tools"}'),
-    ).toBe('{"scaffold":"with tools"}')
-
-    // Adds missing scaffold while preserving source-reported reasoning_effort
-    expect(
-      mergeProtocolConditionFields(
-        '{"reasoning_effort":"xhigh"}',
-        '{"reasoning_effort":"high","scaffold":"with tools"}',
-      ),
-    ).toBe('{"reasoning_effort":"xhigh","scaffold":"with tools"}')
-
-    // Never overwrites source-reported scaffold
-    expect(
-      mergeProtocolConditionFields(
-        '{"scaffold":"ReAct"}',
-        '{"scaffold":"with tools"}',
-      ),
-    ).toBe('{"scaffold":"ReAct"}')
   })
 })

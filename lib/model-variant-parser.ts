@@ -1,9 +1,10 @@
 // Pure, deterministic parser separating canonical base model identity from
 // inference/scaffold/thinking/effort/budget/snapshot/precision overlays.
 //
-// Neutral module (no `server-only`) so both server loaders and client tables
-// (`/models`, `/evals/[id]`) can parse and group model variants consistently
-// without changing or breaking any existing `/models/<route_id>` URL.
+// Neutral module (no `server-only`). Leaderboards, the glance band and
+// `/models` show model names and run conditions as the snapshot publishes
+// them and do not use this parser; its remaining callers are the OG images
+// and the model-page bar grid's peer de-duplication.
 
 import {
   KNOWN_DEVELOPER_NAMES,
@@ -44,30 +45,6 @@ export interface ParsedModelVariant {
   modifiers: ModelVariantModifiers
   /** True when at least one variant modifier was extracted. */
   isVariant: boolean
-}
-
-export interface ModelVariantGroup<T> {
-  groupKey: string
-  baseModelKey: string
-  baseDisplayName: string
-  developer: string | null
-  primary: T
-  primaryParsed: ParsedModelVariant
-  items: Array<{ item: T; parsed: ParsedModelVariant }>
-  variants: Array<{ item: T; parsed: ParsedModelVariant }>
-  hasVariants: boolean
-}
-
-export interface GroupModelVariantsOptions<T> {
-  getModelName: (item: T) => string
-  getDeveloper?: (item: T) => string | null | undefined
-  getModelId?: (item: T) => string | null | undefined
-  /** Optional priority score for choosing the primary row (higher wins). */
-  getPriorityScore?: (item: T) => number
-  /** When true (default), scope groups by normalized developer so unrelated orgs never collide. */
-  scopeByDeveloper?: boolean
-  /** When true (default), prefer a non-variant base row as primary over variant rows. */
-  preferBaseAsPrimary?: boolean
 }
 
 // ---------------------------------------------------------------------------
@@ -902,132 +879,8 @@ export function parseModelVariant(
 }
 
 // ---------------------------------------------------------------------------
-// Variant grouping helper for `/models` and `/evals/[id]` tables
+// Single-name formatting for OG images
 // ---------------------------------------------------------------------------
-
-function modifierCount(m: ModelVariantModifiers): number {
-  let count = 0
-  if (m.scaffold) count++
-  if (m.thinking) count++
-  if (m.effort) count++
-  if (m.budget) count++
-  if (m.snapshot) count++
-  if (m.precision) count++
-  return count
-}
-
-/**
- * Group model rows by canonical base model identity while keeping every row's
- * original data and route intact.
- *
- * Developers are normalized via `normalizeDeveloperName` so aliases like
- * `Google`/`Google DeepMind` and `xAI`/`x-ai`/`spacexai` group together.
- */
-export function groupModelVariants<T>(
-  items: readonly T[],
-  options: GroupModelVariantsOptions<T>,
-): ModelVariantGroup<T>[] {
-  const {
-    getModelName,
-    getDeveloper,
-    getModelId,
-    getPriorityScore,
-    scopeByDeveloper = true,
-    preferBaseAsPrimary = true,
-  } = options
-
-  interface Bucket {
-    groupKey: string
-    baseModelKey: string
-    developer: string | null
-    entries: Array<{ item: T; parsed: ParsedModelVariant; index: number }>
-  }
-
-  const buckets = new Map<string, Bucket>()
-
-  items.forEach((item, index) => {
-    const rawName = getModelName(item)
-    const rawDev = getDeveloper?.(item)?.trim() ?? null
-    const canonicalDev =
-      rawDev && rawDev.toLowerCase() !== "unknown"
-        ? normalizeDeveloperName(rawDev)
-        : null
-    const modelId = getModelId?.(item) ?? null
-    const parsed = parseModelVariant(rawName, canonicalDev ?? rawDev, modelId)
-
-    const fallbackKey = (modelId || rawName || String(index)).toLowerCase()
-    const baseKey = parsed.baseModelKey || fallbackKey
-    const groupKey =
-      scopeByDeveloper && canonicalDev
-        ? `${canonicalDev.toLowerCase()}::${baseKey}`
-        : baseKey
-
-    let bucket = buckets.get(groupKey)
-    if (!bucket) {
-      bucket = {
-        groupKey,
-        baseModelKey: baseKey,
-        developer: canonicalDev,
-        entries: [],
-      }
-      buckets.set(groupKey, bucket)
-    } else if (!bucket.developer && canonicalDev) {
-      bucket.developer = canonicalDev
-    }
-
-    bucket.entries.push({ item, parsed, index })
-  })
-
-  const groups: ModelVariantGroup<T>[] = []
-  for (const bucket of buckets.values()) {
-    const sorted = [...bucket.entries].sort((a, b) => {
-      if (preferBaseAsPrimary && a.parsed.isVariant !== b.parsed.isVariant) {
-        return a.parsed.isVariant ? 1 : -1
-      }
-      if (getPriorityScore) {
-        const diff = getPriorityScore(b.item) - getPriorityScore(a.item)
-        if (diff !== 0) return diff
-      }
-      const modDiff = modifierCount(a.parsed.modifiers) - modifierCount(b.parsed.modifiers)
-      if (modDiff !== 0) return modDiff
-      return a.index - b.index
-    })
-
-    const [primaryEntry, ...variantEntries] = sorted
-    groups.push({
-      groupKey: bucket.groupKey,
-      baseModelKey: bucket.baseModelKey,
-      baseDisplayName: primaryEntry.parsed.baseDisplayName,
-      developer: bucket.developer,
-      primary: primaryEntry.item,
-      primaryParsed: primaryEntry.parsed,
-      items: sorted.map(({ item, parsed }) => ({ item, parsed })),
-      variants: variantEntries.map(({ item, parsed }) => ({ item, parsed })),
-      hasVariants: sorted.length > 1,
-    })
-  }
-
-  return groups
-}
-
-// ---------------------------------------------------------------------------
-// Leaderboard model-name normalization & protocol metadata extraction
-// ---------------------------------------------------------------------------
-
-export interface NormalizedLeaderboardRowInfo {
-  /** Clean canonical display name (curated sibling match > humanized slug > prefix-stripped clean name). */
-  displayName: string
-  /** True when `displayName` differs from the raw input name. */
-  wasNormalized: boolean
-  /** Parsed variant identity and extracted modifiers. */
-  parsed: ParsedModelVariant
-  /** Operational/protocol fields inferred from stripped model-slug qualifiers, or null when none. */
-  inferredProtocolFields: Record<string, string | number> | null
-  /** Canonical sorted-key JSON of `inferredProtocolFields`, or null when none. */
-  inferredProtocolCondition: string | null
-  /** Sorted keys present in `inferredProtocolFields`. */
-  inferredProtocolKeys: string[]
-}
 
 /**
  * True when `name` looks like an unnormalized raw model slug rather than a
@@ -1074,84 +927,6 @@ export function hasProtocolModifiers(modifiers: ModelVariantModifiers): boolean 
   )
 }
 
-function parseBudgetTokens(budget: string | undefined): number | null {
-  if (!budget) return null
-  const match = budget.trim().match(/^(\d+(?:\.\d+)?)\s*k$/i)
-  if (!match) return null
-  const tokens = Math.round(Number.parseFloat(match[1]) * 1000)
-  return Number.isFinite(tokens) && tokens > 0 ? tokens : null
-}
-
-/**
- * Convert parsed runtime/scaffold/effort/thinking/precision modifiers into
- * canonical `protocol_condition` key-value fields.
- */
-export function modifiersToProtocolFields(
-  modifiers: ModelVariantModifiers,
-): Record<string, string | number> | null {
-  const fields: Record<string, string | number> = {}
-  if (modifiers.scaffold) fields.scaffold = modifiers.scaffold
-  if (modifiers.effort) fields.reasoning_effort = modifiers.effort
-  if (modifiers.thinking) fields.thinking = modifiers.thinking
-  const budgetTokens = parseBudgetTokens(modifiers.budget)
-  if (budgetTokens != null) fields.reasoning_tokens = budgetTokens
-  if (modifiers.precision) fields.precision = modifiers.precision
-  return Object.keys(fields).length > 0 ? fields : null
-}
-
-function serializeSortedProtocolFields(fields: Record<string, unknown>): string {
-  const sorted: Record<string, unknown> = {}
-  for (const key of Object.keys(fields).sort()) {
-    sorted[key] = fields[key]
-  }
-  return JSON.stringify(sorted)
-}
-
-/**
- * Merge source-reported `protocol_condition` JSON with slug-inferred protocol
- * fields without ever overwriting a non-null key already set by the source.
- */
-export function mergeProtocolConditionFields(
-  sourceCondition: string | null | undefined,
-  inferredCondition: string | null | undefined,
-): string | null {
-  if (!inferredCondition) return sourceCondition ?? null
-  let inferred: Record<string, unknown> | null = null
-  try {
-    const parsed = JSON.parse(inferredCondition)
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      inferred = parsed as Record<string, unknown>
-    }
-  } catch {
-    return sourceCondition ?? null
-  }
-  if (!inferred || Object.keys(inferred).length === 0) return sourceCondition ?? null
-
-  if (!sourceCondition) return serializeSortedProtocolFields(inferred)
-
-  let source: Record<string, unknown> | null = null
-  try {
-    const parsed = JSON.parse(sourceCondition)
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      source = parsed as Record<string, unknown>
-    }
-  } catch {
-    source = null
-  }
-  if (!source) return serializeSortedProtocolFields(inferred)
-
-  const merged: Record<string, unknown> = { ...source }
-  let changed = false
-  for (const [key, value] of Object.entries(inferred)) {
-    if (value == null) continue
-    if (merged[key] == null || merged[key] === "") {
-      merged[key] = value
-      changed = true
-    }
-  }
-  return changed ? serializeSortedProtocolFields(merged) : sourceCondition
-}
-
 function formatSnapshotForDisplay(snapshot: string): string {
   return snapshot
     .split(/\s*,\s*/)
@@ -1169,13 +944,6 @@ function formatSnapshotForDisplay(snapshot: string): string {
     })
     .filter(Boolean)
     .join(" ")
-}
-
-function canonicalDevKey(developer?: string | null): string | null {
-  const raw = developer?.trim()
-  if (!raw || raw.toLowerCase() === "unknown") return null
-  const norm = normalizeDeveloperName(raw)
-  return (norm || raw).toLowerCase()
 }
 
 /**
@@ -1207,149 +975,4 @@ export function formatNormalizedLeaderboardName(
     }
   }
   return base
-}
-
-/**
- * Normalize model display names and extract protocol metadata across a whole
- * benchmark leaderboard:
- *
- * 1. Already-clean display names (`DeepSeek V4 Pro 0813`, `GPT-6.2 Astra`,
- *    `Claude Mythos Preview`, `Claude Fable 5.2`) are left completely untouched
- *    (beyond stripping baked `<Developer>: ` prefixes).
- * 2. Raw slugs and runtime-qualified variants (`claude-fable-5.2-w-tools`,
- *    `kimi-k3.1-pro-max-w-tools`, `claude-opus-5.5-w-tools`, etc.) first inherit
- *    the exact curated display name of any matching clean sibling row on the
- *    leaderboard (by normalized base key), and otherwise humanize cleanly.
- * 3. Stripped runtime qualifiers (`scaffold`, `effort`, `thinking`, `budget`,
- *    `precision`) are surfaced in `inferredProtocolFields` /
- *    `inferredProtocolCondition` so `-w-tools` and no-tools runs stay
- *    scientifically distinct and transparent.
- */
-export function normalizeLeaderboardModelRows<T>(
-  items: readonly T[],
-  options: {
-    getModelName: (item: T) => string
-    getDeveloper?: (item: T) => string | null | undefined
-    getModelId?: (item: T) => string | null | undefined
-  },
-): NormalizedLeaderboardRowInfo[] {
-  const { getModelName, getDeveloper, getModelId } = options
-
-  interface PreParsed {
-    rawName: string
-    stripped: string
-    devKey: string | null
-    parsed: ParsedModelVariant
-    rawSlug: boolean
-    hasProto: boolean
-  }
-
-  const preParsed: PreParsed[] = items.map((item) => {
-    const rawName = (getModelName(item) || "").trim()
-    const developer = getDeveloper?.(item) ?? null
-    const modelId = getModelId?.(item) ?? null
-    const stripped = stripDeveloperPrefix(rawName, developer)
-    const parsed = parseModelVariant(rawName, developer, modelId)
-    const rawSlug = isRawModelSlug(stripped)
-    const hasProto = hasProtocolModifiers(parsed.modifiers)
-    return {
-      rawName,
-      stripped,
-      devKey: canonicalDevKey(developer),
-      parsed,
-      rawSlug,
-      hasProto,
-    }
-  })
-
-  // Pass 1: Index curated clean display names from sibling rows on this leaderboard.
-  const curatedBaseScoped = new Map<string, string>()
-  const curatedBaseUnscoped = new Map<string, string>()
-  const curatedSnapScoped = new Map<string, string>()
-  const curatedSnapUnscoped = new Map<string, string>()
-
-  for (const entry of preParsed) {
-    if (entry.rawSlug || entry.hasProto || !entry.stripped) continue
-    const baseKey = entry.parsed.baseModelKey
-    if (!baseKey) continue
-
-    const snap = entry.parsed.modifiers.snapshot?.toLowerCase() ?? null
-    if (snap) {
-      const snapKey = `${baseKey}::snap=${snap}`
-      if (entry.devKey && !curatedSnapScoped.has(`${entry.devKey}::${snapKey}`)) {
-        curatedSnapScoped.set(`${entry.devKey}::${snapKey}`, entry.stripped)
-      }
-      if (!curatedSnapUnscoped.has(snapKey)) {
-        curatedSnapUnscoped.set(snapKey, entry.stripped)
-      }
-    } else {
-      if (entry.devKey && !curatedBaseScoped.has(`${entry.devKey}::${baseKey}`)) {
-        curatedBaseScoped.set(`${entry.devKey}::${baseKey}`, entry.stripped)
-      }
-      if (!curatedBaseUnscoped.has(baseKey)) {
-        curatedBaseUnscoped.set(baseKey, entry.stripped)
-      }
-    }
-  }
-
-  // Pass 2: Resolve canonical display names and inferred protocol metadata.
-  return preParsed.map((entry) => {
-    if (!entry.rawSlug && !entry.hasProto) {
-      return {
-        displayName: entry.stripped || entry.rawName,
-        wasNormalized: Boolean(entry.stripped && entry.stripped !== entry.rawName),
-        parsed: entry.parsed,
-        inferredProtocolFields: null,
-        inferredProtocolCondition: null,
-        inferredProtocolKeys: [],
-      }
-    }
-
-    const baseKey = entry.parsed.baseModelKey
-    const snap = entry.parsed.modifiers.snapshot?.toLowerCase() ?? null
-    let displayName: string | undefined
-
-    if (baseKey) {
-      if (snap) {
-        const snapKey = `${baseKey}::snap=${snap}`
-        displayName =
-          (entry.devKey ? curatedSnapScoped.get(`${entry.devKey}::${snapKey}`) : undefined) ??
-          curatedSnapUnscoped.get(snapKey)
-      } else {
-        displayName =
-          (entry.devKey ? curatedBaseScoped.get(`${entry.devKey}::${baseKey}`) : undefined) ??
-          curatedBaseUnscoped.get(baseKey)
-      }
-    }
-
-    if (!displayName) {
-      const base = entry.parsed.baseDisplayName || entry.stripped || entry.rawName
-      if (entry.parsed.modifiers.snapshot) {
-        const formattedSnap = formatSnapshotForDisplay(entry.parsed.modifiers.snapshot)
-        displayName =
-          formattedSnap && !base.toLowerCase().includes(formattedSnap.toLowerCase())
-            ? `${base} ${formattedSnap}`
-            : base
-      } else {
-        displayName = base
-      }
-    }
-
-    const inferredProtocolFields = modifiersToProtocolFields(entry.parsed.modifiers)
-    const inferredProtocolKeys = inferredProtocolFields
-      ? Object.keys(inferredProtocolFields).sort()
-      : []
-    const inferredProtocolCondition = inferredProtocolFields
-      ? serializeSortedProtocolFields(inferredProtocolFields)
-      : null
-
-    return {
-      displayName,
-      wasNormalized: displayName !== entry.rawName,
-      parsed: entry.parsed,
-      inferredProtocolFields,
-      inferredProtocolCondition,
-      inferredProtocolKeys,
-    }
-  })
 }
