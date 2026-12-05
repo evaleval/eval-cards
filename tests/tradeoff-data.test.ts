@@ -375,6 +375,30 @@ describe("X-axis cascade and buildTradeoffDataset", () => {
     expect(bySource["Tau-Bench"]).toBeGreaterThan(0)
     expect(bySource["Other Lab"]).toBeNull()
   })
+
+  it("draws a 0-100 source's SE on the 0-1 value the leaderboard row shows", () => {
+    const base = makeSummary()
+    const row = { ...base.leaderboard_rows![0], values: { "pass-at-1": 0.84, "pass-pow-4": 0.6 } }
+    const ds = buildTradeoffDataset(
+      makeSummary({
+        leaderboard_rows: [row],
+        model_results: [
+          {
+            model_info: row.model_info,
+            model_route_id: row.model_route_id,
+            score: 84,
+            score_details: { score: 84, standard_error: 2 },
+            evaluation_timestamp: row.evaluation_timestamp,
+            source_metadata: row.source_metadata,
+            source_data: row.source_data,
+          },
+        ] as BenchmarkEvalSummary["model_results"],
+      }),
+      { requestedX: "date" },
+    )
+    expect(ds.points[0].y).toBeCloseTo(0.84)
+    expect(ds.points[0].ySe).toBeCloseTo(0.02)
+  })
 })
 
 describe("Iso-cost frontier and reproducibility slice builders", () => {

@@ -819,8 +819,9 @@ function extractUnifiedRows(
   const lbRows = summary.leaderboard_rows ?? []
 
   // Build SE lookup from model_results, keyed by observation so a row only
-  // gets the SE of its own source's run.
-  const seByObservation = new Map<string, number>()
+  // gets the SE of its own source's run. The SE is in the unit of that
+  // result's score, kept beside it so it can follow the row's value.
+  const seByObservation = new Map<string, { se: number; score: number | null }>()
   const headlineModelResults = (summary.model_results ?? []).filter(isHeadlineResult)
   for (const r of headlineModelResults) {
     const modelKey = r.model_route_id ?? r.model_info?.id ?? r.model_info?.name ?? ""
@@ -828,7 +829,8 @@ function extractUnifiedRows(
     const key = observationKey(modelKey, r)
     const se = extractStandardError(r)
     if (se !== null && !seByObservation.has(key)) {
-      seByObservation.set(key, se)
+      const score = r.score_details?.score ?? r.score
+      seByObservation.set(key, { se, score: typeof score === "number" && Number.isFinite(score) ? score : null })
     }
   }
 
@@ -839,10 +841,19 @@ function extractUnifiedRows(
       const modelId = r.model_route_id ?? r.model_info?.id ?? r.model_info?.name ?? ""
       const extraMeta = lookupMetaForModel(modelId, meta?.modelMeta)
       const seMap: Record<string, number | null> = {}
-      const primarySe =
+      const own =
         seByObservation.get(observationKey(modelId, r)) ??
         seByObservation.get(observationKey(decodeSafe(modelId), r)) ??
         null
+      // The leaderboard row may carry the score converted to the metric's
+      // scale (a 0-100 source shown as 0-1); the SE converts with it.
+      const shown = primaryKey ? r.values?.[primaryKey] : undefined
+      const primarySe =
+        own === null
+          ? null
+          : own.score && typeof shown === "number" && Number.isFinite(shown)
+            ? own.se * Math.abs(shown / own.score)
+            : own.se
       if (primaryKey && primarySe !== null) seMap[primaryKey] = primarySe
       return {
         modelId,
