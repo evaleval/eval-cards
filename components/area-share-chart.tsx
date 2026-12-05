@@ -170,7 +170,7 @@ export function AreaShareChart({
             <span className="area-share-corpus-title">Corpus share by capability area</span>
             {corpusTotal > 0 && (
               <span className="area-share-corpus-sub">
-                {corpusTotal.toLocaleString("en-US")} benchmarks · click an area to browse
+                {corpusTotal.toLocaleString("en-US")} benchmarks with results · click an area to browse
               </span>
             )}
           </div>
