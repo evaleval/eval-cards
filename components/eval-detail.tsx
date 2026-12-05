@@ -2837,13 +2837,26 @@ export function EvalDetail({
 
   const hasGlanceBand = Boolean(!summary.is_slice && summary.benchmark_id)
 
+  const singleMetricEmbedParam = (() => {
+    if (!metricBarOverride?.value) return null
+    const activeItem = metricBarOverride.items.find(
+      (item) => item.key === metricBarOverride.value,
+    )
+    if (activeItem?.isDefault) return null
+    return metricBarOverride.value
+  })()
+
   const evalChartEmbedVariants = useMemo<EmbedVariant[]>(() => {
     const metricsCount = Math.max(
       1,
       summary.metrics_count ?? summary.leaderboard_metrics?.length ?? 1,
     )
     const activeSourceSlug = sourceSelection.length === 1 ? sourceSelection[0] : null
-    const activeMetricParam = isNonPrimaryRootMetric ? (activeRootMetric?.column_key ?? null) : null
+    const activeMetricParam = metricBarOverride
+      ? singleMetricEmbedParam
+      : isNonPrimaryRootMetric
+        ? (activeRootMetric?.column_key ?? null)
+        : null
     const activeSliceParam = splitConfig?.label === "Slice" ? splitConfig.activeId : null
     const base = buildEvalChartEmbedVariants(summary.evaluation_id, {
       metricsCount,
@@ -2881,6 +2894,8 @@ export function EvalDetail({
     summary.metrics_count,
     summary.leaderboard_metrics?.length,
     sourceSelection,
+    metricBarOverride,
+    singleMetricEmbedParam,
     isNonPrimaryRootMetric,
     activeRootMetric?.column_key,
     splitConfig?.label,
@@ -3738,14 +3753,6 @@ export function EvalDetail({
           )}
 
           {(() => {
-            const singleMetricEmbedParam = (() => {
-              if (!metricBarOverride?.value) return null
-              const activeItem = metricBarOverride.items.find(
-                (item) => item.key === metricBarOverride.value,
-              )
-              if (activeItem?.isDefault) return null
-              return metricBarOverride.value
-            })()
             const singleEmbedMetricQs = singleMetricEmbedParam
               ? `?metric=${encodeURIComponent(singleMetricEmbedParam)}`
               : ""
