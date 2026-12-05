@@ -59,9 +59,14 @@ export interface ModelMetricRowInput<TRaw = unknown> {
   provenance: ProvenanceKind
   /** Optional related group key from benchmark-index / categories endpoint. */
   relatedGroupKey?: string | null
+  /** The parent benchmark's published display name, for slice rows. */
+  parentBenchmarkName?: string | null
+  /** True when the row's reading is on the benchmark's lead metric. */
+  readsLeadMetric?: boolean
   /** Primary reading for this row. */
   primary: MetricReading
-  /** Extra metrics on the same evaluation (secondary capability, operational, uncertainty). */
+  /** The other metrics of the row's source evaluations (secondary capability, operational,
+   *  uncertainty), each carrying its own evaluation id. */
   extraMetrics?: MetricReading[]
   /** Component parts already attached to an appearance (e.g. `app.parts` / `app.ownEvalParts`). */
   parts?: Array<{
@@ -180,6 +185,9 @@ export interface ModelSuiteGroup<TRaw = unknown> {
   rawRowCount: number
   /** For non-suite single rows, direct pointer to the single underlying row. */
   singleRaw?: TRaw
+  /** Every row behind a non-suite item, `singleRaw` first: one benchmark reported as
+   *  several measurements, or an overall row with its one subtask. */
+  memberRaws?: TRaw[]
 }
 
 // ---------------------------------------------------------------------------
@@ -427,24 +435,6 @@ export function normalizeSuiteDisplayName(raw: string): string {
   return displayName(trimmed)
 }
 
-/** Canonical benchmark identity for deduplicating cross-source spelling/version variants
- *  (e.g. `"OmniDocBench v1 5"` and `"OmniDocBench 1 5"` → `"omnidocbench 1.5"`). */
-export function canonicalBenchmarkIdentity(rawName: string): string {
-  const normalized = normalizeSpacedDecimalVersion(
-    rawName
-      .replace(/[_]+/g, " ")
-      .replace(/[-]+/g, " ")
-      .replace(/\s+/g, " ")
-      .trim()
-      .toLowerCase(),
-  )
-  // Strip optional leading `v` before a decimal version (`v1.5` === `1.5`)
-  return normalized
-    .replace(/\bv(\d+\.\d+)\b/g, "$1")
-    .replace(/[^a-z0-9.+]+/g, " ")
-    .trim()
-}
-
 /** Match a benchmark name against known multi-subtask suite patterns. */
 export function matchKnownSuitePattern(name: string): {
   stemKey: string
@@ -641,64 +631,27 @@ function normalizeMetricLabelForDedup(label: string): string {
     .trim()
 }
 
-const GENERIC_HEADLINE_METRIC_LABELS = new Set([
-  "score",
-  "accuracy",
-  "acc",
-  "overall",
-  "primary",
-  "default",
-  "result",
-])
-
-function readingsShareNormalizedScore(a: MetricReading, b: MetricReading): boolean {
-  const av =
-    typeof a.canonicalValue === "number" && Number.isFinite(a.canonicalValue)
-      ? a.canonicalValue
-      : a.isPercentScale || a.value > 1.5
-        ? a.value / 100
-        : a.value
-  const bv =
-    typeof b.canonicalValue === "number" && Number.isFinite(b.canonicalValue)
-      ? b.canonicalValue
-      : b.isPercentScale || b.value > 1.5
-        ? b.value / 100
-        : b.value
-  if (!Number.isFinite(av) || !Number.isFinite(bv)) return false
-  return Math.abs(av - bv) < 0.0015
+/** One reading: one evaluation's value on one metric. */
+function readingIdentity(reading: MetricReading): string {
+  return `${reading.evalSummaryId}::${reading.metricId}`
 }
 
 /**
- * Deduplicate secondary metrics against the primary metric and against each other.
- * Prevents duplicate primary pivot chips (e.g. `[Accuracy] [Accuracy 44.6%]` or
- * cross-source `[Accuracy] [Score 44.6%]` aliases of the same headline reading).
+ * Secondary readings, each once and never the primary reading itself. Two readings with
+ * one label (two sources, or two evaluations) are two readings and both stay.
  */
 function dedupeSecondaryMetrics(
   candidates: ReadonlyArray<MetricReading>,
   primary: MetricReading | null,
 ): MetricReading[] {
-  const primaryNorm = primary ? normalizeMetricLabelForDedup(primary.label) : ""
-  const seenLabels = new Set<string>()
-  if (primaryNorm) seenLabels.add(primaryNorm)
-
+  const seen = new Set<string>()
+  if (primary) seen.add(readingIdentity(primary))
   const out: MetricReading[] = []
   for (const reading of candidates) {
-    const norm = normalizeMetricLabelForDedup(reading.label)
-    if (!norm) continue
-    if (seenLabels.has(norm)) continue
-    // If primary & candidate are both generic headline labels ("Accuracy" vs "Score")
-    // carrying the same score (e.g. Papers with Code `Accuracy` vs LLM Stats `Score`),
-    // they are the same primary reading, not a distinct secondary metric.
-    if (
-      primary &&
-      GENERIC_HEADLINE_METRIC_LABELS.has(primaryNorm) &&
-      GENERIC_HEADLINE_METRIC_LABELS.has(norm) &&
-      (readingsShareNormalizedScore(primary, reading) ||
-        reading.sourceName.toLowerCase() !== primary.sourceName.toLowerCase())
-    ) {
-      continue
-    }
-    seenLabels.add(norm)
+    if (!normalizeMetricLabelForDedup(reading.label)) continue
+    const id = readingIdentity(reading)
+    if (seen.has(id)) continue
+    seen.add(id)
     out.push({ ...reading, role: "secondary" })
   }
   return out
@@ -708,9 +661,9 @@ function dedupeOperationalMetrics(candidates: ReadonlyArray<MetricReading>): Met
   const seen = new Set<string>()
   const out: MetricReading[] = []
   for (const reading of candidates) {
-    const key = `${normalizeMetricLabelForDedup(reading.label)}::${reading.displayValue}`
-    if (seen.has(key)) continue
-    seen.add(key)
+    const id = readingIdentity(reading)
+    if (seen.has(id)) continue
+    seen.add(id)
     out.push({ ...reading, role: "operational" })
   }
   return out
@@ -742,234 +695,167 @@ function sourceSignature(
 /**
  * Group flat model benchmark rows into hierarchical Parent Suite Groups.
  *
- * Suites come only from the warehouse's `isSlice && parentBenchmarkId` links, which carry the
- * registry's benchmark parents. Rows without a parent stay standalone; same-benchmark rows with
- * several metrics still fold into one row.
+ * Suites come only from the warehouse's links: a slice row names its parent
+ * (`isSlice && parentBenchmarkId`) and the parent's own row carries the parent's id. Rows of
+ * one benchmark (one `canonicalKey`) share one item. No row is dropped: every row stays
+ * reachable as the item's lead, a member listed in its drawer, or a subtask line.
  */
 export function groupModelRowsIntoSuites<TRaw = unknown>(
   rows: ReadonlyArray<ModelMetricRowInput<TRaw>>,
 ): ModelSuiteGroup<TRaw>[] {
   if (rows.length === 0) return []
 
-  // Stem-group assignments per rowKey
-  const stemClusterByRowKey = new Map<string, { key: string; label: string }>()
-
-  // Explicit parentBenchmarkId links
-  const explicitParents = new Set<string>()
+  const parentIds = new Set<string>()
+  const parentNames = new Map<string, string>()
   for (const row of rows) {
-    if (row.isSlice && row.parentBenchmarkId) {
-      explicitParents.add(row.parentBenchmarkId)
+    if (!(row.isSlice && row.parentBenchmarkId)) continue
+    parentIds.add(row.parentBenchmarkId)
+    if (row.parentBenchmarkName && !parentNames.has(row.parentBenchmarkId)) {
+      parentNames.set(row.parentBenchmarkId, row.parentBenchmarkName)
     }
   }
+  const isChild = (row: ModelMetricRowInput<TRaw>) => Boolean(row.isSlice && row.parentBenchmarkId)
+  const parentOf = (row: ModelMetricRowInput<TRaw>): string | null =>
+    isChild(row)
+      ? row.parentBenchmarkId!
+      : parentIds.has(row.evalSummaryId)
+        ? row.evalSummaryId
+        : parentIds.has(row.canonicalKey)
+          ? row.canonicalKey
+          : null
 
+  const buckets = new Map<string, { parentId: string | null; rows: ModelMetricRowInput<TRaw>[] }>()
   for (const row of rows) {
-    if (row.isSlice && row.parentBenchmarkId) {
-      const parentKey = `parent::${row.parentBenchmarkId}`
-      stemClusterByRowKey.set(row.rowKey, {
-        key: parentKey,
-        label: normalizeSuiteDisplayName(
-          row.parentBenchmarkId.split(/\/|%2F/).pop() ?? row.parentBenchmarkId,
-        ),
-      })
-      continue
-    }
-    if (explicitParents.has(row.evalSummaryId) || explicitParents.has(row.canonicalKey)) {
-      const pid = explicitParents.has(row.evalSummaryId) ? row.evalSummaryId : row.canonicalKey
-      stemClusterByRowKey.set(row.rowKey, {
-        key: `parent::${pid}`,
-        label: normalizeSuiteDisplayName(row.displayName),
-      })
-      continue
-    }
-
-  }
-
-  // Step B: Bucket rows into cluster buckets.
-  // Also merge cross-source version-spelling duplicates like `"OmniDocBench v1 5"` and
-  // `"OmniDocBench 1 5"` using `canonicalBenchmarkIdentity()` so they collapse cleanly into 1 row.
-  const buckets = new Map<
-    string,
-    { label: string; rows: ModelMetricRowInput<TRaw>[]; isExplicitCluster: boolean }
-  >()
-
-  for (const row of rows) {
-    const cluster = stemClusterByRowKey.get(row.rowKey)
-    const canonIdentity = canonicalBenchmarkIdentity(row.displayName)
-    const bucketKey = cluster
-      ? cluster.key
-      : canonIdentity
-        ? `canon-id::${canonIdentity}`
-        : `canon::${row.canonicalKey}`
-    const normalizedLabel = cluster ? cluster.label : normalizeSuiteDisplayName(row.displayName)
+    const parentId = parentOf(row)
+    const bucketKey = parentId ? `parent::${parentId}` : `canon::${row.canonicalKey}`
     const existing = buckets.get(bucketKey)
-    if (existing) {
-      existing.rows.push(row)
-      // Prefer a v-prefixed display label when merging `OmniDocBench v1.5` and `OmniDocBench 1.5`
-      if (!cluster && /\bv\d+\.\d+\b/i.test(normalizedLabel) && !/\bv\d+\.\d+\b/i.test(existing.label)) {
-        existing.label = normalizedLabel
-      }
-    } else {
-      buckets.set(bucketKey, {
-        label: normalizedLabel,
-        rows: [row],
-        isExplicitCluster: Boolean(cluster),
-      })
-    }
+    if (existing) existing.rows.push(row)
+    else buckets.set(bucketKey, { parentId, rows: [row] })
   }
 
-  // Step C: Build ModelSuiteGroup for each bucket.
+  // The row an item leads with: the first on the benchmark's lead metric, else the first.
+  const leadIndex = (candidates: ReadonlyArray<ModelMetricRowInput<TRaw>>): number => {
+    const onLead = candidates.findIndex((r) => r.readsLeadMetric && r.primary.role === "primary")
+    if (onLead >= 0) return onLead
+    const primary = candidates.findIndex((r) => r.primary.role === "primary")
+    return primary >= 0 ? primary : 0
+  }
+  // A row's other readings. A collapsed row offers only its own evaluation's; a suite line
+  // lists every source's. The row's own uncertainty sits beside its number; any other is a
+  // reading of its own.
+  const extrasOf = (row: ModelMetricRowInput<TRaw>, ownOnly: boolean) => {
+    const extras = (row.extraMetrics ?? []).filter((m) => !ownOnly || m.evalSummaryId === row.evalSummaryId)
+    const uncertainty =
+      extras.find((m) => m.role === "uncertainty" && m.evalSummaryId === row.evalSummaryId) ?? null
+    return {
+      secondary: extras.filter((m) => m.role === "secondary" || (m.role === "uncertainty" && m !== uncertainty)),
+      operational: extras.filter((m) => m.role === "operational"),
+      uncertainty,
+    }
+  }
+  const sourcesOf = (r: ModelMetricRowInput<TRaw>) =>
+    r.sources?.length
+      ? r.sources
+      : [{ key: r.sourceKey, name: r.sourceName, provenance: r.provenance, displayScore: r.primary.displayValue }]
+
   const groups: ModelSuiteGroup<TRaw>[] = []
 
   for (const [bucketKey, bucket] of buckets.entries()) {
     const bucketRows = bucket.rows
-    if (bucketRows.length === 0) continue
     const firstRow = bucketRows[0]
     const category = firstRow.category || "general"
     const area = firstRow.area ?? areaOf(category)
     const orderIndex = Math.min(
       ...bucketRows.map((r) => (typeof r.orderIndex === "number" ? r.orderIndex : Number.MAX_SAFE_INTEGER)),
     )
-
-    // Partition metrics across rows.
-    // Case 1: Single row without embedded parts and without extra secondary/operational metrics
-    const singleRowExtraMetrics = firstRow.extraMetrics ?? []
     const singleRowParts = firstRow.parts ?? []
 
+    // Case 1: one row of one benchmark.
     if (bucketRows.length === 1 && singleRowParts.length === 0) {
-      const operational = dedupeOperationalMetrics(
-        singleRowExtraMetrics.filter((m) => m.role === "operational"),
-      )
-      const secondary = dedupeSecondaryMetrics(
-        singleRowExtraMetrics.filter((m) => m.role === "secondary"),
-        firstRow.primary,
-      )
-      const uncertainty = singleRowExtraMetrics.find((m) => m.role === "uncertainty") ?? null
-      const sources = firstRow.sources?.length
-        ? firstRow.sources
-        : [
-            {
-              key: firstRow.sourceKey,
-              name: firstRow.sourceName,
-              provenance: firstRow.provenance,
-              displayScore: firstRow.primary.displayValue,
-            },
-          ]
-
-      const hasExtraMetrics = operational.length > 0 || secondary.length > 0
-
+      const extras = extrasOf(firstRow, true)
+      const secondary = dedupeSecondaryMetrics(extras.secondary, firstRow.primary)
+      const operational = dedupeOperationalMetrics(extras.operational)
       groups.push({
         suiteKey: bucketKey,
         openSlug: toOpenSlug(firstRow.canonicalKey || bucketKey),
         displayName: normalizeSuiteDisplayName(firstRow.displayName),
         category,
         area,
-        isSuite: hasExtraMetrics,
+        isSuite: operational.length > 0 || secondary.length > 0,
         hasSubtasks: false,
         officialAggregate: firstRow.primary,
         officialAggregateRaw: firstRow.raw,
         operational,
         secondaryMetrics: secondary,
-        uncertainty,
+        uncertainty: extras.uncertainty,
         subtasks: [],
         subtaskSpread: null,
         matrixColumns: [],
-        sources,
+        sources: sourcesOf(firstRow),
         sourcesUniform: true,
         orderIndex,
         rawRowCount: 1,
         singleRaw: firstRow.raw,
+        memberRaws: firstRow.raw !== undefined ? [firstRow.raw] : [],
       })
       continue
     }
 
-    // Case 2: Multi-row bucket OR single row with component `parts`
-    // Distinguish whether rows are distinct subtasks vs. multiple metrics / cross-source
-    // duplicates of the same single task (including version-spelling aliases like `v1 5` & `1 5`).
-    const distinctEvalNames = new Set(bucketRows.map((r) => canonicalBenchmarkIdentity(r.displayName)))
-    const isSameTaskMultiMetric =
-      !bucket.isExplicitCluster && bucketRows.length > 1 && distinctEvalNames.size === 1 && singleRowParts.length === 0
-
-    if (isSameTaskMultiMetric) {
-      // Fold multiple metric rows / cross-source duplicates of the same task into 1 row
-      const allReadings: Array<{ reading: MetricReading; row: ModelMetricRowInput<TRaw> }> = []
-      for (const r of bucketRows) {
-        allReadings.push({ reading: r.primary, row: r })
-        for (const extra of r.extraMetrics ?? []) {
-          allReadings.push({ reading: extra, row: r })
-        }
-      }
-
-      // Prefer a ranked / non-generic ("Accuracy" over "Score") primary reading
-      const primaryCandidate =
-        allReadings.find(
-          (x) =>
-            x.reading.role === "primary" &&
-            x.reading.rank != null &&
-            !GENERIC_HEADLINE_METRIC_LABELS.has(normalizeMetricLabelForDedup(x.reading.label)),
-        ) ??
-        allReadings.find((x) => x.reading.role === "primary" && x.reading.rank != null) ??
-        allReadings.find(
-          (x) =>
-            x.reading.role === "primary" &&
-            normalizeMetricLabelForDedup(x.reading.label) !== "score",
-        ) ??
-        allReadings.find((x) => x.reading.role === "primary") ??
-        allReadings[0]
-
+    // Case 2: one benchmark reported as several measurements (rows the overlap builder could
+    // not average: another metric, unit or scale). One item leads with one row; every row's
+    // readings are listed in its drawer, and the other rows' numbers are offered as pivots.
+    if (!bucket.parentId && (bucketRows.length > 1 || singleRowParts.length === 0)) {
+      const li = leadIndex(bucketRows)
+      const lead = bucketRows[li]
+      const ordered = [lead, ...bucketRows.filter((_, i) => i !== li)]
       const rawSecondary: MetricReading[] = []
       const rawOperational: MetricReading[] = []
       let uncertainty: MetricReading | null = null
-
-      for (const item of allReadings) {
-        if (item === primaryCandidate) continue
-        if (item.reading.role === "uncertainty") {
-          if (!uncertainty) uncertainty = item.reading
-        } else if (item.reading.role === "operational") {
-          rawOperational.push(item.reading)
-        } else {
-          rawSecondary.push({ ...item.reading, role: "secondary" })
+      for (const r of ordered) {
+        if (r !== lead) {
+          if (r.primary.role === "operational") rawOperational.push(r.primary)
+          else rawSecondary.push({ ...r.primary, role: "secondary" })
         }
+        const extras = extrasOf(r, true)
+        if (r === lead) uncertainty = extras.uncertainty
+        else if (extras.uncertainty) rawSecondary.push(extras.uncertainty)
+        rawOperational.push(...extras.operational)
+        rawSecondary.push(...extras.secondary)
       }
-
-      const secondary = dedupeSecondaryMetrics(rawSecondary, primaryCandidate.reading)
+      const secondary = dedupeSecondaryMetrics(rawSecondary, lead.primary)
       const operational = dedupeOperationalMetrics(rawOperational)
-
-      const sources = dedupeSources(
-        bucketRows.map((r) =>
-          r.sources?.length
-            ? r.sources
-            : [{ key: r.sourceKey, name: r.sourceName, provenance: r.provenance, displayScore: r.primary.displayValue }],
-        ),
-      )
-
       groups.push({
         suiteKey: bucketKey,
-        openSlug: toOpenSlug(firstRow.canonicalKey || bucketKey),
-        displayName: bucket.label || normalizeSuiteDisplayName(firstRow.displayName),
+        openSlug: toOpenSlug(lead.canonicalKey || bucketKey),
+        displayName: normalizeSuiteDisplayName(lead.displayName),
         category,
         area,
         isSuite: secondary.length > 0 || operational.length > 0,
         hasSubtasks: false,
-        officialAggregate: primaryCandidate.reading,
-        officialAggregateRaw: primaryCandidate.row.raw,
+        officialAggregate: lead.primary,
+        officialAggregateRaw: lead.raw,
         operational,
         secondaryMetrics: secondary,
         uncertainty,
         subtasks: [],
         subtaskSpread: null,
         matrixColumns: [],
-        sources,
+        sources: dedupeSources(ordered.map(sourcesOf)),
         sourcesUniform: true,
         orderIndex,
         rawRowCount: bucketRows.length,
-        singleRaw: primaryCandidate.row.raw,
+        singleRaw: lead.raw,
+        memberRaws: ordered.flatMap((r) => (r.raw !== undefined ? [r.raw] : [])),
       })
       continue
     }
 
-    // Case 3: Multi-subtask suite (e.g. `fabv2-1` with 11 rows, `Legal Index`, `Robo Bench`, or explicit `parts`)
-    const suiteDisplayName = bucket.isExplicitCluster
-      ? bucket.label
+    // Case 3: a parent suite (or one row reported through its parts).
+    const parentRowName = bucketRows.find((r) => !isChild(r))?.displayName
+    const suiteDisplayName = bucket.parentId
+      ? parentNames.get(bucket.parentId) ??
+        (parentRowName ? normalizeSuiteDisplayName(parentRowName) : null) ??
+        normalizeSuiteDisplayName(bucket.parentId.split(/\/|%2F/).pop() ?? bucket.parentId)
       : normalizeSuiteDisplayName(firstRow.displayName)
 
     let officialAggregate: MetricReading | null = null
@@ -979,18 +865,20 @@ export function groupModelRowsIntoSuites<TRaw = unknown>(
     const suiteSecondary: MetricReading[] = []
     const subtasks: SuiteSubtaskRow<TRaw>[] = []
 
-    // If a single row carries explicit `parts` (e.g. `app.parts` or `app.ownEvalParts`):
     if (bucketRows.length === 1 && singleRowParts.length > 0) {
       const parentRow = bucketRows[0]
       if (Number.isFinite(parentRow.primary.value)) {
         officialAggregate = parentRow.primary
         officialAggregateRaw = parentRow.raw
       }
-      for (const extra of parentRow.extraMetrics ?? []) {
-        if (extra.role === "operational") suiteOperational.push(extra)
-        else if (extra.role === "uncertainty" && !suiteUncertainty) suiteUncertainty = extra
-        else if (extra.role === "secondary") suiteSecondary.push(extra)
-      }
+      const partIds = new Set(singleRowParts.map((part) => part.evalSummaryId))
+      const extras = extrasOf(parentRow, false)
+      const ofParent = (m: MetricReading) => !partIds.has(m.evalSummaryId ?? "")
+      suiteOperational.push(...extras.operational.filter(ofParent))
+      suiteSecondary.push(...extras.secondary.filter(ofParent))
+      suiteUncertainty = extras.uncertainty
+      const partExtras = (id: string, role: MetricReading["role"]) =>
+        (parentRow.extraMetrics ?? []).filter((m) => m.evalSummaryId === id && (m.role === role || (role === "secondary" && m.role === "uncertainty")))
       const parentSources = parentRow.sources?.length
         ? parentRow.sources
         : [{ key: parentRow.sourceKey, name: parentRow.sourceName, provenance: parentRow.provenance }]
@@ -1025,125 +913,73 @@ export function groupModelRowsIntoSuites<TRaw = unknown>(
           evalSummaryId: part.evalSummaryId,
           evalHref: part.evalHref ?? parentRow.evalHref,
           primary: reading,
-          secondary: [],
-          operational: [],
+          secondary: dedupeSecondaryMetrics(partExtras(part.evalSummaryId, "secondary"), null),
+          operational: dedupeOperationalMetrics(partExtras(part.evalSummaryId, "operational")),
           uncertainty: null,
           sources: parentSources,
           orderIndex: parentRow.orderIndex ?? Number.MAX_SAFE_INTEGER,
         })
       }
     } else {
-      // Multiple rows in the suite bucket: separate official aggregate, suite-level operational/secondary
-      // rows (e.g. `fabv2-1 All Pass`), and individual subtask rows.
-      const subtaskMap = new Map<string, SuiteSubtaskRow<TRaw>>()
-
+      // The parent's own rows lead the suite (the first on the lead metric); every other row,
+      // the parent's further measurements included, is one subtask line of its own.
+      const parentRows = bucketRows.filter((r) => !isChild(r))
+      const aggregateRow = parentRows.length > 0 ? parentRows[leadIndex(parentRows)] : null
+      if (aggregateRow) {
+        officialAggregate = aggregateRow.primary
+        officialAggregateRaw = aggregateRow.raw
+        const extras = extrasOf(aggregateRow, false)
+        suiteOperational.push(...extras.operational)
+        suiteSecondary.push(...extras.secondary)
+        suiteUncertainty = extras.uncertainty
+      }
       for (const row of bucketRows) {
-        const stripped = stripSuitePrefix(row.displayName, suiteDisplayName)
-        const isOverall = isOfficialAggregateLabel(stripped, row.displayName, suiteDisplayName)
-        const rowSources = row.sources?.length
-          ? row.sources
-          : [
-              {
-                key: row.sourceKey,
-                name: row.sourceName,
-                provenance: row.provenance,
-                displayScore: row.primary.displayValue,
-              },
-            ]
-
-        const rowExtras = row.extraMetrics ?? []
-        const rowOps = rowExtras.filter((m) => m.role === "operational")
-        const rowSecs = rowExtras.filter((m) => m.role === "secondary")
-        const rowUnc = rowExtras.find((m) => m.role === "uncertainty") ?? null
-
-        // Check if this entire row is a suite-level operational metric (e.g. "FAB v2.1 Cost" or "Latency")
-        const rowSelfRole = classifyMetricRole({
-          metricId: row.primary.metricId,
-          label: stripped,
-          unit: row.primary.unit ?? row.primary.plainUnit,
-          isPrimaryHint: false,
+        if (row === aggregateRow) continue
+        const extras = extrasOf(row, false)
+        subtasks.push({
+          subtaskKey: row.rowKey,
+          label: isChild(row)
+            ? stripSuitePrefix(row.displayName, suiteDisplayName)
+            : `Overall · ${row.primary.label}`,
+          fullName: row.displayName,
+          evalSummaryId: row.evalSummaryId,
+          evalHref: row.evalHref,
+          primary: row.primary,
+          secondary: dedupeSecondaryMetrics(extras.secondary, row.primary),
+          operational: dedupeOperationalMetrics(extras.operational),
+          uncertainty: extras.uncertainty,
+          sources: sourcesOf(row),
+          orderIndex: row.orderIndex ?? Number.MAX_SAFE_INTEGER,
+          raw: row.raw,
         })
-
-        if (isOverall) {
-          if (row.primary.role === "operational") {
-            suiteOperational.push(row.primary)
-          } else if (row.primary.role === "uncertainty") {
-            if (!suiteUncertainty) suiteUncertainty = row.primary
-          } else if (!officialAggregate) {
-            officialAggregate = row.primary
-            officialAggregateRaw = row.raw
-          } else {
-            suiteSecondary.push({ ...row.primary, role: "secondary" })
-          }
-          suiteOperational.push(...rowOps)
-          suiteSecondary.push(...rowSecs)
-          if (rowUnc && !suiteUncertainty) suiteUncertainty = rowUnc
-          continue
-        }
-
-        if (rowSelfRole === "operational" || row.primary.role === "operational") {
-          suiteOperational.push({
-            ...row.primary,
-            label: stripped || row.primary.label,
-            role: "operational",
-          })
-          continue
-        }
-
-        if (rowSelfRole === "uncertainty" || row.primary.role === "uncertainty") {
-          if (!suiteUncertainty) suiteUncertainty = row.primary
-          continue
-        }
-
-        // Merge duplicate subtask names (different metrics for the same subtask!) into one matrix row
-        const subKeyNorm = nameTokens(stripped).join("-") || row.rowKey
-        const existingSub = subtaskMap.get(subKeyNorm)
-        if (existingSub) {
-          existingSub.secondary.push({ ...row.primary, role: "secondary" })
-          existingSub.secondary.push(...rowSecs)
-          existingSub.operational.push(...rowOps)
-          if (rowUnc && !existingSub.uncertainty) existingSub.uncertainty = rowUnc
-          existingSub.sources = dedupeSources([existingSub.sources, rowSources])
-        } else {
-          subtaskMap.set(subKeyNorm, {
-            subtaskKey: row.rowKey,
-            label: stripped,
-            fullName: row.displayName,
-            evalSummaryId: row.evalSummaryId,
-            evalHref: row.evalHref,
-            primary: row.primary,
-            secondary: [...rowSecs],
-            operational: [...rowOps],
-            uncertainty: rowUnc,
-            sources: rowSources,
-            orderIndex: row.orderIndex ?? Number.MAX_SAFE_INTEGER,
-            raw: row.raw,
-          })
+      }
+      // Two lines of one subtask (another metric, or another source's measurement) are told
+      // apart by their metric, then by their source.
+      const labelCounts = (key: (s: SuiteSubtaskRow<TRaw>) => string) => {
+        const counts = new Map<string, number>()
+        for (const s of subtasks) counts.set(key(s).toLowerCase(), (counts.get(key(s).toLowerCase()) ?? 0) + 1)
+        return counts
+      }
+      const byLabel = labelCounts((s) => s.label)
+      for (const s of subtasks) {
+        if ((byLabel.get(s.label.toLowerCase()) ?? 0) > 1 && !s.label.startsWith("Overall · ")) {
+          s.label = `${s.label} · ${s.primary.label}`
         }
       }
-
-      subtasks.push(
-        ...Array.from(subtaskMap.values()).map((sub) => ({
-          ...sub,
-          secondary: dedupeSecondaryMetrics(sub.secondary, sub.primary),
-          operational: dedupeOperationalMetrics(sub.operational),
-        })),
-      )
+      const byMetricLabel = labelCounts((s) => s.label)
+      for (const s of subtasks) {
+        if ((byMetricLabel.get(s.label.toLowerCase()) ?? 0) > 1) s.label = `${s.label} · ${s.primary.sourceName}`
+      }
     }
 
-    // Deduplicate suite-level secondary & operational metrics against officialAggregate
     let dedupedSuiteSecondary = dedupeSecondaryMetrics(suiteSecondary, officialAggregate)
     const dedupedSuiteOperational = dedupeOperationalMetrics(suiteOperational)
 
-    // Never emit a silly `1 subtask` accordion!
-    // - If there is 1 child and NO officialAggregate, render it as a standalone row.
-    // - If there is an officialAggregate AND 1 named subtask (e.g. `ZEROBench` + `ZEROBench Sub`),
-    //   fold that single named sub-reading into `secondaryMetrics` so the benchmark renders as
-    //   ONE clean row (never two duplicate rows and never a `1 subtask` badge!).
+    // One line is no suite: alone it is the item; beside an overall row it becomes the
+    // overall row's pivot, and both rows are listed in the drawer.
     if (subtasks.length === 1) {
       const onlySub = subtasks[0]
       if (!officialAggregate) {
-        const soloSources = dedupeSources([onlySub.sources])
         groups.push({
           suiteKey: bucketKey,
           openSlug: toOpenSlug(onlySub.subtaskKey || bucketKey),
@@ -1160,16 +996,16 @@ export function groupModelRowsIntoSuites<TRaw = unknown>(
           subtasks: [],
           subtaskSpread: null,
           matrixColumns: [],
-          sources: soloSources,
+          sources: dedupeSources([onlySub.sources]),
           sourcesUniform: true,
           orderIndex,
           rawRowCount: bucketRows.length,
           singleRaw: onlySub.raw ?? bucketRows[0]?.raw,
+          memberRaws: onlySub.raw !== undefined ? [onlySub.raw] : [],
         })
         continue
       }
 
-      // Parent + 1 subtask -> fold the single subtask cleanly as a named secondary pivot chip
       const foldedReading: MetricReading = {
         ...onlySub.primary,
         metricId: `${onlySub.subtaskKey}::${onlySub.primary.metricId}`,
@@ -1180,14 +1016,6 @@ export function groupModelRowsIntoSuites<TRaw = unknown>(
         [...dedupedSuiteSecondary, foldedReading, ...onlySub.secondary],
         officialAggregate,
       )
-      const mergedSources = dedupeSources([
-        bucketRows.flatMap((r) =>
-          r.sources?.length
-            ? r.sources
-            : [{ key: r.sourceKey, name: r.sourceName, provenance: r.provenance }],
-        ),
-        onlySub.sources,
-      ])
       groups.push({
         suiteKey: bucketKey,
         openSlug: toOpenSlug(suiteDisplayName || bucketKey),
@@ -1204,16 +1032,16 @@ export function groupModelRowsIntoSuites<TRaw = unknown>(
         subtasks: [],
         subtaskSpread: null,
         matrixColumns: [],
-        sources: mergedSources,
+        sources: dedupeSources([bucketRows.flatMap(sourcesOf), onlySub.sources]),
         sourcesUniform: true,
         orderIndex,
         rawRowCount: bucketRows.length,
         singleRaw: officialAggregateRaw ?? onlySub.raw ?? bucketRows[0]?.raw,
+        memberRaws: [officialAggregateRaw, onlySub.raw].filter((r): r is TRaw => r !== undefined),
       })
       continue
     }
 
-    // Sort subtasks deterministically: alphabetical by default (or preserving natural numeric order)
     subtasks.sort((a, b) =>
       a.label.localeCompare(b.label, undefined, { numeric: true, sensitivity: "base" }),
     )
@@ -1229,7 +1057,7 @@ export function groupModelRowsIntoSuites<TRaw = unknown>(
       const numericVals = finiteSubtasks.map((s) => comparableNumeric(s.primary, sig))
       const minVal = Math.min(...numericVals)
       const maxVal = Math.max(...numericVals)
-      const points: SubtaskSpreadPoint[] = finiteSubtasks.map((s, i) => ({
+      const points: SubtaskSpreadPoint[] = finiteSubtasks.map((s) => ({
         subtaskKey: s.subtaskKey,
         label: s.label,
         norm: normalizeReadingValue(s.primary, sig, minVal, maxVal),
@@ -1275,33 +1103,27 @@ export function groupModelRowsIntoSuites<TRaw = unknown>(
         if (!colMap.has(k)) colMap.set(k, { key: k, label: m.label, role: "operational", unit: m.unit })
       }
     }
+    for (const m of dedupedSuiteSecondary) {
+      const k = `sec:${m.label.toLowerCase()}`
+      if (!colMap.has(k)) colMap.set(k, { key: k, label: m.label, role: "secondary", unit: m.unit })
+    }
+    for (const m of dedupedSuiteOperational) {
+      const k = `op:${m.label.toLowerCase()}`
+      if (!colMap.has(k)) colMap.set(k, { key: k, label: m.label, role: "operational", unit: m.unit })
+    }
 
-    // Deduplicate sources & check uniformity across subtasks
-    const allSourceLists = [
-      ...(officialAggregate
-        ? [
-            bucketRows
-              .filter((r) => r.primary === officialAggregate)
-              .flatMap((r) =>
-                r.sources?.length
-                  ? r.sources
-                  : [{ key: r.sourceKey, name: r.sourceName, provenance: r.provenance }],
-              ),
-          ]
-        : []),
+    const aggregateSources = officialAggregate
+      ? bucketRows.filter((r) => r.raw !== undefined && r.raw === officialAggregateRaw).flatMap(sourcesOf)
+      : []
+    const sources = dedupeSources([
+      ...(aggregateSources.length > 0 ? [aggregateSources] : []),
       ...subtasks.map((s) => s.sources),
-    ]
-    const effectiveSourceLists =
-      allSourceLists.length > 0
-        ? allSourceLists
-        : bucketRows.map((r) =>
-            r.sources?.length
-              ? r.sources
-              : [{ key: r.sourceKey, name: r.sourceName, provenance: r.provenance }],
-          )
-    const sources = dedupeSources(effectiveSourceLists)
+    ])
     const subSigs = new Set(subtasks.map((s) => sourceSignature(s.sources)))
-    const sourcesUniform = subSigs.size <= 1
+    // Each line names its own sources (with their numbers when it has several), so a
+    // line's mean never stands in for readings the reader cannot see.
+    const sourcesUniform =
+      subSigs.size <= 1 && aggregateSources.length < 2 && subtasks.every((s) => s.sources.length < 2)
 
     groups.push({
       suiteKey: bucketKey,
@@ -1309,10 +1131,7 @@ export function groupModelRowsIntoSuites<TRaw = unknown>(
       displayName: suiteDisplayName,
       category,
       area,
-      isSuite:
-        subtasks.length > 0 ||
-        dedupedSuiteSecondary.length > 0 ||
-        dedupedSuiteOperational.length > 0,
+      isSuite: true,
       hasSubtasks: subtasks.length > 0,
       officialAggregate,
       officialAggregateRaw,

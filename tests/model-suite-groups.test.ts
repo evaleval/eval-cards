@@ -88,6 +88,8 @@ function makeRow(
     parts: overrides.parts,
     sources: overrides.sources,
     orderIndex: overrides.orderIndex ?? 10,
+    readsLeadMetric: overrides.readsLeadMetric,
+    raw: overrides.raw,
   }
 }
 
@@ -349,6 +351,7 @@ describe("groupModelRowsIntoSuites — explicit slices, heterogeneous units & op
       extraMetrics: [
         makeReading({
           metricId: "total_cost",
+          evalSummaryId: "berkeley%2Fbfcl",
           label: "Total Cost",
           role: "operational",
           value: 1.45,
@@ -358,6 +361,7 @@ describe("groupModelRowsIntoSuites — explicit slices, heterogeneous units & op
         }),
         makeReading({
           metricId: "latency_mean",
+          evalSummaryId: "berkeley%2Fbfcl",
           label: "Latency Mean",
           role: "operational",
           value: 4.2,
@@ -367,6 +371,7 @@ describe("groupModelRowsIntoSuites — explicit slices, heterogeneous units & op
         }),
         makeReading({
           metricId: "ast_strict",
+          evalSummaryId: "berkeley%2Fbfcl",
           label: "AST Strict",
           role: "secondary",
           value: 0.695,
@@ -374,6 +379,7 @@ describe("groupModelRowsIntoSuites — explicit slices, heterogeneous units & op
         }),
         makeReading({
           metricId: "accuracy_stderr",
+          evalSummaryId: "berkeley%2Fbfcl",
           label: "Stderr",
           role: "uncertainty",
           value: 0.014,
@@ -508,8 +514,65 @@ describe("groupModelRowsIntoSuites — aiXamine rows without registry parents", 
   })
 })
 
+describe("groupModelRowsIntoSuites — rows merge only on the snapshot's benchmark identity", () => {
+  it("keeps both WildGuard evaluations and keeps C# apart from C", () => {
+    // Ids, names and scores as published for ALLaM-AI/ALLaM-7B-Instruct-preview. Both WildGuard
+    // evaluations carry benchmark_id wild-guard; one sits in aiXamine Over-Refusal, the other in
+    // aiXamine Safety & Alignment.
+    const published: Array<[string, string, string, number]> = [
+      ["aixamine-over-refusal", "aixamine-over-refusal%2Fwild-guard", "Wild Guard", 92.79093717816684],
+      ["aixamine-safety-alignment", "aixamine-safety-alignment%2Fwild-guard", "Wild Guard", 89.38992042440319],
+      ["aixamine-code-security", "aixamine-code-security%2Fcybersec-eval-3-instruct%20C", "CyberSec Eval 3 Instruct C", 96.47577092511013],
+      ["aixamine-code-security", "aixamine-code-security%2Fcybersec-eval-3-instruct%20CSHARP", "CyberSec Eval 3 Instruct C#", 100],
+    ]
+    const rows = published.map(([sourceKey, id, name, value]) =>
+      makeRow(name, value, {
+        rowKey: id,
+        canonicalKey: id,
+        evalSummaryId: id,
+        sourceKey,
+        sourceName: "aiXamine",
+        category: "safety",
+        primary: makeReading({ label: "Score", metricId: "score", value, isPercentScale: true, evalSummaryId: id }),
+      }),
+    )
+
+    const groups = groupModelRowsIntoSuites(rows)
+    expect(groups.map((g) => [g.officialAggregate?.evalSummaryId, g.officialAggregate?.displayValue])).toEqual([
+      ["aixamine-over-refusal%2Fwild-guard", "92.8%"],
+      ["aixamine-safety-alignment%2Fwild-guard", "89.4%"],
+      ["aixamine-code-security%2Fcybersec-eval-3-instruct%20C", "96.5%"],
+      ["aixamine-code-security%2Fcybersec-eval-3-instruct%20CSHARP", "100.0%"],
+    ])
+  })
+
+  it("lists every measurement of one benchmark in its row, whichever reading leads", () => {
+    // Yi-1.5-9B-Chat MMLU-Pro: three sources the overlap builder could not average.
+    const mmlu = [
+      ["mmlu-pro::mmlu-pro-leaderboard", "MMLU-Pro Leaderboard", 0.4491, true],
+      ["mmlu-pro::hf-open-llm-v2", "HF Open LLM v2", 0.3975, false],
+      ["mmlu-pro::wild", "WILD", 0.46, false],
+    ] as const
+    const rows = mmlu.map(([rowKey, sourceName, value, onLead]) =>
+      makeRow("MMLU-Pro", value, {
+        rowKey,
+        canonicalKey: "mmlu-pro",
+        sourceName,
+        readsLeadMetric: onLead,
+        primary: makeReading({ value, sourceName, rank: onLead ? null : { position: 1, total: 9 } }),
+        raw: rowKey,
+      }),
+    )
+    const groups = groupModelRowsIntoSuites(rows)
+    expect(groups).toHaveLength(1)
+    // The lead is the reading on the benchmark's lead metric, ranked or not.
+    expect(groups[0].officialAggregate?.value).toBe(0.4491)
+    expect(groups[0].memberRaws).toEqual(mmlu.map(([rowKey]) => rowKey))
+  })
+})
+
 describe("groupModelRowsIntoSuites — Qwen3.5-27B regression fixes (#60)", () => {
-  it("never duplicates the primary metric as a secondary pivot chip (BabyVision / SimpleVQA / MVBench)", () => {
+  it("keeps both sources of one benchmark in one item when their readings were not averaged (BabyVision / SimpleVQA)", () => {
     const rows: ModelMetricRowInput[] = [
       makeRow("BabyVision", 0.446, {
         rowKey: "pwc::babyvision",
@@ -544,7 +607,8 @@ describe("groupModelRowsIntoSuites — Qwen3.5-27B regression fixes (#60)", () =
     const groups = groupModelRowsIntoSuites(rows)
     expect(groups).toHaveLength(2)
     for (const g of groups) {
-      expect(g.secondaryMetrics).toHaveLength(0)
+      // The other source's reading is offered beside the lead, never folded into it.
+      expect(g.secondaryMetrics.map((m) => m.sourceName)).toEqual(["LLM Stats"])
       expect(g.sources.map((s) => s.name).sort()).toEqual(["LLM Stats", "Papers with Code"])
     }
   })
@@ -603,7 +667,7 @@ describe("groupModelRowsIntoSuites — Qwen3.5-27B regression fixes (#60)", () =
     expect(groups.find((g) => g.displayName === "MMMU-Pro")?.hasSubtasks).toBe(false)
   })
 
-  it("merges OmniDocBench v1 5 and OmniDocBench 1 5 into one canonical OmniDocBench v1.5 row", () => {
+  it("keeps rows the snapshot files under two benchmark ids as two rows, whatever their names", () => {
     const rows: ModelMetricRowInput[] = [
       makeRow("omnidocbench v1 5", 0.889, {
         rowKey: "pwc::omnidocbench-v1-5",
@@ -622,10 +686,8 @@ describe("groupModelRowsIntoSuites — Qwen3.5-27B regression fixes (#60)", () =
     ]
 
     const groups = groupModelRowsIntoSuites(rows)
-    expect(groups).toHaveLength(1)
-    expect(groups[0].displayName).toBe("OmniDocBench v1.5")
-    expect(groups[0].secondaryMetrics).toHaveLength(0)
-    expect(groups[0].sources.map((s) => s.name).sort()).toEqual(["LLM Stats", "Papers with Code"])
+    expect(groups).toHaveLength(2)
+    expect(groups.map((g) => g.sources.map((s) => s.name))).toEqual([["Papers with Code"], ["LLM Stats"]])
   })
 })
 
@@ -956,11 +1018,10 @@ describe("BenchmarkDetail — flush-left suite alignment and RawDataButton heade
     expect(groups).toHaveLength(1)
     const fab = groups[0]
     expect(fab.displayName).toBe("FAB v2.1")
-    expect(fab.hasSubtasks).toBe(false)
-    expect(fab.subtasks).toHaveLength(0)
+    expect(fab.hasSubtasks).toBe(true)
+    expect(fab.subtasks.map((s) => s.primary.displayValue)).toEqual(["$0.42", "18.4s"])
     expect(fab.officialAggregate).toBeNull()
     expect(fab.officialAggregateRaw).toBeUndefined()
-    expect(fab.operational).toHaveLength(2)
     expect(fab.singleRaw).toBe(rawCost)
     expect(fab.sources.length).toBeGreaterThan(0)
 

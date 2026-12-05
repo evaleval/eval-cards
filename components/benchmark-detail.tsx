@@ -6887,6 +6887,8 @@ export function BenchmarkDetail({
               area: areaOf(cat),
               isSlice: Boolean(evalObj?.is_slice),
               parentBenchmarkId: evalObj?.parent_benchmark_id ?? null,
+              parentBenchmarkName: evalObj?.parent_benchmark_display_name ?? null,
+              readsLeadMetric: readsLeadMetric(row),
               sourceKey: evalObj?.composite_slug ?? leadApp?.familyKey ?? "default",
               sourceName: leadApp?.familyName ?? "Unknown",
               provenance: prov,
@@ -7649,13 +7651,19 @@ export function BenchmarkDetail({
                                           </span>
                                         </td>
                                         {suite.matrixColumns.map((col) => {
-                                          const hit =
+                                          const hits =
                                             col.role === "secondary"
-                                              ? suite.secondaryMetrics.find((m) => `sec:${m.label.toLowerCase()}` === col.key)
-                                              : suite.operational.find((m) => `op:${m.label.toLowerCase()}` === col.key)
+                                              ? suite.secondaryMetrics.filter((m) => `sec:${m.label.toLowerCase()}` === col.key)
+                                              : suite.operational.filter((m) => `op:${m.label.toLowerCase()}` === col.key)
                                           return (
                                             <td key={col.key} className="num text-[color:var(--fg-muted)]">
-                                              {hit ? (col.role === "operational" ? formatOperationalChip(hit) : hit.displayValue) : "—"}
+                                              {hits.length > 0
+                                                ? hits
+                                                    .map((hit) =>
+                                                      `${col.role === "operational" ? formatOperationalChip(hit) : hit.displayValue}${hits.length > 1 ? ` (${hit.sourceName})` : ""}`,
+                                                    )
+                                                    .join(" · ")
+                                                : "—"}
                                             </td>
                                           )
                                         })}
@@ -7672,7 +7680,9 @@ export function BenchmarkDetail({
                                         </td>
                                         {!suite.sourcesUniform && (
                                           <td className="font-mono text-[10.5px] text-[color:var(--fg-muted)]">
-                                            {suite.officialAggregate.sourceName}
+                                            {aggregateRaw && aggregateRaw.appearances.length > 1
+                                              ? aggregateRaw.appearances.map((a) => `${a.familyName} ${a.displayScore}`).join(", ")
+                                              : suite.officialAggregate.sourceName}
                                           </td>
                                         )}
                                       </tr>
@@ -7707,13 +7717,19 @@ export function BenchmarkDetail({
                                             </span>
                                           </td>
                                           {suite.matrixColumns.map((col) => {
-                                            const hit =
+                                            const hits =
                                               col.role === "secondary"
-                                                ? sub.secondary.find((m) => `sec:${m.label.toLowerCase()}` === col.key)
-                                                : sub.operational.find((m) => `op:${m.label.toLowerCase()}` === col.key)
+                                                ? sub.secondary.filter((m) => `sec:${m.label.toLowerCase()}` === col.key)
+                                                : sub.operational.filter((m) => `op:${m.label.toLowerCase()}` === col.key)
                                             return (
                                               <td key={col.key} className="num text-[color:var(--fg-muted)]">
-                                                {hit ? (col.role === "operational" ? formatOperationalChip(hit) : hit.displayValue) : "—"}
+                                                {hits.length > 0
+                                                ? hits
+                                                    .map((hit) =>
+                                                      `${col.role === "operational" ? formatOperationalChip(hit) : hit.displayValue}${hits.length > 1 ? ` (${hit.sourceName})` : ""}`,
+                                                    )
+                                                    .join(" · ")
+                                                : "—"}
                                               </td>
                                             )
                                           })}
@@ -7730,7 +7746,9 @@ export function BenchmarkDetail({
                                           </td>
                                           {!suite.sourcesUniform && (
                                             <td className="font-mono text-[10.5px] text-[color:var(--fg-muted)]">
-                                              {sub.sources.map((s) => s.name).join(", ")}
+                                              {sub.sources
+                                                .map((s) => (sub.sources.length > 1 && s.displayScore ? `${s.name} ${s.displayScore}` : s.name))
+                                                .join(", ")}
                                             </td>
                                           )}
                                         </tr>
@@ -8105,7 +8123,11 @@ export function BenchmarkDetail({
                         const evalDetailHref =
                           info?.href ??
                           `/evals/${routeIdToPath(row.appearances[0]?.evalSummaryId ?? row.canonicalKey)}`
-                        const isMultiSource = row.appearances.length > 1
+                        const memberRows = suite.memberRaws?.length ? suite.memberRaws : [row]
+                        const drawerReadings = memberRows.flatMap((member) =>
+                          member.appearances.map((app) => ({ member, app })),
+                        )
+                        const isMultiSource = drawerReadings.length > 1
                         const embedStripHref = info
                           ? `/embed/eval/strip/${encodeURIComponent(info.id)}?model=${encodeURIComponent(routeIdToPath(standingsRouteId))}${distStyle === "histogram" ? "&style=histogram" : ""}`
                           : null
@@ -8130,7 +8152,8 @@ export function BenchmarkDetail({
                                 <InlineField benchmark={info} modelKey={fieldModelKey} styleMode="beeswarm" />
                               </div>
                             )}
-                            {row.appearances.map((app, appIdx) => {
+                            {drawerReadings.map(({ member, app }, appIdx) => {
+                              const fmt = (v: number) => fmtRowScore(member, v)
                               const evalObj = app.evalSummaryId ? evaluationById.get(app.evalSummaryId) : undefined
                               const rel = relationshipByEvalId.get(app.evalSummaryId)
                               const provLabel =
@@ -8197,7 +8220,7 @@ export function BenchmarkDetail({
                               )
 
                               const sourceLabel =
-                                app.sourceKind === "comparison-index" && app.evalSummaryId ? (
+                                app.evalSummaryId ? (
                                   <span className="model-drawer-source-wrap">
                                     <SourceChipLogo src={drawerLogoSrc} size={15} />
                                     <Link
@@ -8223,7 +8246,7 @@ export function BenchmarkDetail({
 
                               return (
                                 <div
-                                  key={`${row.rowKey}::${app.familyKey}::${app.evalSummaryId}`}
+                                  key={`${member.rowKey}::${app.familyKey}::${app.evalSummaryId}::${app.metricSummaryId}`}
                                   className={`model-drawer-item${appIdx > 0 ? " has-border" : ""}`}
                                 >
                                   <div className="model-drawer-row">

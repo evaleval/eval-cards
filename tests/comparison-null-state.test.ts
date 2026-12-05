@@ -49,6 +49,8 @@ afterAll(() => restore?.())
 interface View {
   text: string
   addModelButtons: number
+  /** Each source line in the opened row drawers: label, provenance and evaluation link. */
+  sources: Array<{ name: string; provenance: string | null; href: string | null }>
 }
 
 /** Mount `element`, click each labelled control in turn (each must exist),
@@ -65,6 +67,14 @@ async function views(element: ReactElement, labels: string[] = [], expandRows = 
     seen.push({
       text: document.body.textContent ?? "",
       addModelButtons: document.querySelectorAll(ADD_MODEL).length,
+      sources: Array.from(document.querySelectorAll(".model-drawer-source-line")).map((line) => {
+        const link = line.querySelector<HTMLAnchorElement>("a.model-drawer-source-link")
+        return {
+          name: (link ?? line.querySelector(".model-drawer-source-name"))?.textContent?.trim() ?? "",
+          provenance: line.querySelector(".model-drawer-prov")?.textContent?.trim() ?? null,
+          href: link?.getAttribute("href")?.split("?")[0] ?? null,
+        }
+      }),
     })
   try {
     await act(async () => {
@@ -154,8 +164,14 @@ describe("surfaces with no comparison data", () => {
     expect(empty.text).toContain("4 shown")
     // Overlaps ungrouped: no row merges sources without peer scores.
     expect(empty.text).not.toMatch(/\(\d+ src\)/)
-    expect(empty.text).toContain("paperswithcode/terminal-bench-2")
-    expect(empty.text).toContain("llm-stats/terminal-bench-2")
+    // Every source reading stays, under its source's name, provenance and evaluation link.
+    expect(empty.sources).toEqual(
+      expect.arrayContaining([
+        { name: "Papers with Code", provenance: "Third-party", href: "/evals/paperswithcode/terminal-bench-2" },
+        { name: "LLM Stats", provenance: "Lab-reported", href: "/evals/llm-stats/terminal-bench-2" },
+      ]),
+    )
+    expect(empty.sources).toHaveLength(4)
     expect(empty.text).not.toContain("%2F")
     expect(empty.addModelButtons).toBe(0)
     const [loaded] = await render(full)
