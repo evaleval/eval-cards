@@ -1255,17 +1255,19 @@ describe("Per-Source Benchmark View (EvalDetail) — Option 2A post-Hero Quick-C
     )
   })
 
-  it("updates PolicyOverview model count and direction in Summary mode when ?metric= is selected", async () => {
+  it("states the selected metric's direction and model count when ?metric= is selected", async () => {
+    // The Summary view (PolicyOverview) is retired by the redesign; the page's
+    // own direction line and leaderboard header carry the same facts.
     await withMounted(
       createElement(EvalDetail, {
         summary: makeHarmBenchSummary(),
         selectedMetricId: "attack-success-rate",
       }),
       async () => {
-        expect(document.body.textContent).toContain("Attack Success Rate: Lower scores are better.")
-        expect(document.body.textContent).toContain("Compared across 5 models.")
+        expect(document.body.textContent).toContain("Attack Success Rate: Lower is better ↓")
+        expect(document.body.textContent).toContain("5 models · Attack Success Rate")
+        expect(document.body.textContent).not.toContain("HarmBench Refusal Score: Higher is better")
       },
-      "policy",
     )
   })
 
