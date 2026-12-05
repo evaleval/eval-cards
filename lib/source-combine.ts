@@ -10,8 +10,9 @@ export type SourceCombine = "mean" | "best" | "separate"
 
 /** The default is the backend's readings as published: one row per model
  *  and source, each ranked on its own number. The backend publishes no
- *  per-model combined value, and its merged leader (`best_result`) is the
- *  best single reading, which this view puts first. */
+ *  per-model combined value. Its merged leader (`best_result`) compares raw
+ *  scores, so on a board mixing units (OSWorld, IPhO 2025) it can differ
+ *  from this view's first row, which ranks on the registry scale. */
 export const DEFAULT_SOURCE_COMBINE: SourceCombine = "separate"
 
 export const SOURCE_COMBINE_OPTIONS: Array<{ id: SourceCombine; label: string; hint: string }> = [
@@ -65,7 +66,8 @@ export function formatSourceSelection(selection: readonly string[]): string | nu
 /**
  * Whether a reading sits on the metric's registry scale, the one scale on
  * which readings from different sources are the same quantity in the same
- * unit. `no_bounds` readings are the source's raw number (the registry
+ * unit. Only the conversions listed here say so; any other or missing
+ * marker keeps the reading out of a combined row. `no_bounds` readings are the source's raw number (the registry
  * states no bounds, so the backend converts nothing), and two of them can
  * be a fraction and a percent, or a fraction and a points total, of the
  * same result. `flagged` readings have no canonical value at all.
