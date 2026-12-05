@@ -689,8 +689,12 @@ describe("v2 view-data perf optimizations (lite models, developer aliases, evalu
         new Request("http://localhost/api/model-cards-lite", { headers: { "accept-encoding": "gzip" } }),
       ),
     )
+    // The old URL keeps its full card rows for clients that predate /v2.
     expect(liteRows.map((m) => m.route_id)).toEqual(lite.map((m) => m.route_id))
-    expect(liteRows.some((m) => "benchmark_names" in m || "benchmark_ids" in m)).toBe(false)
+    const fullRows = await viewData.getModelCards()
+    expect(Object.keys(liteRows[0])).toEqual(expect.arrayContaining(Object.keys(fullRows[0])))
+    expect(liteRows[0].benchmark_names).toEqual(["MMLU", "GPQA", "HLE"])
+    expect(liteRows.some((m) => "benchmark_ids" in m)).toBe(false)
 
     const liteRes = await modelCardsLiteV2Route.GET(
       new Request("http://localhost/api/model-cards-lite/v2", { headers: { "accept-encoding": "gzip" } }),

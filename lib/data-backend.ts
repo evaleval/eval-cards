@@ -39,6 +39,11 @@ export async function getModelCards() {
   return applyModelCoverage(cards)
 }
 
+export async function getModelCardsIndexRows() {
+  const cards = await (await viewBackend()).getModelCardsIndexRows()
+  return applyModelCoverage(cards)
+}
+
 export async function getModelCardsLite() {
   const cards = await (await viewBackend()).getModelCardsLite()
   return applyModelCoverage(cards)

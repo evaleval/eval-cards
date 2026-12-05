@@ -1355,6 +1355,17 @@ export async function getModelCards(): Promise<EvaluationCardData[]> {
   return rows.map(finalizeModelCard)
 }
 
+// The full card rows, in the /models index order, that `/api/model-cards-lite`
+// served before the lite projection moved to `/api/model-cards-lite/v2`.
+export async function getModelCardsIndexRows(): Promise<EvaluationCardData[]> {
+  const rows = await readRows<Row>(
+    `SELECT ${MODEL_CARD_COLUMNS}
+     FROM models_view
+     ORDER BY benchmarks_count DESC NULLS LAST, evaluations_count DESC NULLS LAST, model_name ASC`
+  )
+  return rows.map(finalizeModelCard)
+}
+
 export async function getModelCardsLite(): Promise<EvaluationCardData[]> {
   const rows = await readRows<Row>(
     `SELECT ${MODEL_CARD_LITE_COLUMNS}
