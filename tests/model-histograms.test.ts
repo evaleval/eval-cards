@@ -687,17 +687,17 @@ describe("ModelComparisonBarGrid — 4-column small-multiples vertical compariso
     ],
   }
 
-  it("selects up to 4 diverse top peer developers excluding the focal model and duplicate variants", () => {
-    const peers = selectTopPeersForBarCard(
-      peerField.points,
-      "minimax/m2.7",
-      "MiniMax M2.7",
-      "MiniMax",
-      4,
-    )
+  it("selects up to 4 diverse top peer developers excluding the focal model by key", () => {
+    const peers = selectTopPeersForBarCard(peerField.points, "minimax/m2.7", 4)
     expect(peers).toHaveLength(4)
     expect(peers.map((p) => p.developer)).toEqual(["Anthropic", "OpenAI", "Google", "DeepSeek"])
     expect(peers.some((p) => p.key === "minimax/m2.7")).toBe(false)
+  })
+
+  it("keeps a distinct model whose name shares the focal model's base name", () => {
+    const peers = selectTopPeersForBarCard(peerField.points, "anthropic/claude-opus-4.6", 6)
+    expect(peers.map((p) => p.key)).toContain("anthropic/claude-opus-4.6-high")
+    expect(peers.some((p) => p.key === "anthropic/claude-opus-4.6")).toBe(false)
   })
 
   it("renders a 4-column responsive grid with category-colored focal bars, neutral peers, and single-bar fallback", () => {

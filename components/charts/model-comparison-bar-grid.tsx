@@ -9,7 +9,7 @@ import { LabLogo } from "@/components/lab-logo"
 import { areaColor, type AreaId } from "@/lib/benchmark-areas"
 import type { BenchmarkField } from "@/lib/glance"
 import { normalizeDeveloperName } from "@/lib/known-developers"
-import { parseModelVariant, stripDeveloperPrefix } from "@/lib/model-variant-parser"
+import { stripDeveloperPrefix } from "@/lib/model-variant-parser"
 import { routeIdToPath } from "@/lib/utils"
 import type { FieldPoint } from "@/lib/view-data"
 
@@ -75,68 +75,46 @@ function compactShortModelName(rawName: string, developer?: string | null): stri
 }
 
 /**
- * Select up to `maxPeers` top peer models from a benchmark's `FieldPoint[]`:
- * - Excludes the focal model (by route key or stripped name).
- * - Deduplicates variants of the same base model via `parseModelVariant`.
+ * Select up to `maxPeers` top peer models from a benchmark's `FieldPoint[]`
+ * (one point per model):
+ * - Excludes the focal model by its model key.
  * - First pass selects the highest-scoring model per distinct developer so the
  *   card showcases diverse flagship peers (Claude, Gemini, GPT, DeepSeek, etc.).
- * - Second pass fills any remaining slots with the next top distinct base models.
+ * - Second pass fills any remaining slots with the next highest-scoring models.
  */
 export function selectTopPeersForBarCard(
   points: readonly FieldPoint[],
   focalModelKey: string,
-  focalModelName: string,
-  focalDeveloper?: string | null,
   maxPeers = 4,
 ): FieldPoint[] {
   if (!points.length || maxPeers <= 0) return []
 
   const focalKeyNorm = normalizeModelKey(focalModelKey)
-  const focalNameNorm = stripDeveloperPrefix(focalModelName, focalDeveloper).toLowerCase()
-  const focalBaseKey = parseModelVariant(focalModelName, focalDeveloper).baseModelKey
-
   const candidates = points
     .filter((p) => Number.isFinite(p.score))
-    .filter((p) => {
-      const pKeyNorm = normalizeModelKey(p.key)
-      if (focalKeyNorm && pKeyNorm === focalKeyNorm) return false
-      const pNameNorm = stripDeveloperPrefix(p.model, p.developer).toLowerCase()
-      if (focalNameNorm && pNameNorm === focalNameNorm) return false
-      return true
-    })
+    .filter((p) => !focalKeyNorm || normalizeModelKey(p.key) !== focalKeyNorm)
     .sort((a, b) => b.score - a.score || a.rank - b.rank)
 
   const picked: FieldPoint[] = []
-  const usedBaseKeys = new Set<string>(focalBaseKey ? [focalBaseKey] : [])
   const usedDevelopers = new Set<string>()
   const pickedKeys = new Set<string>()
 
-  // Pass 1: top distinct model per distinct normalized developer
+  // Pass 1: top model per distinct normalized developer
   for (const p of candidates) {
     if (picked.length >= maxPeers) break
     const devNorm = (normalizeDeveloperName(p.developer) || p.developer?.trim() || "").toLowerCase()
-    const baseKey = parseModelVariant(p.model, p.developer).baseModelKey || p.model.toLowerCase()
-    if (usedBaseKeys.has(baseKey)) continue
     if (devNorm && usedDevelopers.has(devNorm)) continue
-
     picked.push(p)
     pickedKeys.add(p.key)
-    usedBaseKeys.add(baseKey)
     if (devNorm) usedDevelopers.add(devNorm)
   }
 
-  // Pass 2: fill remaining slots with highest-scoring remaining distinct base models
-  if (picked.length < maxPeers) {
-    for (const p of candidates) {
-      if (picked.length >= maxPeers) break
-      if (pickedKeys.has(p.key)) continue
-      const baseKey = parseModelVariant(p.model, p.developer).baseModelKey || p.model.toLowerCase()
-      if (usedBaseKeys.has(baseKey)) continue
-
-      picked.push(p)
-      pickedKeys.add(p.key)
-      usedBaseKeys.add(baseKey)
-    }
+  // Pass 2: fill remaining slots with the highest-scoring remaining models
+  for (const p of candidates) {
+    if (picked.length >= maxPeers) break
+    if (pickedKeys.has(p.key)) continue
+    picked.push(p)
+    pickedKeys.add(p.key)
   }
 
   return picked.sort((a, b) => b.score - a.score)
@@ -213,7 +191,7 @@ function ComparisonBarCard({
     const points = field?.points ?? []
     const focalKeyNorm = normalizeModelKey(focalModelKey)
     const focalFromField = points.find((p) => normalizeModelKey(p.key) === focalKeyNorm) ?? null
-    const peers = selectTopPeersForBarCard(points, focalModelKey, focalModelName, canonicalFocalDev, 4)
+    const peers = selectTopPeersForBarCard(points, focalModelKey, 4)
 
     const proportionMode =
       Boolean(item.isProportionScore) ||
