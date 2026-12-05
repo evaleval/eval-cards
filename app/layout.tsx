@@ -24,11 +24,11 @@ import { SiteFooter } from "@/components/site-footer"
 import { ThemeProvider } from "@/components/theme-provider"
 import { getOrganizationsData } from "@/lib/data-backend"
 
-const SITE_URL = "https://evalcards.evalevalai.com"
+const SITE_URL = "https://eval.cards"
 const SITE_NAME = "Evaluation Cards"
-const SITE_TITLE = "Evaluation Cards — a reporting layer for AI evaluations"
+const SITE_TITLE = "Evaluation Cards — every reported AI benchmark result, in one place"
 const SITE_DESCRIPTION =
-  "A public collection of reported model–benchmark results, organized under a five-level rollout hierarchy and four interpretive signals: reproducibility, completeness, provenance, and comparability."
+  "A public reporting layer for AI model and benchmark evaluations, with five trust signals: reproducibility, saturation, provenance, completeness, and comparability."
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),

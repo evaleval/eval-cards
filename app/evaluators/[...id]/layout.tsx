@@ -51,7 +51,7 @@ export async function generateMetadata(props: {
           verifiedCount != null && verifiedCount > 0
             ? `, ${verifiedCount.toLocaleString("en-US")} verified`
             : ""
-        }, with reproducibility, completeness, provenance, and comparability signals on Evaluation Cards.`
+        }, with reproducibility, saturation, provenance, completeness, and comparability signals on Evaluation Cards.`
       : `${evaluatorName} — reported evaluations on Evaluation Cards.`
   const imageUrl = `/api/og/evaluators/${idSlug}`
 

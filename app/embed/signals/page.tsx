@@ -238,7 +238,7 @@ function EmbedCorpusSignalsInner() {
             {cards.map((card) => (
               <a
                 key={card.glyph}
-                href={`https://evalcards.evalevalai.com/about#signal-${card.anchor}`}
+                href={`https://eval.cards/about#signal-${card.anchor}`}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="block rounded-sm border p-2.5 transition-colors hover:border-[var(--fg)]"

@@ -39,7 +39,7 @@ export async function generateMetadata(props: {
   const idSlug = routeIdToPath(routeId)
   const title = category ? `${evalName} — ${category}` : evalName
   const description = modelsCount
-    ? `${evalName} — ${modelsCount.toLocaleString("en-US")} models evaluated, with reproducibility, completeness, provenance, and comparability signals computed over every result.`
+    ? `${evalName} — ${modelsCount.toLocaleString("en-US")} models evaluated, with reproducibility, saturation, provenance, completeness, and comparability signals computed over every result.`
     : `${evalName} — reported model–benchmark results on Evaluation Cards.`
   const imageUrl = `/api/og/evals/${idSlug}`
 

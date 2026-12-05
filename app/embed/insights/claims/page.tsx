@@ -229,7 +229,7 @@ function EmbedInsightsClaimsInner() {
         <div>
           <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
             <a
-              href="https://evalcards.evalevalai.com/insights"
+              href="https://eval.cards/insights"
               target="_blank"
               rel="noopener noreferrer"
               className="text-sm font-semibold hover:underline"

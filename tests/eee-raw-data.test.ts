@@ -207,8 +207,8 @@ describe("URL validation & Hugging Face helpers", () => {
 
   it("resolves API URLs with or without an explicit origin", () => {
     expect(resolveApiUrl("/api/eval-summary?id=hle")).toBe("/api/eval-summary?id=hle")
-    expect(resolveApiUrl("/api/eval-summary?id=hle", "https://evalcards.evalevalai.com/")).toBe(
-      "https://evalcards.evalevalai.com/api/eval-summary?id=hle",
+    expect(resolveApiUrl("/api/eval-summary?id=hle", "https://eval.cards/")).toBe(
+      "https://eval.cards/api/eval-summary?id=hle",
     )
     expect(resolveApiUrl("/api/eval-summary?id=hle", "not-a-url")).toBe(
       "/api/eval-summary?id=hle",
@@ -289,13 +289,13 @@ describe("collectModelRawDataLinks", () => {
     )
 
     const result = collectModelRawDataLinks(summary, {
-      origin: "https://evalcards.evalevalai.com",
+      origin: "https://eval.cards",
     })
 
     assertEveryLinkValidAndUnique(result)
     expect(result.entityKind).toBe("model")
     expect(result.apiJsonUrl).toBe(
-      "https://evalcards.evalevalai.com/api/model-summary?id=acme%252Fdemo-frontier-70b",
+      "https://eval.cards/api/model-summary?id=acme%252Fdemo-frontier-70b",
     )
     expect(result.groups.map((g) => g.id)).toEqual(["eee", "api", "upstream"])
 

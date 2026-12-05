@@ -35,7 +35,7 @@ export async function generateMetadata(props: {
   const idSlug = routeIdToPath(routeId)
   const title = developer ? `${modelName} — ${developer}` : modelName
   const description = developer
-    ? `${modelName} (${developer}) — every reported model–benchmark result, organized under Evaluation Cards' five-level hierarchy and four interpretive signals.`
+    ? `${modelName} (${developer}) — reported benchmark results across capability areas with reproducibility, saturation, provenance, completeness, and comparability signals.`
     : `${modelName} — every reported model–benchmark result on Evaluation Cards.`
   const imageUrl = `/api/og/models/${idSlug}`
 

@@ -3826,3 +3826,33 @@ export async function getBenchmarkBrief(benchmarkId: string): Promise<BenchmarkB
   }
   return Object.values(brief).some((v) => (Array.isArray(v) ? v.length > 0 : v)) ? brief : null
 }
+
+/** Distinct model count evaluated across a given set of evaluation IDs. */
+export async function getDistinctModelCountForEvaluations(
+  evaluationIds: readonly string[],
+): Promise<number | null> {
+  const expanded = new Set<string>()
+  for (const raw of evaluationIds) {
+    const trimmed = raw?.trim()
+    if (!trimmed) continue
+    expanded.add(trimmed)
+    expanded.add(encodeURIComponent(trimmed))
+    try {
+      expanded.add(decodeURIComponent(trimmed))
+    } catch {
+      // ignore malformed percent sequence
+    }
+  }
+  const unique = Array.from(expanded)
+  if (unique.length === 0) return null
+  const placeholders = unique.map(() => "?").join(", ")
+  const rows = await readRows<Row>(
+    `SELECT COUNT(DISTINCT model_key) AS n
+     FROM eval_results_view
+     WHERE evaluation_id IN (${placeholders})`,
+    unique,
+    { contextLabel: "evaluator_distinct_models" },
+  )
+  const n = asNumber(rows[0]?.n)
+  return Number.isFinite(n) && n > 0 ? n : null
+}

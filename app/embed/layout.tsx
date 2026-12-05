@@ -27,7 +27,7 @@ export default function EmbedLayout({
       }}
     >
       <a
-        href="https://evalcards.evalevalai.com/"
+        href="https://eval.cards/"
         target="_blank"
         rel="noopener noreferrer"
         className="font-mono"

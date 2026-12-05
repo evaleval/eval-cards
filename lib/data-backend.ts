@@ -150,7 +150,14 @@ export const getEvaluatorSummaryBySlug = cache(async (slug: string) => {
     if (recognized || (ev.verified_evaluator_names ?? []).includes(name)) verifiedCount += 1
   }
 
-  return { name, isVerified, evalCount: evals.length, verifiedCount }
+  const evalIds = evals.map((ev) => ev.evaluation_id).filter(Boolean)
+  const distinctModels = await (await viewBackend())
+    .getDistinctModelCountForEvaluations(evalIds)
+    .catch(() => null)
+  const fallbackModels = evals.reduce((max, ev) => Math.max(max, ev.models_count ?? 0), 0)
+  const modelsCount = distinctModels ?? (fallbackModels > 0 ? fallbackModels : null)
+
+  return { name, isVerified, evalCount: evals.length, verifiedCount, modelsCount }
 })
 
 export async function getBackendManifestData() {

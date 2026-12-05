@@ -1,148 +1,130 @@
 import { ImageResponse } from "next/og"
 
-export const runtime = "edge"
-export const alt = "Evaluation Cards — a reporting layer over evaluation infrastructure"
-export const size = { width: 1200, height: 630 }
-export const contentType = "image/png"
+import { OgMinimalFrame } from "@/app/api/og/_card"
+import {
+  OG_CONTENT_TYPE,
+  OG_PALETTE,
+  OG_SIZE,
+  loadEvalooDataUri,
+  ogImageOptions,
+} from "@/app/api/og/_shared"
+import { getBenchmarkIndex, getDeveloperList, getModelCardsLite } from "@/lib/data-backend"
 
-// Brand mark URL. `ImageResponse` fetches `<img src>` at render time,
-// so it needs an absolute URL — prefer NEXT_PUBLIC_SITE_URL (set on
-// the Space), else fall back to the canonical remote.
-const LOGO_URL =
-  (process.env.NEXT_PUBLIC_SITE_URL?.trim().replace(/\/+$/, "") ?? "") + "/logo-square.png"
-const FALLBACK_LOGO_URL = "https://evalevalai.com/assets/img/logo-square.png"
+export const runtime = "nodejs"
+export const dynamic = "force-dynamic"
+export const alt = "Evaluation Cards — every reported AI benchmark result, in one place"
+export const size = OG_SIZE
+export const contentType = OG_CONTENT_TYPE
 
-export default function OpenGraphImage() {
-  const logoUrl = LOGO_URL.startsWith("http") ? LOGO_URL : FALLBACK_LOGO_URL
-  return new ImageResponse(
+async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+  return Promise.race([
+    promise.catch(() => null),
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), ms)),
+  ])
+}
+
+export default async function OpenGraphImage() {
+  let benchmarksCount: number | null = null
+  let modelsCount: number | null = null
+  let resultsCount: number | null = null
+
+  try {
+    const [index, developers] = await Promise.all([
+      withTimeout(getBenchmarkIndex(), 5000),
+      withTimeout(getDeveloperList(), 5000),
+    ])
+    if (index?.entries?.length) {
+      benchmarksCount = index.entries.length
+    }
+    if (developers?.length) {
+      let models = 0
+      let results = 0
+      for (const dev of developers) {
+        models += dev.model_count ?? 0
+        results += dev.evaluation_count ?? 0
+      }
+      if (models > 0) modelsCount = models
+      if (results > 0) resultsCount = results
+    }
+    if (modelsCount == null || resultsCount == null) {
+      const cards = await withTimeout(getModelCardsLite(), 5000)
+      if (cards?.length) {
+        modelsCount = modelsCount ?? cards.length
+        const totalEvalRows = cards.reduce((acc, c) => acc + (c.evaluations_count ?? 0), 0)
+        if (totalEvalRows > 0) resultsCount = resultsCount ?? totalEvalRows
+      }
+    }
+  } catch {
+    // Graceful static fallback.
+  }
+
+  const evaloo = loadEvalooDataUri()
+  const statLine = [
+    benchmarksCount != null ? `${benchmarksCount.toLocaleString("en-US")} benchmarks` : null,
+    modelsCount != null ? `${modelsCount.toLocaleString("en-US")} models` : null,
+    resultsCount != null ? `${resultsCount.toLocaleString("en-US")} results` : null,
+  ]
+    .filter(Boolean)
+    .join("  ·  ")
+
+  const response = new ImageResponse(
     (
-      <div
-        style={{
-          width: "100%",
-          height: "100%",
-          display: "flex",
-          flexDirection: "column",
-          background: "#faf9f6",
-          color: "#1a1916",
-          fontFamily: "Inter, sans-serif",
-          padding: "72px",
-        }}
-      >
-        {/* Brand row */}
+      <OgMinimalFrame>
         <div
           style={{
             display: "flex",
             alignItems: "center",
-            gap: "16px",
-          }}
-        >
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={logoUrl}
-            width={56}
-            height={56}
-            alt=""
-            style={{ borderRadius: "4px" }}
-          />
-          <div
-            style={{
-              fontSize: "26px",
-              fontWeight: 700,
-              letterSpacing: "-0.01em",
-            }}
-          >
-            Evaluation Cards
-          </div>
-          <div
-            style={{
-              fontFamily: "monospace",
-              fontSize: "14px",
-              letterSpacing: "0.2em",
-              textTransform: "uppercase",
-              color: "#9c9a95",
-              paddingLeft: "20px",
-              marginLeft: "8px",
-              borderLeft: "1px solid #e8e6e1",
-              display: "flex",
-              alignItems: "center",
-              height: "32px",
-            }}
-          >
-            Beta · EvalEval
-          </div>
-        </div>
-
-        {/* Headline + lede */}
-        <div
-          style={{
-            display: "flex",
-            flexDirection: "column",
-            gap: "26px",
-            flex: 1,
             justifyContent: "center",
-            paddingTop: "8px",
+            gap: "54px",
           }}
         >
-          <div
-            style={{
-              fontSize: "76px",
-              lineHeight: 1.05,
-              letterSpacing: "-0.035em",
-              fontWeight: 700,
-              display: "flex",
-              flexDirection: "column",
-            }}
-          >
-            <div style={{ display: "flex" }}>
-              <span>A reporting&nbsp;</span>
-              <span style={{ fontStyle: "italic", color: "#5bacd1" }}>layer</span>
-              <span>&nbsp;over</span>
-            </div>
-            <div>evaluation infrastructure.</div>
-          </div>
-          <div
-            style={{
-              fontSize: "24px",
-              lineHeight: 1.5,
-              color: "#5c5a55",
-              maxWidth: "920px",
-            }}
-          >
-            A collection of reported model–benchmark results, organized under a five-level
-            rollout hierarchy and four interpretive signals.
-          </div>
-        </div>
+          {evaloo && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={evaloo}
+              width={248}
+              height={332}
+              alt=""
+              style={{ objectFit: "contain", flexShrink: 0 }}
+            />
+          )}
 
-        {/* Footer strip */}
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            paddingTop: "26px",
-            borderTop: "1px solid #1a1916",
-            fontFamily: "monospace",
-            fontSize: "15px",
-            letterSpacing: "0.18em",
-            textTransform: "uppercase",
-            color: "#5c5a55",
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: "14px" }}>
-            <span style={{ color: "#1a1916", fontWeight: 600 }}>Reproducibility</span>
-            <span style={{ color: "#9c9a95" }}>·</span>
-            <span style={{ color: "#1a1916", fontWeight: 600 }}>Completeness</span>
-            <span style={{ color: "#9c9a95" }}>·</span>
-            <span style={{ color: "#1a1916", fontWeight: 600 }}>Provenance</span>
-            <span style={{ color: "#9c9a95" }}>·</span>
-            <span style={{ color: "#1a1916", fontWeight: 600 }}>Comparability</span>
+          <div style={{ display: "flex", flexDirection: "column", gap: "26px" }}>
+            <div
+              style={{
+                fontSize: "76px",
+                lineHeight: 1.03,
+                letterSpacing: "-0.04em",
+                fontWeight: 700,
+                display: "flex",
+                flexDirection: "column",
+              }}
+            >
+              <span>Every reported AI</span>
+              <span>benchmark,</span>
+              <span style={{ color: OG_PALETTE.accent }}>in one place.</span>
+            </div>
+
+            {statLine && (
+              <div
+                style={{
+                  fontFamily: "Geist Mono, monospace",
+                  fontSize: "24px",
+                  fontWeight: 400,
+                  color: OG_PALETTE.muted,
+                  letterSpacing: "-0.015em",
+                }}
+              >
+                {statLine}
+              </div>
+            )}
           </div>
-          <div style={{ color: "#9c9a95" }}>evalcards.evalevalai.com</div>
         </div>
-      </div>
+      </OgMinimalFrame>
     ),
-    {
-      ...size,
-    },
+    ogImageOptions(),
   )
+  response.headers.set("content-type", OG_CONTENT_TYPE)
+  response.headers.set("cache-control", "public, max-age=3600, s-maxage=86400")
+  return response
 }
