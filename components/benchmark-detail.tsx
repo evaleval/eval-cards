@@ -6375,6 +6375,26 @@ export function BenchmarkDetail({
           </p>
         )}
 
+        <MetricFilterBar
+          className="mb-5"
+          label="Metric"
+          items={metricFilterItems}
+          value={effectiveMetricKey}
+          onChange={handleSelectModelMetric}
+          defaultItem={{
+            label: "Main metric",
+            chipLabel: "Main",
+            sublabel: "default · 1 per benchmark",
+            count: baselineBenchmarkGroups.length,
+          }}
+          countNoun={{ singular: "benchmark", plural: "benchmarks" }}
+          searchPlaceholder="Search reported metrics…"
+          statusText={
+            activeMetricOption
+              ? `${benchmarkGroups.length} of ${baselineBenchmarkGroups.length} ${baselineBenchmarkGroups.length === 1 ? "benchmark" : "benchmarks"} report ${activeMetricOption.label}`
+              : `All ${baselineBenchmarkGroups.length} ${baselineBenchmarkGroups.length === 1 ? "benchmark" : "benchmarks"} · primary metric per benchmark`
+          }
+        />
 
         {/* SUMMARY VIEW — text-only list grouped by family, ranked
             best→worst, with the category pill bar so non-technical
