@@ -19,6 +19,7 @@ import {
   getModelStandings,
   getModelSummaryById,
 } from "@/lib/data-backend"
+import { getModelGlance } from "@/lib/glance"
 import { normalizeDeveloperName } from "@/lib/known-developers"
 import { resolveMetricScale } from "@/lib/metric-scales"
 import { inferMissingDeveloper } from "@/lib/model-display-name"
@@ -155,10 +156,11 @@ export async function GET(
   let topBars: OgModelBenchmarkBar[] = []
 
   try {
-    const [summary, standings, index] = await Promise.all([
+    const [summary, standings, index, glance] = await Promise.all([
       getModelSummaryById(routeId).catch(() => null),
       getModelStandings().catch(() => null),
       getBenchmarkIndex().catch(() => null),
+      getModelGlance(routeId).catch(() => null),
     ])
 
     if (summary) {
@@ -189,24 +191,9 @@ export async function GET(
       paramsLabel = nameMentionsParams ? null : formatParamsChip(resolvedParams)
 
       const categories = summary.evaluations_by_tag ?? {}
-      const seenBench = new Set<string>()
-      const seenEvalRows = new Set<string>()
-      let total = 0
 
-      for (const items of Object.values(categories)) {
-        for (const item of items ?? []) {
-          const benchKey = item.parent_benchmark_id ?? item.benchmark ?? item.evaluation_id
-          if (benchKey) seenBench.add(benchKey)
-          const rowKey = `${item.evaluation_id}|${item.benchmark ?? ""}|${item.composite_slug ?? ""}`
-          if (!seenEvalRows.has(rowKey)) {
-            seenEvalRows.add(rowKey)
-            total += 1
-          }
-        }
-      }
-
-      benchmarkCount = seenBench.size > 0 ? seenBench.size : total > 0 ? total : null
-      resultsCount = summary.total_evaluations ?? (total > 0 ? total : null)
+      benchmarkCount = glance?.scored ?? null
+      resultsCount = summary.total_evaluations ?? null
       const ratio = summary.independent_verification_ratio
       if (ratio != null && Number.isFinite(ratio)) {
         verifiedPct = Math.round(Math.max(0, Math.min(1, ratio)) * 100)
