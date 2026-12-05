@@ -2718,9 +2718,28 @@ export function aggregateDeveloperEntries(
   return groups.sort((a, b) => a.entry.developer.localeCompare(b.entry.developer))
 }
 
-export async function getDeveloperList(): Promise<DeveloperListEntry[]> {
+// A merged group's benchmark count is the distinct benchmarks across its
+// members' models, counted as the backend counts one developer's
+// (`headline.developers`); the members' own counts cannot be combined.
+async function aggregateDeveloperGroups(): Promise<AggregatedDeveloperGroup[]> {
   const headline = await fetchHeadline()
-  return aggregateDeveloperEntries(headline.developers ?? []).map((g) => g.entry)
+  const groups = aggregateDeveloperEntries(headline.developers ?? [])
+  const pairs = groups.flatMap((g, i) => (g.rawNames.length > 1 ? g.rawNames.map((name) => [i, name]) : []))
+  if (pairs.length === 0) return groups
+  const rows = await readRows<Row>(
+    `SELECT m.g, COUNT(DISTINCT b.benchmark_id) AS n
+     FROM (VALUES ${pairs.map(() => "(?::INTEGER, ?::VARCHAR)").join(", ")}) AS m(g, developer)
+     JOIN models_view v ON v.developer = m.developer,
+     UNNEST(v.benchmark_names) AS b(benchmark_id)
+     GROUP BY m.g`,
+    pairs.flat(),
+  )
+  for (const row of rows) groups[asNumber(row.g)].entry.benchmark_count = asNumber(row.n)
+  return groups
+}
+
+export async function getDeveloperList(): Promise<DeveloperListEntry[]> {
+  return (await aggregateDeveloperGroups()).map((g) => g.entry)
 }
 
 function decodeLoose(value: string): string {
@@ -2732,8 +2751,7 @@ function decodeLoose(value: string): string {
 }
 
 export async function getDeveloperSummaryById(routeId: string) {
-  const headline = await fetchHeadline()
-  const groups = aggregateDeveloperEntries(headline.developers ?? [])
+  const groups = await aggregateDeveloperGroups()
   // `route_id` is stored pre-percent-encoded for names with spaces/parens
   // (e.g. "Mistral AI" -> "Mistral%20AI"), but the incoming routeId arrives
   // already decoded (routeIdFromSegments only round-trips %2F). Match both
