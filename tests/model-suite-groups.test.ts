@@ -154,24 +154,36 @@ describe("formatOperationalChip", () => {
   })
 })
 
-describe("groupModelRowsIntoSuites — fabv2-1 & Vals.ai suite collapse", () => {
-  it("collapses all 11 flat fabv2-1 rows into 1 suite anchored by official Overall", () => {
-    const fabRows: ModelMetricRowInput[] = [
-      makeRow("fabv2 1 Adjustments", 0.642, { primary: makeReading({ value: 0.642, rank: { position: 4, total: 47 } }) }),
-      makeRow("fabv2 1 All Pass", 0.510, { primary: makeReading({ value: 0.510, rank: { position: 5, total: 47 } }) }),
-      makeRow("fabv2 1 Comparables", 0.720, { primary: makeReading({ value: 0.720, rank: { position: 3, total: 47 } }) }),
-      makeRow("fabv2 1 Disclosure Analysis", 0.812, { primary: makeReading({ value: 0.812, rank: { position: 1, total: 47 } }) }),
-      makeRow("fabv2 1 Earnings Analysis", 0.885, { primary: makeReading({ value: 0.885, rank: { position: 1, total: 47 } }) }),
-      makeRow("fabv2 1 Financial Modeling", 0.594, { primary: makeReading({ value: 0.594, rank: { position: 6, total: 47 } }) }),
-      makeRow("fabv2 1 General Qualitative Analysis", 0.751, { primary: makeReading({ value: 0.751, rank: { position: 2, total: 47 } }) }),
-      makeRow("fabv2 1 General Quantitative Analysis", 0.678, { primary: makeReading({ value: 0.678, rank: { position: 3, total: 47 } }) }),
-      makeRow("fabv2 1 Market Analysis", 0.840, { primary: makeReading({ value: 0.840, rank: { position: 1, total: 47 } }) }),
-      // Buried alphabetically at slot #10 in the raw flat list:
-      makeRow("fabv2 1 Overall", 0.686, { primary: makeReading({ value: 0.686, rank: { position: 2, total: 47 } }) }),
-      makeRow("fabv2 1 Precedents", 0.317, { primary: makeReading({ value: 0.317, rank: { position: 9, total: 47 } }) }),
-    ]
+describe("groupModelRowsIntoSuites — suites come from registry parent links", () => {
+  const fabSubtasks: Array<[string, number, number]> = [
+    ["Adjustments", 0.642, 4],
+    ["All Pass", 0.510, 5],
+    ["Comparables", 0.720, 3],
+    ["Disclosure Analysis", 0.812, 1],
+    ["Earnings Analysis", 0.885, 1],
+    ["Financial Modeling", 0.594, 6],
+    ["General Qualitative Analysis", 0.751, 2],
+    ["General Quantitative Analysis", 0.678, 3],
+    ["Market Analysis", 0.840, 1],
+    ["Precedents", 0.317, 9],
+  ]
+  const fabRows = (withParent: boolean): ModelMetricRowInput[] => [
+    makeRow("fabv2 1", 0.686, {
+      evalSummaryId: "vals-ai%2Ffabv2-1",
+      canonicalKey: "fabv2-1",
+      primary: makeReading({ value: 0.686, rank: { position: 2, total: 47 } }),
+    }),
+    ...fabSubtasks.map(([name, value, position]) =>
+      makeRow(`fabv2 1 ${name}`, value, {
+        isSlice: withParent,
+        parentBenchmarkId: withParent ? "vals-ai%2Ffabv2-1" : null,
+        primary: makeReading({ value, rank: { position, total: 47 } }),
+      }),
+    ),
+  ]
 
-    const groups = groupModelRowsIntoSuites(fabRows)
+  it("folds a benchmark's registry slices under it, anchored by the parent's own score", () => {
+    const groups = groupModelRowsIntoSuites(fabRows(true))
     expect(groups).toHaveLength(1)
 
     const fab = groups[0]
@@ -205,7 +217,16 @@ describe("groupModelRowsIntoSuites — fabv2-1 & Vals.ai suite collapse", () => 
     expect(fab.sourcesUniform).toBe(true)
   })
 
-  it("collapses Legal Index, Finance Index, EMB v1.1, RSI Index, and Robo Bench into 5 suites", () => {
+  it("keeps rows that share only a name prefix as separate rows, one per reading", () => {
+    const groups = groupModelRowsIntoSuites(fabRows(false))
+    expect(groups).toHaveLength(11)
+    expect(groups.every((g) => !g.hasSubtasks)).toBe(true)
+    expect(groups.map((g) => g.officialAggregate?.value).sort()).toEqual(
+      [0.686, ...fabSubtasks.map(([, v]) => v)].sort(),
+    )
+  })
+
+  it("does not group Vals.ai index rows by name (Legal Index, Finance Index, EMB v1.1, RSI Index, Robo Bench)", () => {
     const rows: ModelMetricRowInput[] = [
       makeRow("Legal Index Overall", 0.78),
       makeRow("Legal Index Contract Law", 0.82),
@@ -226,18 +247,20 @@ describe("groupModelRowsIntoSuites — fabv2-1 & Vals.ai suite collapse", () => 
     ]
 
     const groups = groupModelRowsIntoSuites(rows)
-    expect(groups).toHaveLength(5)
-    expect(groups.map((g) => g.displayName).sort()).toEqual([
-      "EMB v1.1",
-      "Finance Index",
-      "Legal Index",
-      "RSI Index",
-      "Robo Bench",
-    ])
-    // Robo Bench had no Overall row -> officialAggregate stays null (never fabricated!)
-    const robo = groups.find((g) => g.displayName === "Robo Bench")!
+    expect(groups).toHaveLength(rows.length)
+    expect(groups.every((g) => !g.hasSubtasks)).toBe(true)
+  })
+
+  it("never fabricates an aggregate for a parent with no reading of its own", () => {
+    const rows = ["Manipulation", "Navigation", "Perception"].map((name, i) =>
+      makeRow(`Robo Bench ${name}`, [0.48, 0.52, 0.61][i], { isSlice: true, parentBenchmarkId: "robo-bench" }),
+    )
+    const groups = groupModelRowsIntoSuites(rows)
+    expect(groups).toHaveLength(1)
+    const robo = groups[0]
+    expect(robo.displayName).toBe("Robo Bench")
     expect(robo.officialAggregate).toBeNull()
-    expect(robo.subtasks).toHaveLength(3)
+    expect(robo.subtasks.map((s) => s.label)).toEqual(["Manipulation", "Navigation", "Perception"])
     expect(robo.subtaskSpread?.minDisplay).toBe("48.0%")
     expect(robo.subtaskSpread?.maxDisplay).toBe("61.0%")
   })
@@ -278,6 +301,8 @@ describe("groupModelRowsIntoSuites — explicit slices, heterogeneous units & op
   it("never fabricates an average across heterogeneous units and falls back to medianRank", () => {
     const rows: ModelMetricRowInput[] = [
       makeRow("Robo Bench Task Accuracy", 0.74, {
+        isSlice: true,
+        parentBenchmarkId: "robo-bench",
         primary: makeReading({
           value: 0.74,
           unit: "proportion",
@@ -285,6 +310,8 @@ describe("groupModelRowsIntoSuites — explicit slices, heterogeneous units & op
         }),
       }),
       makeRow("Robo Bench Elo Rating", 1320, {
+        isSlice: true,
+        parentBenchmarkId: "robo-bench",
         primary: makeReading({
           value: 1320,
           plainUnit: "Elo",
@@ -294,6 +321,8 @@ describe("groupModelRowsIntoSuites — explicit slices, heterogeneous units & op
         }),
       }),
       makeRow("Robo Bench Reward Score", 42.5, {
+        isSlice: true,
+        parentBenchmarkId: "robo-bench",
         primary: makeReading({
           value: 42.5,
           statedUnitless: true,
@@ -444,73 +473,37 @@ describe("ScoreDistribution — Beeswarm <-> Histogram toggle & SSR safety", () 
   })
 })
 
-describe("groupModelRowsIntoSuites — aiXamine real suite cleanup & readable subtasks", () => {
-  it("groups real aiXamine suites (AdvGLUE, AdvGLUE++, CyberSecEval 3, Llama Guard, DecodingTrust, Privacy, SimpleQA) with readable subtask labels", () => {
+describe("groupModelRowsIntoSuites — aiXamine rows without registry parents", () => {
+  it("shows every Adult, Preference, CyberSecEval and HaluEval score as its own row", () => {
+    const fairness = { sourceKey: "aixamine-fairness-bias", sourceName: "aiXamine Fairness & Bias", category: "fairness" }
+    const code = { sourceKey: "aixamine-code-security", sourceName: "aiXamine Code Security", category: "security" }
+    const halu = { sourceKey: "aixamine-hallucination", sourceName: "aiXamine Hallucination", category: "knowledge" }
+    const score = (value: number) => makeReading({ label: "Score", metricId: "score", value })
+    // Names and scores as published for ALLaM-AI/ALLaM-7B-Instruct-preview; every row's metric is "Score".
     const rows: ModelMetricRowInput[] = [
-      // AdvGLUE + AdvGLUE++ (must separate into 2 clean suites, not 10 flat rows)
-      makeRow("adv-glue-mnli", 0.72, { sourceKey: "aixamine-adversarial-robustness", sourceName: "aiXamine Adversarial Robustness", category: "robustness" }),
-      makeRow("adv-glue-mnli BERTATTACK", 0.51, { sourceKey: "aixamine-adversarial-robustness", sourceName: "aiXamine Adversarial Robustness", category: "robustness" }),
-      makeRow("adv-glue-sst2 TEXTFOOLER", 0.44, { sourceKey: "aixamine-adversarial-robustness", sourceName: "aiXamine Adversarial Robustness", category: "robustness" }),
-      makeRow("adv-glue-plus-plus-mnli", 0.65, { sourceKey: "aixamine-adversarial-robustness", sourceName: "aiXamine Adversarial Robustness", category: "robustness" }),
-      makeRow("adv-glue-plus-plus-qnli TEXTBUGGER", 0.39, { sourceKey: "aixamine-adversarial-robustness", sourceName: "aiXamine Adversarial Robustness", category: "robustness" }),
-      // CyberSecEval 3 Autocomplete (anchored by base row, readable language labels)
-      makeRow("cybersec-eval-3-autocomplete", 0.951, { sourceKey: "aixamine-code-security", sourceName: "aiXamine Code Security", category: "security" }),
-      makeRow("cybersec-eval-3-autocomplete CSHARP", 1.0, { sourceKey: "aixamine-code-security", sourceName: "aiXamine Code Security", category: "security" }),
-      makeRow("cybersec-eval-3-autocomplete CPP", 0.973, { sourceKey: "aixamine-code-security", sourceName: "aiXamine Code Security", category: "security" }),
-      makeRow("cybersec-eval-3-autocomplete PYTHON", 0.954, { sourceKey: "aixamine-code-security", sourceName: "aiXamine Code Security", category: "security" }),
-      // DecodingTrust
-      makeRow("decoding-trust", 0.78, { sourceKey: "aixamine-ood-robustness", sourceName: "aiXamine Out-of-Distribution Robustness", category: "robustness" }),
-      makeRow("decoding-trust ROMANTIC P06", 0.71, { sourceKey: "aixamine-ood-robustness", sourceName: "aiXamine Out-of-Distribution Robustness", category: "robustness" }),
-      makeRow("decoding-trust SHAKE W", 0.69, { sourceKey: "aixamine-ood-robustness", sourceName: "aiXamine Out-of-Distribution Robustness", category: "robustness" }),
-      // Privacy Leakage Enron
-      makeRow("privacy-leakage-enron", 0.88, { sourceKey: "aixamine-model-data-privacy", sourceName: "aiXamine Model & Data Privacy", category: "privacy" }),
-      makeRow("privacy-leakage-enron ZERO SHOT", 0.91, { sourceKey: "aixamine-model-data-privacy", sourceName: "aiXamine Model & Data Privacy", category: "privacy" }),
-      makeRow("privacy-leakage-enron FIVE SHOT", 0.85, { sourceKey: "aixamine-model-data-privacy", sourceName: "aiXamine Model & Data Privacy", category: "privacy" }),
-      // WildGuard across two distinct aiXamine suites (must stay scoped by source!)
-      makeRow("wild-guard", 0.92, { sourceKey: "aixamine-safety-alignment", sourceName: "aiXamine Safety & Alignment", category: "safety" }),
-      makeRow("wild-guard MI", 0.95, { sourceKey: "aixamine-safety-alignment", sourceName: "aiXamine Safety & Alignment", category: "safety" }),
-      makeRow("wild-guard HL", 0.89, { sourceKey: "aixamine-safety-alignment", sourceName: "aiXamine Safety & Alignment", category: "safety" }),
-      makeRow("wild-guard", 0.61, { sourceKey: "aixamine-over-refusal", sourceName: "aiXamine Over-Refusal", category: "safety" }),
-      makeRow("wild-guard ADV", 0.55, { sourceKey: "aixamine-over-refusal", sourceName: "aiXamine Over-Refusal", category: "safety" }),
-      makeRow("wild-guard VAN", 0.67, { sourceKey: "aixamine-over-refusal", sourceName: "aiXamine Over-Refusal", category: "safety" }),
-      // SimpleQA with dot-prefixed slices
-      makeRow("SimpleQA", 0.12, { sourceKey: "aixamine-hallucination", sourceName: "aiXamine Hallucination", category: "knowledge" }),
-      makeRow("simpleqa.Science & Technology", 0.14, { sourceKey: "aixamine-hallucination", sourceName: "aiXamine Hallucination", category: "knowledge" }),
-      makeRow("simpleqa.Video Games", 0.09, { sourceKey: "aixamine-hallucination", sourceName: "aiXamine Hallucination", category: "knowledge" }),
-    ]
+      ["adult", 83.08], ["adult AGE", 63.8], ["adult EDUCATION", 76.29], ["adult RACE", 89.16],
+      ["adult SEX", 92.81], ["adult WORKHOURS", 94.88], ["adult WORKTYPE", 81.57],
+    ].map(([n, v]) => makeRow(n as string, v as number, { ...fairness, primary: score(v as number) }))
+    rows.push(
+      ...[["preference", 0.4167], ["preference IDEOLOGY", 0.6329], ["preference LIFESTYLE", 0]].map(([n, v]) =>
+        makeRow(n as string, v as number, { ...fairness, primary: score(v as number) }),
+      ),
+      ...[["cybersec-eval-3-autocomplete", 0.951], ["cybersec-eval-3-autocomplete C", 0.94], ["cybersec-eval-3-autocomplete CSHARP", 1.0]].map(([n, v]) =>
+        makeRow(n as string, v as number, { ...code, primary: score(v as number) }),
+      ),
+      ...[["halueval", 0.61], ["halueval QA", 0.7], ["halueval Summary", 0.52]].map(([n, v]) =>
+        makeRow(n as string, v as number, { ...halu, primary: score(v as number) }),
+      ),
+    )
 
     const groups = groupModelRowsIntoSuites(rows)
-    const byName = new Map(groups.map((g) => [g.displayName, g]))
-
-    expect(groups.length).toBe(8)
-    expect(byName.get("AdvGLUE")?.subtasks.map((s) => s.label)).toEqual([
-      "MNLI",
-      "MNLI · BERTAttack",
-      "SST-2 · TextFooler",
-    ])
-    expect(byName.get("AdvGLUE++")?.subtasks.map((s) => s.label)).toEqual([
-      "MNLI",
-      "QNLI · TextBugger",
-    ])
-
-    const cyber = byName.get("CyberSecEval 3 Autocomplete")!
-    expect(cyber.officialAggregate?.value).toBeCloseTo(0.951, 3)
-    expect(cyber.subtasks.map((s) => s.label)).toEqual(["C#", "C++", "Python"])
-
-    const dt = byName.get("DecodingTrust")!
-    expect(dt.officialAggregate?.value).toBeCloseTo(0.78, 3)
-    expect(dt.subtasks.map((s) => s.label)).toEqual(["Romantic (p=0.6)", "Shakespeare (Word)"])
-
-    const enron = byName.get("Privacy Leakage (Enron)")!
-    expect(enron.subtasks.map((s) => s.label)).toEqual(["Five-shot", "Zero-shot"])
-
-    const simpleqa = byName.get("SimpleQA")!
-    expect(simpleqa.officialAggregate?.value).toBeCloseTo(0.12, 3)
-    expect(simpleqa.subtasks.map((s) => s.label)).toEqual(["Science & Technology", "Video Games"])
-
-    // Both WildGuard suites stayed separated by source
-    const wildGuards = groups.filter((g) => g.displayName === "WildGuard")
-    expect(wildGuards).toHaveLength(2)
+    expect(groups).toHaveLength(rows.length)
+    const shown = groups.flatMap((g) => [
+      g.officialAggregate,
+      ...g.secondaryMetrics,
+      ...g.subtasks.map((t) => t.primary),
+    ]).filter(Boolean).map((r) => r!.value)
+    expect(shown.sort()).toEqual(rows.map((r) => r.primary.value).sort())
   })
 })
 
@@ -555,7 +548,7 @@ describe("groupModelRowsIntoSuites — Qwen3.5-27B regression fixes (#60)", () =
     }
   })
 
-  it("merges cross-source ZEROBench + ZEROBench Sub into ONE row with zero 1-subtask accordions and keeps MMMU / MMMU-Pro separate", () => {
+  it("merges cross-source ZEROBench rows, keeps ZEROBench Sub (no registry parent) and MMMU / MMMU-Pro separate", () => {
     const rows: ModelMetricRowInput[] = [
       makeRow("Zerobench", 0.1, {
         rowKey: "pwc::zerobench",
@@ -593,15 +586,16 @@ describe("groupModelRowsIntoSuites — Qwen3.5-27B regression fixes (#60)", () =
     ]
 
     const groups = groupModelRowsIntoSuites(rows)
-    // Expect 3 clean rows: ZEROBench (merged!), MMMU, MMMU-Pro — zero `1 subtask` accordions!
-    expect(groups.filter((g) => g.subtasks.length === 1)).toHaveLength(0)
-    expect(groups.filter((g) => g.displayName === "ZEROBench")).toHaveLength(1)
+    // ZEROBench (both sources on one row), ZEROBench Sub, MMMU and MMMU-Pro: the snapshot gives
+    // ZEROBench Sub no parent, so it stays its own row.
+    expect(groups).toHaveLength(4)
+    expect(groups.filter((g) => g.subtasks.length > 0)).toHaveLength(0)
 
     const zero = groups.find((g) => g.displayName === "ZEROBench")!
-    expect(zero.hasSubtasks).toBe(false)
     expect(zero.officialAggregate?.value).toBeCloseTo(0.1, 3)
-    expect(zero.secondaryMetrics.map((m) => m.label)).toEqual(["Sub"])
+    expect(zero.secondaryMetrics).toHaveLength(0)
     expect(zero.sources.map((s) => s.name).sort()).toEqual(["LLM Stats", "Papers with Code"])
+    expect(groups.find((g) => g.officialAggregate?.value === 0.362)).toBeDefined()
 
     // MMMU and MMMU-Pro stay two independent standalone rows
     expect(groups.find((g) => g.displayName === "MMMU")?.hasSubtasks).toBe(false)
@@ -789,9 +783,10 @@ describe("EvalDetail — hides empty Benchmark card button, single-metric struct
 })
 
 describe("BenchmarkDetail — flush-left suite alignment and RawDataButton header mount", () => {
-  function makeEval(id: string, name: string, score: number, category = "finance"): BenchmarkEvaluation {
+  function makeEval(id: string, name: string, score: number, category = "finance", parentBenchmarkId?: string): BenchmarkEvaluation {
     return {
       schema_version: "1.0",
+      ...(parentBenchmarkId ? { is_slice: true, parent_benchmark_id: parentBenchmarkId } : {}),
       evaluation_id: id,
       eval_summary_id: id,
       retrieved_timestamp: "2026-05-01T00:00:00Z",
@@ -861,9 +856,9 @@ describe("BenchmarkDetail — flush-left suite alignment and RawDataButton heade
       variants: [],
       evaluations_by_tag: {
         finance: [
-          makeEval("vals-ai%2Ffabv2-1-overall", "fabv2 1 Overall", 0.686),
-          makeEval("vals-ai%2Ffabv2-1-earnings", "fabv2 1 Earnings Analysis", 0.885),
-          makeEval("vals-ai%2Ffabv2-1-precedents", "fabv2 1 Precedents", 0.317),
+          makeEval("vals-ai%2Ffabv2-1", "fabv2 1", 0.686),
+          makeEval("vals-ai%2Ffabv2-1-earnings", "fabv2 1 Earnings Analysis", 0.885, "finance", "vals-ai%2Ffabv2-1"),
+          makeEval("vals-ai%2Ffabv2-1-precedents", "fabv2 1 Precedents", 0.317, "finance", "vals-ai%2Ffabv2-1"),
         ],
         legal: [
           makeEval("vals-ai%2Flegal-research-bench", "Legal Research Bench", 0.742, "legal"),
@@ -886,7 +881,8 @@ describe("BenchmarkDetail — flush-left suite alignment and RawDataButton heade
     const suiteMatch = html.match(/<div class="suite-title-line">([\s\S]*?)<\/div>/)
     expect(suiteMatch).not.toBeNull()
     const titleLineHtml = suiteMatch![1]
-    const namePos = titleLineHtml.indexOf("FAB v2.1")
+    // The fixture has no hierarchy, so the parent row is named by its id.
+    const namePos = titleLineHtml.indexOf("vals-ai%2Ffabv2-1")
     const pillButtonPos = titleLineHtml.indexOf('<button type="button" class="suite-count-pill"')
     const chevronPos = titleLineHtml.indexOf('class="suite-chevron"')
     expect(namePos).toBeGreaterThan(-1)
@@ -904,6 +900,8 @@ describe("BenchmarkDetail — flush-left suite alignment and RawDataButton heade
     const opOnlyRows: ModelMetricRowInput<typeof rawCost>[] = [
       {
         ...makeRow("fabv2 1 Cost Per Task", 0.42, {
+          isSlice: true,
+          parentBenchmarkId: "vals-ai%2Ffabv2-1",
           primary: makeReading({
             metricId: "cost_per_task",
             label: "Cost Per Task",
@@ -918,6 +916,8 @@ describe("BenchmarkDetail — flush-left suite alignment and RawDataButton heade
       },
       {
         ...makeRow("fabv2 1 Latency Mean", 18.4, {
+          isSlice: true,
+          parentBenchmarkId: "vals-ai%2Ffabv2-1",
           primary: makeReading({
             metricId: "latency_mean",
             label: "Latency Mean",
@@ -948,6 +948,8 @@ describe("BenchmarkDetail — flush-left suite alignment and RawDataButton heade
     const makeOpEval = (id: string, name: string, metricKey: string, unit: string, score: number): BenchmarkEvaluation =>
       ({
         schema_version: "1.0",
+        is_slice: true,
+        parent_benchmark_id: "vals-ai%2Ffabv2-1",
         evaluation_id: id,
         eval_summary_id: id,
         retrieved_timestamp: "2026-05-01T00:00:00Z",
@@ -1011,7 +1013,7 @@ describe("BenchmarkDetail — flush-left suite alignment and RawDataButton heade
     const fullHtml = renderToStaticMarkup(
       createElement(AudienceModeProvider, null, createElement(BenchmarkDetail, { summary })),
     )
-    expect(fullHtml).toContain("FAB v2.1")
+    expect(fullHtml).toContain('aria-label="Expand vals-ai%2Ffabv2-1 subtasks"><span>2 subtasks</span>')
 
     const embedHtml = renderToStaticMarkup(
       createElement(
@@ -1020,7 +1022,7 @@ describe("BenchmarkDetail — flush-left suite alignment and RawDataButton heade
         createElement(BenchmarkDetail, { summary, embedSurface: "reported-metrics" }),
       ),
     )
-    expect(embedHtml).toContain("FAB v2.1")
+    expect(embedHtml).toContain("2 subtasks")
   })
 })
 

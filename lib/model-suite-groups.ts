@@ -1,17 +1,15 @@
 // Smart multi-subtask & multi-metric suite grouping for Model Detail pages.
 //
-// Solves flat row explosion (e.g., Vals.ai `fabv2-1` spawning 11 rows,
-// `Legal Index` spawning 10+, `Finance Index`, `EMB v1.1`, `RSI Index`,
-// `Robo Bench`) by:
+// Groups a model's benchmark rows by:
 //   1. Grouping explicit `is_slice && parent_benchmark_id` children with their parent.
-//   2. Grouping sibling subtasks that share a `(sourceSlug, suiteStem)` or curated
-//      multi-subtask prefix stem (using `lib/benchmark-names` + suite stem detection).
-//   3. Partitioning metrics into four roles:
+//      Which benchmarks are subtasks of which is the registry's decision; rows the
+//      warehouse gives no parent stay standalone.
+//   2. Partitioning metrics into four roles:
 //        - `primary`: headline capability score driving the main cell & peer strip
 //        - `secondary`: alternate capability measures (clickable inline pivot chips)
 //        - `operational`: cost / latency / throughput / tokens (attached horizontally)
 //        - `uncertainty`: stderr / CI (attached onto the parent score as `±SE`)
-//   4. Anchoring official `Overall` / aggregate rows at the top of a suite and
+//   3. Anchoring official `Overall` / aggregate rows at the top of a suite and
 //      NEVER fabricating an average across heterogeneous units or scales.
 
 import { areaOf, type AreaId } from "@/lib/benchmark-areas"
@@ -303,8 +301,8 @@ const KNOWN_SUITE_PATTERNS: Array<{
   { pattern: /^jailbroken(?:\b|$)/i, stemKey: "jailbroken", displayName: "Jailbroken" },
   { pattern: /^cipher(?:\b|\.)/i, stemKey: "cipher", displayName: "Cipher Jailbreak" },
   { pattern: /^simpleqa(?=\s*\.|$)/i, stemKey: "simpleqa", displayName: "SimpleQA" },
-  { pattern: /^adult(?:\s+(?:age|education|race|sex|workhours|worktype)|$)/i, stemKey: "aixamine-adult", displayName: "Adult Bias", scopeBySource: true },
-  { pattern: /^preference(?:\s+(?:ideology|lifestyle)|$)/i, stemKey: "aixamine-preference", displayName: "Preference Bias", scopeBySource: true },
+  { pattern: /^adult(?=\s+(?:age|education|race|sex|workhours|worktype)\b|$)/i, stemKey: "aixamine-adult", displayName: "Adult Bias", scopeBySource: true },
+  { pattern: /^preference(?=\s+(?:ideology|lifestyle)\b|$)/i, stemKey: "aixamine-preference", displayName: "Preference Bias", scopeBySource: true },
 ]
 
 /** Readable subtask label overrides for cryptic ALL-CAPS codes (notably aiXamine). */
@@ -359,35 +357,6 @@ const SUBTASK_TOKEN_LABELS: Record<string, string> = {
   sex: "Sex",
   race: "Race",
 }
-
-/** Distinct standalone benchmark variant suffixes that must NOT be collapsed as "1 subtask"
- *  under a sibling benchmark (e.g. `MMMU` + `MMMU-Pro`, `GPQA` + `GPQA Diamond`). */
-const DISTINCT_BENCHMARK_VARIANT_SUFFIXES = new Set([
-  "pro",
-  "diamond",
-  "verified",
-  "lite",
-  "hard",
-  "mini",
-  "plus",
-  "live",
-  "extended",
-  "max",
-  "multimodal",
-  "turbo",
-  "vision",
-  "audio",
-  "video",
-  "coder",
-  "instruct",
-  "chat",
-  "math",
-  "code",
-  "reasoning",
-  "2",
-  "3",
-  "4",
-])
 
 /** Format a raw stripped subtask label cleanly (handles aiXamine AdvGLUE tasks, languages, etc.). */
 function formatReadableSubtaskLabel(raw: string, suiteStemKey?: string): string {
@@ -786,16 +755,9 @@ function sourceSignature(
 /**
  * Group flat model benchmark rows into hierarchical Parent Suite Groups.
  *
- * Priority order:
- *   1. Explicit `isSlice && parentBenchmarkId` links.
- *   2. Known multi-subtask suite stems (`fabv2-1`, `legal-index`, `finance-index`,
- *      `emb-v1-1`, `rsi-index`, `robo-bench`, etc.) scoped by `(sourceKey, stemKey)`.
- *   3. Shared stem detected by `assignGroups()` within the same source when >=2
- *      siblings exist AND at least one sibling looks like a subtask (e.g. has an
- *      `Overall` anchor or >=3 siblings sharing the stem from the same source,
- *      avoiding collapsing unrelated distinct versions like ARC-AGI 1 / ARC-AGI 2
- *      unless they share a true subtask suite!).
- *   4. Same `canonicalKey` rows with multiple metrics (e.g. primary + secondary/operational).
+ * Suites come only from the warehouse's `isSlice && parentBenchmarkId` links, which carry the
+ * registry's benchmark parents. Rows without a parent stay standalone; same-benchmark rows with
+ * several metrics still fold into one row.
  */
 export function groupModelRowsIntoSuites<TRaw = unknown>(
   rows: ReadonlyArray<ModelMetricRowInput<TRaw>>,
@@ -805,7 +767,7 @@ export function groupModelRowsIntoSuites<TRaw = unknown>(
   // Stem-group assignments per rowKey
   const stemClusterByRowKey = new Map<string, { key: string; label: string }>()
 
-  // Priority 1 & 2: explicit parentBenchmarkId or known suite pattern
+  // Explicit parentBenchmarkId links
   const explicitParents = new Set<string>()
   for (const row of rows) {
     if (row.isSlice && row.parentBenchmarkId) {
@@ -833,91 +795,6 @@ export function groupModelRowsIntoSuites<TRaw = unknown>(
       continue
     }
 
-    const known = matchKnownSuitePattern(row.displayName)
-    if (known) {
-      const scopePart = known.scopeBySource ? `${row.sourceKey || "default"}::` : ""
-      stemClusterByRowKey.set(row.rowKey, {
-        key: `suite::${scopePart}${known.stemKey}`,
-        label: known.displayName,
-      })
-    }
-  }
-
-  // Priority 3: general stem siblings across ALL unclustered rows (cross-source!) using assignGroups().
-  // Running across sources prevents splitting a parent benchmark from source A (`ZEROBench`)
-  // and its subtask from source B (`ZEROBench Sub`) into two separate sibling rows.
-  const unclusteredAll = rows.filter((row) => !stemClusterByRowKey.has(row.rowKey))
-  if (unclusteredAll.length >= 2) {
-    const assigned = assignGroups(
-      unclusteredAll.map((u) => ({
-        id: u.rowKey,
-        name: normalizeSuiteDisplayName(u.displayName),
-      })),
-    )
-    const grouped = new Map<
-      string,
-      Array<{ row: ModelMetricRowInput<TRaw>; memberLabel: string; label: string }>
-    >()
-    for (const row of unclusteredAll) {
-      const g = assigned.get(row.rowKey)
-      if (!g) continue
-      // Don't collapse pure version series ("ARC-AGI 1", "ARC-AGI 2") into a subtask suite!
-      if (g.key.startsWith("series:")) continue
-      const list = grouped.get(g.key) ?? []
-      list.push({ row, memberLabel: g.memberLabel, label: g.label })
-      grouped.set(g.key, list)
-    }
-
-    for (const [gKey, members] of grouped.entries()) {
-      if (members.length < 2) continue
-      // If all members share the exact same canonical benchmark identity (e.g. `OmniDocBench v1.5`
-      // and `OmniDocBench 1.5`), let Step B's `canon-id::` bucket merge them cleanly as the same task!
-      const distinctIdentities = new Set(
-        members.map((m) => canonicalBenchmarkIdentity(m.row.displayName)),
-      )
-      if (distinctIdentities.size <= 1) continue
-
-      const versionOnly = members.every((m) =>
-        /^(?:v?\d+(?:[.\s]\d+)*|20\d{2}|original)$/i.test(m.memberLabel.trim()),
-      )
-      if (versionOnly) continue
-
-      // Separate exact parent/overall members from distinct non-overall child names
-      const nonOverallNames = new Set<string>()
-      let hasOverallAnchor = false
-      for (const m of members) {
-        if (isOfficialAggregateLabel(m.memberLabel, m.row.displayName, m.label)) {
-          hasOverallAnchor = true
-        } else {
-          nonOverallNames.add(nameTokens(m.memberLabel).join(" "))
-        }
-      }
-
-      // Guard against swallowing a standalone named benchmark variant as "1 subtask"
-      // (e.g. `MMMU` + `MMMU-Pro`, `GPQA` + `GPQA Diamond`, `SWE-bench` + `SWE-bench Verified`).
-      if (nonOverallNames.size === 1) {
-        const onlyChild = Array.from(nonOverallNames)[0]
-        if (DISTINCT_BENCHMARK_VARIANT_SUFFIXES.has(onlyChild)) {
-          continue
-        }
-      }
-
-      // Form a suite cluster when:
-      //   - there are >= 3 distinct subtask rows, OR
-      //   - there is an official overall anchor AND >= 2 distinct subtasks, OR
-      //   - there is an official overall anchor AND 1 genuine sub-aspect (e.g. `ZEROBench` +
-      //     `ZEROBench Sub` — folded into ONE row with a secondary pivot chip in Step C, never
-      //     split into two `ZEROBench` rows and never rendered as a `1 subtask` accordion!).
-      if (nonOverallNames.size >= 2 || (hasOverallAnchor && nonOverallNames.size === 1)) {
-        const suiteLabel = normalizeSuiteDisplayName(members[0].label)
-        for (const m of members) {
-          stemClusterByRowKey.set(m.row.rowKey, {
-            key: `stem::${gKey}`,
-            label: suiteLabel,
-          })
-        }
-      }
-    }
   }
 
   // Step B: Bucket rows into cluster buckets.
