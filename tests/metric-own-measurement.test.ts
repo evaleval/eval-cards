@@ -122,9 +122,18 @@ describe("eval page labels", () => {
     expect(html).not.toContain("0 – 1<")
   })
 
-  it("shows a metric with no reported direction as such in its distribution", () => {
-    const html = render(page({ primary_metric_id: "tokens" }))
-    expect(html).toContain("direction not reported")
+  it("shows a metric with no reported direction as such", () => {
+    // The leaderboard distribution panel that used to carry this is off by
+    // the redesign (SHOW_LEADERBOARD_DISTRIBUTION); the page-level direction
+    // line says it instead, and never borrows another metric's direction.
+    const html = render(
+      page({
+        primary_metric_id: "tokens",
+        metric_config: { evaluation_description: "Tokens", lower_is_better: null, unit: null, min_score: null, max_score: null },
+      } as never),
+    )
+    expect(html).toContain("Direction not reported")
+    expect(html).not.toContain("Tokens: Higher is better")
   })
 })
 
