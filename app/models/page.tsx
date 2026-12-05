@@ -18,7 +18,8 @@ import {
   fetchModelCards,
   type DeveloperListItem,
 } from "@/lib/dashboard-data-client"
-import { isOfficialDeveloper } from "@/lib/known-developers"
+import { ALL_DEVELOPERS_PARAM, allDevelopersFromUrl, isOfficialDeveloper } from "@/lib/known-developers"
+import { replaceUrlQueryParam } from "@/lib/metric-selection"
 import {
   formatParamRangeLabel,
   PARAM_RANGE_MAX_INDEX,
@@ -106,7 +107,19 @@ export default function ModelsPage() {
   const [developerSortBy, setDeveloperSortBy] = useState<DevSort>("models")
   const [developerSortDir, setDeveloperSortDir] = useState<SortDir>("desc")
   const [developerScope, setDeveloperScope] = useState<DevScope>("official")
-  const [popularDevelopersOnly, setPopularDevelopersOnly] = useState(true)
+  const [popularDevelopersOnly, setPopularDevelopersOnlyState] = useState(true)
+  useEffect(() => {
+    if (allDevelopersFromUrl()) setPopularDevelopersOnlyState(false)
+  }, [])
+  const setPopularDevelopersOnly = useCallback((popularOnly: boolean) => {
+    setPopularDevelopersOnlyState(popularOnly)
+    replaceUrlQueryParam(
+      window.location.pathname,
+      new URLSearchParams(window.location.search),
+      ALL_DEVELOPERS_PARAM,
+      popularOnly ? null : "all",
+    )
+  }, [])
 
   const [searchQuery, setSearchQuery] = useState("")
   const [selectedModelIds, setSelectedModelIds] = useState<string[]>([])

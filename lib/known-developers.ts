@@ -316,6 +316,15 @@ export function normalizeDeveloperName(name: string | null | undefined): string 
   return trimmed
 }
 
+/** URL parameter that records the reader's choice to list every developer
+ *  (`?developers=all`) on views that show known labs by default. */
+export const ALL_DEVELOPERS_PARAM = "developers"
+
+export function allDevelopersFromUrl(): boolean {
+  if (typeof window === "undefined") return false
+  return new URLSearchParams(window.location.search).get(ALL_DEVELOPERS_PARAM) === "all"
+}
+
 export function isOfficialDeveloper(name: string | null | undefined): boolean {
   if (!name || typeof name !== "string") return false
   return OFFICIAL_DEVELOPER_NAMES.has(normalizeDeveloperName(name))

@@ -14,7 +14,12 @@ import { VerifiedBadge } from "@/components/signals/verified-badge"
 import { getCompletenessPopulatedCount } from "@/components/signals/signal-utils"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { ParamRangePicker } from "@/components/param-range-picker"
-import { isOfficialDeveloper, normalizeDeveloperName } from "@/lib/known-developers"
+import {
+  ALL_DEVELOPERS_PARAM,
+  allDevelopersFromUrl,
+  isOfficialDeveloper,
+  normalizeDeveloperName,
+} from "@/lib/known-developers"
 import { resolveOrgLogoSrc } from "@/lib/evaluator-logo"
 import { stripDeveloperPrefix } from "@/lib/model-variant-parser"
 import {
@@ -136,6 +141,7 @@ import {
 import {
   buildEvalMetricFilterOptions,
   computeMetricStandings,
+  replaceUrlQueryParam,
 } from "@/lib/metric-selection"
 import {
   MODEL_OPENNESS_ORDER,
@@ -1510,7 +1516,19 @@ export function EvalDetail({
   const [maxParamStep, setMaxParamStep] = useState(PARAM_RANGE_MAX_INDEX)
   // Rows from developers outside the known-lab list are hidden until asked
   // for; see `otherDeveloperCount` for when that default applies.
-  const [showOtherDevelopers, setShowOtherDevelopers] = useState(false)
+  const [showOtherDevelopers, setShowOtherDevelopersState] = useState(false)
+  useEffect(() => {
+    if (allDevelopersFromUrl()) setShowOtherDevelopersState(true)
+  }, [])
+  const setShowOtherDevelopers = (show: boolean) => {
+    setShowOtherDevelopersState(show)
+    replaceUrlQueryParam(
+      window.location.pathname,
+      new URLSearchParams(window.location.search),
+      ALL_DEVELOPERS_PARAM,
+      show ? "all" : null,
+    )
+  }
   const [showSparseProtocolColumns, setShowSparseProtocolColumns] = useState(false)
 
   const observedLeaderboardScores = useMemo(
