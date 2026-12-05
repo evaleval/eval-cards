@@ -6643,14 +6643,30 @@ export function BenchmarkDetail({
           const groupOf = (r: (typeof visibleOverlapsRows)[number]) =>
             infoOf(r)?.groupKey ?? lookupWithNorm(relatedGroupById, relatedGroupNorm, r) ?? null
           const nameOf = (r: (typeof visibleOverlapsRows)[number]) => infoOf(r)?.name ?? r.canonicalDisplayName
-          // A benchmark's standing (score, rank, field) is read on its lead
-          // metric (`info.metric`); a row reporting another metric has none.
+          // A benchmark's standing (score, rank, field) describes one reading:
+          // the model's best on the lead metric (`info.metric`, `info.score`).
+          // Only a row that shows that reading carries it.
+          const metricToken = (raw: string | null | undefined) => (raw ?? "").toLowerCase().replace(/[^a-z0-9@]+/g, "")
           const readsLeadMetric = (r: (typeof visibleOverlapsRows)[number]) => {
-            const leadMetric = infoOf(r)?.metric
-            return !leadMetric || normalizeLookupKey(r.appearances[0]?.metricName ?? "") === normalizeLookupKey(leadMetric)
+            const leadMetric = metricToken(infoOf(r)?.metric)
+            const lead = r.appearances[0]
+            return !leadMetric || metricToken(lead?.metricName) === leadMetric || metricToken(lead?.metricKey) === leadMetric
+          }
+          const holdsStanding = (r: (typeof visibleOverlapsRows)[number]) => {
+            const best = infoOf(r)?.score
+            if (!readsLeadMetric(r) || best == null || !Number.isFinite(best)) return false
+            return r.appearances.some((a) =>
+              [
+                a.score,
+                a.score / 100,
+                r.scaleKind === "bounded" && r.scaleMin != null && r.scaleMax != null
+                  ? normalizeScoreToUnit(a.score, { min: r.scaleMin, max: r.scaleMax, kind: "bounded" })
+                  : null,
+              ].some((v) => v != null && Math.abs(v - best) < 1e-6),
+            )
           }
           const standingOf = (r: (typeof visibleOverlapsRows)[number]) =>
-            readsLeadMetric(r) ? lookupWithNorm(standings, standingsNorm, r) : null
+            holdsStanding(r) ? lookupWithNorm(standings, standingsNorm, r) : null
 
           const describeMissingPeerStrip = (opts: {
             row?: OverlapRow | null
@@ -6750,7 +6766,7 @@ export function BenchmarkDetail({
                 ? fmtRowScore(row, row.mean)
                 : partsCountLabel((leadApp?.parts ?? leadApp?.ownEvalParts)?.length ?? 0),
               canonicalValue:
-                (readsLeadMetric(row) ? info?.score : null) ??
+                (holdsStanding(row) ? info?.score : null) ??
                 (Number.isFinite(row.mean) &&
                 row.scaleKind === "bounded" &&
                 row.scaleMin != null &&
@@ -7026,7 +7042,7 @@ export function BenchmarkDetail({
                         "/evals"
                       const href = `${baseHref}${baseHref.includes("?") ? "&" : "?"}from=${encodeURIComponent(effectiveDetailHref)}${metricLinkSuffix}`
                       const score =
-                        (aggregateRaw && readsLeadMetric(aggregateRaw) ? aggregateInfo?.score : null) ??
+                        (aggregateRaw && holdsStanding(aggregateRaw) ? aggregateInfo?.score : null) ??
                         suite.officialAggregate?.canonicalValue ??
                         suite.officialAggregate?.value ??
                         null
@@ -7098,7 +7114,7 @@ export function BenchmarkDetail({
                     const href = `${baseHref}${baseHref.includes("?") ? "&" : "?"}from=${encodeURIComponent(effectiveDetailHref)}${metricLinkSuffix}`
                     const rawMean = Number.isFinite(row.mean) ? row.mean : null
                     const score =
-                      (readsLeadMetric(row) ? info?.score : null) ??
+                      (holdsStanding(row) ? info?.score : null) ??
                       (rawMean != null
                         ? row.scaleKind === "bounded" &&
                           row.scaleMin != null &&
@@ -7961,7 +7977,7 @@ export function BenchmarkDetail({
                               const c = activePivotReading.canonicalValue
                               return typeof c === "number" && Number.isFinite(c) && c >= 0 && c <= 1 ? c : null
                             }
-                            if (info && readsLeadMetric(row) && Number.isFinite(info.score)) return info.score
+                            if (info && holdsStanding(row) && Number.isFinite(info.score)) return info.score
                             if (
                               hasNumber &&
                               row.scaleKind === "bounded" &&
@@ -7998,7 +8014,7 @@ export function BenchmarkDetail({
                                 <InlineScoreBar
                                   score={rowBarScore}
                                   color={areaHex}
-                                  spread={activePivotReading || !readsLeadMetric(row) ? null : info?.spread ?? null}
+                                  spread={activePivotReading || !holdsStanding(row) ? null : info?.spread ?? null}
                                   whisker={rowWhisker}
                                   ariaLabel={`${info?.name ?? suite.displayName}: ${shownScoreText}`}
                                 />
