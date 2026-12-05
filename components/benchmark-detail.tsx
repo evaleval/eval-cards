@@ -2965,6 +2965,19 @@ export function buildBenchmarkHistograms({
   return result
 }
 
+/** Whether the number a model-list row shows (the mean of its sources) is
+ *  `score`, a standing's 0-1 reading. */
+export function rowShowsScore(row: OverlapRow, score: number): boolean {
+  if (!Number.isFinite(row.mean)) return false
+  return [
+    row.mean,
+    row.mean / 100,
+    row.scaleKind === "bounded" && row.scaleMin != null && row.scaleMax != null
+      ? normalizeScoreToUnit(row.mean, { min: row.scaleMin, max: row.scaleMax, kind: "bounded" })
+      : null,
+  ].some((v) => v != null && Math.abs(v - score) < 1e-6)
+}
+
 export interface ScoreBarWhisker {
   lo: number
   hi: number
@@ -6645,7 +6658,7 @@ export function BenchmarkDetail({
           const nameOf = (r: (typeof visibleOverlapsRows)[number]) => infoOf(r)?.name ?? r.canonicalDisplayName
           // A benchmark's standing (score, rank, field) describes one reading:
           // the model's best on the lead metric (`info.metric`, `info.score`).
-          // Only a row that shows that reading carries it.
+          // Only a row whose shown number is that reading carries it.
           const metricToken = (raw: string | null | undefined) => (raw ?? "").toLowerCase().replace(/[^a-z0-9@]+/g, "")
           const readsLeadMetric = (r: (typeof visibleOverlapsRows)[number]) => {
             const leadMetric = metricToken(infoOf(r)?.metric)
@@ -6654,16 +6667,7 @@ export function BenchmarkDetail({
           }
           const holdsStanding = (r: (typeof visibleOverlapsRows)[number]) => {
             const best = infoOf(r)?.score
-            if (!readsLeadMetric(r) || best == null || !Number.isFinite(best)) return false
-            return r.appearances.some((a) =>
-              [
-                a.score,
-                a.score / 100,
-                r.scaleKind === "bounded" && r.scaleMin != null && r.scaleMax != null
-                  ? normalizeScoreToUnit(a.score, { min: r.scaleMin, max: r.scaleMax, kind: "bounded" })
-                  : null,
-              ].some((v) => v != null && Math.abs(v - best) < 1e-6),
-            )
+            return readsLeadMetric(r) && best != null && Number.isFinite(best) && rowShowsScore(r, best)
           }
           const standingOf = (r: (typeof visibleOverlapsRows)[number]) =>
             holdsStanding(r) ? lookupWithNorm(standings, standingsNorm, r) : null

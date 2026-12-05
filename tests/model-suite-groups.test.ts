@@ -3,11 +3,12 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
 
 import { AudienceModeProvider } from "@/components/audience-mode-provider"
-import { BenchmarkDetail } from "@/components/benchmark-detail"
+import { BenchmarkDetail, rowShowsScore } from "@/components/benchmark-detail"
 import { EvalDetail, extractCrispDescription, hasRenderableBenchmarkCard } from "@/components/eval-detail"
 import { ScoreDistribution } from "@/components/score-distribution"
 import type { BenchmarkCard, BenchmarkEvaluation, ModelEvaluationSummary } from "@/lib/benchmark-schema"
 import type { BenchmarkEvalSummary } from "@/lib/eval-processing"
+import type { OverlapRow } from "@/lib/overlaps"
 
 vi.mock("next/navigation", () => import("./next-navigation-stub"))
 import {
@@ -1024,3 +1025,33 @@ describe("BenchmarkDetail — flush-left suite alignment and RawDataButton heade
 })
 
 
+
+describe("rowShowsScore — a model-list row carries a standing only when it shows that reading", () => {
+  const row = (scores: number[], extra: Partial<OverlapRow> = {}) =>
+    ({
+      rowKey: "mmlu-pro",
+      canonicalKey: "mmlu-pro",
+      canonicalDisplayName: "MMLU-Pro",
+      appearances: scores.map((score) => ({ score })),
+      mean: scores.reduce((a, b) => a + b, 0) / scores.length,
+      isPercentScale: scores.some((s) => s > 1.5),
+      plainUnit: null,
+      ...extra,
+    }) as unknown as OverlapRow
+
+  it("withholds the best source's standing from a row that shows the mean of disagreeing sources", () => {
+    // Claude 3 Haiku on MMLU-Pro: sources 50.2% and 42.3%, the row shows 46.3%;
+    // the standing (#1104/5124) is the 50.2% reading.
+    const best = 0.5022440159574468
+    expect(rowShowsScore(row([best, 0.4229]), best)).toBe(false)
+    expect(rowShowsScore(row([84, 80.4]), 0.84)).toBe(false)
+  })
+
+  it("keeps the standing when the shown number is the ranked reading", () => {
+    expect(rowShowsScore(row([0.699]), 0.699)).toBe(true)
+    expect(rowShowsScore(row([1, 1]), 1)).toBe(true)
+    expect(rowShowsScore(row([84]), 0.84)).toBe(true)
+    expect(rowShowsScore(row([7.5], { scaleKind: "bounded", scaleMin: 1, scaleMax: 10 }), 6.5 / 9)).toBe(true)
+    expect(rowShowsScore(row([Number.NaN]), 0.5)).toBe(false)
+  })
+})
