@@ -26,7 +26,6 @@ vi.mock("@/lib/dashboard-data-client", async (importOriginal) => ({
 const MODEL = "openai%2Fgpt-5.5"
 const HISTOGRAM_EVAL = "llm-stats%2Fterminal-bench-2"
 const ADD_MODEL = 'button[aria-label="Add a model to this histogram"]'
-const NO_PLOTS = "No benchmarks match the current search or category filters."
 
 let restore: () => void
 let full: ComparisonIndex
@@ -71,7 +70,10 @@ async function views(element: ReactElement, labels: string[] = []): Promise<View
     })
     look()
     for (const label of labels) {
-      const button = document.querySelector<HTMLElement>(`button[aria-label="${label}"]`)
+      const button =
+        document.querySelector<HTMLElement>(`button[aria-label="${label}"]`) ??
+        Array.from(document.querySelectorAll("button")).find((b) => b.textContent?.trim() === label) ??
+        null
       expect(button, `control "${label}"`).not.toBeNull()
       await act(async () => button!.click())
       look()
@@ -87,36 +89,27 @@ async function views(element: ReactElement, labels: string[] = []): Promise<View
 describe("surfaces with no comparison data", () => {
   it("model page: every view renders, with no plots, ranks or grouped overlaps", async () => {
     const { BenchmarkDetail } = await import("@/components/benchmark-detail")
-    const labels = ["Scores", "Plots by source", "Plots by category", "Table view", "Plots view"]
+    // The model page is one list; its view toggle is List / Bar grid.
     const render = (index: ComparisonIndex | null) =>
-      views(createElement(BenchmarkDetail, { summary: model, evalHierarchy: hierarchy, comparisonIndex: index }), labels)
-    const [mount, scores, bySource, byCategory, tableView, plotsView] = await render(null)
+      views(createElement(BenchmarkDetail, { summary: model, evalHierarchy: hierarchy, comparisonIndex: index }), [
+        "Bar grid",
+      ])
+    const [mount, barGrid] = await render(null)
     const loaded = await render(full)
 
-    for (const view of [mount, scores]) {
-      expect(view.text).toContain("Overlaps only (0)")
-      // Row sub-labels show the decoded id, never the `%2F` route form.
-      expect(view.text).toContain("paperswithcode/terminal-bench-2")
-      expect(view.text).toContain("llm-stats/terminal-bench-2")
+    for (const view of [mount, barGrid]) {
+      expect(view.text).toContain("Terminal-Bench 2.0")
       expect(view.text).not.toContain("%2F")
-    }
-    expect(loaded[0].text).toContain("Overlaps only (1)")
-    expect(loaded[0].text).not.toContain("paperswithcode%2Fterminal-bench-2")
-
-    for (const view of [bySource, byCategory, plotsView]) {
-      expect(view.text).toContain(NO_PLOTS)
       expect(view.addModelButtons).toBe(0)
       expect(view.text).not.toMatch(/Rank \d+ of \d+/)
-      expect(view.text).not.toContain("View deep dive")
+      // Overlaps ungrouped: no row merges sources without peer scores.
+      expect(view.text).not.toMatch(/\(\d+ src\)/)
     }
-    for (const view of [loaded[2], loaded[3]]) {
-      expect(view.text).not.toContain(NO_PLOTS)
-      expect(view.addModelButtons).toBeGreaterThan(0)
-      expect(view.text).toMatch(/Rank \d+ of \d+/)
-    }
+    expect(loaded[0].text).toMatch(/\(2 src\)/)
+    expect(loaded[0].text).not.toContain("%2F")
 
-    expect(tableView.text).not.toContain(NO_PLOTS)
-    expect(tableView.text).toBe(loaded[4].text)
+    expect(mount.text).toContain("Overlaps only (0)")
+    expect(loaded[0].text).toContain("Overlaps only (1)")
   })
 
   it("histogram embed: says there is no histogram for the pair", async () => {

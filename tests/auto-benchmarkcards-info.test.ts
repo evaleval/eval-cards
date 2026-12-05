@@ -70,6 +70,9 @@ afterEach(async () => {
 })
 
 async function render(element: ReactElement) {
+  // EvalDetail loads the card panel through next/dynamic; load it first so
+  // the dynamic component resolves within the act below.
+  await import("@/components/benchmark-card-panel")
   await act(async () => root.render(createElement(AudienceModeProvider, null, element)))
 }
 

@@ -78,7 +78,6 @@ async function click(element: Element | null | undefined, what: string) {
 }
 
 const button = (label: string) => document.querySelector(`button[aria-label="${label}"]`)
-const text = () => document.body.textContent ?? ""
 
 async function choose(select: HTMLSelectElement, value: string) {
   await act(async () => {
@@ -132,8 +131,6 @@ interface Witnesses {
 
 /** What each witness's branch must put on the page. */
 interface Markers {
-  /** The split-peer caption line of the splitPeers witness. */
-  splitCaption: string
   /** Metric tab labels per eval of the metricTabs witness, in group order. */
   metricTabs: Record<string, string[]>
   /** Evals where the protocol witness's own row is a protocol-axis row. */
@@ -197,7 +194,6 @@ async function pickWitnesses(): Promise<{ witnesses: Witnesses; markers: Markers
   return {
     witnesses,
     markers: {
-      splitCaption: captions(witnesses.splitPeers)[0],
       metricTabs,
       protocolEvals: own(witnesses.protocol).filter(isProtocolRow(witnesses.protocol)),
     },
@@ -211,56 +207,37 @@ describe("BenchmarkDetail renders the same from the model slice", () => {
     ;({ witnesses, markers } = await pickWitnesses())
   })
 
-  /** The tabs the model page's first plotbox must show for `branch`. */
-  const firstTabs = (branch: keyof Witnesses) =>
-    branch === "metricTabs" ? Object.values(markers.metricTabs)[0] : undefined
-
   it.each(["splitPeers", "metricTabs", "overlaps", "protocol"] as const)(
     "on the model page, every view and deep dive (%s witness)",
     async (branch) => {
       const { BenchmarkDetail, comparisonRouteIdOf } = await import("@/components/benchmark-detail")
       const summary = witnesses[branch]
       const slice = await table.sliceForModel(comparisonRouteIdOf(summary))
+      // The model page is one list (no Scores / Plots views): expand every
+      // row, switch List / Bar grid, and click every category pill.
+      const rowSelector = '[role="button"].grid[aria-expanded]'
+      let overlapsOnlyCount = 0
       const render = (index: ComparisonIndex | null) =>
         session(createElement(BenchmarkDetail, { summary, evalHierarchy: hierarchy, comparisonIndex: index }), async (snap) => {
-          for (const label of ["Scores", "Plots by source", "Plots by category"]) {
-            await click(button(label), label)
-            snap()
-            if (label === "Scores") {
-              if (branch === "overlaps" && index) {
-                const multi = /^Overlaps only \((\d+)\)$/.exec(
-                  Array.from(document.querySelectorAll("button.ec-pill")).map((b) => b.textContent ?? "").find((t) => t.startsWith("Overlaps only")) ?? "",
-                )
-                expect(Number(multi?.[1] ?? 0), "multi-source overlap rows").toBeGreaterThan(0)
-                await click(
-                  Array.from(document.querySelectorAll("button.ec-pill")).find((b) => b.textContent?.startsWith("Overlaps only")),
-                  "Overlaps only",
-                )
-                snap()
-                const rows = Array.from(document.querySelectorAll("button.grid[aria-expanded]"))
-                expect(rows.length).toBe(Number(multi![1]))
-                for (const row of rows) expect(row.textContent).toMatch(/([2-9]|\d\d+) sources/)
-              }
-              for (const row of Array.from(document.querySelectorAll("button.grid[aria-expanded]"))) {
-                await click(row, "overlap row")
-                snap()
-              }
-              continue
-            }
-            if (index && branch === "splitPeers") expect(text()).toContain(markers.splitCaption)
-            await exercisePlots(snap, {
-              embed: false,
-              metricTabs: index ? firstTabs(branch) : undefined,
-              untouched: label === "Plots by source",
-            })
+          if (branch === "overlaps" && index) {
+            const multi = /^Overlaps only \((\d+)\)$/.exec(
+              Array.from(document.querySelectorAll("button")).map((b) => b.textContent ?? "").find((t) => t.startsWith("Overlaps only")) ?? "",
+            )
+            overlapsOnlyCount = Number(multi?.[1] ?? 0)
           }
-          const deepDives = Array.from(document.querySelectorAll("button")).filter((b) =>
-            b.textContent?.startsWith("View deep dive"),
-          )
-          if (index) expect(deepDives.length, "deep-dive buttons").toBeGreaterThan(0)
-          for (const deepDive of deepDives) {
-            await click(deepDive, "View deep dive")
-            expect(document.querySelector('[role="dialog"]'), "deep-dive dialog").not.toBeNull()
+          for (let i = 0; i < document.querySelectorAll(rowSelector).length; i++) {
+            await click(document.querySelectorAll(rowSelector)[i], "benchmark row")
+            snap()
+          }
+          for (const label of ["Bar grid", "List"]) {
+            await click(
+              Array.from(document.querySelectorAll("button")).find((b) => b.textContent?.trim() === label),
+              label,
+            )
+            snap()
+          }
+          for (let i = 0; i < document.querySelectorAll("button.model-cat-pill").length; i++) {
+            await click(document.querySelectorAll("button.model-cat-pill")[i], `category pill ${i}`)
             snap()
           }
         })
@@ -268,6 +245,7 @@ describe("BenchmarkDetail renders the same from the model slice", () => {
       expect(fromFull.length).toBeGreaterThan(3)
       expect(await render(slice)).toEqual(fromFull)
       expect(await render(null)).not.toEqual(fromFull)
+      if (branch === "overlaps") expect(overlapsOnlyCount, "multi-source overlap rows").toBeGreaterThan(0)
     },
   )
 

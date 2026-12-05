@@ -793,7 +793,7 @@ describe("Model View (BenchmarkDetail) — Option 2A post-Hero Quick-Chips bar s
         expect(document.querySelectorAll("[data-metric-filter-bar]")).toHaveLength(1)
 
         // Default: Main metric shows both SQuAD v2 (72.0%) and MATH-500 (64.0%)
-        expect(document.body.textContent).toContain("2 shown · 2 reported")
+        expect(document.body.textContent).toContain("2 shown")
         expect(document.body.textContent).toContain("SQuAD v2")
         expect(document.body.textContent).toContain("MATH-500")
         expect(document.body.textContent).toContain("72.0%")
@@ -810,29 +810,17 @@ describe("Model View (BenchmarkDetail) — Option 2A post-Hero Quick-Chips bar s
 
         // Whole-card scope (Option 2A): Lede + §2 + §3 + §4 all scope to the 1 benchmark reporting Lenient Accuracy!
         expect(document.body.textContent).toContain("1 of 2 benchmarks report Lenient Accuracy")
-        expect(document.body.textContent).toContain("1 of 2 benchmarks · Lenient Accuracy")
         expect(document.body.textContent).toContain("1 shown")
         expect(document.body.textContent).toContain("88.0%")
-        // MATH-500 does not report Lenient Accuracy, so it disappears from BOTH §2 rank tags and §4!
+        // MATH-500 does not report Lenient Accuracy, so it disappears from the list
         expect(document.body.textContent).not.toContain("MATH-500")
 
         const overlapRowButtons = Array.from(
-          document.querySelectorAll("button.grid[aria-expanded]"),
+          document.querySelectorAll('[role="button"].grid[aria-expanded]'),
         )
         expect(overlapRowButtons).toHaveLength(1)
         expect(overlapRowButtons[0].textContent).toContain("SQuAD v2")
         expect(overlapRowButtons[0].textContent).toContain("88.0%")
-
-        // Switch to Plots by source: only SQuAD v2 renders, on 0.88, with 0 extra metric tabs!
-        const plotsBySourceBtn = document.querySelector<HTMLButtonElement>(
-          'button[aria-label="Plots by source"]',
-        )!
-        await act(async () => {
-          plotsBySourceBtn.click()
-        })
-        expect(document.body.textContent).toContain("1 chart")
-        expect(document.body.textContent).toContain("0.88")
-        expect(document.body.textContent).not.toContain("0.72")
 
         // Search for a non-matching string while metric filter is active -> Reset button works!
         const searchInput = document.querySelector<HTMLInputElement>(
@@ -854,7 +842,8 @@ describe("Model View (BenchmarkDetail) — Option 2A post-Hero Quick-Chips bar s
           resetBtn.click()
         })
         // After resetting to Main metric, "math" search now matches MATH-500!
-        expect(document.body.textContent).toContain("0.64")
+        expect(document.body.textContent).toContain("MATH-500")
+        expect(document.body.textContent).toContain("64.0%")
       },
     )
   })
@@ -868,7 +857,7 @@ describe("Model View (BenchmarkDetail) — Option 2A post-Hero Quick-Chips bar s
         initialMetricKey: "does-not-exist",
       }),
       async () => {
-        const overlapRowButtons = document.querySelectorAll("button.grid[aria-expanded]")
+        const overlapRowButtons = document.querySelectorAll('[role="button"].grid[aria-expanded]')
         expect(overlapRowButtons).toHaveLength(2)
         expect(document.querySelector("[data-metric-filter-clear]")).toBeNull()
       },
