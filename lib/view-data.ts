@@ -3566,7 +3566,7 @@ function comparableUnitScoreSql(scoreExpr: string, metricKeyExpr: string): strin
       END`
 }
 
-function comparableReadingsSql(caps: EvalResultsViewCapabilities, hasMerged: boolean): string {
+function comparableReadingsSql(caps: EvalResultsViewCapabilities, hasMerged: boolean, scoped = false): string {
   const score = caps.canonicalScale ? "COALESCE(r.score_canonical, r.score)" : "r.score"
   const metricKey = caps.canonicalScale ? "COALESCE(r.metric_id_effective, r.metric_id)" : "r.metric_id"
   const unitScore = comparableUnitScoreSql(score, metricKey)
@@ -3588,7 +3588,7 @@ function comparableReadingsSql(caps: EvalResultsViewCapabilities, hasMerged: boo
              r.source_metadata.evaluator_relationship AS relationship,
              COALESCE(r.composite_display_name, r.composite_slug) AS source,
              ${unitScore} AS s
-      FROM eval_results_view r
+      FROM eval_results_view r${scoped ? "" : `
       JOIN (
         SELECT e.benchmark_id, ${leadMetric} AS metric
         FROM evals_view e
@@ -3596,8 +3596,9 @@ function comparableReadingsSql(caps: EvalResultsViewCapabilities, hasMerged: boo
         WHERE NOT e.is_slice
         GROUP BY 1
       ) lead_metric ON lead_metric.benchmark_id = r.benchmark_id
-                   AND (${caps.canonicalScale ? "r.metric_id_effective = lead_metric.metric OR " : ""}r.metric_id = lead_metric.metric)
-      WHERE NOT r.is_slice
+                   AND (${caps.canonicalScale ? "r.metric_id_effective = lead_metric.metric OR " : ""}r.metric_id = lead_metric.metric)`}
+      WHERE ${scoped ? `r.benchmark_id = ? AND ${caps.canonicalScale ? "? IN (r.metric_id_effective, r.metric_id)" : "r.metric_id = ?"}
+        AND ` : ""}NOT r.is_slice
         AND r.score IS NOT NULL
         AND NOT COALESCE(r.lower_is_better, FALSE)${caps.isHeadline ? "\n        AND r.is_headline" : ""}
     )
@@ -3681,49 +3682,56 @@ export interface FieldPoint {
  * Every model's best comparable score on every benchmark, best first.
  * Backs the per-benchmark "field" a model's chart is drawn against.
  */
+async function readBenchmarkFields(scope?: { benchmarkId: string; metricId: string }): Promise<Map<string, FieldPoint[]>> {
+  const caps = await evalResultsViewCapabilities()
+  const rows = await readRows<Row>(
+    `WITH r AS (${comparableReadingsSql(caps, await hasMergedEvalsView(), Boolean(scope))}),
+     per_model AS (
+       SELECT benchmark_id, model_key, any_value(model) AS model, any_value(developer) AS developer, MAX(s) AS s,
+              CAST(MIN(released) AS VARCHAR) AS released, CAST(MIN(evaluated) AS VARCHAR) AS evaluated
+       FROM r GROUP BY 1, 2
+     )
+     SELECT *, rank() OVER (PARTITION BY benchmark_id ORDER BY s DESC) AS rank
+     FROM per_model
+     ORDER BY benchmark_id, s DESC`,
+    scope ? [scope.benchmarkId, scope.metricId] : [],
+    { contextLabel: scope ? `benchmark_field=${scope.benchmarkId} metric=${scope.metricId}` : "benchmark_fields" },
+  )
+  const out = new Map<string, FieldPoint[]>()
+  for (const row of rows) {
+    const id = asString(row.benchmark_id)
+    const list = out.get(id) ?? []
+    const released = optionalString(row.released)
+    const evaluated = optionalString(row.evaluated)
+    list.push({
+      key: asString(row.model_key),
+      model: asString(row.model),
+      developer: optionalString(row.developer) ?? null,
+      score: asNumber(row.s),
+      rank: asNumber(row.rank),
+      date: (released ?? evaluated)?.slice(0, 10) ?? null,
+      dateKind: released ? "release" : evaluated ? "run" : null,
+    })
+    out.set(id, list)
+  }
+  return out
+}
+
 let fieldsCache: Promise<Map<string, FieldPoint[]>> | undefined
 export async function getBenchmarkFields(): Promise<Map<string, FieldPoint[]>> {
   if (!fieldsCache) {
-    const pending = (async () => {
-      const caps = await evalResultsViewCapabilities()
-      const rows = await readRows<Row>(
-        `WITH r AS (${comparableReadingsSql(caps, await hasMergedEvalsView())}),
-         per_model AS (
-           SELECT benchmark_id, model_key, any_value(model) AS model, any_value(developer) AS developer, MAX(s) AS s,
-                  CAST(MIN(released) AS VARCHAR) AS released, CAST(MIN(evaluated) AS VARCHAR) AS evaluated
-           FROM r GROUP BY 1, 2
-         )
-         SELECT *, rank() OVER (PARTITION BY benchmark_id ORDER BY s DESC) AS rank
-         FROM per_model
-         ORDER BY benchmark_id, s DESC`,
-        [],
-        { contextLabel: "benchmark_fields" },
-      )
-      const out = new Map<string, FieldPoint[]>()
-      for (const row of rows) {
-        const id = asString(row.benchmark_id)
-        const list = out.get(id) ?? []
-        const released = optionalString(row.released)
-        const evaluated = optionalString(row.evaluated)
-        list.push({
-          key: asString(row.model_key),
-          model: asString(row.model),
-          developer: optionalString(row.developer) ?? null,
-          score: asNumber(row.s),
-          rank: asNumber(row.rank),
-          date: (released ?? evaluated)?.slice(0, 10) ?? null,
-          dateKind: released ? "release" : evaluated ? "run" : null,
-        })
-        out.set(id, list)
-      }
-      return out
-    })()
+    const pending = readBenchmarkFields()
     fieldsCache = pending
     pending.catch(() => {
       if (fieldsCache === pending) fieldsCache = undefined
     })
   }
   return fieldsCache
+}
+
+/** One benchmark's field on a chosen metric in place of its lead metric. */
+export async function getBenchmarkMetricField(benchmarkId: string, metricId: string): Promise<FieldPoint[] | undefined> {
+  return (await readBenchmarkFields({ benchmarkId, metricId })).get(benchmarkId)
 }
 
 export interface BenchmarkSpread {

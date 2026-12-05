@@ -101,6 +101,10 @@ export async function getBenchmarkFields() {
   return (await viewBackend()).getBenchmarkFields()
 }
 
+export async function getBenchmarkMetricField(benchmarkId: string, metricId: string) {
+  return (await viewBackend()).getBenchmarkMetricField(benchmarkId, metricId)
+}
+
 export async function getBenchmarkSpreads() {
   return (await viewBackend()).getBenchmarkSpreads()
 }

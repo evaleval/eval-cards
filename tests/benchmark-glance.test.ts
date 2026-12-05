@@ -8,6 +8,7 @@ const mockBackend = vi.hoisted(() => ({
   getBenchmarkIndex: vi.fn(),
   getInsights: vi.fn(),
   getBenchmarkFields: vi.fn(),
+  getBenchmarkMetricField: vi.fn(),
   getBenchmarkSpreads: vi.fn(),
   getModelStandings: vi.fn(),
 }))
@@ -297,5 +298,44 @@ describe("benchmark-glance headline and names", () => {
     expect(stripTags(headlineMatch![1])).toBe(
       "Claude Fable 5.2 leads with 74.3%, ahead of claude-fable-5.2-w-tools (74.2%).",
     )
+  })
+
+  it("scopes the field and both embed links to a selected metric", async () => {
+    const point: FieldPoint = {
+      key: "meta-llama/llama-3.3-70b-instruct",
+      model: "Llama 3.3 70B Instruct",
+      developer: "Meta",
+      score: 0.2433,
+      rank: 1,
+      date: "2024-12-06",
+      dateKind: "release",
+    }
+    mockBackend.getBenchmarkFields.mockClear()
+    mockBackend.getBenchmarkMetricField.mockResolvedValue([point])
+    const field = await getBenchmarkField("squad-v2", null, "exact-match")
+    expect(mockBackend.getBenchmarkMetricField).toHaveBeenCalledWith("squad-v2", "exact-match")
+    expect(mockBackend.getBenchmarkFields).not.toHaveBeenCalled()
+    expect(field!.points.map((p) => p.score)).toEqual([0.2433])
+
+    const hrefs = (metric: string | null, style: "histogram" | "beeswarm") =>
+      [
+        ...renderToStaticMarkup(
+          createElement(BenchmarkGlanceBand, {
+            benchmarkId: "squad-v2",
+            metric,
+            defaultDistributionStyle: style,
+            initialGlance: makeGlance({ id: "squad-v2", embedId: "squad-v2" }),
+            initialField: field,
+          }),
+        ).matchAll(/class="glance-embed" href="([^"]+)"/g),
+      ].map((m) => m[1].replace(/&amp;/g, "&"))
+    expect(hrefs("exact-match", "beeswarm")).toEqual([
+      "/embed/eval/frontier/squad-v2?metric=exact-match",
+      "/embed/eval/distribution/squad-v2?style=beeswarm&metric=exact-match",
+    ])
+    expect(hrefs(null, "beeswarm")).toEqual([
+      "/embed/eval/frontier/squad-v2",
+      "/embed/eval/distribution/squad-v2?style=beeswarm",
+    ])
   })
 })

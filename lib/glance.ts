@@ -11,6 +11,7 @@ import { compareBenchmarks, isSaturated, type BenchmarkIndexEntry } from "@/lib/
 import {
   getBenchmarkFields,
   getBenchmarkIndex,
+  getBenchmarkMetricField,
   getBenchmarkSpreads,
   getInsights,
   getModelStandings,
@@ -281,10 +282,17 @@ const FIELD_TOP = 60
 /**
  * The models scored on one benchmark, best first, for a chart to draw.
  * `keep` (a model's route id) is always included, so the model whose page
- * asked is never thinned out of its own chart.
+ * asked is never thinned out of its own chart. `metric` replaces the
+ * benchmark's lead metric with the one the page has selected.
  */
-export async function getBenchmarkField(benchmarkId: string, keep?: string | null): Promise<BenchmarkField | null> {
-  const all = (await getBenchmarkFields()).get(benchmarkId)
+export async function getBenchmarkField(
+  benchmarkId: string,
+  keep?: string | null,
+  metric?: string | null,
+): Promise<BenchmarkField | null> {
+  const all = metric
+    ? await getBenchmarkMetricField(benchmarkId, metric)
+    : (await getBenchmarkFields()).get(benchmarkId)
   if (!all) return null
   const density = scoreDensity(all.map((p) => p.score))
   if (all.length <= FIELD_MAX) {

@@ -19,6 +19,13 @@ import { categoryLabel } from "@/lib/benchmark-tags"
 import type { BenchmarkField, BenchmarkGlance, ModelGlance } from "@/lib/glance"
 import { routeIdToPath } from "@/lib/utils"
 
+function embedQuery(params: Record<string, string | null | undefined>): string {
+  const qs = new URLSearchParams()
+  for (const [k, v] of Object.entries(params)) if (v) qs.set(k, v)
+  const s = qs.toString()
+  return s ? `?${s}` : ""
+}
+
 const pct = (v: number) => `${(v * 100).toFixed(1)}%`
 const pts = (v: number) => `${v >= 0 ? "+" : "−"}${Math.abs(v * 100).toFixed(1)}`
 
@@ -183,12 +190,15 @@ export interface GlanceMetricSwitcher {
 
 export function BenchmarkGlanceBand({
   benchmarkId,
+  metric,
   metricSwitcher,
   defaultDistributionStyle = "histogram",
   initialGlance,
   initialField,
 }: {
   benchmarkId: string | null | undefined
+  /** The selected metric when it is not the benchmark's default. */
+  metric?: string | null
   metricSwitcher?: GlanceMetricSwitcher | null
   defaultDistributionStyle?: "beeswarm" | "histogram"
   initialGlance?: BenchmarkGlance | null
@@ -201,7 +211,9 @@ export function BenchmarkGlanceBand({
   const g = initialGlance ?? fetchedGlance
   // One fetch feeds both charts: every model's score and date.
   const fetchedField = useGlance<BenchmarkField>(
-    !initialField && benchmarkId ? `/api/benchmark-field?id=${encodeURIComponent(benchmarkId)}` : null,
+    !initialField && benchmarkId
+      ? `/api/benchmark-field?id=${encodeURIComponent(benchmarkId)}${metric ? `&metric=${encodeURIComponent(metric)}` : ""}`
+      : null,
   )
   const field = initialField ?? fetchedField
   const [distStyle, setDistStyle] = useState<"beeswarm" | "histogram">(defaultDistributionStyle)
@@ -331,7 +343,7 @@ export function BenchmarkGlanceBand({
             Best score over time
             <a
               className="glance-embed"
-              href={`/embed/eval/frontier/${g.embedId}`}
+              href={`/embed/eval/frontier/${g.embedId}${embedQuery({ metric })}`}
               target="_blank"
               rel="noreferrer"
               title="Open the embeddable frontier chart"
@@ -365,7 +377,7 @@ export function BenchmarkGlanceBand({
               </span>
               <a
                 className="glance-embed"
-                href={`/embed/eval/distribution/${g.embedId}${distStyle === "beeswarm" ? "?style=beeswarm" : ""}`}
+                href={`/embed/eval/distribution/${g.embedId}${embedQuery({ style: distStyle === "beeswarm" ? "beeswarm" : null, metric })}`}
                 target="_blank"
                 rel="noreferrer"
                 title="Open the embeddable distribution chart"
