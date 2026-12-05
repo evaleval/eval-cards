@@ -6643,6 +6643,14 @@ export function BenchmarkDetail({
           const groupOf = (r: (typeof visibleOverlapsRows)[number]) =>
             infoOf(r)?.groupKey ?? lookupWithNorm(relatedGroupById, relatedGroupNorm, r) ?? null
           const nameOf = (r: (typeof visibleOverlapsRows)[number]) => infoOf(r)?.name ?? r.canonicalDisplayName
+          // A benchmark's standing (score, rank, field) is read on its lead
+          // metric (`info.metric`); a row reporting another metric has none.
+          const readsLeadMetric = (r: (typeof visibleOverlapsRows)[number]) => {
+            const leadMetric = infoOf(r)?.metric
+            return !leadMetric || normalizeLookupKey(r.appearances[0]?.metricName ?? "") === normalizeLookupKey(leadMetric)
+          }
+          const standingOf = (r: (typeof visibleOverlapsRows)[number]) =>
+            readsLeadMetric(r) ? lookupWithNorm(standings, standingsNorm, r) : null
 
           const describeMissingPeerStrip = (opts: {
             row?: OverlapRow | null
@@ -6719,7 +6727,7 @@ export function BenchmarkDetail({
           const rowInputs: ModelMetricRowInput<OverlapRow>[] = visibleOverlapsRows.map((row) => {
             const info = infoOf(row)
             const cat = categoryOf(row)
-            const standing = lookupWithNorm(standings, standingsNorm, row)
+            const standing = standingOf(row)
             const leadApp = row.appearances[0]
             const evalId = leadApp?.evalSummaryId ?? ""
             const evalObj = evalId ? evaluationById.get(evalId) : undefined
@@ -6742,7 +6750,7 @@ export function BenchmarkDetail({
                 ? fmtRowScore(row, row.mean)
                 : partsCountLabel((leadApp?.parts ?? leadApp?.ownEvalParts)?.length ?? 0),
               canonicalValue:
-                info?.score ??
+                (readsLeadMetric(row) ? info?.score : null) ??
                 (Number.isFinite(row.mean) &&
                 row.scaleKind === "bounded" &&
                 row.scaleMin != null &&
@@ -7004,7 +7012,7 @@ export function BenchmarkDetail({
                       const aggregateRaw = suite.officialAggregateRaw
                       const aggregateInfo = aggregateRaw ? infoOf(aggregateRaw) : null
                       const aggregateRawStanding = aggregateRaw
-                        ? lookupWithNorm(standings, standingsNorm, aggregateRaw)
+                        ? standingOf(aggregateRaw)
                         : null
                       const aggregateStanding =
                         suite.officialAggregate?.rank ??
@@ -7018,7 +7026,7 @@ export function BenchmarkDetail({
                         "/evals"
                       const href = `${baseHref}${baseHref.includes("?") ? "&" : "?"}from=${encodeURIComponent(effectiveDetailHref)}${metricLinkSuffix}`
                       const score =
-                        aggregateInfo?.score ??
+                        (aggregateRaw && readsLeadMetric(aggregateRaw) ? aggregateInfo?.score : null) ??
                         suite.officialAggregate?.canonicalValue ??
                         suite.officialAggregate?.value ??
                         null
@@ -7083,14 +7091,14 @@ export function BenchmarkDetail({
                       }
                     }
                     const info = infoOf(row)
-                    const standing = lookupWithNorm(standings, standingsNorm, row)
+                    const standing = standingOf(row)
                     const baseHref =
                       info?.href ??
                       `/evals/${routeIdToPath(row.appearances[0]?.evalSummaryId ?? row.canonicalKey)}`
                     const href = `${baseHref}${baseHref.includes("?") ? "&" : "?"}from=${encodeURIComponent(effectiveDetailHref)}${metricLinkSuffix}`
                     const rawMean = Number.isFinite(row.mean) ? row.mean : null
                     const score =
-                      info?.score ??
+                      (readsLeadMetric(row) ? info?.score : null) ??
                       (rawMean != null
                         ? row.scaleKind === "bounded" &&
                           row.scaleMin != null &&
@@ -7792,7 +7800,7 @@ export function BenchmarkDetail({
                   const isSingle = row.appearances.length < 2
                   const parts = row.appearances[0]?.parts ?? null
                   const hasNumber = Number.isFinite(row.mean)
-                  const standing = lookupWithNorm(standings, standingsNorm, row)
+                  const standing = standingOf(row)
                   const info = infoOf(row)
                   const activePivotId = activePivotBySuite[suite.suiteKey] ?? null
                   const activePivotReading = activePivotId
@@ -7803,7 +7811,11 @@ export function BenchmarkDetail({
                     : hasNumber
                       ? fmt(row.mean)
                       : partsCountLabel(parts?.length ?? 0)
-                  const shownMetricSub = activePivotReading ? activePivotReading.label : info?.metric
+                  const shownMetricSub = activePivotReading
+                    ? activePivotReading.label
+                    : readsLeadMetric(row)
+                      ? info?.metric
+                      : row.appearances[0]?.metricName
 
                   return (
                     <Fragment key={`overlap-${row.rowKey}`}>
@@ -7949,7 +7961,7 @@ export function BenchmarkDetail({
                               const c = activePivotReading.canonicalValue
                               return typeof c === "number" && Number.isFinite(c) && c >= 0 && c <= 1 ? c : null
                             }
-                            if (info && Number.isFinite(info.score)) return info.score
+                            if (info && readsLeadMetric(row) && Number.isFinite(info.score)) return info.score
                             if (
                               hasNumber &&
                               row.scaleKind === "bounded" &&
@@ -7986,7 +7998,7 @@ export function BenchmarkDetail({
                                 <InlineScoreBar
                                   score={rowBarScore}
                                   color={areaHex}
-                                  spread={activePivotReading ? null : info?.spread ?? null}
+                                  spread={activePivotReading || !readsLeadMetric(row) ? null : info?.spread ?? null}
                                   whisker={rowWhisker}
                                   ariaLabel={`${info?.name ?? suite.displayName}: ${shownScoreText}`}
                                 />
