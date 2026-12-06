@@ -24,12 +24,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import type { ComparisonIndex } from "@/lib/backend-artifacts"
 import type { ModelEvaluationSummary } from "@/lib/benchmark-schema"
-import { fetchModelSummary } from "@/lib/dashboard-data-client"
+import { fetchComparisonIndexForModel, fetchModelSummary } from "@/lib/dashboard-data-client"
 import {
   buildModelComparisonData,
   resolveModelSummaryLookupId,
 } from "@/lib/model-compare"
+import { comparisonRouteIdOf } from "@/lib/model-identity"
 import { cn, routeIdToPath } from "@/lib/utils"
 
 function formatDate(isoString: string | null | undefined) {
@@ -81,6 +83,8 @@ export interface ModelCompareDialogProps {
 export interface ModelCompareContentProps {
   models: BenchmarkEvaluationCardData[]
   summariesByModelId: Readonly<Record<string, ModelEvaluationSummary | undefined>>
+  /** Each model's comparison-index slice: its merged-board cells lead its cells. */
+  comparisonByModelId?: Readonly<Record<string, ComparisonIndex | null | undefined>>
   loadingModelIds: readonly string[]
   failedModels: readonly FailedModelFetch[]
   sharedOnly: boolean
@@ -95,6 +99,7 @@ export interface ModelCompareContentProps {
 export function ModelCompareContent({
   models,
   summariesByModelId,
+  comparisonByModelId,
   loadingModelIds,
   failedModels,
   sharedOnly,
@@ -108,8 +113,8 @@ export function ModelCompareContent({
   const isLoading = loadingModelIds.length > 0
 
   const comparison = useMemo(
-    () => buildModelComparisonData(models, summariesByModelId),
-    [models, summariesByModelId],
+    () => buildModelComparisonData(models, summariesByModelId, comparisonByModelId),
+    [models, summariesByModelId, comparisonByModelId],
   )
 
   const visibleBenchmarkSections = useMemo(() => {
@@ -636,6 +641,7 @@ export function ModelCompareDialog({
   const [summariesByModelId, setSummariesByModelId] = useState<
     Record<string, ModelEvaluationSummary>
   >(() => (initialSummaries ? { ...initialSummaries } : {}))
+  const [comparisonByModelId, setComparisonByModelId] = useState<Record<string, ComparisonIndex | null>>({})
   const [loadingModelIds, setLoadingModelIds] = useState<string[]>([])
   const [failedModels, setFailedModels] = useState<FailedModelFetch[]>([])
   const [retryNonce, setRetryNonce] = useState(0)
@@ -689,18 +695,23 @@ export function ModelCompareDialog({
         const summary = await fetchModelSummary(spec.lookupId, {
           signal: controller.signal,
         })
-        return { spec, summary }
+        // The model's merged-board cells; without them a cell leads by the
+        // backend's order alone, as the model page does.
+        const comparison = await fetchComparisonIndexForModel(comparisonRouteIdOf(summary)).catch(() => null)
+        return { spec, summary, comparison }
       }),
     ).then((results) => {
       if (!active || controller.signal.aborted) return
 
       const loaded: Record<string, ModelEvaluationSummary> = {}
+      const comparisons: Record<string, ComparisonIndex | null> = {}
       const failures: FailedModelFetch[] = []
 
       results.forEach((outcome, index) => {
         const spec = pending[index]
         if (outcome.status === "fulfilled") {
           loaded[spec.id] = outcome.value.summary
+          comparisons[spec.id] = outcome.value.comparison
         } else {
           const reason = outcome.reason
           if (
@@ -727,6 +738,7 @@ export function ModelCompareDialog({
       })
 
       if (Object.keys(loaded).length > 0) {
+        setComparisonByModelId((prev) => ({ ...prev, ...comparisons }))
         setSummariesByModelId((prev) => ({ ...prev, ...loaded }))
       }
       setFailedModels(failures)
@@ -746,6 +758,7 @@ export function ModelCompareDialog({
         <ModelCompareContent
           models={models}
           summariesByModelId={summariesByModelId}
+          comparisonByModelId={comparisonByModelId}
           loadingModelIds={loadingModelIds}
           failedModels={failedModels}
           sharedOnly={sharedOnly}

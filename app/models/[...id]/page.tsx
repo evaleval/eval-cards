@@ -14,6 +14,7 @@ import {
 } from "@/lib/dashboard-data-client"
 import type { BenchmarkEvaluationCardData } from "@/components/benchmark-evaluation-card"
 import type { EvalHierarchy } from "@/lib/backend-artifacts"
+import { comparisonRouteIdOf } from "@/lib/model-identity"
 import { useComparisonIndex } from "@/lib/use-comparison-index"
 import { routeIdFromSegments, routeIdToPath } from "@/lib/utils"
 
@@ -27,22 +28,6 @@ const BenchmarkDetail = dynamic(
     ),
   },
 )
-
-/** Mirrors `comparisonRouteIdOf` in `components/benchmark-detail.tsx` without
- *  pulling the 10k-line detail bundle into the initial route chunk. */
-function comparisonRouteIdOf(summary: {
-  model_route_id?: string
-  variant_key?: string
-  model_info: { id?: string; model_route_id?: string }
-}): string {
-  const explicit =
-    summary.model_route_id ||
-    summary.model_info.model_route_id ||
-    summary.variant_key
-  if (typeof explicit === "string" && explicit.length > 0) return explicit
-  const id = summary.model_info.id || ""
-  return id ? encodeURIComponent(id) : ""
-}
 
 export default function ModelDetailPage() {
   const params = useParams()

@@ -1,11 +1,11 @@
 import type { BenchmarkEvaluationCardData } from "@/components/benchmark-evaluation-card"
+import type { ComparisonIndex } from "@/lib/backend-artifacts"
 import type {
   BenchmarkEvaluation,
   EvaluationResult,
   ModelEvaluationSummary,
 } from "@/lib/benchmark-schema"
-import { displayName } from "@/lib/benchmark-names"
-import { isAssistedResult } from "@/lib/eval-processing"
+import { displayName, nameTokens } from "@/lib/benchmark-names"
 import { formatReading } from "@/lib/headline-readings"
 import { normalizeDeveloperName } from "@/lib/known-developers"
 import {
@@ -19,7 +19,15 @@ import {
   isStatedUnitlessReading,
   isStderrMetricSummaryId,
 } from "@/lib/metric-selection"
-import { formatPlainUnitScore } from "@/lib/overlaps"
+import { modelIdentityKeysOf } from "@/lib/model-identity"
+import {
+  compareLeadOrder,
+  formatPlainUnitScore,
+  isMergedCellReading,
+  mergedCellsOf,
+  type LeadOrderReading,
+  type MergedCell,
+} from "@/lib/overlaps"
 import { isPercentUnit, isPhysicalQuantityUnit, isPlainQuantityUnit } from "@/lib/score-scale"
 import { humanizeEvaluationId } from "@/lib/utils"
 
@@ -171,7 +179,13 @@ function extractBenchmarkDisplayName(ev: BenchmarkEvaluation): string {
     humanizeEvaluationId(ev.evaluation_id)
   if (!raw) return "Benchmark"
   const leaf = raw.includes("/") && !raw.includes(" ") ? raw.slice(raw.lastIndexOf("/") + 1) : raw
-  return displayName(leaf)
+  const name = displayName(leaf)
+  // A slice is its own row, so its label names the parent as the model page
+  // does ("Parent / Slice") unless the slice's own name already says it.
+  const parent = ev.is_slice ? cleanString(ev.parent_benchmark_display_name) : null
+  if (!parent) return name
+  const tokens = (s: string) => nameTokens(s).join(" ")
+  return ` ${tokens(name)} `.includes(` ${tokens(parent)} `) ? name : `${displayName(parent)} / ${name}`
 }
 
 /** A short stem counts only as a word of its own: "Decoding Trust", "Codec
@@ -459,49 +473,43 @@ interface RawCandidateReading {
   metricKey: string
   metricLabel: string
   tags: string[]
-  assisted: boolean
   isLead: boolean
 }
 
-function timestampMs(ts: string | null | undefined): number {
-  if (!ts) return 0
-  const numeric = Number(ts)
-  if (!Number.isNaN(numeric) && !ts.includes("-")) {
-    return numeric > 1_000_000_000_000 ? numeric : numeric * 1000
+/** A candidate as the backend's lead order reads it (`compareLeadOrder`). */
+function leadOrderReading(c: RawCandidateReading): LeadOrderReading & { candidate: RawCandidateReading } {
+  return {
+    candidate: c,
+    score: c.result.score_details.score,
+    scoreCanonical: c.result.score_canonical ?? null,
+    scaleConversion: c.result.scale_conversion ?? null,
+    lowerIsBetter: Boolean(c.result.metric_config?.lower_is_better),
+    compositeSlug: c.evaluation.composite_slug ?? null,
+    protocolCondition: c.evaluation.protocol_condition ?? null,
+    evalSummaryId: c.evaluation.eval_summary_id ?? c.evaluation.evaluation_id,
+    metricSummaryId: c.result.metric_summary_id ?? "",
   }
-  const parsed = new Date(ts).getTime()
-  return Number.isNaN(parsed) ? 0 : parsed
 }
 
-function readingPriority(candidate: RawCandidateReading): number {
-  let score = 0
-  if (!candidate.assisted) score += 1000
-  if (candidate.isLead) score += 500
-  if (candidate.result.is_verified_evaluator) score += 200
-  if (candidate.evaluation.source_metadata?.evaluator_relationship === "third_party") score += 100
-  return score
-}
-
+/** The cell shows one published reading: the model's cell on the benchmark's
+ *  merged board when the cell holds it (the backend's one reading for the
+ *  model there), else the first of the cell's readings in the backend's own
+ *  order. The model page leads its rows the same way. */
 function collapseModelReadings(
   candidates: RawCandidateReading[],
+  mergedCell: MergedCell | undefined,
 ): { rep: RawCandidateReading; cell: CompareCellValue } {
-  // Prefer non-assisted readings whenever any exist for this (benchmark, metric).
-  const nonAssisted = candidates.filter((c) => !c.assisted)
-  const pool = nonAssisted.length > 0 ? nonAssisted : candidates
-
-  const sorted = [...pool].sort((a, b) => {
-    const priDiff = readingPriority(b) - readingPriority(a)
-    if (priDiff !== 0) return priDiff
-    return timestampMs(b.result.evaluation_timestamp || b.evaluation.retrieved_timestamp) -
-      timestampMs(a.result.evaluation_timestamp || a.evaluation.retrieved_timestamp)
-  })
+  const ordered = candidates.map(leadOrderReading)
+  ordered.sort(compareLeadOrder(ordered))
+  const merged = ordered.find((r) => isMergedCellReading(r, mergedCell))
+  const sorted = (merged ? [merged, ...ordered.filter((r) => r !== merged)] : ordered).map((r) => r.candidate)
 
   const rep = sorted[0]
   const repConfig = rep.result.metric_config
   const lowerIsBetter =
     typeof repConfig?.lower_is_better === "boolean" ? repConfig.lower_is_better : null
   const statedUnitless = isStatedUnitlessReading(rep.result, rep.evaluation)
-  // The cell shows one published reading, the highest-priority one, and
+  // The cell shows one published reading, the lead, and
   // says how many sources report this (benchmark, metric). A mean of the
   // sources is a number none of them published, and two sources' runs
   // need not be comparable (different harnesses, prompts or scales).
@@ -642,11 +650,14 @@ function buildScoreSummaryLabel(
  * Build structured side-by-side comparison rows, section groups, shared count,
  * and `Dive deeper` context rows for the selected models from their on-demand
  * `/api/model-summary` payloads. A model whose summary has not loaded has no
- * cells: the /models cards carry no readings of their own.
+ * cells: the /models cards carry no readings of their own. Each model's
+ * comparison-index slice (`comparisonByModelId`) gives its merged-board cells;
+ * without it a cell leads by the backend's order alone.
  */
 export function buildModelComparisonData(
   models: readonly BenchmarkEvaluationCardData[],
   summariesByModelId: Readonly<Record<string, ModelEvaluationSummary | undefined>>,
+  comparisonByModelId: Readonly<Record<string, ComparisonIndex | null | undefined>> = {},
 ): ModelComparisonData {
   interface MutableRow {
     key: string
@@ -670,9 +681,11 @@ export function buildModelComparisonData(
     let firstSourceUrl: string | null = null
 
     if (summary) {
-      const allUnique = deduplicateEvaluations(summary)
-      const nonSlice = allUnique.filter((ev) => !ev.is_slice)
-      const activeEvals = nonSlice.length > 0 ? nonSlice : allUnique
+      const activeEvals = deduplicateEvaluations(summary)
+      const comparison = comparisonByModelId[model.id]
+      const mergedCells = comparison
+        ? mergedCellsOf(comparison, modelIdentityKeysOf(summary))
+        : new Map<string, MergedCell>()
 
       // Group all candidate readings for this model by (benchmark id, metric id)
       // so multiple sources reporting the same benchmark collapse cleanly into one cell.
@@ -702,7 +715,6 @@ export function buildModelComparisonData(
         const benchmarkKey = readingBenchmarkId(ev)
         const benchmarkName = extractBenchmarkDisplayName(ev)
         const tags = Array.isArray(ev.derived_tags) ? ev.derived_tags : []
-        const assisted = isAssistedResult(ev.protocol_condition)
 
         coveredBenchmarkNames.add(benchmarkName)
 
@@ -724,7 +736,6 @@ export function buildModelComparisonData(
             metricKey,
             metricLabel,
             tags,
-            assisted,
             isLead: isDefaultLeadReading(result, ev.primary_metric_id),
           })
         }
@@ -747,7 +758,7 @@ export function buildModelComparisonData(
           : bucket
         if (filteredBucket.length === 0) continue
 
-        const { rep, cell } = collapseModelReadings(filteredBucket)
+        const { rep, cell } = collapseModelReadings(filteredBucket, mergedCells.get(filteredBucket[0].benchmarkKey))
         perModelCells.push(cell)
 
         let row = rowMap.get(bucketKey)

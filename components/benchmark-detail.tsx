@@ -121,6 +121,7 @@ import {
   type OverlapSummaryCandidate,
   type OverlapSummaryJoinRow,
 } from "@/lib/overlaps"
+import { comparisonRouteIdOf, modelIdentityKeysOf } from "@/lib/model-identity"
 import { ModelPolicyOverview } from "@/components/model-policy-overview"
 import { buildModelPolicySummary } from "@/lib/policy-summaries"
 import {
@@ -2542,17 +2543,7 @@ function resolveSplitPeers({
   }
 }
 
-// The current model's route id in the comparison index (see the
-// `currentModelRouteId` memo). Pages request the model's slice under it.
-export function comparisonRouteIdOf(summary: ModelSummaryCore): string {
-  const explicit =
-    (summary as any).model_route_id ||
-    (summary.model_info as any).model_route_id ||
-    (summary as any).variant_key
-  if (typeof explicit === "string" && explicit.length > 0) return explicit
-  const id = summary.model_info.id || ""
-  return id ? encodeURIComponent(id) : ""
-}
+export { comparisonRouteIdOf }
 
 // Per-(eval, metric) leaderboards sourced from comparison-index.json.
 export function buildBenchmarkHistograms({
@@ -4144,33 +4135,10 @@ export function BenchmarkDetail({
   // Every identifier the current model may appear under in comparison-index.
   // Used to (a) pull our own score out of `by_model` and (b) drop ourselves
   // out of the peer score list.
-  const currentModelIdentityKeys = useMemo(() => {
-    const id = summary.model_info.id || ""
-    // Include BOTH the plain id and its encoded (route_id) form: comparison
-    // score rows are keyed by the percent-encoded route, while the summary
-    // exposes the plain `id`. Without the encoded forms the current model
-    // never matches its own score row (so it isn't excluded from peers).
-    const keys = new Set<string>(
-      [
-        id,
-        id && encodeURIComponent(id),
-        (summary as any).model_route_id,
-        (summary as any).variant_key,
-        (summary as any).model_group_id,
-        (summary as any).model_group_id && encodeURIComponent((summary as any).model_group_id),
-        (summary.model_info as any).family_id,
-        (summary.model_info as any).model_route_id,
-        ...((summary as any).raw_model_ids ?? []),
-      ].filter(Boolean) as string[]
-    )
-    return keys
-  }, [summary])
+  const currentModelIdentityKeys = useMemo(() => modelIdentityKeysOf(summary), [summary])
 
   // The model_route_id that keys into comparison-index.by_model (which is keyed
-  // by the GROUP route_id). The page renders the selected variant as `summary`,
-  // so prefer its carried-through model_route_id, then variant_key, and finally
-  // encode the plain id — never the legacy `__` form, which the v2 backend's
-  // percent-encoded keys don't use.
+  // by the GROUP route_id); the page renders the selected variant as `summary`.
   const currentModelRouteId = useMemo(() => comparisonRouteIdOf(summary), [summary])
 
   const overlapSummaryInputs = useMemo(() => buildOverlapSummaryInputs(benchmarkGroups), [benchmarkGroups])

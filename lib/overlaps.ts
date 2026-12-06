@@ -269,6 +269,19 @@ function partsMetricName(parts: Array<{ metricName: string }>): string {
   return Array.from(new Set(parts.map((part) => part.metricName).filter(Boolean))).join(", ")
 }
 
+export type LeadOrderReading = Pick<
+  OverlapAppearance,
+  | "score"
+  | "scoreCanonical"
+  | "scaleConversion"
+  | "lowerIsBetter"
+  | "compositeSlug"
+  | "protocolCondition"
+  | "evalSummaryId"
+  | "parts"
+  | "metricSummaryId"
+>
+
 /**
  * The order of a row's readings, lead first. It is the rule the backend uses
  * to pick a model's one reading on a merged benchmark board
@@ -279,15 +292,16 @@ function partsMetricName(parts: Array<{ metricName: string }>): string {
  * one direction, so the order applies within a row; when not every reading
  * has a canonical score it compares them on the row's one scale. A reading
  * with no number (parts) comes last; remaining ties go by evaluation id.
+ * The compare dialog orders a cell's readings with it too.
  */
-function compareLeadOrder(readings: OverlapAppearance[]) {
+export function compareLeadOrder<T extends LeadOrderReading>(readings: T[]) {
   const canonical = readings.every((a) => a.scoreCanonical != null && Number.isFinite(a.scoreCanonical))
-  const valueOf = (a: OverlapAppearance) => (canonical ? (a.scoreCanonical as number) : a.score)
-  const tierOf = (a: OverlapAppearance) =>
+  const valueOf = (a: T) => (canonical ? (a.scoreCanonical as number) : a.score)
+  const tierOf = (a: T) =>
     a.scaleConversion === "flagged" ? 2 : a.scaleConversion === "no_bounds" ? 1 : 0
-  const idOf = (a: OverlapAppearance) => a.evalSummaryId || (a.parts ?? []).map((p) => p.evalSummaryId).join(",")
+  const idOf = (a: T) => a.evalSummaryId || (a.parts ?? []).map((p) => p.evalSummaryId).join(",")
   const byText = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0)
-  return (a: OverlapAppearance, b: OverlapAppearance) => {
+  return (a: T, b: T) => {
     const va = valueOf(a)
     const vb = valueOf(b)
     if (Number.isFinite(va) !== Number.isFinite(vb)) return Number.isFinite(va) ? -1 : 1
@@ -304,13 +318,13 @@ function compareLeadOrder(readings: OverlapAppearance[]) {
 
 /** The model's cells on merged boards, by benchmark id: the backend's one
  *  reading for the model on that benchmark and metric, and its source. */
-interface MergedCell {
+export interface MergedCell {
   metricSummaryId: string
   score: number
   sourceCompositeSlug: string
 }
 
-function mergedCellsOf(
+export function mergedCellsOf(
   comparisonIndex: ComparisonIndex,
   identityKeys: Set<string>,
 ): Map<string, MergedCell> {
@@ -333,6 +347,21 @@ function mergedCellsOf(
   return cells
 }
 
+/** Whether a reading is the given merged-board cell: same metric and source,
+ *  and the cell's score is the reading's canonical score. */
+export function isMergedCellReading(
+  reading: Pick<OverlapAppearance, "metricSummaryId" | "compositeSlug" | "scoreCanonical">,
+  cell: MergedCell | undefined,
+): boolean {
+  return (
+    cell != null &&
+    reading.metricSummaryId === cell.metricSummaryId &&
+    reading.compositeSlug === cell.sourceCompositeSlug &&
+    reading.scoreCanonical != null &&
+    Math.abs(reading.scoreCanonical - cell.score) <= 1e-9 * Math.max(1, Math.abs(cell.score))
+  )
+}
+
 /** The row's reading that is the model's cell on the row's merged board: same
  *  benchmark, metric and source, and the cell's score is its canonical score.
  *  The row's board is its own benchmark's (`canonicalKey`). A row can also
@@ -341,16 +370,7 @@ function mergedCellsOf(
  *  readings hold cells of that one board and none of the row's own. Among
  *  several readings of one cell, the first in `compareLeadOrder`. */
 function mergedCellReading(row: OverlapRow, cells: Map<string, MergedCell>): OverlapAppearance | undefined {
-  const held = row.appearances.filter((a) => {
-    const cell = a.benchmarkId ? cells.get(a.benchmarkId) : undefined
-    return (
-      cell != null &&
-      a.metricSummaryId === cell.metricSummaryId &&
-      a.compositeSlug === cell.sourceCompositeSlug &&
-      a.scoreCanonical != null &&
-      Math.abs(a.scoreCanonical - cell.score) <= 1e-9 * Math.max(1, Math.abs(cell.score))
-    )
-  })
+  const held = row.appearances.filter((a) => isMergedCellReading(a, a.benchmarkId ? cells.get(a.benchmarkId) : undefined))
   const own = held.find((a) => a.benchmarkId === row.canonicalKey)
   if (own) return own
   return new Set(held.map((a) => a.benchmarkId)).size === 1 ? held[0] : undefined
