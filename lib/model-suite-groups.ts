@@ -220,6 +220,8 @@ export function classifyMetricRole(input: {
   unit?: string | null
   group?: string | null
   isPrimaryHint?: boolean
+  /** The published direction; a cost is lower-is-better. */
+  lowerIsBetter?: boolean | null
 }): MetricRole {
   const id = (input.metricId ?? "").trim()
   const label = (input.label ?? "").trim()
@@ -232,6 +234,14 @@ export function classifyMetricRole(input: {
   if ((UNCERTAINTY_PATTERN.test(combined) && !operationalName) || group === "uncertainty" || group === "stderr") {
     return "uncertainty"
   }
+
+  // A higher-is-better reading in dollars is a score (smb-bench net worth), not a cost.
+  const moneyScore =
+    input.lowerIsBetter === false &&
+    !LATENCY_PATTERN.test(combined) &&
+    !TOKENS_PATTERN.test(combined) &&
+    (COST_PATTERN.test(combined) || /^(?:usd|usd_per_.*|\$|dollars?)$/i.test(unit))
+  if (moneyScore) return input.isPrimaryHint ? "primary" : "secondary"
 
   if (
     group === "cost" ||

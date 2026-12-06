@@ -6803,6 +6803,7 @@ export function BenchmarkDetail({
                 label: mLabel,
                 unit: mUnit,
                 isPrimaryHint: false,
+                lowerIsBetter: res.metric_config?.lower_is_better,
               })
               const roleNormalized = mRole === "primary" ? "secondary" : mRole
               const mIsPercent = !mUnit || mUnit === "%" || mUnit === "percent" || mUnit === "proportion"
@@ -6841,6 +6842,7 @@ export function BenchmarkDetail({
               label: primaryLabel,
               unit: row.plainUnit ?? leadApp?.unit,
               isPrimaryHint: true,
+              lowerIsBetter: leadApp?.lowerIsBetter,
             })
 
             const primaryReading: MetricReading = {
