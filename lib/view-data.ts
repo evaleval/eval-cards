@@ -6,7 +6,7 @@ import { listValue } from "@duckdb/node-api"
 import { getConnection, serialized } from "@/lib/duckdb"
 import { fetchCollectionContext, fetchCollections, fetchHeadline, fetchOrganizations } from "@/lib/sidecars"
 import { groupEvalsByEvaluator, type EvaluatorGroup } from "@/lib/evaluators"
-import { cleanModelDisplayName, inferMissingDeveloper } from "@/lib/model-display-name"
+import { cleanModelDisplayName } from "@/lib/model-display-name"
 import { resolveOpenModelParamsBillions } from "@/lib/model-params"
 import { isMergedEvalId } from "@/lib/utils"
 import { harmonizeUnboundedScales, PUBLISHED_TOTAL_MAX } from "@/lib/merged-adapter"
@@ -535,10 +535,10 @@ function coerceTagStats(value: unknown): Record<string, number> {
 
 // Model-card rows carry `tags` (derived_tags AS tags) and `tag_stats`
 // straight off the parquet; normalise their runtime shapes and polish
-// catalog-feed display artifacts / missing official developers.
+// catalog-feed display artifacts.
 function finalizeModelCard(row: Row): EvaluationCardData {
   const modelKeyOrId = optionalString(row.model_key ?? row.model_id ?? row.id)
-  const developer = inferMissingDeveloper(optionalString(row.developer), modelKeyOrId)
+  const developer = optionalString(row.developer)
   const rawName = optionalString(row.model_name)
   const cleanedName = rawName ? cleanModelDisplayName(rawName, developer) : row.model_name
   const rawCanonical = optionalString(row.canonical_model_name)
@@ -553,7 +553,6 @@ function finalizeModelCard(row: Row): EvaluationCardData {
   })
   return {
     ...row,
-    ...(developer !== undefined ? { developer } : {}),
     ...(cleanedName !== undefined ? { model_name: cleanedName } : {}),
     ...(cleanedCanonical !== undefined ? { canonical_model_name: cleanedCanonical } : {}),
     ...(resolvedParams !== null && row.params_billions == null ? { params_billions: resolvedParams } : {}),
@@ -564,7 +563,7 @@ function finalizeModelCard(row: Row): EvaluationCardData {
 
 function finalizeModelCardLite(row: Row): EvaluationCardData {
   const modelKeyOrId = optionalString(row.model_key ?? row.model_id ?? row.id)
-  const developer = inferMissingDeveloper(optionalString(row.developer), modelKeyOrId)
+  const developer = optionalString(row.developer)
   const rawName = optionalString(row.model_name)
   const cleanedName = rawName ? cleanModelDisplayName(rawName, developer) : row.model_name
   const rawCanonical = optionalString(row.canonical_model_name)
@@ -579,7 +578,6 @@ function finalizeModelCardLite(row: Row): EvaluationCardData {
   })
   return {
     ...row,
-    ...(developer !== undefined ? { developer } : {}),
     ...(cleanedName !== undefined ? { model_name: cleanedName } : {}),
     ...(cleanedCanonical !== undefined ? { canonical_model_name: cleanedCanonical } : {}),
     ...(resolvedParams !== null && row.params_billions == null ? { params_billions: resolvedParams } : {}),
@@ -682,7 +680,7 @@ function metricConfigFromRow(row: Row): MetricConfig {
 
 function modelInfoFromModelRow(row: Row): ModelInfo {
   const id = asString(row.model_key ?? row.model_id ?? row.id ?? row.route_id, "unknown-model")
-  const developer = inferMissingDeveloper(optionalString(row.developer), id)
+  const developer = optionalString(row.developer)
   const rawName = asString(row.model_name ?? row.model_family_name ?? row.model_id ?? row.model_key, "Unknown model")
   const resolvedParams = resolveOpenModelParamsBillions({
     paramsBillions: row.params_billions,
@@ -1553,8 +1551,7 @@ export async function getModelMetadataById(
     modelRow = byRaw[0]
   }
   if (!modelRow) return null
-  const modelKeyOrId = optionalString(modelRow.model_key ?? modelRow.model_id)
-  const developer = inferMissingDeveloper(optionalString(modelRow.developer), modelKeyOrId) ?? null
+  const developer = optionalString(modelRow.developer) ?? null
   const rawName = asString(
     modelRow.model_name ?? modelRow.model_family_name ?? modelRow.model_id ?? modelRow.model_key,
     "Model",

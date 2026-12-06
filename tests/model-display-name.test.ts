@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { cleanModelDisplayName, inferMissingDeveloper } from "@/lib/model-display-name"
+import { cleanModelDisplayName } from "@/lib/model-display-name"
 
 describe("cleanModelDisplayName", () => {
   it("strips OpenRouter/catalog vendor colon prefixes and pricing tags", () => {
@@ -53,22 +53,5 @@ describe("cleanModelDisplayName", () => {
 
   it("strips placeholder unknown/ org prefix from display names", () => {
     expect(cleanModelDisplayName("unknown/o4-mini-2025-04-16")).toBe("o4-mini-2025-04-16")
-  })
-})
-
-describe("inferMissingDeveloper", () => {
-  it("fills missing or placeholder developers for unambiguous official lab models", () => {
-    expect(inferMissingDeveloper(null, "voxtral-mini-3b-2507")).toBe("Mistral AI")
-    expect(inferMissingDeveloper(undefined, "voxtral-mini-3b")).toBe("Mistral AI")
-    expect(inferMissingDeveloper("unknown", "unknown/o4-mini-2025-04-16")).toBe("OpenAI")
-    expect(inferMissingDeveloper("unknown", "unknown/seed2.0-mini")).toBe("ByteDance")
-    expect(inferMissingDeveloper("unknown", "unknown/hunyuanturbos")).toBe("Tencent")
-    expect(inferMissingDeveloper("unknown", "unknown/nemotron-3-nano-30b-a3b-base")).toBe("NVIDIA")
-  })
-
-  it("never overrides an existing non-unknown developer and leaves ambiguous unknown models intact", () => {
-    expect(inferMissingDeveloper("NVIDIA", "nvidia/Llama-3.1-Nemotron-70B-Instruct")).toBe("NVIDIA")
-    expect(inferMissingDeveloper("unknown", "unknown/iswe-agent")).toBe("unknown")
-    expect(inferMissingDeveloper(null, "celeris-1")).toBeUndefined()
   })
 })

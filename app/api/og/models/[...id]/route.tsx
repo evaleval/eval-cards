@@ -20,7 +20,6 @@ import {
 } from "@/lib/data-backend"
 import { getModelGlance } from "@/lib/glance"
 import { resolveMetricScale } from "@/lib/metric-scales"
-import { inferMissingDeveloper } from "@/lib/model-display-name"
 import { resolveOpenModelParamsBillions } from "@/lib/model-params"
 import { stripDeveloperPrefix } from "@/lib/model-variant-parser"
 import { routeIdFromSegments } from "@/lib/utils"
@@ -138,11 +137,7 @@ export async function GET(
 
     if (summary) {
       const info = summary.model_info
-      const rawDev =
-        info?.developer && info.developer !== "unknown"
-          ? info.developer
-          : inferMissingDeveloper(info?.id ?? routeId, info?.name ?? null)
-      developer = rawDev ? rawDev.trim() || null : null
+      developer = info?.developer?.trim() || null
       // The model page's own name: the published name without a baked
       // "<Developer>: " prefix.
       modelName = stripDeveloperPrefix(info?.name ?? "", info?.developer) || modelName

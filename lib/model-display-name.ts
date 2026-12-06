@@ -1,5 +1,5 @@
 /**
- * Pure display-name and missing-developer normalization for model catalog rows
+ * Pure display-name normalization for model catalog rows
  * (`models_view`) aligned with upstream `eval-entity-registry` (`cli.py` +
  * `display.py`).
  *
@@ -55,34 +55,4 @@ export function cleanModelDisplayName(
   out = out.replace(OLLAMA_PARAM_TAG_RE, (_m, size: string) => ` ${size.toUpperCase()}`)
 
   return out || trimmed
-}
-
-/**
- * Backfill known missing developers (`developer: null` or `"unknown"`) for
- * high-confidence first-party model IDs until the next warehouse rebuild picks
- * up upstream `eval-entity-registry` enrichments.
- */
-export function inferMissingDeveloper(
-  developer: string | null | undefined,
-  modelIdOrKey: string | null | undefined,
-): string | undefined {
-  const trimmedDev = typeof developer === "string" ? developer.trim() : ""
-  if (trimmedDev && trimmedDev.toLowerCase() !== "unknown") {
-    return trimmedDev
-  }
-  const raw = typeof modelIdOrKey === "string" ? modelIdOrKey.trim().toLowerCase() : ""
-  if (!raw) return trimmedDev || undefined
-
-  const body = raw.includes("/") ? raw.slice(raw.indexOf("/") + 1) : raw
-  if (body.startsWith("voxtral-")) return "Mistral AI"
-  if (/^o[134](?:-|$)/.test(body) || /^gpt-[23456](?:-|\.|o|$)/.test(body)) return "OpenAI"
-  if (body.startsWith("claude-")) return "Anthropic"
-  if (body.startsWith("gemini-") || body.startsWith("gemma-")) return "Google"
-  if (body.startsWith("grok-")) return "xAI"
-  if (body.startsWith("nemotron-")) return "NVIDIA"
-  if (body.startsWith("seed2.0-") || body.startsWith("seed-2.0-")) return "ByteDance"
-  if (body.startsWith("hunyuan")) return "Tencent"
-  if (body.startsWith("longcat-")) return "Meituan"
-
-  return trimmedDev || undefined
 }
