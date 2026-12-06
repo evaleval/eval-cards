@@ -2,6 +2,7 @@ import "server-only"
 
 import fs from "node:fs"
 import path from "node:path"
+import { listValue } from "@duckdb/node-api"
 import { getConnection, serialized } from "@/lib/duckdb"
 import { fetchCollectionContext, fetchCollections, fetchHeadline, fetchOrganizations } from "@/lib/sidecars"
 import { groupEvalsByEvaluator, type EvaluatorGroup } from "@/lib/evaluators"
@@ -2744,7 +2745,21 @@ export function aggregateDeveloperEntries(
 // A merged group's benchmark count is the distinct benchmarks across its
 // members' models, counted as the backend counts one developer's
 // (`headline.developers`); the members' own counts cannot be combined.
-async function aggregateDeveloperGroups(): Promise<AggregatedDeveloperGroup[]> {
+// Built once per process: the groups only change when the snapshot does.
+let developerGroupsCache: Promise<AggregatedDeveloperGroup[]> | undefined
+function aggregateDeveloperGroups(): Promise<AggregatedDeveloperGroup[]> {
+  if (!developerGroupsCache) {
+    const pending = loadDeveloperGroups()
+    developerGroupsCache = pending
+    // Don't pin a transient failure for the process lifetime.
+    pending.catch(() => {
+      if (developerGroupsCache === pending) developerGroupsCache = undefined
+    })
+  }
+  return developerGroupsCache
+}
+
+async function loadDeveloperGroups(): Promise<AggregatedDeveloperGroup[]> {
   const headline = await fetchHeadline()
   const groups = aggregateDeveloperEntries(headline.developers ?? [])
   const pairs = groups.flatMap((g, i) => (g.rawNames.length > 1 ? g.rawNames.map((name) => [i, name]) : []))
@@ -3964,12 +3979,11 @@ export async function getDistinctModelCountForEvaluations(
   }
   const unique = Array.from(expanded)
   if (unique.length === 0) return null
-  const placeholders = unique.map(() => "?").join(", ")
   const rows = await readRows<Row>(
     `SELECT COUNT(DISTINCT model_key) AS n
      FROM eval_results_view
-     WHERE evaluation_id IN (${placeholders})`,
-    unique,
+     WHERE evaluation_id IN (SELECT unnest(?))`,
+    [listValue(unique)],
     { contextLabel: "evaluator_distinct_models" },
   )
   const n = asNumber(rows[0]?.n)
