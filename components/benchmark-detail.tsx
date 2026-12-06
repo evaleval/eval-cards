@@ -304,43 +304,6 @@ export function SourceChipLogo({
   )
 }
 
-const NON_HF_REPO_PREFIXES = new Set([
-  "datasets",
-  "spaces",
-  "papers",
-  "blog",
-  "docs",
-  "models",
-  "organizations",
-  "collections",
-  "posts",
-  "tasks",
-  "inference",
-  "enterprise",
-  "pricing",
-  "settings",
-  "unknown",
-  "api",
-  "local",
-  "default",
-  "litellm",
-  "openrouter",
-  "vertex",
-  "bedrock",
-  "azure",
-  "together",
-  "fireworks",
-  "deepinfra",
-  "groq",
-  "cerebras",
-  "replicate",
-  "sambanova",
-  "hosted_vllm",
-  "vllm",
-  "ollama",
-  "lmstudio",
-])
-
 const EXCLUDED_AGGREGATOR_HOSTS = [
   "artificialanalysis.ai",
   "lmarena.ai",
@@ -387,44 +350,6 @@ const OFFICIAL_LAB_HOST_SUFFIXES = [
   "arxiv.org",
 ]
 
-function extractHuggingFaceRepoFromUrl(raw: string | null | undefined): string | null {
-  if (!raw || typeof raw !== "string") return null
-  let parsed: URL
-  try {
-    parsed = new URL(raw.trim())
-  } catch {
-    return null
-  }
-  const host = parsed.hostname.toLowerCase()
-  if (host !== "huggingface.co" && host !== "www.huggingface.co" && host !== "hf.co") {
-    return null
-  }
-  const segments = parsed.pathname.split("/").filter(Boolean)
-  if (segments.length < 2) return null
-  const [org, repo] = segments
-  if (NON_HF_REPO_PREFIXES.has(org.toLowerCase())) return null
-  const candidate = `${org}/${repo}`
-  return /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/.test(candidate) ? candidate : null
-}
-
-function extractHuggingFaceRepoId(candidate: string | null | undefined): string | null {
-  if (!candidate || typeof candidate !== "string") return null
-  let cleaned = candidate.trim()
-  if (!cleaned || /^https?:\/\//i.test(cleaned)) return null
-  try {
-    cleaned = decodeURIComponent(cleaned)
-  } catch {
-    // Keep raw string when malformed percent-encoding appears.
-  }
-  cleaned = cleaned.replace(/^\/+|\/+$/g, "")
-  const parts = cleaned.split("/")
-  if (parts.length !== 2) return null
-  const [org, repo] = parts
-  if (!org || !repo) return null
-  if (NON_HF_REPO_PREFIXES.has(org.toLowerCase())) return null
-  return /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/.test(cleaned) ? cleaned : null
-}
-
 function parseOfficialCandidateUrl(raw: string | null | undefined): URL | null {
   if (!raw || typeof raw !== "string") return null
   const trimmed = raw.trim()
@@ -442,10 +367,8 @@ function parseOfficialCandidateUrl(raw: string | null | undefined): URL | null {
   if (EXCLUDED_AGGREGATOR_HOSTS.some((bad) => host === bad || host.endsWith(`.${bad}`))) {
     return null
   }
-  if (
-    (host === "huggingface.co" || host === "www.huggingface.co" || host === "hf.co") &&
-    /^\/(spaces|datasets)\b/.test(pathLower)
-  ) {
+  // A Hugging Face link comes only from the registry-attested model_url.
+  if (host === "huggingface.co" || host === "www.huggingface.co" || host === "hf.co") {
     return null
   }
   if (
@@ -482,98 +405,36 @@ function isOfficialLabHost(url: URL): boolean {
   return OFFICIAL_LAB_HOST_SUFFIXES.some((suffix) => host === suffix || host.endsWith(`.${suffix}`))
 }
 
+const HF_MODEL_URL_PREFIX = "https://huggingface.co/"
+
 /**
  * Resolve the single canonical external link for the model detail header:
- * - Open-weight / Hugging Face models -> direct `https://huggingface.co/<org>/<repo>`
- * - Closed models -> verified official model URL or first-party system card / launch URL
- * Never guesses or fabricates an unverified URL (returns `null` when none exists).
+ * - A Hugging Face repo only when the snapshot publishes one: `model_url` is
+ *   `https://huggingface.co/<hf_repo_id>` where the registry attests the
+ *   model id as a Hugging Face repo, and NULL otherwise. A model id is never
+ *   taken for a repo.
+ * - Otherwise a URL from an evaluation the model's developer reported
+ *   (`evaluator_relationship = first_party`), such as its system card.
+ * Returns `null` when neither exists.
  */
-export function resolveModelExternalLink(
-  summary: ModelSummaryCore & {
-    model_route_id?: string
-    raw_model_ids?: string[]
-  },
-  modelCards?: BenchmarkEvaluationCardData[],
-): ModelExternalLink | null {
+export function resolveModelExternalLink(summary: ModelSummaryCore): ModelExternalLink | null {
   const allEvaluations = Object.values(summary.evaluations_by_tag ?? {}).flat()
-  const summaryIdLower = (summary.model_info.id ?? "").toLowerCase()
-  const summaryRouteLower = (summary.model_route_id ?? "").toLowerCase()
 
-  const matchingCard =
-    modelCards?.find((card) => {
-      const ids = [card.model_id, card.route_id, card.id]
-        .filter((v): v is string => Boolean(v))
-        .map((v) => v.toLowerCase())
-      return (
-        (summaryIdLower && ids.includes(summaryIdLower)) ||
-        (summaryRouteLower && ids.includes(summaryRouteLower))
-      )
-    }) ?? null
-
-  let openWeights: boolean | null =
-    typeof summary.model_info.open_weights === "boolean" ? summary.model_info.open_weights : null
-  if (openWeights === null && typeof matchingCard?.open_weights === "boolean") {
-    openWeights = matchingCard.open_weights
-  }
-  if (openWeights === null) {
-    for (const ev of allEvaluations) {
-      if (typeof ev.model_info?.open_weights === "boolean") {
-        openWeights = ev.model_info.open_weights
-        break
-      }
+  // 1. The registry-attested Hugging Face repo, as published.
+  const modelUrl = summary.model_info.model_url
+  const repo = modelUrl?.startsWith(HF_MODEL_URL_PREFIX) ? modelUrl.slice(HF_MODEL_URL_PREFIX.length) : null
+  if (modelUrl && repo) {
+    return {
+      href: modelUrl,
+      label: "Hugging Face",
+      kind: "huggingface",
+      title: `View ${repo} on Hugging Face`,
+      logoSrc: "/org-logos/huggingface.svg",
+      logoAlt: "Hugging Face",
     }
   }
 
-  // 1. Open-weight / Hugging Face direct URL or verified HF org/repo ID.
-  if (openWeights !== false) {
-    const hfUrlCandidates: Array<string | null | undefined> = [
-      summary.model_info.model_url,
-      matchingCard?.model_url,
-      ...(matchingCard?.source_urls ?? []),
-      ...(matchingCard?.detail_urls ?? []),
-      ...allEvaluations.map((ev) => ev.model_info?.model_url),
-      ...allEvaluations.map((ev) => ev.source_metadata?.source_url),
-    ]
-    for (const candidate of hfUrlCandidates) {
-      const repo = extractHuggingFaceRepoFromUrl(candidate)
-      if (repo) {
-        return {
-          href: `https://huggingface.co/${repo}`,
-          label: "Hugging Face",
-          kind: "huggingface",
-          title: `View ${repo} on Hugging Face`,
-          logoSrc: "/org-logos/huggingface.svg",
-          logoAlt: "Hugging Face",
-        }
-      }
-    }
-
-    if (openWeights === true || summary.resolution_source === "hf") {
-      const idCandidates: Array<string | null | undefined> = [
-        summary.model_info.id,
-        summary.model_route_id,
-        ...(summary.raw_model_ids ?? []),
-        matchingCard?.model_id,
-        matchingCard?.route_id,
-      ]
-      for (const candidate of idCandidates) {
-        const repo = extractHuggingFaceRepoId(candidate)
-        if (repo) {
-          return {
-            href: `https://huggingface.co/${repo}`,
-            label: "Hugging Face",
-            kind: "huggingface",
-            title: `View ${repo} on Hugging Face`,
-            logoSrc: "/org-logos/huggingface.svg",
-            logoAlt: "Hugging Face",
-          }
-        }
-      }
-    }
-  }
-
-  // 2. Closed models (or open models without an HF repo): verified official model_url
-  //    or first-party launch / system card URL. Never guess a URL.
+  // 2. A first-party launch / system card URL from the data. Never guess a URL.
   const rankedOfficial: Array<{ url: URL; priority: number }> = []
   const pushCandidate = (raw: string | null | undefined, basePriority: number) => {
     const parsed = parseOfficialCandidateUrl(raw)
@@ -586,26 +447,14 @@ export function resolveModelExternalLink(
     rankedOfficial.push({ url: parsed, priority: basePriority + bonus })
   }
 
-  pushCandidate(summary.model_info.model_url, 100)
-  pushCandidate(matchingCard?.model_url, 95)
-  for (const ev of allEvaluations) {
-    pushCandidate(ev.model_info?.model_url, 90)
-  }
-
   for (const ev of allEvaluations) {
     if (ev.source_metadata?.evaluator_relationship !== "first_party") continue
+    pushCandidate(ev.model_info?.model_url, 90)
     const sourceType = ev.source_metadata.source_type
     const typeBase = sourceType === "documentation" || sourceType === "paper" ? 80 : 65
     pushCandidate(ev.source_metadata.source_url, typeBase)
     for (const res of ev.evaluation_results ?? []) {
       pushCandidate(res.detailed_evaluation_results_url, 55)
-    }
-  }
-
-  for (const raw of [...(matchingCard?.source_urls ?? []), ...(matchingCard?.detail_urls ?? [])]) {
-    const parsed = parseOfficialCandidateUrl(raw)
-    if (parsed && isOfficialLabHost(parsed)) {
-      pushCandidate(raw, 50)
     }
   }
 
@@ -6237,7 +6086,7 @@ export function BenchmarkDetail({
                 {summary.model_info.id}
               </span>
               {(() => {
-                const externalLink = resolveModelExternalLink(summary, modelCards)
+                const externalLink = resolveModelExternalLink(summary)
                 if (!externalLink) return null
                 const isHfLogo =
                   externalLink.kind === "huggingface" ||

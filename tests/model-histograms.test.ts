@@ -431,12 +431,12 @@ describe("InlineScoreBar & computeRowWhisker — Vals.ai filled bars with multi-
   })
 })
 
-describe("resolveModelExternalLink — HF open-weight & official closed model links", () => {
-  it("links open-weight models (open_weights=true or resolution_source='hf') directly to Hugging Face", () => {
+describe("resolveModelExternalLink — attested Hugging Face repo, else a first-party URL", () => {
+  it("links Hugging Face only from the published model_url", () => {
     const qwen = makeModelSummary({
       id: "Qwen/Qwen3.5-27B",
       developer: "Alibaba",
-      open_weights: true,
+      model_url: "https://huggingface.co/Qwen/Qwen3.5-27B",
     })
     expect(resolveModelExternalLink(qwen)).toEqual({
       href: "https://huggingface.co/Qwen/Qwen3.5-27B",
@@ -446,49 +446,34 @@ describe("resolveModelExternalLink — HF open-weight & official closed model li
       logoSrc: "/org-logos/huggingface.svg",
       logoAlt: "Hugging Face",
     })
-
-    const deepseek = makeModelSummary({
-      id: "deepseek-ai/DeepSeek-R1-Distill-Qwen-14B",
-      developer: "DeepSeek",
-      resolution_source: "hf",
+    // The registry attests repos whose names a pattern would reject.
+    const underscored = makeModelSummary({
+      id: "LeroyDyer/_Spydaz_Web_AI_AGI_R1_OmG_Coder",
+      model_url: "https://huggingface.co/LeroyDyer/_Spydaz_Web_AI_AGI_R1_OmG_Coder",
     })
-    expect(resolveModelExternalLink(deepseek)).toEqual({
-      href: "https://huggingface.co/deepseek-ai/DeepSeek-R1-Distill-Qwen-14B",
-      label: "Hugging Face",
-      kind: "huggingface",
-      title: "View deepseek-ai/DeepSeek-R1-Distill-Qwen-14B on Hugging Face",
-      logoSrc: "/org-logos/huggingface.svg",
-      logoAlt: "Hugging Face",
-    })
+    expect(resolveModelExternalLink(underscored)?.href).toBe(
+      "https://huggingface.co/LeroyDyer/_Spydaz_Web_AI_AGI_R1_OmG_Coder",
+    )
   })
 
-  it("extracts direct HF model repo URLs while ignoring HF Spaces and Datasets", () => {
-    const fromUrl = makeModelSummary({
-      id: "llama-3.3-70b",
-      model_url: "https://huggingface.co/meta-llama/Llama-3.3-70B-Instruct/tree/main",
-    })
-    expect(resolveModelExternalLink(fromUrl)?.href).toBe(
-      "https://huggingface.co/meta-llama/Llama-3.3-70B-Instruct",
-    )
-
-    const onlySpace = makeModelSummary({
-      id: "anthropic/claude-opus-5.5",
-      open_weights: false,
+  it("never builds a Hugging Face link from a model id or a record URL", () => {
+    const openById = makeModelSummary({
+      id: "google/gemma3-12b",
+      open_weights: true,
+      resolution_source: "hf",
+      raw_model_ids: ["google/gemma3-12b"],
       evaluations: [
-        makeEval({
-          relationship: "third_party",
-          sourceUrl: "https://huggingface.co/spaces/open-llm-leaderboard/open_llm_leaderboard",
-        }),
+        makeEval({ relationship: "third_party", modelUrl: "https://huggingface.co/google/gemma3-12b" }),
+        makeEval({ relationship: "first_party", sourceUrl: "https://huggingface.co/google/gemma3-12b" }),
       ],
     })
-    expect(resolveModelExternalLink(onlySpace)).toBeNull()
+    expect(resolveModelExternalLink(openById)).toBeNull()
   })
 
-  it("links closed models to verified official model_url or first-party system card / release URLs", () => {
+  it("links a URL from an evaluation the developer reported", () => {
     const claude = makeModelSummary({
       id: "anthropic/claude-opus-5.5",
       developer: "Anthropic",
-      open_weights: false,
       evaluations: [
         makeEval({
           relationship: "third_party",
@@ -510,25 +495,9 @@ describe("resolveModelExternalLink — HF open-weight & official closed model li
       logoAlt: "Anthropic",
     })
 
-    const gpt4o = makeModelSummary({
-      id: "openai/gpt-4o",
-      developer: "OpenAI",
-      open_weights: false,
-      model_url: "https://openai.com/index/hello-gpt-4o/",
-    })
-    expect(resolveModelExternalLink(gpt4o)).toEqual({
-      href: "https://openai.com/index/hello-gpt-4o/",
-      label: "Release page",
-      kind: "official",
-      title: "Release page (openai.com)",
-      logoSrc: "/org-logos/lh-openai.svg",
-      logoAlt: "OpenAI",
-    })
-
     const googleModel = makeModelSummary({
       id: "google/cobalt-c-high-1p00",
       developer: "Google",
-      open_weights: false,
       evaluations: [
         makeEval({
           relationship: "first_party",
@@ -545,8 +514,7 @@ describe("resolveModelExternalLink — HF open-weight & official closed model li
     const unknownDevXai = makeModelSummary({
       id: "grok-4",
       developer: "Unknown",
-      open_weights: false,
-      model_url: "https://x.ai/news/grok-4",
+      evaluations: [makeEval({ relationship: "first_party", sourceType: "documentation", sourceUrl: "https://x.ai/news/grok-4" })],
     })
     expect(resolveModelExternalLink(unknownDevXai)).toEqual({
       href: "https://x.ai/news/grok-4",
@@ -560,21 +528,24 @@ describe("resolveModelExternalLink — HF open-weight & official closed model li
     const unknownDevGithub = makeModelSummary({
       id: "custom-model",
       developer: "Unknown",
-      open_weights: false,
-      model_url: "https://github.com/some-random-lab/custom-model",
+      evaluations: [makeEval({ relationship: "first_party", sourceUrl: "https://github.com/some-random-lab/custom-model" })],
     })
     expect(resolveModelExternalLink(unknownDevGithub)?.logoSrc).toBeNull()
   })
 
-  it("returns null for closed models with only aggregator URLs or no verified URL (never invents URLs)", () => {
+  it("returns null when only aggregator or third-party URLs exist (never invents URLs)", () => {
     const unverifiedClosed = makeModelSummary({
       id: "openai/gpt-4o",
       developer: "OpenAI",
-      open_weights: false,
       evaluations: [
         makeEval({
           relationship: "third_party",
           sourceUrl: "https://vals.ai/benchmarks/finance",
+        }),
+        makeEval({
+          relationship: "third_party",
+          sourceType: "paper",
+          sourceUrl: "https://arxiv.org/abs/2503.12329",
         }),
         makeEval({
           relationship: "first_party",
