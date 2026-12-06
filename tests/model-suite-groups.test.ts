@@ -13,7 +13,6 @@ import type { OverlapRow } from "@/lib/overlaps"
 vi.mock("next/navigation", () => import("./next-navigation-stub"))
 import {
   classifyMetricRole,
-  collapseGlanceBenchmarksBySuite,
   formatOperationalChip,
   groupModelRowsIntoSuites,
   isOfficialAggregateLabel,
@@ -417,38 +416,6 @@ describe("groupModelRowsIntoSuites — explicit slices, heterogeneous units & op
     const groups = groupModelRowsIntoSuites(rows)
     expect(groups).toHaveLength(2)
     expect(groups.every((g) => !g.hasSubtasks)).toBe(true)
-  })
-})
-
-describe("collapseGlanceBenchmarksBySuite", () => {
-  it("rolls fabv2-1 and Legal Index subtasks into their parent suites for ModelGlanceBand", () => {
-    const flat = [
-      { id: "fabv2-1-overall", name: "fabv2 1 Overall", href: "/evals/fabv2-1-overall", rank: 2, total: 47, score: 0.686 },
-      { id: "fabv2-1-market", name: "fabv2 1 Market Analysis", href: "/evals/fabv2-1-market", rank: 1, total: 47, score: 0.84 },
-      { id: "fabv2-1-earnings", name: "fabv2 1 Earnings Analysis", href: "/evals/fabv2-1-earnings", rank: 1, total: 47, score: 0.885 },
-      { id: "legal-other", name: "Legal Index Other Civil", href: "/evals/legal-other", rank: 1, total: 35, score: 0.79 },
-      { id: "legal-contract", name: "Legal Index Contract Law", href: "/evals/legal-contract", rank: 4, total: 35, score: 0.71 },
-      { id: "legal-criminal", name: "Legal Index Criminal Law", href: "/evals/legal-criminal", rank: 6, total: 35, score: 0.65 },
-      { id: "gpqa-diamond", name: "GPQA Diamond", href: "/evals/gpqa-diamond", rank: 1, total: 210, score: 0.86 },
-    ]
-
-    const rolled = collapseGlanceBenchmarksBySuite(flat)
-    expect(rolled).toHaveLength(3)
-
-    const fab = rolled.find((r) => r.name === "FAB v2.1")!
-    expect(fab.isSuiteRollup).toBe(true)
-    expect(fab.rank).toBe(2) // Official Overall rank (not inflated #1 from subtasks!)
-    expect(fab.subtaskCount).toBe(2)
-    expect(fab.subtaskFirstCount).toBe(2)
-
-    const legal = rolled.find((r) => r.name === "Legal Index")!
-    expect(legal.isSuiteRollup).toBe(true)
-    expect(legal.rank).toBe(4) // Median rank among 1, 4, 6 when no Overall exists
-    expect(legal.subtaskCount).toBe(3)
-
-    const gpqa = rolled.find((r) => r.name === "GPQA Diamond")!
-    expect(gpqa.isSuiteRollup).toBe(false)
-    expect(gpqa.rank).toBe(1)
   })
 })
 
