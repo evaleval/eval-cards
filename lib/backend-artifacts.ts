@@ -526,6 +526,9 @@ export interface ComparisonScoreEntry {
    *  `val`, `dev`, or an uncontrolled token like `gpt`). Null when the source
    *  stated none; absent on snapshots predating comparison_index_version 2. */
   split?: string | null
+  /** On a merged board's cell: the source whose reading the cell is (the
+   *  model's best canonical score across sources). Absent on per-source cells. */
+  source_composite_slug?: string | null
 }
 
 export interface ComparisonMetricEntry {

@@ -6,8 +6,8 @@ import { mergeRegistryBounds, resolveCanonicalScaleGroup, scaleOnto, type Canoni
  *
  * Which reading an eval's row leads with is not decided here: view-data
  * flags it on the row (`EvaluationResult.is_lead_metric`). What is decided
- * here is the one rule for combining readings: when several may be
- * averaged into one number.
+ * here is the one rule for combining readings: when several are one
+ * measurement, put on one scale.
  */
 export interface HeadlineReadingKeys {
   /** `eval_results_view.metric_id` of the reading. */
@@ -145,24 +145,6 @@ export function formatReading(score: number, unit: string | null | undefined): s
   }
   const u = (unit ?? "").trim()
   return u ? `${trimmed(score, 3)} ${u}` : trimmed(score, 3)
-}
-
-/** The mean of averageable readings on the scale `onOneScale` puts them on;
- *  null when they are not averageable. */
-export function averageReadings(
-  readings: AverageableReading[],
-): { mean: number; unit: string | null } | null {
-  const scaled = onOneScale(readings)
-  return scaled ? { mean: mean(scaled.values), unit: scaled.unit } : null
-}
-
-function mean(values: number[]): number {
-  return values.reduce((sum, value) => sum + value, 0) / values.length
-}
-
-/** `avg of N parts`, or `1 part` for a single part. */
-export function partsMeanLabel(count: number): string {
-  return count === 1 ? "1 part" : `avg of ${count} parts`
 }
 
 /** `N parts`, printed where a group with no number would show one. */

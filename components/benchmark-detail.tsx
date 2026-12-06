@@ -82,13 +82,7 @@ import type {
   ModelVariantSummary,
 } from "@/lib/benchmark-schema"
 import { lookupBenchmarkCard } from "@/lib/benchmark-metadata-utils"
-import {
-  averageReadings,
-  formatReading,
-  partsCountLabel,
-  partsMeanLabel,
-  type AverageableReading,
-} from "@/lib/headline-readings"
+import { formatReading, partsCountLabel } from "@/lib/headline-readings"
 import { MetricFilterBar, type MetricFilterItem } from "@/components/metric-filter-control"
 import {
   buildModelMetricFilterOptions,
@@ -120,6 +114,8 @@ import {
   buildOverlapRows,
   countMultiSourceRows,
   formatPlainUnitScore,
+  leadScore,
+  type OverlapAppearance,
   type OverlapLeadReading,
   type OverlapRow,
   type OverlapSummaryCandidate,
@@ -598,8 +594,6 @@ interface BenchmarkGroup {
   avgRawScore: number
   avgNormalizedScore: number
   avgDisplayScore: string
-  /** `avg of N parts` beside a mean of parts; null beside a reading. */
-  scoreNote: string | null
   headline: GroupHeadline
   bestRankPosition: number | null
   bestRankTotal: number | null
@@ -612,12 +606,11 @@ interface BenchmarkGroup {
  * The number a Researcher-view group shows under its benchmark's name.
  * `own`: the benchmark's own eval is in the group, and the number is that
  * eval's lead reading. Otherwise the group is the benchmark's parts (one
- * lead reading per part eval): their mean when they are averageable
- * (`parts-mean`), else no number (`parts`).
+ * lead reading per part eval), each listed with its own reading, and the
+ * group has no number (`parts`).
  */
 type GroupHeadline =
   | { kind: "own"; reading: BenchmarkVariant; parts: BenchmarkVariant[] }
-  | { kind: "parts-mean"; parts: BenchmarkVariant[]; mean: number; unit: string | null }
   | { kind: "parts"; parts: BenchmarkVariant[] }
 
 interface CompositeGroup {
@@ -1936,51 +1929,24 @@ function metricNameIfUnnamed(variant: BenchmarkVariant, labels: Array<string | n
   return labels.some((label) => label?.toLowerCase().includes(needle)) ? null : name
 }
 
-function averageableReading(variant: BenchmarkVariant): AverageableReading {
-  const { result, evaluation } = variant
-  const unitlessSecondary = isStatedUnitlessReading(result, evaluation)
-  return {
-    metricKey: result.metric_key,
-    lowerIsBetter: result.metric_config.lower_is_better,
-    split: result.split,
-    unit: unitlessSecondary ? undefined : result.metric_config.unit,
-    score: result.score_details.score,
-    scoreCanonical: unitlessSecondary ? undefined : result.score_canonical,
-    scaleConversion: unitlessSecondary ? undefined : result.scale_conversion,
-  }
+/**
+ * The number on a Researcher-list family header. One group: that group's
+ * number. Several: no number, and `N benchmarks` in its place; each group
+ * shows its own below.
+ */
+export function familyScore(groups: BenchmarkGroup[]): string {
+  return groups.length === 1 ? groups[0].avgDisplayScore : `${groups.length} benchmarks`
 }
 
 /**
  * The group's number: its own eval's lead reading when the group holds the
- * benchmark's own eval (the eval whose id is the group key), else its
- * parts' lead readings, averaged only when they are averageable.
+ * benchmark's own eval (the eval whose id is the group key), else none.
  */
-/**
- * The number on a Researcher-list family header. One group: that group's
- * number. Several: the mean of their own readings when every group's number
- * is its own eval's lead reading and those are averageable (`avg of N`);
- * otherwise no number, and `N benchmarks` in its place.
- */
-export function familyScore(groups: BenchmarkGroup[]): { text: string; note: string | null } {
-  if (groups.length === 1) return { text: groups[0].avgDisplayScore, note: groups[0].scoreNote }
-  const readings = groups.map((group) => (group.headline.kind === "own" ? group.headline.reading : null))
-  const average = readings.every((reading): reading is BenchmarkVariant => reading != null)
-    ? averageReadings(readings.map(averageableReading))
-    : null
-  return average
-    ? { text: formatRawScoreValue(average.mean, average.unit ?? undefined), note: `avg of ${groups.length}` }
-    : { text: `${groups.length} benchmarks`, note: null }
-}
-
 function groupHeadline(group: BenchmarkGroup): GroupHeadline {
   const leads = group.variants.filter((variant) => variant.result.is_lead_metric)
   const reading = leads.find((variant) => variant.evaluation.eval_summary_id === group.key)
   const parts = leads.filter((variant) => variant !== reading)
-  if (reading) return { kind: "own", reading, parts }
-  const average = averageReadings(parts.map(averageableReading))
-  return average
-    ? { kind: "parts-mean", parts, mean: average.mean, unit: average.unit }
-    : { kind: "parts", parts }
+  return reading ? { kind: "own", reading, parts } : { kind: "parts", parts }
 }
 
 // Descending by score, with "no headline number" (NaN) after every number.
@@ -2125,7 +2091,6 @@ export function buildBenchmarkGroups(
         avgRawScore: Number.NaN,
         avgNormalizedScore: Number.NaN,
         avgDisplayScore: "",
-        scoreNote: null,
         headline: { kind: "parts", parts: [] },
         bestRankPosition: null,
         bestRankTotal: null,
@@ -2235,39 +2200,14 @@ export function buildBenchmarkGroups(
         group.avgRawScore = headline.reading.result.score_details.score
         group.avgNormalizedScore = headline.reading.normalizedScore
         group.avgDisplayScore = headline.reading.displayScore
-        group.scoreNote = null
         group.bestRankPosition = headline.reading.rankPosition
         group.bestRankTotal = headline.reading.rankTotal
       } else {
         group.bestRankPosition = null
         group.bestRankTotal = null
-        if (headline.kind === "parts-mean") {
-          group.avgRawScore = headline.mean
-          // The parts share one metric and direction, so their places on
-          // it are averageable too; this is the sort key and signal level.
-          group.avgNormalizedScore =
-            averageReadings(
-              headline.parts.map((variant) => ({
-                ...averageableReading(variant),
-                score: variant.normalizedScore,
-                unit: null,
-                scoreCanonical: undefined,
-                scaleConversion: undefined,
-              })),
-            )?.mean ?? Number.NaN
-          const allPartsUnitless =
-            headline.parts.length > 0 &&
-            headline.parts.every((v) => isStatedUnitlessReading(v.result, v.evaluation))
-          group.avgDisplayScore = allPartsUnitless
-            ? formatReading(headline.mean, null)
-            : formatRawScoreValue(headline.mean, headline.unit ?? undefined)
-          group.scoreNote = partsMeanLabel(headline.parts.length)
-        } else {
-          group.avgRawScore = Number.NaN
-          group.avgNormalizedScore = Number.NaN
-          group.avgDisplayScore = partsCountLabel(headline.parts.length)
-          group.scoreNote = null
-        }
+        group.avgRawScore = Number.NaN
+        group.avgNormalizedScore = Number.NaN
+        group.avgDisplayScore = partsCountLabel(headline.parts.length)
       }
       // Attach a warning if scales were mixed
       if (scaleWarning) {
@@ -2377,15 +2317,14 @@ export function buildOverlapSummaryInputs(benchmarkGroups: BenchmarkGroup[]) {
         ...(parts.length > 0 ? { ownEvalParts: parts } : {}),
       })
     } else {
-      const mean = headline.kind === "parts-mean"
       candidates.push({
         ...sourceOf(shown.evaluation),
-        score: mean ? headline.mean : Number.NaN,
-        unit: mean ? headline.unit : null,
+        score: Number.NaN,
+        unit: null,
         metricSummaryId: "",
         metricName: Array.from(new Set(parts.map((part) => part.metricName))).join(", "),
-        metricKey: mean ? (shown.result.metric_key ?? null) : null,
-        lowerIsBetter: mean && Boolean(shown.result.metric_config.lower_is_better),
+        metricKey: null,
+        lowerIsBetter: false,
         split: null,
         temperature: null,
         maxTokens: null,
@@ -2840,17 +2779,38 @@ export function buildBenchmarkHistograms({
   return result
 }
 
-/** Whether the number a model-list row shows (the mean of its sources) is
- *  `score`, a standing's 0-1 reading. */
-export function rowShowsScore(row: OverlapRow, score: number): boolean {
-  if (!Number.isFinite(row.mean)) return false
+const metricToken = (raw: string | null | undefined) => (raw ?? "").toLowerCase().replace(/[^a-z0-9@]+/g, "")
+
+/** Whether a reading is on the metric a standing is read on. */
+export function readsStandingMetric(reading: OverlapAppearance | undefined, metric: string | null | undefined): boolean {
+  const leadMetric = metricToken(metric)
+  return Boolean(leadMetric) && (metricToken(reading?.metricName) === leadMetric || metricToken(reading?.metricKey) === leadMetric)
+}
+
+/** The row's reading that is the model's published standing on its benchmark
+ *  (`standing.metric`, `standing.score`), if one is. */
+export function standingReadingOf(
+  row: OverlapRow,
+  standing: { metric: string | null; score: number } | null | undefined,
+): OverlapAppearance | undefined {
+  const best = standing?.score
+  if (best == null || !Number.isFinite(best)) return undefined
+  return row.appearances.find((a) => readsStandingMetric(a, standing?.metric) && readingShowsScore(row, a, best))
+}
+
+/** Whether one of a model-list row's readings is `score`, a standing's 0-1
+ *  reading: its value on the row's scale, or its canonical score. */
+function readingShowsScore(row: OverlapRow, reading: OverlapAppearance, score: number): boolean {
+  const value = reading.score
+  if (!Number.isFinite(value)) return false
   return [
-    row.mean,
-    row.mean / 100,
+    value,
+    value / 100,
     row.scaleKind === "bounded" && row.scaleMin != null && row.scaleMax != null
-      ? normalizeScoreToUnit(row.mean, { min: row.scaleMin, max: row.scaleMax, kind: "bounded" })
+      ? normalizeScoreToUnit(value, { min: row.scaleMin, max: row.scaleMax, kind: "bounded" })
       : null,
-  ].some((v) => v != null && Math.abs(v - score) < 1e-6)
+    reading.scoreCanonical,
+  ].some((v) => v != null && Number.isFinite(v) && Math.abs(v - score) < 1e-6)
 }
 
 export interface ScoreBarWhisker {
@@ -3713,7 +3673,7 @@ export function BenchmarkDetail({
         title: group.canonicalTitle,
         label: narrative.label,
         description: narrative.description,
-        scoreText: group.scoreNote ? `${group.avgDisplayScore} (${group.scoreNote})` : group.avgDisplayScore,
+        scoreText: group.avgDisplayScore,
         level,
       }
     })
@@ -4227,7 +4187,7 @@ export function BenchmarkDetail({
 
   // Cross-suite overlaps table data — see lib/overlaps.ts for the row
   // semantics (multi-family rows via benchmark_index + comparison-index,
-  // single-family rows merged from the summary payload, stats, dedup).
+  // single-family rows merged from the summary payload, lead reading, dedup).
   const overlapsRows = useMemo<OverlapRow[]>(() => {
     const familyDisplayByKey = new Map<string, string>()
     for (const fam of evalHierarchy?.families ?? []) {
@@ -6485,7 +6445,11 @@ export function BenchmarkDetail({
               normalizeLookupKey(keyTail),
               normalizeLookupKey(r.canonicalDisplayName),
             ]
-            for (const a of r.appearances) {
+            // In eval id order: the row's benchmark does not depend on which reading leads.
+            const byEvalId = [...r.appearances].sort((x, y) =>
+              x.evalSummaryId < y.evalSummaryId ? -1 : x.evalSummaryId > y.evalSummaryId ? 1 : 0,
+            )
+            for (const a of byEvalId) {
               const evalObj = a.evalSummaryId ? evaluationById.get(a.evalSummaryId) : undefined
               if (evalObj?.benchmark) {
                 ids.push(evalObj.benchmark, evalObj.benchmark.toLowerCase(), normalizeLookupKey(evalObj.benchmark))
@@ -6549,24 +6513,20 @@ export function BenchmarkDetail({
           }
           // A benchmark's standing (score, field, spread) describes one
           // reading: the model's best on the lead metric (`info.metric`,
-          // `info.score`). Only a row whose shown number is that reading
-          // carries it.
-          const metricToken = (raw: string | null | undefined) => (raw ?? "").toLowerCase().replace(/[^a-z0-9@]+/g, "")
-          const readsLeadMetric = (r: (typeof visibleOverlapsRows)[number]) => {
-            const leadMetric = metricToken(infoOf(r)?.metric)
-            const lead = r.appearances[0]
-            return Boolean(leadMetric) && (metricToken(lead?.metricName) === leadMetric || metricToken(lead?.metricKey) === leadMetric)
-          }
-          const holdsStanding = (r: (typeof visibleOverlapsRows)[number]) => {
-            const best = infoOf(r)?.score
-            return readsLeadMetric(r) && best != null && Number.isFinite(best) && rowShowsScore(r, best)
-          }
-          // A row's rank is the backend's rank of the one reading it shows
-          // (`position`/`total` on that source's metric). A mean of sources or
-          // of parts is no one reading and has no rank.
+          // `info.score`). Only a row that leads with that reading carries it.
+          const readsLeadMetric = (r: (typeof visibleOverlapsRows)[number]) =>
+            readsStandingMetric(r.appearances[0], infoOf(r)?.metric)
+          const holdsStanding = (r: (typeof visibleOverlapsRows)[number]) =>
+            r.appearances.length > 0 && standingReadingOf(r, infoOf(r)) === r.appearances[0]
+          // A row computes no number. It leads with one published reading
+          // (`appearances[0]`, chosen in lib/overlaps: the model's merged-board
+          // cell, else the backend's rule among the row's readings). Its
+          // number, metric, source, evaluation and rank are that reading's.
+          // A row's rank is the backend's rank of its lead reading
+          // (`position`/`total` on that source's metric); none for parts.
           const rankOf = (r: (typeof visibleOverlapsRows)[number]) => {
-            const only = r.appearances.length === 1 ? r.appearances[0] : null
-            return only && !only.parts ? only.rank ?? null : null
+            const lead = r.appearances[0]
+            return lead && !lead.parts ? lead.rank ?? null : null
           }
 
           const describeMissingPeerStrip = (opts: {
@@ -6597,13 +6557,13 @@ export function BenchmarkDetail({
                 title: `Reported in ${unitDesc}; inline peer strips are plotted for 0–100% normalized benchmarks.`,
               }
             }
-            if (opts.row && !Number.isFinite(opts.row.mean)) {
+            if (opts.row && !Number.isFinite(leadScore(opts.row))) {
               return {
                 label: "Sub-parts only",
                 title: "This source reports separate sub-parts without a single headline score.",
               }
             }
-            if (opts.row?.isPercentScale && opts.row.mean > 1.5) {
+            if (opts.row?.isPercentScale && leadScore(opts.row) > 1.5) {
               return {
                 label: "No peer strip",
                 title: "This source reports scores on a 0–100% scale not yet indexed in the 0–1 peer standings.",
@@ -6693,6 +6653,7 @@ export function BenchmarkDetail({
             const info = infoOf(row)
             const cat = categoryOf(row)
             const leadApp = row.appearances[0]
+            const value = leadScore(row)
             const evalId = leadApp?.evalSummaryId ?? ""
             const evalObj = evalId ? evaluationById.get(evalId) : undefined
             const evalHref = info?.href ?? `/evals/${routeIdToPath(evalId || row.canonicalKey)}`
@@ -6710,23 +6671,23 @@ export function BenchmarkDetail({
               metricId: leadApp?.metricKey ?? leadApp?.metricSummaryId ?? primaryLabel,
               label: primaryLabel,
               role: primaryRole === "operational" ? "operational" : "primary",
-              value: row.mean,
-              displayValue: Number.isFinite(row.mean)
-                ? fmtRowScore(row, row.mean)
+              value,
+              displayValue: Number.isFinite(value)
+                ? fmtRowScore(row, value)
                 : partsCountLabel((leadApp?.parts ?? leadApp?.ownEvalParts)?.length ?? 0),
               canonicalValue:
                 (holdsStanding(row) ? info?.score : null) ??
-                (Number.isFinite(row.mean) &&
+                (Number.isFinite(value) &&
                 row.scaleKind === "bounded" &&
                 row.scaleMin != null &&
                 row.scaleMax != null
-                  ? normalizeScoreToUnit(row.mean, {
+                  ? normalizeScoreToUnit(value, {
                       min: row.scaleMin,
                       max: row.scaleMax,
                       kind: "bounded",
                     })
-                  : Number.isFinite(row.mean) && !row.plainUnit && !row.statedUnitless
-                    ? (row.isPercentScale ? row.mean / 100 : row.mean)
+                  : Number.isFinite(value) && !row.plainUnit && !row.statedUnitless
+                    ? (row.isPercentScale ? value / 100 : value)
                     : null),
               unit: row.plainUnit ?? leadApp?.unit ?? null,
               isPercentScale: row.isPercentScale,
@@ -6790,6 +6751,7 @@ export function BenchmarkDetail({
               parentBenchmarkName: evalObj?.parent_benchmark_display_name ?? null,
               readsLeadMetric: readsLeadMetric(row),
               holdsStanding: holdsStanding(row),
+              leadIsMergedCell: Boolean(row.leadIsMergedCell),
               sourceKey: evalObj?.composite_slug ?? leadApp?.familyKey ?? "default",
               sourceName: leadApp?.familyName ?? "Unknown",
               provenance: prov,
@@ -7035,25 +6997,25 @@ export function BenchmarkDetail({
                       info?.href ??
                       `/evals/${routeIdToPath(row.appearances[0]?.evalSummaryId ?? row.canonicalKey)}`
                     const href = `${baseHref}${baseHref.includes("?") ? "&" : "?"}from=${encodeURIComponent(effectiveDetailHref)}${metricLinkSuffix}`
-                    const rawMean = Number.isFinite(row.mean) ? row.mean : null
+                    const rawLead = Number.isFinite(leadScore(row)) ? leadScore(row) : null
                     const score =
                       (holdsStanding(row) ? info?.score : null) ??
-                      (rawMean != null
+                      (rawLead != null
                         ? row.scaleKind === "bounded" &&
                           row.scaleMin != null &&
                           row.scaleMax != null
-                          ? normalizeScoreToUnit(rawMean, {
+                          ? normalizeScoreToUnit(rawLead, {
                               min: row.scaleMin,
                               max: row.scaleMax,
                               kind: "bounded",
                             })
-                          : row.isPercentScale && rawMean > 1.0001
-                            ? rawMean / 100
-                            : rawMean
+                          : row.isPercentScale && rawLead > 1.0001
+                            ? rawLead / 100
+                            : rawLead
                         : null)
                     const displayScore =
-                      rawMean != null
-                        ? fmtRowScore(row, rawMean)
+                      rawLead != null
+                        ? fmtRowScore(row, rawLead)
                         : suite.officialAggregate?.displayValue ?? "—"
                     const isProportionScore = Boolean(
                       info ||
@@ -7743,7 +7705,8 @@ export function BenchmarkDetail({
                   const fmt = (v: number) => fmtRowScore(row, v)
                   const isSingle = row.appearances.length < 2
                   const parts = row.appearances[0]?.parts ?? null
-                  const hasNumber = Number.isFinite(row.mean)
+                  const value = leadScore(row)
+                  const hasNumber = Number.isFinite(value)
                   const rank = rankOf(row)
                   const info = infoOf(row)
                   const activePivotId = activePivotBySuite[suite.suiteKey] ?? null
@@ -7753,7 +7716,7 @@ export function BenchmarkDetail({
                   const shownScoreText = activePivotReading
                     ? activePivotReading.displayValue
                     : hasNumber
-                      ? fmt(row.mean)
+                      ? fmt(value)
                       : partsCountLabel(parts?.length ?? 0)
                   const shownMetricSub = activePivotReading
                     ? activePivotReading.label
@@ -7881,19 +7844,13 @@ export function BenchmarkDetail({
                               </span>
                             )}
                           </div>
-                          {(shownMetricSub || (hasNumber && !isSingle) || (hasNumber && parts)) && (
+                          {(shownMetricSub || (hasNumber && !isSingle)) && (
                             <div className="suite-score-sub">
                               {shownMetricSub}
                               {hasNumber && !isSingle && !activePivotReading && (
                                 <span>
                                   {shownMetricSub ? " · " : ""}
                                   {fmt(row.min)}–{fmt(row.max)} ({row.appearances.length} src)
-                                </span>
-                              )}
-                              {hasNumber && parts && !activePivotReading && (
-                                <span>
-                                  {shownMetricSub ? " · " : ""}
-                                  {partsMeanLabel(parts.length)}
                                 </span>
                               )}
                             </div>
@@ -7912,14 +7869,14 @@ export function BenchmarkDetail({
                               row.scaleMin != null &&
                               row.scaleMax != null
                             ) {
-                              return normalizeScoreToUnit(row.mean, {
+                              return normalizeScoreToUnit(value, {
                                 min: row.scaleMin,
                                 max: row.scaleMax,
                                 kind: "bounded",
                               })
                             }
                             if (hasNumber && !row.plainUnit && !row.statedUnitless) {
-                              const scaled = row.isPercentScale && row.mean > 1.0001 ? row.mean / 100 : row.mean
+                              const scaled = row.isPercentScale && value > 1.0001 ? value / 100 : value
                               return scaled >= 0 && scaled <= 1 ? scaled : null
                             }
                             return null
@@ -8244,12 +8201,7 @@ export function BenchmarkDetail({
 
                                   {(app.parts ?? app.ownEvalParts) && (() => {
                                     const partList = (app.parts ?? app.ownEvalParts)!
-                                    const isPartsAverage = Boolean(app.parts)
-                                    const partHeading = isPartsAverage
-                                      ? Number.isFinite(app.score)
-                                        ? `Component parts (${partList.length} · averaged into ${fmt(app.score)})`
-                                        : `Component parts (${partList.length})`
-                                      : `Component parts (${partList.length})`
+                                    const partHeading = `Component parts (${partList.length})`
                                     return (
                                       <div
                                         data-overlap-parts-panel=""
@@ -8831,7 +8783,7 @@ export function BenchmarkDetail({
                       // got absorbed into an earlier family's merged row).
                       if (allRows.length === 0) return null
                       const { firstParty, thirdParty } = partyRowsFor(allRows)
-                      const { text: familyScoreText, note: familyScoreNote } = familyScore(family.groups)
+                      const familyScoreText = familyScore(family.groups)
                       // Best peer rank across this family's groups
                       let bestRank: { position: number; total: number } | null = null
                       for (const g of family.groups) {
@@ -8880,9 +8832,6 @@ export function BenchmarkDetail({
                             </div>
                             <div className="font-mono text-[13px] tabular-nums text-[color:var(--fg)]">
                               {familyScoreText}
-                              {familyScoreNote && (
-                                <span className="ml-1 text-[10px] text-[color:var(--fg-subtle)]">{familyScoreNote}</span>
-                              )}
                             </div>
                             <div className="font-mono text-[10.5px] tabular-nums text-[color:var(--fg-muted)] min-w-[60px] text-right">
                               {bestRank
@@ -8916,9 +8865,6 @@ export function BenchmarkDetail({
                                           </button>
                                           <span className="font-mono text-[10px] tabular-nums text-[color:var(--fg-muted)]">
                                             {childGroup.avgDisplayScore}
-                                            {childGroup.scoreNote && (
-                                              <span className="ml-1 text-[color:var(--fg-subtle)]">{childGroup.scoreNote}</span>
-                                            )}
                                             {childRank && (
                                               <span className="ml-2 text-[color:var(--fg-subtle)]">
                                                 #{childRank.position}{childRank.total ? `/${childRank.total}` : ""}
@@ -9846,11 +9792,7 @@ export function BenchmarkDeepDiveDialogPanel({
           </div>
 
           <div className="text-right shrink-0">
-            {group.headline.kind !== "parts" && (
-              <div className="kicker mb-1">
-                {group.headline.kind === "own" ? "Score" : `Avg of ${group.headline.parts.length} parts`}
-              </div>
-            )}
+            {group.headline.kind === "own" && <div className="kicker mb-1">Score</div>}
             <div className="text-[24px] font-semibold tabular-nums leading-none">
               {group.avgDisplayScore}
             </div>

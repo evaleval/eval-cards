@@ -7,15 +7,15 @@
 //   (b) the model's own summary benchmark groups for benchmarks that have no
 //       benchmark_index entry (single family globally), merged in as
 //       one-appearance rows when not already represented.
-// A benchmark gets one row per measurement: sources are combined only when
-// their readings are averageable (lib/headline-readings), and a source whose
-// reading is not gets a row of its own. A source that reports a benchmark
-// only through its parts stands in one row of its own, with the parts'
-// mean when they are averageable and no number otherwise.
-// Rows aggregate per canonical with mean, SD, and 95% CI from Student's-t
-// (df=N-1). N=2 widths are very wide on purpose: with two samples we
-// genuinely don't know the spread, and surfacing that beats fake precision.
-// Single-appearance rows carry degenerate stats (stddev 0, no CI).
+// A benchmark gets one row per measurement: sources are listed together only
+// when their readings are one measurement (`averageable` in
+// lib/headline-readings), and a source whose reading is not gets a row of
+// its own. A source that reports a benchmark only through its parts stands
+// in one row of its own, with no number.
+// A row computes no number of its own. It leads with one published reading
+// (`appearances[0]`) and lists the others: the model's cell on the
+// benchmark's merged board when the row holds that reading, else the one the
+// same rule picks among the row's readings (`compareLeadOrder`).
 
 import type {
   BenchmarkIndexEntry,
@@ -34,7 +34,6 @@ import {
 import { isPercentUnit, isPhysicalQuantityUnit, isPlainQuantityUnit } from "./score-scale"
 import {
   averageable,
-  averageReadings,
   formatReading,
   onOneScale,
   type AverageableReading,
@@ -67,7 +66,7 @@ export interface OverlapAppearance {
   metricKey: string | null
   lowerIsBetter: boolean
   split: string | null
-  /** NaN when the appearance is made of parts that are not averageable. */
+  /** NaN on an appearance made of parts. */
   score: number
   displayScore: string
   unit: string | null
@@ -75,8 +74,8 @@ export interface OverlapAppearance {
   /** The model's rank on this reading's own metric; null when the pipeline
    *  did not rank it or the appearance is made of parts. */
   rank?: { position: number; total: number } | null
-  /** Set when the source reports the benchmark only through its parts:
-   *  `score` is their mean when they are averageable. */
+  /** Set when the source reports the benchmark only through its parts,
+   *  each listed with its own reading; the appearance has no number. */
   parts?: OverlapPart[]
   /** The benchmark's parts the source also reports beside its own eval:
    *  listed under the appearance, never in its number. */
@@ -103,6 +102,10 @@ export interface OverlapAppearance {
    *  `scoreCanonical` sits on); undefined pre-stamp / summary-sourced. */
   canonicalMinScore?: number | null
   canonicalMaxScore?: number | null
+  /** The reading's source and benchmark, off its comparison-index eval;
+   *  undefined on summary-sourced appearances and on parts. */
+  compositeSlug?: string | null
+  benchmarkId?: string | null
 }
 
 export interface OverlapRow {
@@ -110,12 +113,15 @@ export interface OverlapRow {
   rowKey: string
   canonicalKey: string
   canonicalDisplayName: string
+  /** The lead reading first: the row's number, metric, source and rank are
+   *  that reading's. */
   appearances: OverlapAppearance[]
-  mean: number
-  stddev: number
+  /** True when the lead is the model's cell on the benchmark's merged board
+   *  in the comparison index (the backend's one reading for the model). */
+  leadIsMergedCell?: boolean
+  /** The lowest and highest of the row's readings, on the row's scale. */
   min: number
   max: number
-  ci95: { low: number; high: number } | null
   /** Tagged 0-1 (proportion) vs 0-100 (percent) — drives display. */
   isPercentScale: boolean
   /** Set when every appearance shares a plain-quantity unit (Elo points,
@@ -161,7 +167,7 @@ export interface OverlapSummaryCandidate {
   rowKey?: string
   familyKey: string
   familyName: string
-  /** NaN for parts that are not averageable. */
+  /** NaN for parts. */
   score: number
   unit: string | null
   statedUnitless?: boolean
@@ -172,7 +178,7 @@ export interface OverlapSummaryCandidate {
   split: string | null
   /** The own eval's lead reading's rank; absent on parts. */
   rank?: { position: number; total: number } | null
-  /** Set when the group has no eval of its own; `score` is their mean. */
+  /** Set when the group has no eval of its own; it has no number. */
   parts?: Array<Omit<OverlapPart, "displayScore">>
   /** The group's parts beside its own eval, listed under its reading. */
   ownEvalParts?: Array<Omit<OverlapPart, "displayScore">>
@@ -204,20 +210,6 @@ export interface OverlapLeadReading {
   split: string | null
   rank: { position: number; total: number } | null
   statedUnitless?: boolean
-}
-
-const tCrit95: Record<number, number> = {
-  1: 12.706, 2: 4.303, 3: 3.182, 4: 2.776, 5: 2.571,
-  6: 2.447, 7: 2.365, 8: 2.306, 9: 2.262, 10: 2.228,
-  15: 2.131, 20: 2.086, 29: 2.045,
-}
-
-function tFor(df: number): number {
-  if (df <= 0) return 12.706
-  if (df >= 30) return 2.0
-  const known = [29, 20, 15, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1]
-  for (const k of known) if (df >= k) return tCrit95[k]
-  return 12.706
 }
 
 export function formatPlainUnitScore(score: number, unit: string): string {
@@ -278,9 +270,101 @@ function partsMetricName(parts: Array<{ metricName: string }>): string {
 }
 
 /**
- * One row from appearances that are one measurement: mean, SD, 95% CI and
- * range on one scale. A lone appearance made of parts carries its own
- * number (their mean, or NaN when they have none).
+ * The order of a row's readings, lead first. It is the rule the backend uses
+ * to pick a model's one reading on a merged benchmark board
+ * (`comparison_scores.source_composite_slug`): flagged readings last, then
+ * readings it could not put on the metric's scale (`no_bounds`), then the best
+ * canonical score in the metric's direction (`lower_is_better`), ties by
+ * composite slug and protocol condition. A row's readings are one metric with
+ * one direction, so the order applies within a row; when not every reading
+ * has a canonical score it compares them on the row's one scale. A reading
+ * with no number (parts) comes last; remaining ties go by evaluation id.
+ */
+function compareLeadOrder(readings: OverlapAppearance[]) {
+  const canonical = readings.every((a) => a.scoreCanonical != null && Number.isFinite(a.scoreCanonical))
+  const valueOf = (a: OverlapAppearance) => (canonical ? (a.scoreCanonical as number) : a.score)
+  const tierOf = (a: OverlapAppearance) =>
+    a.scaleConversion === "flagged" ? 2 : a.scaleConversion === "no_bounds" ? 1 : 0
+  const idOf = (a: OverlapAppearance) => a.evalSummaryId || (a.parts ?? []).map((p) => p.evalSummaryId).join(",")
+  const byText = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0)
+  return (a: OverlapAppearance, b: OverlapAppearance) => {
+    const va = valueOf(a)
+    const vb = valueOf(b)
+    if (Number.isFinite(va) !== Number.isFinite(vb)) return Number.isFinite(va) ? -1 : 1
+    if (tierOf(a) !== tierOf(b)) return tierOf(a) - tierOf(b)
+    if (Number.isFinite(va) && va !== vb) return a.lowerIsBetter ? va - vb : vb - va
+    return (
+      byText(a.compositeSlug ?? "", b.compositeSlug ?? "") ||
+      byText(a.protocolCondition ?? "", b.protocolCondition ?? "") ||
+      byText(idOf(a), idOf(b)) ||
+      byText(a.metricSummaryId, b.metricSummaryId)
+    )
+  }
+}
+
+/** The model's cells on merged boards, by benchmark id: the backend's one
+ *  reading for the model on that benchmark and metric, and its source. */
+interface MergedCell {
+  metricSummaryId: string
+  score: number
+  sourceCompositeSlug: string
+}
+
+function mergedCellsOf(
+  comparisonIndex: ComparisonIndex,
+  identityKeys: Set<string>,
+): Map<string, MergedCell> {
+  const cells = new Map<string, MergedCell>()
+  for (const entry of Object.values(comparisonIndex.evals)) {
+    if (!entry.is_merged || !entry.benchmark_id) continue
+    for (const metric of entry.metrics) {
+      const own = metric.scores.find(
+        (row) => identityKeys.has(row.model_route_id) && Number.isFinite(row.score) && row.source_composite_slug,
+      )
+      if (own) {
+        cells.set(entry.benchmark_id, {
+          metricSummaryId: metric.metric_summary_id,
+          score: own.score,
+          sourceCompositeSlug: own.source_composite_slug as string,
+        })
+      }
+    }
+  }
+  return cells
+}
+
+/** The row's reading that is the model's merged-board cell, if it holds it:
+ *  same benchmark, metric and source, and the cell's score is its canonical
+ *  score. Among several, the first in `compareLeadOrder`. */
+function mergedCellReading(row: OverlapRow, cells: Map<string, MergedCell>): OverlapAppearance | undefined {
+  return row.appearances.find((a) => {
+    const cell = a.benchmarkId ? cells.get(a.benchmarkId) : undefined
+    return (
+      cell != null &&
+      a.metricSummaryId === cell.metricSummaryId &&
+      a.compositeSlug === cell.sourceCompositeSlug &&
+      a.scoreCanonical != null &&
+      Math.abs(a.scoreCanonical - cell.score) <= 1e-9 * Math.max(1, Math.abs(cell.score))
+    )
+  })
+}
+
+/** The row led by `lead`, one of its readings; the others keep their order. */
+function withLeadReading(row: OverlapRow, lead: OverlapAppearance): OverlapRow {
+  if (row.appearances[0] === lead || !row.appearances.includes(lead)) return row
+  return { ...row, appearances: [lead, ...row.appearances.filter((a) => a !== lead)] }
+}
+
+/** The row's number: its lead reading's, on the row's scale. NaN when the
+ *  lead is made of parts. */
+export function leadScore(row: OverlapRow): number {
+  return row.appearances[0]?.score ?? Number.NaN
+}
+
+/**
+ * One row from appearances that are one measurement, on one scale, lead
+ * first (`compareLeadOrder`), with the range of their readings. A lone
+ * appearance made of parts has no number.
  */
 function overlapRowFrom(
   rowKey: string,
@@ -288,8 +372,7 @@ function overlapRowFrom(
   canonicalDisplayName: string,
   collected: OverlapAppearance[],
 ): OverlapRow {
-  // One scale for the row's values, the same conversion every model-page
-  // average uses (`onOneScale`): the producer's canonical scale, else the
+  // One scale for the row's values (`onOneScale`): the producer's canonical scale, else the
   // shared unit as reported, else percent scaled from each unit. No value
   // is rescaled by its magnitude. Null for an appearance of parts with no
   // number, which keeps its NaN.
@@ -366,27 +449,13 @@ function overlapRowFrom(
     }
   }
   const scores = scaled.map((s) => s.score)
-  const mean = scores.reduce((a, b) => a + b, 0) / scores.length
-  const variance = scores.length > 1
-    ? scores.reduce((a, b) => a + (b - mean) ** 2, 0) / (scores.length - 1)
-    : 0
-  const stddev = Math.sqrt(variance)
-  const ci95 = scores.length >= 2
-    ? {
-        low: mean - tFor(scores.length - 1) * (stddev / Math.sqrt(scores.length)),
-        high: mean + tFor(scores.length - 1) * (stddev / Math.sqrt(scores.length)),
-      }
-    : null
   return {
     rowKey,
     canonicalKey,
     canonicalDisplayName,
-    appearances: scaled.sort((a, b) => b.score - a.score),
-    mean,
-    stddev,
+    appearances: scaled.sort(compareLeadOrder(scaled)),
     min: Math.min(...scores),
     max: Math.max(...scores),
-    ci95,
     isPercentScale: useHigh,
     plainUnit,
     ...(statedUnitless ? { statedUnitless: true } : {}),
@@ -401,40 +470,21 @@ function overlapRowFrom(
   }
 }
 
-/** The fields an appearance made of parts takes from them. */
+/** The fields an appearance made of parts takes from them: their metric
+ *  names and the parts themselves. It has no number of its own. */
 function partsAppearanceFields(
   parts: Array<Omit<OverlapPart, "displayScore">>,
-  readings: AverageableReading[],
 ): Pick<
   OverlapAppearance,
-  "metricKey" | "lowerIsBetter" | "split" | "score" | "unit" | "statedUnitless" | "displayScore" | "parts" | "metricName"
+  "metricKey" | "lowerIsBetter" | "split" | "score" | "unit" | "displayScore" | "parts" | "metricName"
 > {
-  const allPartsStatedUnitless =
-    parts.length > 0 && parts.every((p) => Boolean(p.statedUnitless) && !p.unit)
-  const effectiveReadings = allPartsStatedUnitless
-    ? readings.map((r) => ({
-        ...r,
-        unit: null,
-        scoreCanonical: undefined,
-        scaleConversion: undefined,
-      }))
-    : readings
-  const average = averageReadings(effectiveReadings)
-  const score = average?.mean ?? Number.NaN
-  const statedUnitless = Boolean(average) && allPartsStatedUnitless
-  const unit = statedUnitless ? null : (average?.unit ?? null)
   return {
-    metricKey: average ? (readings[0].metricKey ?? null) : null,
-    lowerIsBetter: average ? Boolean(readings[0].lowerIsBetter) : false,
+    metricKey: null,
+    lowerIsBetter: false,
     split: null,
-    score,
-    unit,
-    ...(statedUnitless ? { statedUnitless: true } : {}),
-    displayScore: average
-      ? statedUnitless
-        ? formatReading(score, null)
-        : formatHeuristicPercent(score, unit)
-      : "",
+    score: Number.NaN,
+    unit: null,
+    displayScore: "",
     metricName: partsMetricName(parts),
     parts: withDisplay(parts),
   }
@@ -590,6 +640,8 @@ export function buildOverlapRows(input: BuildOverlapRowsInput): OverlapRow[] {
               scaleConversion: cellInfo.scaleConversion,
               canonicalMinScore: targetMetric.canonical_min_score,
               canonicalMaxScore: targetMetric.canonical_max_score,
+              compositeSlug: evalEntry.composite_slug,
+              benchmarkId: evalEntry.benchmark_id,
             },
           })
         }
@@ -632,10 +684,9 @@ export function buildOverlapRows(input: BuildOverlapRowsInput): OverlapRow[] {
             scaleConversion: undefined,
             canonicalMinScore: undefined,
             canonicalMaxScore: undefined,
-            ...partsAppearanceFields(
-              members.map(partOf),
-              members.map((m) => readingOf(m.appearance)),
-            ),
+            compositeSlug: undefined,
+            benchmarkId: undefined,
+            ...partsAppearanceFields(members.map(partOf)),
           })
         }
         for (const f of found) {
@@ -786,7 +837,13 @@ export function buildOverlapRows(input: BuildOverlapRowsInput): OverlapRow[] {
       bestBySig.set(sig, row)
     }
   }
-  const deduped = Array.from(bestBySig.values())
+  // The lead: the model's merged-board cell when the row holds it, else the
+  // first reading in `compareLeadOrder` (set by overlapRowFrom).
+  const cells = comparisonIndex ? mergedCellsOf(comparisonIndex, currentModelIdentityKeys) : new Map<string, MergedCell>()
+  const deduped = Array.from(bestBySig.values()).map((row) => {
+    const published = mergedCellReading(row, cells)
+    return published ? { ...withLeadReading(row, published), leadIsMergedCell: true } : row
+  })
   deduped.sort(
     (a, b) =>
       b.appearances.length - a.appearances.length ||

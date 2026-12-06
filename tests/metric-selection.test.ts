@@ -440,7 +440,7 @@ describe("lib/metric-selection — pure filtering, deduplication, and bad-input 
     })
     expect(popARows).toHaveLength(1)
     expect(popARows[0].statedUnitless).toBe(true)
-    expect(popARows[0].mean).toBeCloseTo(0.097)
+    expect(popARows[0].appearances[0].score).toBeCloseTo(0.097)
     expect(popARows[0].appearances[0].displayScore).toBe("0.097")
     expect(popARows[0].appearances[0].displayScore).not.toContain("%")
   })

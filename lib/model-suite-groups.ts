@@ -67,6 +67,9 @@ export interface ModelMetricRowInput<TRaw = unknown> {
   readsLeadMetric?: boolean
   /** True when the row's reading is the model's published standing on the benchmark. */
   holdsStanding?: boolean
+  /** True when the row leads with the model's cell on the benchmark's merged board, the
+   *  backend's one reading for the model on that benchmark. */
+  leadIsMergedCell?: boolean
   /** Primary reading for this row. */
   primary: MetricReading
   /** The other metrics of the row's source evaluations (secondary capability, operational,
@@ -775,9 +778,12 @@ export function groupModelRowsIntoSuites<TRaw = unknown>(
     else buckets.set(bucketKey, { parentId, rows: [row] })
   }
 
-  // The row an item leads with: the one holding the model's published standing, else the
-  // first on the benchmark's lead metric, else the first.
+  // The row an item leads with: the one leading with the model's merged-board cell, else
+  // the one holding the model's published standing, else the first on the benchmark's lead
+  // metric, else the first.
   const leadIndex = (candidates: ReadonlyArray<ModelMetricRowInput<TRaw>>): number => {
+    const merged = candidates.findIndex((r) => r.leadIsMergedCell && r.primary.role === "primary")
+    if (merged >= 0) return merged
     const standing = candidates.findIndex((r) => r.holdsStanding && r.primary.role === "primary")
     if (standing >= 0) return standing
     const onLead = candidates.findIndex((r) => r.readsLeadMetric && r.primary.role === "primary")
