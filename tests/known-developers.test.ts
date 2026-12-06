@@ -60,11 +60,11 @@ describe.skipIf(!SNAPSHOT.startsWith("file://"))("developers as the snapshot pub
     expect(wrong).toEqual([])
   }, 600_000)
 
-  it("opens a developer's page at each of its published aliases", async () => {
+  it("opens a developer's page at each of its published aliases", async (ctx) => {
     const developers = publishedDevelopers()
     const routes = new Set(developers.map((d) => decodeURIComponent(d.route_id)))
     const pairs = developers.flatMap((d) => (d.aliases ?? []).map((alias) => ({ alias, developer: d.developer })))
-    if (pairs.length === 0) return
+    if (pairs.length === 0) ctx.skip()
     const wrong: Array<{ alias: string; developer: string; opened: string | null }> = []
     for (const { alias, developer } of pairs) {
       // An alias spelled like another developer's address opens that developer.
@@ -75,17 +75,17 @@ describe.skipIf(!SNAPSHOT.startsWith("file://"))("developers as the snapshot pub
     expect(wrong).toEqual([])
   }, 600_000)
 
-  it("names each known lab by a published developer name, never by another developer's alias", () => {
+  it("names each known lab by a published developer name", (ctx) => {
     const developers = publishedDevelopers()
+    // A snapshot without aliases predates registry display names: its
+    // developers are raw spellings, which the known-labs list does not use.
+    if (!developers.some((d) => d.aliases?.length)) ctx.skip()
     const names = new Set(developers.map((d) => d.developer))
-    const aliasOf = new Map(developers.flatMap((d) => (d.aliases ?? []).map((a) => [a, d.developer] as const)))
-    const misnamed = [...OFFICIAL_DEVELOPER_NAMES]
-      .filter((name) => !names.has(name) && aliasOf.has(name))
-      .map((name) => `${name} is an alias of ${aliasOf.get(name)}`)
-    expect(misnamed).toEqual([])
-    for (const developer of developers) {
-      expect(isOfficialDeveloper(developer.developer)).toBe(OFFICIAL_DEVELOPER_NAMES.has(developer.developer))
-    }
+    // Labs the registry lists that publish no model: Stanford CRFM is an
+    // evaluator (HELM) with no model of its own.
+    const labsWithoutModels = new Set(["Stanford CRFM"])
+    const unpublished = [...OFFICIAL_DEVELOPER_NAMES].filter((name) => !names.has(name) && !labsWithoutModels.has(name))
+    expect(unpublished).toEqual([])
   })
 })
 

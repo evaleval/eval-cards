@@ -57,16 +57,21 @@ describe.skipIf(!SNAPSHOT.startsWith("file://"))("a model's developer as the sna
     const models = await publishedModels()
     const cards = new Map((await backend.getModelCards()).map((c) => [c.route_id, c.developer ?? null]))
     const lite = new Map((await backend.getModelCardsLite()).map((c) => [c.route_id, c.developer ?? null]))
+    const missing: Array<{ routeId: string; surface: string }> = []
     const wrong: Array<{ routeId: string; surface: string; published: string | null; shows: string | null }> = []
-    const check = (routeId: string, surface: string, published: string | null, shows: string | null | undefined) => {
-      if ((shows ?? null) !== published) wrong.push({ routeId, surface, published, shows: shows ?? null })
+    const check = (routeId: string, surface: string, published: string | null, found: boolean, shows: string | null | undefined) => {
+      if (!found) missing.push({ routeId, surface })
+      else if ((shows ?? null) !== published) wrong.push({ routeId, surface, published, shows: shows ?? null })
     }
     for (const { routeId, developer } of models) {
-      check(routeId, "model card", developer, cards.get(routeId))
-      check(routeId, "model card (lite)", developer, lite.get(routeId))
-      check(routeId, "model page", developer, (await backend.getModelSummaryById(routeId))?.model_info.developer)
-      check(routeId, "page title", developer, (await getModelMetadataById(routeId))?.developer)
+      check(routeId, "model card", developer, cards.has(routeId), cards.get(routeId))
+      check(routeId, "model card (lite)", developer, lite.has(routeId), lite.get(routeId))
+      const summary = await backend.getModelSummaryById(routeId)
+      check(routeId, "model page", developer, summary != null, summary?.model_info.developer)
+      const metadata = await getModelMetadataById(routeId)
+      check(routeId, "page title", developer, metadata != null, metadata?.developer)
     }
+    expect({ missing: tally(missing), examples: missing.slice(0, 10) }).toEqual({ missing: {}, examples: [] })
     expect({ wrong: tally(wrong), examples: wrong.slice(0, 10) }).toEqual({ wrong: {}, examples: [] })
   }, 3_600_000)
 
@@ -78,7 +83,12 @@ describe.skipIf(!SNAPSHOT.startsWith("file://"))("a model's developer as the sna
     for (const { routeId } of models) {
       // The model page header prints model_info.developer, trimmed; the OG
       // card prints "Model" where it has no developer.
-      const page = (await backend.getModelSummaryById(routeId))?.model_info.developer?.trim() || null
+      const summary = await backend.getModelSummaryById(routeId)
+      if (!summary) {
+        wrong.push({ routeId, surface: "model page missing", page: null, card: "" })
+        continue
+      }
+      const page = summary.model_info.developer?.trim() || null
       og.rendered.length = 0
       await GET(new Request("http://localhost/"), { params: Promise.resolve({ id: decodeURIComponent(routeId).split("/") }) })
       const card = ogKicker(og.rendered[0])
