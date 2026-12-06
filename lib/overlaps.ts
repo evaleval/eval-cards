@@ -333,11 +333,15 @@ function mergedCellsOf(
   return cells
 }
 
-/** The row's reading that is the model's merged-board cell, if it holds it:
- *  same benchmark, metric and source, and the cell's score is its canonical
- *  score. Among several, the first in `compareLeadOrder`. */
+/** The row's reading that is the model's cell on the row's merged board: same
+ *  benchmark, metric and source, and the cell's score is its canonical score.
+ *  The row's board is its own benchmark's (`canonicalKey`). A row can also
+ *  list readings of a related benchmark, each the cell of that benchmark's
+ *  board (GPQA beside GPQA Diamond); such a cell leads only when the row's
+ *  readings hold cells of that one board and none of the row's own. Among
+ *  several readings of one cell, the first in `compareLeadOrder`. */
 function mergedCellReading(row: OverlapRow, cells: Map<string, MergedCell>): OverlapAppearance | undefined {
-  return row.appearances.find((a) => {
+  const held = row.appearances.filter((a) => {
     const cell = a.benchmarkId ? cells.get(a.benchmarkId) : undefined
     return (
       cell != null &&
@@ -347,6 +351,9 @@ function mergedCellReading(row: OverlapRow, cells: Map<string, MergedCell>): Ove
       Math.abs(a.scoreCanonical - cell.score) <= 1e-9 * Math.max(1, Math.abs(cell.score))
     )
   })
+  const own = held.find((a) => a.benchmarkId === row.canonicalKey)
+  if (own) return own
+  return new Set(held.map((a) => a.benchmarkId)).size === 1 ? held[0] : undefined
 }
 
 /** The row led by `lead`, one of its readings; the others keep their order. */
