@@ -11,18 +11,80 @@ vi.mock("next/navigation", () => import("./next-navigation-stub"))
 // cell on the benchmark's merged board, else the backend's rule among the
 // row's readings. It computes no number of its own: no mean of sources, no
 // mean of parts. These build the page's list from a real warehouse snapshot
-// (SNAPSHOT_URL); the expected values are that snapshot's eval_results_view
-// and comparison_scores rows (a snapshot built from registry and backend main,
-// 2026-12-05T00-00-00Z). Skipped when no snapshot is set.
+// (SNAPSHOT_URL). Every expected value is read from that snapshot's published
+// payloads: a reading's score and rank from the model summary's evaluation
+// results, the lead from the model's cell on the merged board in the
+// comparison index. Skipped when no snapshot is set.
 const SNAPSHOT = (process.env.SNAPSHOT_URL || "").replace(/\/+$/, "")
 
 async function payloads(routeId: string) {
   const backend = await import("@/lib/data-backend")
   const { fetchComparisonSlice } = await import("@/lib/hf-data")
-  const summary = (await backend.getModelSummaryById(routeId)) as ModelEvaluationSummary
+  const summary = (await backend.getModelSummaryById(routeId)) as ModelEvaluationSummary | null
+  if (!summary) throw new Error(`model ${routeId} is not in the snapshot`)
   const comparisonIndex = (await fetchComparisonSlice({ model: routeId })) as ComparisonIndex
   const evalHierarchy = (await backend.getEvalHierarchyData()) as EvalHierarchy
   return { summary, comparisonIndex, evalHierarchy }
+}
+
+type Rank = { position: number; total: number } | null
+
+/** The model's published readings, by evaluation and metric summary id: each
+ *  result's score and its rank (`position`/`total`) as the summary carries them. */
+function publishedReadings(summary: ModelEvaluationSummary) {
+  const byKey = new Map<string, Array<{ score: number; rank: Rank; benchmarkId: string | null }>>()
+  for (const evals of Object.values(summary.evaluations_by_tag)) {
+    for (const evaluation of evals) {
+      for (const result of evaluation.evaluation_results) {
+        const key = `${evaluation.eval_summary_id}|${result.metric_summary_id}`
+        const { position, total } = result
+        const reading = {
+          score: result.score_details.score,
+          rank: position != null && total != null && total > 0 ? { position, total } : null,
+          benchmarkId: evaluation.benchmark_id ?? null,
+        }
+        const list = byKey.get(key) ?? byKey.set(key, []).get(key)!
+        if (!list.some((r) => r.score === reading.score && r.rank?.position === reading.rank?.position)) list.push(reading)
+      }
+    }
+  }
+  return byKey
+}
+
+/** The model's cell on a benchmark's merged board, as the comparison index publishes it. */
+function mergedCell(comparisonIndex: ComparisonIndex, identityKeys: Set<string>, benchmarkId: string) {
+  const board = Object.values(comparisonIndex.evals).find((e) => e.is_merged && e.benchmark_id === benchmarkId)
+  if (!board) throw new Error(`no merged board for ${benchmarkId} in the comparison index`)
+  for (const metric of board.metrics) {
+    const own = metric.scores.find((row) => identityKeys.has(row.model_route_id) && Number.isFinite(row.score))
+    if (own) return { metricSummaryId: metric.metric_summary_id, score: own.score, slug: own.source_composite_slug ?? null }
+  }
+  throw new Error(`the model has no cell on the merged ${benchmarkId} board`)
+}
+
+/** Each reading shows the score and rank its evaluation result publishes. A
+ *  row puts its readings on one scale, so a published fraction can show as its
+ *  percentage (Artificial Analysis 0.814 beside Vals.ai's 82.576 on GPQA). */
+function expectPublished(
+  published: ReturnType<typeof publishedReadings>,
+  reading: { evalSummaryId: string; metricSummaryId?: string; score: number; rank?: Rank },
+) {
+  const options = published.get(`${reading.evalSummaryId}|${reading.metricSummaryId}`)
+  expect(options, `no published reading ${reading.evalSummaryId} ${reading.metricSummaryId}`).toBeDefined()
+  const same = (x: number, y: number) => Math.abs(x - y) <= 1e-9 * Math.max(1, Math.abs(y))
+  const match = options!.find(
+    (r) => (same(reading.score, r.score) || same(reading.score, r.score * 100)) && JSON.stringify(r.rank) === JSON.stringify(reading.rank ?? null),
+  )
+  expect(match, `${reading.evalSummaryId} shows ${reading.score} ${JSON.stringify(reading.rank)}; published ${JSON.stringify(options)}`).toBeDefined()
+}
+
+function expectLeadIsCell(
+  lead: { metricSummaryId?: string; compositeSlug?: string | null; scoreCanonical?: number | null },
+  cell: ReturnType<typeof mergedCell>,
+) {
+  expect(lead.metricSummaryId).toBe(cell.metricSummaryId)
+  expect(lead.compositeSlug).toBe(cell.slug)
+  expect(lead.scoreCanonical).toBeCloseTo(cell.score, 9)
 }
 
 const text = (html: string) =>
@@ -31,6 +93,38 @@ const text = (html: string) =>
     .replace(/&nbsp;| /g, " ")
     .replace(/\s+/g, " ")
     .trim()
+
+async function overlapRowsOf(routeId: string) {
+  const { summary, comparisonIndex, evalHierarchy } = await payloads(routeId)
+  const { buildBenchmarkGroups, buildOverlapSummaryInputs, comparisonRouteIdOf } = await import("@/components/benchmark-detail")
+  const { buildOverlapRows } = await import("@/lib/overlaps")
+  const { identityKeysOf } = await import("./comparison-fixture")
+  const entries = Object.entries(summary.evaluations_by_tag).flatMap(([category, evals]) =>
+    evals.flatMap((evaluation) =>
+      evaluation.evaluation_results.map((result) => ({ evaluation, result, category: category.toLowerCase() as EvalTag })),
+    ),
+  )
+  const groups = buildBenchmarkGroups(entries, {})
+  const inputs = buildOverlapSummaryInputs(groups)
+  const identityKeys = identityKeysOf(summary)
+  const rows = buildOverlapRows({
+    benchmarkIndex: evalHierarchy.benchmark_index,
+    comparisonIndex,
+    currentModelRouteId: comparisonRouteIdOf(summary),
+    currentModelIdentityKeys: identityKeys,
+    familyDisplayByKey: new Map(evalHierarchy.families.map((f) => [f.key, f.display_name])),
+    leadReadings: inputs.leadReadings,
+    summaryCandidates: inputs.candidates,
+    summaryJoinRows: inputs.joinRows,
+  })
+  return { summary, comparisonIndex, evalHierarchy, identityKeys, groups, rows, published: publishedReadings(summary) }
+}
+
+function rowOf<T extends { canonicalKey?: string | null }>(rows: T[], benchmarkId: string): T {
+  const row = rows.find((r) => r.canonicalKey === benchmarkId)
+  if (!row) throw new Error(`no model-page row for benchmark ${benchmarkId}`)
+  return row
+}
 
 describe.skipIf(!SNAPSHOT)("model page lead values (vs SNAPSHOT_URL)", () => {
   let previous: string | undefined
@@ -43,15 +137,28 @@ describe.skipIf(!SNAPSHOT)("model page lead values (vs SNAPSHOT_URL)", () => {
     else process.env.DATA_BACKEND = previous
   })
 
-  // Llama 3.1 8B on MMLU, Exact Match: Apertus 0.7243631613324625 (#9/16),
-  // HELM MMLU 0.561, Epoch AI 0.561, HELM Lite 0.5. The merged `mmlu` board's
-  // cell for the model is 0.7243631613324625 from swissai-apertus-evals. The
-  // page showed 58.7%, the mean of the four, under the Apertus name.
+  // Llama 3.1 8B's MMLU row joins several sources (Apertus, HELM MMLU, Epoch
+  // AI, HELM Lite). Before, the page showed their mean, 58.7% on the snapshot
+  // the test was written against, under the first source's name. The row must
+  // lead with the model's cell on the merged `mmlu` board.
   it("leads Llama 3.1 8B's MMLU with the merged-board reading, its rank and source, and lists the others", async () => {
-    const { summary, comparisonIndex, evalHierarchy } = await payloads("meta-llama%2FLlama-3.1-8B-Instruct")
-    const { buildBenchmarkGroups, buildOverlapSummaryInputs, comparisonRouteIdOf, BenchmarkDetail } = await import(
-      "@/components/benchmark-detail"
+    const { summary, comparisonIndex, evalHierarchy, identityKeys, rows, published } = await overlapRowsOf(
+      "meta-llama%2FLlama-3.1-8B-Instruct",
     )
+    const cell = mergedCell(comparisonIndex, identityKeys, "mmlu")
+    const mmlu = rowOf(rows, "mmlu")
+    const lead = mmlu.appearances[0]
+    expectLeadIsCell(lead, cell)
+    expect(mmlu.leadIsMergedCell).toBe(true)
+    expect(mmlu.appearances.length, "the row lists other readings beside the lead").toBeGreaterThan(1)
+    for (const a of mmlu.appearances) expectPublished(published, a)
+    // Every published MMLU reading of the lead's metric is listed in the row.
+    const listed = new Set(mmlu.appearances.map((a) => `${a.evalSummaryId}|${a.metricSummaryId}`))
+    const ofMetric = [...published].filter(([k, v]) => k.endsWith(`|${cell.metricSummaryId}`) && v.some((r) => r.benchmarkId === "mmlu"))
+    expect(ofMetric.length).toBeGreaterThan(1)
+    for (const [k] of ofMetric) expect(listed, `row lists ${k}`).toContain(k)
+
+    const { BenchmarkDetail } = await import("@/components/benchmark-detail")
     const { AudienceModeProvider } = await import("@/components/audience-mode-provider")
     const html = renderToStaticMarkup(
       createElement(
@@ -63,128 +170,56 @@ describe.skipIf(!SNAPSHOT)("model page lead values (vs SNAPSHOT_URL)", () => {
     const start = html.indexOf('data-suite-row="mmlu"')
     expect(start).toBeGreaterThan(0)
     const item = html.slice(start, html.indexOf('role="button"', start + 30))
-    expect(item).toContain('href="/evals/swissai-apertus-evals/mmlu"')
+    expect(item).toContain(`href="/evals/${decodeURIComponent(lead.evalSummaryId)}"`)
     const shown = text(`<${item}`)
-    expect(shown).toMatch(/^MMLU 94 subtasks 72\.4% #9 \/16 /)
-    expect(shown).not.toContain("58.7%")
-
-    const { buildOverlapRows } = await import("@/lib/overlaps")
-    const { identityKeysOf } = await import("./comparison-fixture")
-    const entries = Object.entries(summary.evaluations_by_tag).flatMap(([category, evals]) =>
-      evals.flatMap((evaluation) =>
-        evaluation.evaluation_results.map((result) => ({ evaluation, result, category: category.toLowerCase() as EvalTag })),
-      ),
-    )
-    const inputs = buildOverlapSummaryInputs(buildBenchmarkGroups(entries, {}))
-    const rows = buildOverlapRows({
-      benchmarkIndex: evalHierarchy.benchmark_index,
-      comparisonIndex,
-      currentModelRouteId: comparisonRouteIdOf(summary),
-      currentModelIdentityKeys: identityKeysOf(summary),
-      familyDisplayByKey: new Map(evalHierarchy.families.map((f) => [f.key, f.display_name])),
-      leadReadings: inputs.leadReadings,
-      summaryCandidates: inputs.candidates,
-      summaryJoinRows: inputs.joinRows,
-    })
-    const mmlu = rows.find((row) => row.appearances.some((a) => a.evalSummaryId === "helm-lite%2Fmmlu"))!
-    expect(mmlu.leadIsMergedCell).toBe(true)
-    expect(mmlu.appearances.map((a) => [a.evalSummaryId, a.score, a.rank])).toEqual([
-      ["swissai-apertus-evals%2Fmmlu", 0.7243631613324625, { position: 9, total: 16 }],
-      ["epoch-ai-benchmarking%2Fmmlu", 0.561, { position: 86, total: 112 }],
-      ["helm-mmlu%2Fmmlu", 0.561, { position: 68, total: 71 }],
-      ["helm-lite%2Fmmlu", 0.5, { position: 75, total: 84 }],
-    ])
+    // The readings are accuracies on [0, 1], shown as percentages.
+    const scores = mmlu.appearances.map((a) => a.score)
+    expect(scores.every((v) => v >= 0 && v <= 1)).toBe(true)
+    const pct = (v: number) => `${(v * 100).toFixed(1)}%`
+    expect(lead.rank).not.toBeNull()
+    expect(shown).toMatch(new RegExp(`^MMLU (\\d+ subtasks )?${pct(lead.score).replace(".", "\\.")} #${lead.rank!.position} /${lead.rank!.total} `))
+    const mean = pct(scores.reduce((x, y) => x + y, 0) / scores.length)
+    if (mean !== pct(lead.score)) expect(shown).not.toContain(mean)
   }, 120_000)
 
-  // MiMo-V2.5-Pro's GPQA row lists Artificial Analysis on GPQA, 0.814 (#135/538),
-  // and Vals.ai on GPQA Diamond, 82.576 (#60/136). Each is its own board's merged
-  // cell. The GPQA row leads with the GPQA board's cell; Vals.ai leads the GPQA
-  // Diamond row.
+  // MiMo-V2.5-Pro's GPQA row also lists a GPQA Diamond reading; each is the
+  // cell of its own merged board. The GPQA row leads with the GPQA board's
+  // cell and the GPQA Diamond row with its own.
   it("leads a row with its own benchmark's merged cell when it also lists a related benchmark's", async () => {
-    const { summary, comparisonIndex, evalHierarchy } = await payloads("XiaomiMiMo%2FMiMo-V2.5-Pro")
-    const { buildBenchmarkGroups, buildOverlapSummaryInputs, comparisonRouteIdOf } = await import(
-      "@/components/benchmark-detail"
-    )
-    const { buildOverlapRows } = await import("@/lib/overlaps")
-    const { identityKeysOf } = await import("./comparison-fixture")
-    const entries = Object.entries(summary.evaluations_by_tag).flatMap(([category, evals]) =>
-      evals.flatMap((evaluation) =>
-        evaluation.evaluation_results.map((result) => ({ evaluation, result, category: category.toLowerCase() as EvalTag })),
-      ),
-    )
-    const inputs = buildOverlapSummaryInputs(buildBenchmarkGroups(entries, {}))
-    const rows = buildOverlapRows({
-      benchmarkIndex: evalHierarchy.benchmark_index,
-      comparisonIndex,
-      currentModelRouteId: comparisonRouteIdOf(summary),
-      currentModelIdentityKeys: identityKeysOf(summary),
-      familyDisplayByKey: new Map(evalHierarchy.families.map((f) => [f.key, f.display_name])),
-      leadReadings: inputs.leadReadings,
-      summaryCandidates: inputs.candidates,
-      summaryJoinRows: inputs.joinRows,
-    })
-    const gpqa = rows.find((row) => row.canonicalKey === "gpqa")!
-    expect(gpqa.appearances.map((a) => [a.evalSummaryId, a.rank])).toEqual([
-      ["artificial-analysis-llms%2Fgpqa", { position: 135, total: 538 }],
-      ["vals-ai%2Fgpqa-diamond", { position: 60, total: 136 }],
-    ])
-    expect(gpqa.appearances[0].scoreCanonical).toBeCloseTo(0.814, 9)
-    const diamond = rows.find((row) => row.canonicalKey === "gpqa-diamond")!
-    expect(diamond.appearances[0].evalSummaryId).toBe("vals-ai%2Fgpqa-diamond")
+    const { comparisonIndex, identityKeys, rows, published } = await overlapRowsOf("XiaomiMiMo%2FMiMo-V2.5-Pro")
+    const gpqa = rowOf(rows, "gpqa")
+    expectLeadIsCell(gpqa.appearances[0], mergedCell(comparisonIndex, identityKeys, "gpqa"))
+    expect(gpqa.appearances.some((a) => a.benchmarkId === "gpqa-diamond"), "the GPQA row lists a GPQA Diamond reading").toBe(true)
+    expect(gpqa.appearances[0].benchmarkId).toBe("gpqa")
+    for (const a of gpqa.appearances) expectPublished(published, a)
+    const diamond = rowOf(rows, "gpqa-diamond")
+    expectLeadIsCell(diamond.appearances[0], mergedCell(comparisonIndex, identityKeys, "gpqa-diamond"))
+    for (const a of diamond.appearances) expectPublished(published, a)
   }, 120_000)
 
-  // Hermes 2 Pro Mistral 7B reports MMLU only through six open-medical-llm
-  // parts, all Accuracy: anatomy 0.5555555555555556 (#119/180), clinical
-  // knowledge 0.6754716981132075 (#113/180), college biology
-  // 0.7083333333333334 (#111/180), college medicine 0.6184971098265896
-  // (#91/180), medical genetics 0.67 (#131/180), professional medicine
-  // 0.6801470588235294 (#101/180). The page showed their mean, 65.1%, as
-  // "avg of 6 parts".
+  // Hermes 2 Pro Mistral 7B reports MMLU only through open-medical-llm parts.
+  // Before, the page showed their mean as "avg of N parts".
   it("shows no number for a benchmark reported only through parts, and each part's own reading", async () => {
-    const { summary, comparisonIndex, evalHierarchy } = await payloads("NousResearch%2FHermes-2-Pro-Mistral-7B")
-    const { buildBenchmarkGroups, buildOverlapSummaryInputs, comparisonRouteIdOf } = await import(
-      "@/components/benchmark-detail"
-    )
-    const { buildOverlapRows } = await import("@/lib/overlaps")
-    const { identityKeysOf } = await import("./comparison-fixture")
-    const entries = Object.entries(summary.evaluations_by_tag).flatMap(([category, evals]) =>
-      evals.flatMap((evaluation) =>
-        evaluation.evaluation_results.map((result) => ({ evaluation, result, category: category.toLowerCase() as EvalTag })),
-      ),
-    )
-    const groups = buildBenchmarkGroups(entries, {})
-    const inputs = buildOverlapSummaryInputs(groups)
-    const rows = buildOverlapRows({
-      benchmarkIndex: evalHierarchy.benchmark_index,
-      comparisonIndex,
-      currentModelRouteId: comparisonRouteIdOf(summary),
-      currentModelIdentityKeys: identityKeysOf(summary),
-      familyDisplayByKey: new Map(evalHierarchy.families.map((f) => [f.key, f.display_name])),
-      leadReadings: inputs.leadReadings,
-      summaryCandidates: inputs.candidates,
-      summaryJoinRows: inputs.joinRows,
-    })
-    const partsRow = rows.find((row) =>
-      row.appearances[0]?.parts?.some((p) => p.evalSummaryId === "open-medical-llm%2Fmmlu-anatomy"),
-    )!
+    const { rows, groups, published } = await overlapRowsOf("NousResearch%2FHermes-2-Pro-Mistral-7B")
+    const anatomy = "open-medical-llm%2Fmmlu-anatomy"
+    const partsRow = rows.find((row) => row.appearances[0]?.parts?.some((p) => p.evalSummaryId === anatomy))
+    if (!partsRow) throw new Error(`no model-page row made of parts holding ${anatomy}`)
     const lead = partsRow.appearances[0]
     expect(lead.score).toBeNaN()
     expect(lead.displayScore).toBe("")
     expect(lead.rank).toBeNull()
-    expect(
-      lead.parts!.map((p) => [p.evalSummaryId, p.metricName, p.score, p.rank]).sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
-    ).toEqual([
-      ["open-medical-llm%2Fmmlu-anatomy", "Accuracy", 0.5555555555555556, { position: 119, total: 180 }],
-      ["open-medical-llm%2Fmmlu-clinical-knowledge", "Accuracy", 0.6754716981132075, { position: 113, total: 180 }],
-      ["open-medical-llm%2Fmmlu-college-biology", "Accuracy", 0.7083333333333334, { position: 111, total: 180 }],
-      ["open-medical-llm%2Fmmlu-college-medicine", "Accuracy", 0.6184971098265896, { position: 91, total: 180 }],
-      ["open-medical-llm%2Fmmlu-medical-genetics", "Accuracy", 0.67, { position: 131, total: 180 }],
-      ["open-medical-llm%2Fmmlu-professional-medicine", "Accuracy", 0.6801470588235294, { position: 101, total: 180 }],
-    ])
+    const parts = lead.parts!
+    expect(parts.length).toBeGreaterThan(1)
+    for (const p of parts) {
+      const options = [...published].filter(([k]) => k.startsWith(`${p.evalSummaryId}|`)).flatMap(([, v]) => v)
+      expect(options.length, `no published reading for part ${p.evalSummaryId}`).toBeGreaterThan(0)
+      expect(options.map((r) => [r.score, r.rank])).toContainEqual([p.score, p.rank])
+    }
 
     // The Researcher view's group for the same parts says how many parts, with no number.
-    const group = groups.find((g) => g.variants.some((v) => v.evaluation.eval_summary_id === "open-medical-llm%2Fmmlu-anatomy"))!
+    const group = groups.find((g) => g.variants.some((v) => v.evaluation.eval_summary_id === anatomy))
+    if (!group) throw new Error(`no benchmark group holding ${anatomy}`)
     expect(group.avgRawScore).toBeNaN()
-    expect(group.avgDisplayScore).toBe("6 parts")
+    expect(group.avgDisplayScore).toBe(`${parts.length} parts`)
   }, 120_000)
 })
