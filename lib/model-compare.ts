@@ -833,10 +833,9 @@ export function buildModelComparisonData(
       ),
     )
 
-    const resolvedBenchmarksCount = Math.max(
-      model.benchmarks_count ?? 0,
-      coveredBenchmarkNames.size,
-    )
+    // The model's benchmark count as /models lists it; distinct display
+    // names are not benchmarks (variants and suites share or split names).
+    const resolvedBenchmarksCount = model.benchmarks_count ?? coveredBenchmarkNames.size
     const resolvedEvaluationsCount = Math.max(
       model.evaluations_count ?? 0,
       summary?.total_evaluations ?? 0,
