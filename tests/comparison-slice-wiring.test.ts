@@ -103,9 +103,11 @@ beforeEach(() => {
 
 async function mount(page: ComponentType) {
   const { AudienceModeProvider } = await import("@/components/audience-mode-provider")
-  // The model pages load BenchmarkDetail through next/dynamic; load it first
-  // so the dynamic component resolves within the flushes below.
+  // The model pages load BenchmarkDetail and merged eval pages load
+  // MergedBenchmarkView through next/dynamic; load both first so the dynamic
+  // component resolves within the flushes below, whatever ran before.
   await import("@/components/benchmark-detail")
+  await import("@/components/merged-benchmark-view")
   const container = document.createElement("div")
   document.body.appendChild(container)
   const root = createRoot(container)
