@@ -6925,6 +6925,7 @@ export function BenchmarkDetail({
               parentBenchmarkId: evalObj?.parent_benchmark_id ?? null,
               parentBenchmarkName: evalObj?.parent_benchmark_display_name ?? null,
               readsLeadMetric: readsLeadMetric(row),
+              holdsStanding: holdsStanding(row),
               sourceKey: evalObj?.composite_slug ?? leadApp?.familyKey ?? "default",
               sourceName: leadApp?.familyName ?? "Unknown",
               provenance: prov,

@@ -63,6 +63,8 @@ export interface ModelMetricRowInput<TRaw = unknown> {
   parentBenchmarkName?: string | null
   /** True when the row's reading is on the benchmark's lead metric. */
   readsLeadMetric?: boolean
+  /** True when the row's reading is the model's published standing on the benchmark. */
+  holdsStanding?: boolean
   /** Primary reading for this row. */
   primary: MetricReading
   /** The other metrics of the row's source evaluations (secondary capability, operational,
@@ -733,8 +735,11 @@ export function groupModelRowsIntoSuites<TRaw = unknown>(
     else buckets.set(bucketKey, { parentId, rows: [row] })
   }
 
-  // The row an item leads with: the first on the benchmark's lead metric, else the first.
+  // The row an item leads with: the one holding the model's published standing, else the
+  // first on the benchmark's lead metric, else the first.
   const leadIndex = (candidates: ReadonlyArray<ModelMetricRowInput<TRaw>>): number => {
+    const standing = candidates.findIndex((r) => r.holdsStanding && r.primary.role === "primary")
+    if (standing >= 0) return standing
     const onLead = candidates.findIndex((r) => r.readsLeadMetric && r.primary.role === "primary")
     if (onLead >= 0) return onLead
     const primary = candidates.findIndex((r) => r.primary.role === "primary")

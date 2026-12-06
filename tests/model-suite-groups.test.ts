@@ -89,6 +89,7 @@ function makeRow(
     sources: overrides.sources,
     orderIndex: overrides.orderIndex ?? 10,
     readsLeadMetric: overrides.readsLeadMetric,
+    holdsStanding: overrides.holdsStanding,
     raw: overrides.raw,
   }
 }
@@ -568,6 +569,27 @@ describe("groupModelRowsIntoSuites — rows merge only on the snapshot's benchma
     // The lead is the reading on the benchmark's lead metric, ranked or not.
     expect(groups[0].officialAggregate?.value).toBe(0.4491)
     expect(groups[0].memberRaws).toEqual(mmlu.map(([rowKey]) => rowKey))
+  })
+  it("leads with the reading the glance publishes as the model's standing (Qwen2.5-14B MMLU-Pro)", () => {
+    // The glance: MMLU-Pro, Accuracy 0.6707 (the MMLU-Pro leaderboard's reading).
+    const mmluPro = [
+      ["mmlu-pro::hf-open-llm-v2", "HF Open LLM v2", 0.5249, false],
+      ["mmlu-pro::mmlu-pro-leaderboard", "TIGER-Lab", 0.6707, true],
+    ] as const
+    const rows = mmluPro.map(([rowKey, sourceName, value, standing]) =>
+      makeRow("MMLU-Pro", value, {
+        rowKey,
+        canonicalKey: "mmlu-pro",
+        sourceName,
+        readsLeadMetric: true,
+        holdsStanding: standing,
+        primary: makeReading({ label: "Accuracy", value, sourceName }),
+        raw: rowKey,
+      }),
+    )
+    const [item] = groupModelRowsIntoSuites(rows)
+    expect(item.officialAggregate?.value).toBe(0.6707)
+    expect(item.memberRaws).toEqual(["mmlu-pro::mmlu-pro-leaderboard", "mmlu-pro::hf-open-llm-v2"])
   })
 })
 
