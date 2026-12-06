@@ -971,9 +971,12 @@ export function ModelGlanceBand({
   routeId,
   modelName,
   initialGlance,
+  verificationRatio,
 }: {
   routeId: string | null | undefined
   modelName: string
+  /** models_view.independent_verification_ratio, the figure /models shows as Verified. */
+  verificationRatio?: number | null
   styleMode?: "beeswarm" | "histogram"
   onStyleModeChange?: (mode: "beeswarm" | "histogram") => void
   initialGlance?: ModelGlance | null
@@ -1026,9 +1029,10 @@ export function ModelGlanceBand({
 
   const measuredTotal = g.measuredBy.labOnly + g.measuredBy.thirdPartyOnly + g.measuredBy.both
   const thirdPartyCount = g.measuredBy.thirdPartyOnly + g.measuredBy.both
-  const labCount = g.measuredBy.labOnly + g.measuredBy.both
   const thirdPartyPct =
-    measuredTotal > 0 ? Math.round((thirdPartyCount / measuredTotal) * 100) : null
+    verificationRatio != null && Number.isFinite(verificationRatio)
+      ? Math.round(Math.max(0, Math.min(1, verificationRatio)) * 100)
+      : null
 
   const displayedRanked = g.ranked
   const displayedFirst = g.first
@@ -1142,7 +1146,9 @@ export function ModelGlanceBand({
           value={thirdPartyPct != null ? `${thirdPartyPct}%` : "—"}
           label="Third-party verified"
           detail={
-            measuredTotal > 0 ? `${thirdPartyCount} 3rd-party · ${labCount} lab` : undefined
+            measuredTotal > 0
+              ? `3rd-party results on ${thirdPartyCount} of ${measuredTotal} benchmarks`
+              : undefined
           }
         />
       </div>

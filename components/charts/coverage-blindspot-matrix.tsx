@@ -208,7 +208,7 @@ export function CoverageBlindSpotMatrix({
           <p className="m-0 mt-1 font-mono" style={{ fontSize: 11, color: "var(--fg-muted)" }}>
             View coverage: <strong>{viewStats.densityPct}%</strong> ({viewStats.observed}/
             {viewStats.total} cells · {viewStats.blindSpots} blind spots ·{" "}
-            {viewStats.independentPct}% 3rd-party verified) · Corpus density:{" "}
+            {viewStats.independentPct}% of filled cells from 3rd parties) · Corpus density:{" "}
             <strong>{data.globalDensityPct}%</strong> across{" "}
             {data.totalCorpusModels.toLocaleString()} models ×{" "}
             {data.totalCorpusBenchmarks.toLocaleString()} benchmarks
@@ -447,7 +447,7 @@ export function CoverageBlindSpotMatrix({
                     rel="noopener noreferrer"
                     className="block truncate hover:underline"
                     style={{ color: "var(--fg)", fontSize: 10 }}
-                    title={`${b.name} (${b.independentPct}% 3rd-party verified)`}
+                    title={`${b.name} (${b.independentPct}% of its model scores from 3rd parties)`}
                   >
                     {b.name}
                   </a>
@@ -455,7 +455,7 @@ export function CoverageBlindSpotMatrix({
                   <div
                     className="mt-1 h-1 w-full overflow-hidden rounded-xs"
                     style={{ background: "var(--border-soft)" }}
-                    title={`${b.independentPct}% independent 3rd-party`}
+                    title={`${b.independentPct}% of model scores from 3rd parties`}
                   >
                     <div
                       style={{

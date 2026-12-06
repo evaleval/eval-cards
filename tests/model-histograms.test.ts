@@ -249,14 +249,20 @@ describe("ModelGlanceBand — Capability Profile Card", () => {
         routeId: "qwen/qwen3.5-27b",
         modelName: "Qwen3.5-27B",
         initialGlance: sampleGlance,
+        verificationRatio: 0.4,
       }),
     )
     expect(html).toContain('data-capability-profile="true"')
     expect(html).toContain("Leads on <strong>1</strong> of 4 benchmarks")
     expect(html).toContain("Strongest domain")
-    expect(html).toContain("Third-party verified")
-    expect(html).toContain("75%")
-    expect(html).toContain("3 3rd-party · 2 lab")
+    // The tile shows the published share of third-party evaluations; the
+    // benchmark count says what it counts and is no second percentage.
+    expect(html).toContain('<div class="v">40%</div><div class="l">Third-party verified</div>')
+    expect(html).toContain("3rd-party results on 3 of 4 benchmarks")
+    const noRatio = renderToStaticMarkup(
+      createElement(ModelGlanceBand, { routeId: "qwen/qwen3.5-27b", modelName: "Qwen3.5-27B", initialGlance: sampleGlance }),
+    )
+    expect(noRatio).toContain('<div class="v">—</div><div class="l">Third-party verified</div>')
     expect(html).toContain("Capability profile")
     expect(html).toContain("Top 25%")
     expect(html).toContain("cap-median-dot")

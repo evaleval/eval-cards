@@ -6207,6 +6207,7 @@ export function BenchmarkDetail({
       <ModelGlanceBand
         routeId={comparisonRouteIdOf(summary)}
         modelName={displayModelName}
+        verificationRatio={summary.independent_verification_ratio}
         styleMode={distStyle}
         onStyleModeChange={setDistStyle}
       />
