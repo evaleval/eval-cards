@@ -295,12 +295,13 @@ describe("BenchmarkIndexEntry optional capability & headroom fields", () => {
           newest_model_name: "Claude 5",
           last_run_date: "2026-11-20",
           completeness: 0.75,
+          top_score: 0.724,
         },
       ],
       saturation: [
         {
           benchmark_id: "bfcl",
-          top: [0.724, 0.71, 0.69, 0.67, 0.65],
+          top: [0.9, 0.71, 0.69, 0.67, 0.65],
           test_set_size: 2000,
         },
       ],

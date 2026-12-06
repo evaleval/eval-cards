@@ -444,13 +444,11 @@ export function buildBenchmarkIndex(input: {
         : rowMaxMetrics > 0
           ? rowMaxMetrics
           : undefined
-    const satTop = saturationRow?.top?.[0]
+    // The best reported score on the label's metric, on a declared 0 to 1
+    // scale. Saturation fractions are not scores: they sit on guessed bounds
+    // and invert lower-is-better metrics.
     const topScore =
-      typeof agg?.top_score === "number" && Number.isFinite(agg.top_score)
-        ? agg.top_score
-        : typeof satTop === "number" && Number.isFinite(satTop) && satTop >= 0 && satTop <= 1
-          ? satTop
-          : undefined
+      typeof agg?.top_score === "number" && Number.isFinite(agg.top_score) ? agg.top_score : undefined
     const signals: BenchmarkIndexSignals = {
       reproducibility: reproTotal > 0 ? 1 - sum((r) => r.repro_gap) / reproTotal : null,
       completeness: agg?.completeness ?? null,

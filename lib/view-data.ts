@@ -3116,6 +3116,7 @@ async function loadBenchmarkIndex(evaluator?: string): Promise<BenchmarkIndexPay
             metric_config.min_score AS metric_min_score,
             metric_config.max_score AS metric_max_score,
             metric_config.lower_is_better AS metric_lower_is_better,
+            metric_config.unit AS metric_unit,
             CAST(to_json(evaluator_names) AS VARCHAR) AS evaluator_names,
             CAST(to_json(verified_evaluator_names) AS VARCHAR) AS verified_evaluator_names,
             json_extract_string(to_json(metric_config), '$.evaluation_description') AS metric_name,
@@ -3147,7 +3148,7 @@ async function loadBenchmarkIndex(evaluator?: string): Promise<BenchmarkIndexPay
   const mergedRows = hasMerged && evaluator == null
     ? await readRows<Row>(
         `SELECT benchmark_id, evaluation_id, display_name,
-                preferred_metric_display_name AS metric_name,
+                preferred_metric_display_name AS metric_name, preferred_metric_id,
                 models_count, results_count,
                 CAST(to_json(aggregate_sources) AS VARCHAR) AS aggregate_sources
          FROM merged_evals_view`,
@@ -3283,11 +3284,12 @@ async function loadBenchmarkIndex(evaluator?: string): Promise<BenchmarkIndexPay
   const latencyPattern =
     /(latency|ttft|time[_ -]?to[_ -]?first|tokens?[_ -]?per[_ -]?second|tok\/s|throughput|duration|(?:^|[^a-z])(?:ms|seconds?)(?:[^a-z]|$))/i
 
-  // An org's own index takes its fallback top score only from evals that
-  // lead with the metric its label names (its largest eval's, the one
-  // buildBenchmarkIndex and the saturation lead pick), never another metric.
+  // The fallback top score comes only from evals that lead with the metric
+  // the row's label names (the merged board's preferred metric, else the
+  // largest eval's, as buildBenchmarkIndex and the saturation lead pick),
+  // never another metric.
   const ownLeadMetric = new Map<string, string>()
-  if (evaluator != null) {
+  {
     const largest = new Map<string, { models_count: number; evaluation_id: string; metric: string }>()
     for (const row of evalRows) {
       if (row.is_slice) continue
@@ -3301,6 +3303,10 @@ async function loadBenchmarkIndex(evaluator?: string): Promise<BenchmarkIndexPay
       if (!cur || largestEvalFirst(candidate, cur) < 0) largest.set(id, candidate)
     }
     for (const [id, row] of largest) ownLeadMetric.set(id, row.metric)
+    for (const row of mergedRows) {
+      const preferred = optionalString(row.preferred_metric_id)
+      if (preferred) ownLeadMetric.set(asString(row.benchmark_id), preferred)
+    }
   }
 
   const extraByBenchmark = new Map<
@@ -3346,11 +3352,15 @@ async function loadBenchmarkIndex(evaluator?: string): Promise<BenchmarkIndexPay
     const minScore = optionalNumber(row.metric_min_score)
     const maxScore = optionalNumber(row.metric_max_score)
     const lowerIsBetter = Boolean(row.metric_lower_is_better)
-    const rawTop = optionalNumber(row.top_score)
+    // Declared 0 to 1: by bounds, or by unit where no bounds are given
+    // (a percent is put on 0 to 1).
+    const unit = minScore == null && maxScore == null ? optionalString(row.metric_unit) : undefined
+    const declaredUnit = (minScore === 0 && maxScore === 1) || unit === "proportion" || unit === "percent"
+    const reported = optionalNumber(row.top_score)
+    const rawTop = reported != null && unit === "percent" ? reported / 100 : reported
     if (
-      (evaluator == null || asString(row.primary_metric_id) === ownLeadMetric.get(id)) &&
-      minScore === 0 &&
-      maxScore === 1 &&
+      asString(row.primary_metric_id) === ownLeadMetric.get(id) &&
+      declaredUnit &&
       !lowerIsBetter &&
       rawTop != null &&
       rawTop >= 0 &&
@@ -3359,23 +3369,6 @@ async function loadBenchmarkIndex(evaluator?: string): Promise<BenchmarkIndexPay
       cur.topScore = cur.topScore == null ? rawTop : Math.max(cur.topScore, rawTop)
     }
     extraByBenchmark.set(id, cur)
-  }
-
-  for (const row of saturationRows) {
-    const id = asString(row.benchmark_id)
-    const top = asArray<unknown>(parseMaybeJson(row.top)).filter(
-      (v): v is number => typeof v === "number" && Number.isFinite(v),
-    )
-    if (id && top.length > 0 && top[0] >= 0 && top[0] <= 1) {
-      const cur = extraByBenchmark.get(id) ?? {
-        metricsCount: 1,
-        hasCostMetric: false,
-        hasLatencyMetric: false,
-        topScore: null,
-      }
-      cur.topScore = top[0]
-      extraByBenchmark.set(id, cur)
-    }
   }
 
   const payload = buildBenchmarkIndex({
