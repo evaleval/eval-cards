@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import type { BenchmarkEvaluationCardData } from "@/components/benchmark-evaluation-card"
 import { ModelCompareContent } from "@/components/model-compare-dialog"
+import type { ComparisonIndex } from "@/lib/backend-artifacts"
 import type {
   BenchmarkEvaluation,
   EvaluationResult,
@@ -275,7 +276,7 @@ function buildFourModelFixtures() {
         minScore: 0,
         maxScore: 1,
       }),
-      // Slice row that MUST be excluded when non-slice benchmarks exist
+      // A slice is its own row
       makeEval({
         evaluationId: "aa%2Fgpqa-diamond-physics",
         benchmarkId: "gpqa-diamond-physics",
@@ -506,20 +507,22 @@ describe("lib/model-compare — canonical ID resolution, scale formatting, and d
     ).toBe("87.4%")
   })
 
-  it("builds populated surfaced & shared benchmarks across 2 and 4 models, harmonizing cross-source scales and excluding slices", () => {
+  it("builds populated surfaced & shared benchmarks across 2 and 4 models, harmonizing cross-source scales, slices on their own rows", () => {
     const { models, summariesById, gemini, astra } = buildFourModelFixtures()
 
     // 2-model comparison
     const twoModelResult = buildModelComparisonData([gemini, astra], summariesById)
-    expect(twoModelResult.rows).toHaveLength(6)
+    expect(twoModelResult.rows).toHaveLength(7)
     expect(twoModelResult.sharedCount).toBe(5)
 
     // 4-model comparison (lite rows with empty top_scores -> populated from summaries)
     const result = buildModelComparisonData(models, summariesById)
 
-    // 6 distinct top-level benchmarks (slice row excluded, multi-tag deduplicated)
-    expect(result.rows).toHaveLength(6)
-    expect(result.rows.some((r) => r.benchmark.includes("Physics Slice"))).toBe(false)
+    // 6 distinct top-level benchmarks and the slice (multi-tag deduplicated)
+    expect(result.rows).toHaveLength(7)
+    const slice = result.rows.find((r) => r.benchmark === "GPQA Diamond Physics Slice")!
+    expect(slice.benchmarkKey).toBe("gpqa-diamond-physics")
+    expect(slice.values[gemini.id].formatted).toBe("91.0%")
     // GPQA Diamond + AA Intelligence Index are shared across all 4 models
     expect(result.sharedCount).toBe(2)
 
@@ -555,7 +558,8 @@ describe("lib/model-compare — canonical ID resolution, scale formatting, and d
     const geminiCtx = result.contextByModelId[gemini.id]
     expect(geminiCtx.coveredBenchmarkNames).toContain("GPQA Diamond")
     expect(geminiCtx.coveredBenchmarkNames).toContain("SWE-bench Verified")
-    expect(geminiCtx.scoreSummaryLabel).toContain("72.8% – 87.4%")
+    // The range includes the physics slice (0.91), now a row of its own.
+    expect(geminiCtx.scoreSummaryLabel).toContain("72.8% – 91.0%")
     expect(geminiCtx.scoreSummaryLabel).toContain("index/unbounded")
     expect(geminiCtx.reproducibilityDisclosurePct).toBe(84)
 
@@ -612,6 +616,58 @@ describe("lib/model-compare — canonical ID resolution, scale formatting, and d
     expect(result.rows[0].lowerIsBetter).toBe(true)
     expect(result.rows[0].scaleLabel).toContain("lower is better")
     expect(result.rows[0].bestModelIds).toEqual([m2.id])
+  })
+})
+
+// Readings pinned from a real snapshot (RmBm): three models on MMLU-Pro,
+// OR-Bench and one AIR-Bench 2024 slice, with each model's comparison index
+// slice. A cell on a merged board leads with the model's cell on that board,
+// and slices are rows of their own.
+describe("lib/model-compare — which reading leads a cell, and slices", () => {
+  const fixture = JSON.parse(
+    readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures/compare-lead/readings.json"), "utf8"),
+  ) as {
+    readings: Record<string, BenchmarkEvaluation[]>
+    comparison: Record<string, ComparisonIndex>
+    published: Array<{ model_route_id: string; benchmark_id: string; metric_id: string; score: number }>
+    comparison_scores: Array<{ model_route_id: string; benchmark_id: string; metric_summary_id: string; score: number }>
+  }
+  const ids = Object.keys(fixture.readings)
+  const cards = ids.map((id) => makeLiteModelCard({ id, route_id: id, model_name: id, developer: "Meta" }))
+  const summaries = Object.fromEntries(cards.map((card) => [card.id, makeSummary(card, fixture.readings[card.id])]))
+  const compare = (comparison?: Record<string, ComparisonIndex | null>) =>
+    buildModelComparisonData(cards, summaries, comparison)
+  const cellAt = (result: ReturnType<typeof compare>, id: string, benchmarkId: string, metricId: string) => {
+    const rows = result.rows.filter((r) => r.benchmarkKey === benchmarkId && r.metricKey === metricId)
+    expect(rows).toHaveLength(1)
+    return rows[0].values[id]
+  }
+
+  it("leads each merged-board cell with the model's cell on that board, with the comparison index loaded or absent", () => {
+    expect(fixture.comparison_scores.length).toBeGreaterThanOrEqual(6)
+    const loaded = compare(fixture.comparison)
+    const failed = compare(Object.fromEntries(ids.map((id) => [id, null])))
+    const absent = compare()
+    for (const cell of fixture.comparison_scores) {
+      const metricId = decodeURIComponent(cell.metric_summary_id).split(":")[1]
+      for (const result of [loaded, failed, absent]) {
+        expect(cellAt(result, cell.model_route_id, cell.benchmark_id, metricId).score).toBe(cell.score)
+      }
+    }
+  })
+
+  it("puts each model's reading of a slice on one row that names the parent", () => {
+    const slice = "air-bench-2024-17-adult-content"
+    const ev = Object.values(fixture.readings).flat().find((e) => e.benchmark_id === slice)!
+    expect(ev.is_slice).toBe(true)
+    const result = compare(fixture.comparison)
+    const rows = result.rows.filter((r) => r.benchmarkKey === slice)
+    expect(rows).toHaveLength(1)
+    // The label's case comes from the name styler.
+    expect(rows[0].benchmark.toLowerCase()).toBe(`${ev.parent_benchmark_display_name} / ${ev.display_name}`.toLowerCase())
+    const holders = fixture.published.filter((p) => p.benchmark_id === slice)
+    expect(holders.length).toBeGreaterThanOrEqual(2)
+    for (const p of holders) expect(rows[0].values[p.model_route_id].score).toBe(p.score)
   })
 })
 
@@ -722,7 +778,7 @@ describe("ModelCompareContent — rendered benchmark table, Show shared only, Di
     )
 
     expect(html).toContain("Compare Selected Models")
-    expect(html).toContain("6 surfaced benchmarks")
+    expect(html).toContain("7 surfaced benchmarks")
     expect(html).toContain("2 shared across all selected models")
     expect(html).not.toContain("0 surfaced benchmarks")
     expect(html).toContain("GPQA Diamond")
@@ -791,7 +847,7 @@ describe("ModelCompareContent — rendered benchmark table, Show shared only, Di
     expect(html).toContain("220B")
     expect(html).toContain("Benchmark coverage")
     expect(html).toContain("Score range")
-    expect(html).toContain("72.8% – 87.4%")
+    expect(html).toContain("72.8% – 91.0%")
     expect(html).not.toContain("Not summarized")
     expect(html).toContain("on average 84% of setup items that apply disclosed")
   })
