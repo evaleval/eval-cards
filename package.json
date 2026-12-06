@@ -16,6 +16,7 @@
     "test:e2e": "playwright test",
     "compare-data-backends": "node scripts/compare-data-backends.mjs",
     "refresh-fixtures": "node scripts/refresh-fixtures.mjs",
+    "capture-guide-screenshots": "node scripts/capture-guide-screenshots.mjs",
     "audit-adapters": "tsx scripts/audit-adapters.mjs"
   },
   "dependencies": {

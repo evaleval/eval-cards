@@ -14,7 +14,7 @@ export function ContributeSection() {
   return (
     <>
       <p className="ins-note">
-        Evaluation Cards is a living, community artifact — its coverage and usefulness grow as
+        Evaluation Cards is a living, community artifact. Its coverage and usefulness grow as
         people report, upload, use, and cite it. Here&apos;s what helps most, depending on who you are.
       </p>
       <div className="grid gap-4 sm:grid-cols-2">
@@ -62,8 +62,8 @@ export function ContributeSection() {
               so others can find, run, and reuse them.
             </li>
             <li>
-              Fill in your benchmark's metadata — goals, construct, scoring rubric, intended uses,
-              and limitations — to raise its{" "}
+              Fill in your benchmark's metadata (goals, construct, scoring rubric, intended uses,
+              and limitations) to raise its{" "}
               <Link href="/help/how-signals-are-computed" className={linkCls}>
                 completeness score
               </Link>
@@ -84,7 +84,7 @@ export function ContributeSection() {
           <div className="ee-card-kicker">Researchers</div>
           <ul className="m-0 list-disc space-y-2 pl-4 text-[13.5px] leading-[1.6] text-[color:var(--fg-muted)] marker:text-[color:var(--fg-subtle)]">
             <li>
-              Use Evaluation Cards in your model-, evaluation-, or field-level analysis — and{" "}
+              Use Evaluation Cards in your model-, evaluation-, or field-level analysis, and{" "}
               <Link href="/about#how-to-cite" className={linkCls}>
                 cite the paper
               </Link>{" "}
@@ -94,8 +94,8 @@ export function ContributeSection() {
               Report third-party results you've run to{" "}
               <a href={EEE_SITE} target="_blank" rel="noreferrer" className={linkCls}>
                 Every Eval Ever
-              </a>{" "}
-              — independent numbers are first-class here.
+              </a>
+              . Independent numbers are first-class here.
             </li>
             <li>
               Flag discrepancies or suggest methodology improvements on the{" "}
@@ -108,7 +108,7 @@ export function ContributeSection() {
               </a>
               .
             </li>
-            <li>Spread the word — share it with collaborators and on socials.</li>
+            <li>Spread the word: share it with collaborators and on socials.</li>
           </ul>
         </div>
 
@@ -117,7 +117,7 @@ export function ContributeSection() {
           <div className="ee-card-kicker">Policymakers</div>
           <ul className="m-0 list-disc space-y-2 pl-4 text-[13.5px] leading-[1.6] text-[color:var(--fg-muted)] marker:text-[color:var(--fg-subtle)]">
             <li>
-              Consult Evaluation Cards as an evidence base — what's documented, who reported it, and
+              Consult Evaluation Cards as an evidence base: what's documented, who reported it, and
               how comparable it is.
             </li>
             <li>
@@ -127,7 +127,7 @@ export function ContributeSection() {
               in reports and briefings, and point colleagues to the site.
             </li>
             <li>
-              Tell us what evidence you need for decisions — suggest features on the{" "}
+              Tell us what evidence you need for decisions. Suggest features on the{" "}
               <a href={ROADMAP} target="_blank" rel="noreferrer" className={linkCls}>
                 public roadmap
               </a>{" "}
@@ -148,7 +148,7 @@ export function ContributeSection() {
         <Link href="/about#feedback" className={linkCls}>
           feedback form
         </Link>{" "}
-        with a source — corrections are versioned, and coverage improves as developers and third
+        with a source. Corrections are versioned, and coverage improves as developers and third
         parties publish.
       </p>
 

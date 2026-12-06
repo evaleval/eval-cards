@@ -1,6 +1,6 @@
-# How the four signals are computed
+# How the five signals are computed
 
-*The technical companion to the four interpretive signals. This formalizes how each one is calculated, the fields it depends on, and how it rolls up across the corpus. Adapted from Appendix H.1 of the paper.*
+*The technical companion to the five interpretive signals. This formalizes how each one is calculated, the fields it depends on, and how it rolls up across the corpus. Adapted from Appendix H.1 of the paper.*
 
 > **See also:** the [Quickstart](/help/quickstart) introduces what each signal means in plain language. This page is the precise definition behind it.
 
@@ -70,6 +70,42 @@ $$
 \qquad
 \bar{m}(k) = \frac{1}{|\mathcal{T}|} \sum_{t \in \mathcal{T}} \max_{r \in t} \mathbf{1}\bigl[k \in A(r) \text{ and } \mathrm{disc}(k, r) = 0\bigr],\quad k \in S_{\mathrm{repro}}.
 $$
+
+## Saturation
+
+**In plain terms.** A benchmark is saturated when its top models score so close together that the differences between them are within the uncertainty of the test. The index compares the gap between the best and the fifth-best model with the standard error of that gap.
+
+Scores are placed on a 0 to 1 scale using the metric's bounds, with lower-is-better metrics inverted. Let $s_1$ and $s_5$ be the best and fifth-best scores among the models reported on the benchmark, and $n$ the size of the test set. Then:
+
+$$
+n_{\mathrm{eff}} = n^{0.5},
+\qquad
+\mathrm{SE}(s) = \sqrt{\frac{s(1 - s)}{n_{\mathrm{eff}}}},
+\qquad
+\mathrm{SE}_{\Delta} = \sqrt{\mathrm{SE}(s_1)^2 + \mathrm{SE}(s_5)^2},
+$$
+
+$$
+R_{\mathrm{norm}} = \frac{s_1 - s_5}{\mathrm{SE}_{\Delta}},
+\qquad
+S = \exp\left(-R_{\mathrm{norm}}^{2}\right).
+$$
+
+$S$ runs from 0 to 1, and higher means more saturated. The top five are also called statistically similar when $s_1 - s_5 \le 1.96 \cdot \mathrm{SE}_{\Delta}$.
+
+| Band | Index | Reading |
+|---|---|---|
+| Very low | $S < 0.01$ | strong discriminative power |
+| Low | $0.01 \le S < 0.3$ | some clustering, meaningful separations remain |
+| Moderate | $0.3 \le S < 0.7$ | compression observed, sensitivity weakening |
+| High | $0.7 \le S < 0.9$ | models largely indistinguishable |
+| Very high | $S \ge 0.9$ | no reliable signal for comparison |
+
+The index is not computed when fewer than five models have a score on the metric, when no test-set size is recorded, when the scores cannot be placed on a 0 to 1 scale, or when the standard error is zero (a top score of 1 and a fifth score of 0). The tile then shows a dash and the reason. The method is from [evaleval/benchmark-saturation](https://github.com/evaleval/benchmark-saturation).
+
+**On a benchmark page.** The tile shows $S$ as a percentage with its band. The panel lists $s_1$, $s_5$, the test-set size, $n_{\mathrm{eff}}$, $\mathrm{SE}_{\Delta}$ and $R_{\mathrm{norm}}$. On the Benchmarks index, a benchmark with $S \ge 0.7$ carries a "Saturated" tag.
+
+**Corpus level.** The home page gives two figures. The headline is a simpler ceiling rule: the share of benchmarks on a comparable 0 to 1 scale whose top score is at or above 85%. The line beneath it counts the benchmarks with $S \ge 0.7$ among those that have an index.
 
 ## Reporting completeness
 

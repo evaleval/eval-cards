@@ -1,12 +1,14 @@
 import { CiteBlock } from "@/components/cite-block"
 
 export const PAPER_URL = "https://arxiv.org/abs/2606.09809"
-export const PAPER_BIBTEX = `@article{ghosh2026evaluationcards,
-  title        = {Evaluation Cards: An Interpretive Layer for AI Evaluation Reporting},
-  author       = {Ghosh, Avijit and Reuel, Anka and Chim, Jenny and Kennedy, Wm. Matthew and Yadav, Srishti and Mickel, Jennifer and Long, Yanan and Tran, Andrew and Kornilova, Anastassia and Stachura, Damian and Klyman, Kevin and Friedrich, Felix and Sania, Jeba and Lamparth, Max and Batzner, Jan and Mishra, Anoop and Habba, Eliya and Hao, Yixiong and Heath, Nathan and Rismani, Shalaleh and Gohar, Usman and Loehr, Andrea and Manheim, David and Dhar, Ruchira and Nelaturu, Sree Harsha and Sinha, Aarush and Choshen, Leshem and Sharma, Drishti and Khire, Ishan and Saha, Amit and Sahoo, Subramanyam and Hardy, Michael and Riegler, Michael Alexander and Manghnani, Kabir and Lin, Michelle and Jiang, Yanan and Huang, Yilin and Yehudai, Asaf and Ji, Jessica and Hofmann, Aris and Akhtar, Mubashara and Moniz, Nuno and Jernite, Yacine and Biderman, Stella and Talat, Zeerak and Koyejo, Sanmi and Kochenderfer, Mykel and Solaiman, Irene},
-  journal      = {arXiv preprint arXiv:2606.09809},
-  year         = {2026},
-  url          = {https://arxiv.org/abs/2606.09809}
+export const PAPER_VENUE_URL = "https://openreview.net/forum?id=jGvGY7wh7Q"
+export const PAPER_BIBTEX = `@inproceedings{
+ghosh2026evaluation,
+title={{EVALUATION} {CARDS}: An Interpretive Layer for {AI} Evaluation Reporting},
+author={Avijit Ghosh and Anka Reuel and Wm. Matthew Kennedy and Jenny Chim and Yilin Huang and Srishti Yadav and Anastassia Kornilova and Damian Stachura and Kevin Klyman and Jennifer Mickel and Felix Friedrich and Max Lamparth and Jan Batzner and Anoop Mishra and Jeba Sania and Eliya Habba and Nathan Heath and Shalaleh Rismani and Usman Gohar and Andrea Loehr and David Manheim and Ruchira Dhar and Sree Harsha Nelaturu and Aarush Sinha and Leshem Choshen and Yixiong Hao and Yanan Long and Andrew Tran and Drishti Sharma and Ishan Khire and Amit Saha and Subramanyam Sahoo and Michael Hardy and Michael Alexander Riegler and Kabir Manghnani and Michelle Lin and Yanan Jiang and Asaf Yehudai and Nuno Moniz and Yacine Jernite and Zeerak Talat and Stella Biderman and Mubashara Akhtar and Jessica Ji and Aris Hofmann and Mykel Kochenderfer and Sanmi Koyejo and Irene Solaiman},
+booktitle={The Fortieth Annual Conference on Neural Information Processing Systems Evaluations and Datasets Track},
+year={2026},
+url={${PAPER_VENUE_URL}}
 }`
 
 export const EEE_BIBTEX = `@misc{evaleval2026everyevalever,
@@ -32,15 +34,15 @@ export function CiteSection() {
       <div className="ee-card mb-5">
         <div className="ee-card-kicker">Reference</div>
         <p className="m-0 max-w-[76ch] text-[14px] leading-[1.68] text-[color:var(--fg)]">
-          Ghosh, A., Reuel, A., Chim, J., Kennedy, W. M., et al. (2026). Evaluation Cards: An
+          Ghosh, A., Reuel, A., Kennedy, W. M., Chim, J., et al. (2026). Evaluation Cards: An
           Interpretive Layer for AI Evaluation Reporting.{" "}
           <a
-            href={PAPER_URL}
+            href={PAPER_VENUE_URL}
             target="_blank"
             rel="noreferrer"
             className="underline underline-offset-2 hover:text-[color:var(--accent)]"
           >
-            arXiv:2606.09809
+            NeurIPS 2026 Evaluations and Datasets Track
           </a>
           .
         </p>
