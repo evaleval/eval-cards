@@ -354,6 +354,8 @@ export function mergedSummaryToEvalSummary(merged: MergedBenchmarkSummary): Benc
     metricId: columnKey,
     metricName: metricDisplayName,
     lowerIsBetter: merged.selected_lower_is_better,
+    declaredMin: merged.selected_min_score,
+    declaredMax: merged.selected_max_score,
     observedMin: lo,
     observedMax: hi,
   })

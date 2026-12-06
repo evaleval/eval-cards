@@ -517,6 +517,19 @@ describe("mergedSummaryToEvalSummary — EvalDetail surface", () => {
     expect(adapted.metric_config.max_score).toBe(100)
   })
 
+  it("shows the bounds the rows publish (a 1 to 5 rating is not read as 0 to 100)", () => {
+    const adapted = mergedSummaryToEvalSummary({
+      ...mergedPayload([
+        row({ score: 4.851, score_canonical: 4.851 }),
+        row({ score: 4.984, score_canonical: 4.984 }),
+      ]),
+      selected_min_score: 1,
+      selected_max_score: 5,
+    })
+    expect(adapted.metric_config.min_score).toBe(1)
+    expect(adapted.metric_config.max_score).toBe(5)
+  })
+
   it("falls back to the data range for unbounded scales (e.g. Elo), rounded for display", () => {
     const adapted = mergedSummaryToEvalSummary(
       mergedPayload([

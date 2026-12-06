@@ -888,6 +888,10 @@ export interface MergedBenchmarkSummary {
   /** Metric actually queried for `results` (defaults to preferred). */
   selected_metric_id: string
   selected_lower_is_better: boolean | null
+  /** The metric bounds the queried rows publish, when every row publishes
+   *  the same finite pair. */
+  selected_min_score?: number | null
+  selected_max_score?: number | null
   /** For grain='slice': the slice actually queried (defaults to the first). */
   selected_slice_id: string | null
   results: MergedObservationRow[]

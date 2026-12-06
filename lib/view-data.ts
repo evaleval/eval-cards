@@ -1118,6 +1118,8 @@ interface EvalResultsViewCapabilities {
   valueAggregation: boolean
   /** `instance_file_url`: full HF HTTPS URL for instance-level sample files (newer snapshots). */
   instanceFileUrl: boolean
+  /** `min_score` and `max_score`: the metric bounds a row publishes. */
+  metricBounds: boolean
 }
 
 /**
@@ -1166,6 +1168,7 @@ async function evalResultsViewCapabilities(): Promise<EvalResultsViewCapabilitie
     canonicalScale: names.has("score_canonical") && names.has("scale_conversion"),
     valueAggregation: names.has("value_aggregation"),
     instanceFileUrl: names.has("instance_file_url"),
+    metricBounds: names.has("min_score") && names.has("max_score"),
   }
 }
 
@@ -2318,7 +2321,11 @@ const MERGED_ROW_COLUMNS = `
 `
 
 function mergedResultColumns(caps: EvalResultsViewCapabilities) {
-  return `${MERGED_RESULT_COLUMNS},${additiveEvalRowColumns(caps)}`
+  const bounds = caps.metricBounds
+    ? "r.min_score, r.max_score"
+    : "CAST(NULL AS DOUBLE) AS min_score, CAST(NULL AS DOUBLE) AS max_score"
+  return `${MERGED_RESULT_COLUMNS},
+  ${bounds},${additiveEvalRowColumns(caps)}`
 }
 
 const MERGED_RESULT_COLUMNS = `
@@ -2514,6 +2521,10 @@ export async function getMergedBenchmarkSummary(
     PUBLISHED_TOTAL_MAX[asString(row.benchmark_id)],
   )
   const observations = harmonized.rows
+  const publishedBounds = new Set(
+    resultRows.map((r) => `${optionalNumber(r.min_score)}|${optionalNumber(r.max_score)}`),
+  )
+  const boundsAgree = publishedBounds.size === 1
   let bestResult = (parseMaybeJson(row.best_result) ?? null) as MergedBestResult | null
   // The producer picked its best result across the mismatched scales, so
   // once rows move, the best is whatever now leads the pool the page shows.
@@ -2586,6 +2597,8 @@ export async function getMergedBenchmarkSummary(
     slices: grain === "slice" ? slices : null,
     selected_metric_id: selectedMetricId,
     selected_lower_is_better: selectedLowerIsBetter,
+    selected_min_score: boundsAgree ? (optionalNumber(resultRows[0].min_score) ?? null) : null,
+    selected_max_score: boundsAgree ? (optionalNumber(resultRows[0].max_score) ?? null) : null,
     selected_slice_id: selectedSliceId,
     results: observations,
     // Same batched models_view lookup the per-source page runs: a merged
