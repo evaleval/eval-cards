@@ -1,3 +1,7 @@
+import { readFileSync } from "fs"
+import path from "path"
+import { fileURLToPath } from "url"
+
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -70,6 +74,7 @@ function makeLiteModelCard(
 
 function makeEval(opts: {
   evaluationId: string
+  benchmarkId: string
   benchmark: string
   tags: string[]
   metricKey: string
@@ -90,7 +95,7 @@ function makeEval(opts: {
     display_name: opts.metricLabel,
     canonical_display_name: opts.metricLabel,
     metric_key: opts.metricKey,
-    metric_summary_id: `${opts.evaluationId}%3A${opts.metricKey}`,
+    metric_summary_id: `${opts.benchmarkId}%3A${opts.metricKey}`,
     evaluation_timestamp: "2026-11-28T00:00:00Z",
     is_lead_metric: opts.isLeadMetric ?? true,
     is_verified_evaluator: true,
@@ -116,6 +121,7 @@ function makeEval(opts: {
     display_name: opts.benchmark,
     canonical_display_name: opts.benchmark,
     derived_tags: opts.tags,
+    benchmark_id: opts.benchmarkId,
     primary_metric_id: opts.metricKey,
     is_slice: opts.isSlice ?? false,
     source_data: { dataset_name: opts.benchmark },
@@ -203,6 +209,7 @@ function buildFourModelFixtures() {
       // Shared across all 4 — proportion [0, 1]
       makeEval({
         evaluationId: "aa%2Fgpqa-diamond",
+        benchmarkId: "gpqa-diamond",
         benchmark: "GPQA Diamond",
         tags: ["applied_reasoning", "natural_sciences"], // multi-tag to test deduplication
         metricKey: "accuracy",
@@ -215,6 +222,7 @@ function buildFourModelFixtures() {
       // Shared across all 4 — AA 0-100 index
       makeEval({
         evaluationId: "aa%2Fartificial-analysis-intelligence-index",
+        benchmarkId: "artificial-analysis-intelligence-index",
         benchmark: "Artificial Analysis Intelligence Index",
         tags: ["general"],
         metricKey: "score",
@@ -224,6 +232,7 @@ function buildFourModelFixtures() {
       // Shared across 2 — MT-Bench 1-10
       makeEval({
         evaluationId: "lmsys%2Fmt-bench",
+        benchmarkId: "mt-bench",
         benchmark: "MT-Bench",
         tags: ["general"],
         metricKey: "score",
@@ -235,6 +244,7 @@ function buildFourModelFixtures() {
       // Shared across 2 — AA-Omniscience -100..100
       makeEval({
         evaluationId: "aa%2Faa-omniscience-index",
+        benchmarkId: "aa-omniscience-index",
         benchmark: "AA-Omniscience Index",
         tags: ["hallucination"],
         metricKey: "score",
@@ -244,6 +254,7 @@ function buildFourModelFixtures() {
       // Shared across 3 — Unbounded Elo
       makeEval({
         evaluationId: "lmarena%2Fchatbot-arena",
+        benchmarkId: "chatbot-arena",
         benchmark: "Chatbot Arena",
         tags: ["general"],
         metricKey: "elo",
@@ -254,6 +265,7 @@ function buildFourModelFixtures() {
       // Gemini-only benchmark
       makeEval({
         evaluationId: "swebench%2Fswe-bench-verified",
+        benchmarkId: "swe-bench-verified",
         benchmark: "SWE-bench Verified",
         tags: ["agentic", "software_engineering"],
         metricKey: "resolved_rate",
@@ -266,6 +278,7 @@ function buildFourModelFixtures() {
       // Slice row that MUST be excluded when non-slice benchmarks exist
       makeEval({
         evaluationId: "aa%2Fgpqa-diamond-physics",
+        benchmarkId: "gpqa-diamond-physics",
         benchmark: "GPQA Diamond Physics Slice",
         tags: ["applied_reasoning"],
         metricKey: "accuracy",
@@ -281,6 +294,7 @@ function buildFourModelFixtures() {
       // Same GPQA Diamond reported by a DIFFERENT source on 0–100 percent scale!
       makeEval({
         evaluationId: "openai%2Fgpqa-diamond",
+        benchmarkId: "gpqa-diamond",
         benchmark: "GPQA Diamond",
         tags: ["applied_reasoning"],
         metricKey: "accuracy",
@@ -293,6 +307,7 @@ function buildFourModelFixtures() {
       }),
       makeEval({
         evaluationId: "aa%2Fartificial-analysis-intelligence-index",
+        benchmarkId: "artificial-analysis-intelligence-index",
         benchmark: "Artificial Analysis Intelligence Index",
         tags: ["general"],
         metricKey: "score",
@@ -301,6 +316,7 @@ function buildFourModelFixtures() {
       }),
       makeEval({
         evaluationId: "lmsys%2Fmt-bench",
+        benchmarkId: "mt-bench",
         benchmark: "MT-Bench",
         tags: ["general"],
         metricKey: "score",
@@ -309,6 +325,7 @@ function buildFourModelFixtures() {
       }),
       makeEval({
         evaluationId: "aa%2Faa-omniscience-index",
+        benchmarkId: "aa-omniscience-index",
         benchmark: "AA-Omniscience Index",
         tags: ["hallucination"],
         metricKey: "score",
@@ -317,6 +334,7 @@ function buildFourModelFixtures() {
       }),
       makeEval({
         evaluationId: "lmarena%2Fchatbot-arena",
+        benchmarkId: "chatbot-arena",
         benchmark: "Chatbot Arena",
         tags: ["general"],
         metricKey: "elo",
@@ -328,6 +346,7 @@ function buildFourModelFixtures() {
     [sol.route_id]: makeSummary(sol, [
       makeEval({
         evaluationId: "aa%2Fgpqa-diamond",
+        benchmarkId: "gpqa-diamond",
         benchmark: "GPQA Diamond",
         tags: ["applied_reasoning"],
         metricKey: "accuracy",
@@ -339,6 +358,7 @@ function buildFourModelFixtures() {
       }),
       makeEval({
         evaluationId: "aa%2Fartificial-analysis-intelligence-index",
+        benchmarkId: "artificial-analysis-intelligence-index",
         benchmark: "Artificial Analysis Intelligence Index",
         tags: ["general"],
         metricKey: "score",
@@ -347,6 +367,7 @@ function buildFourModelFixtures() {
       }),
       makeEval({
         evaluationId: "lmarena%2Fchatbot-arena",
+        benchmarkId: "chatbot-arena",
         benchmark: "Chatbot Arena",
         tags: ["general"],
         metricKey: "elo",
@@ -358,6 +379,7 @@ function buildFourModelFixtures() {
     [hy4.route_id]: makeSummary(hy4, [
       makeEval({
         evaluationId: "aa%2Fgpqa-diamond",
+        benchmarkId: "gpqa-diamond",
         benchmark: "GPQA Diamond",
         tags: ["applied_reasoning"],
         metricKey: "accuracy",
@@ -369,6 +391,7 @@ function buildFourModelFixtures() {
       }),
       makeEval({
         evaluationId: "aa%2Fartificial-analysis-intelligence-index",
+        benchmarkId: "artificial-analysis-intelligence-index",
         benchmark: "Artificial Analysis Intelligence Index",
         tags: ["general"],
         metricKey: "score",
@@ -556,6 +579,7 @@ describe("lib/model-compare — canonical ID resolution, scale formatting, and d
     const s1 = makeSummary(m1, [
       makeEval({
         evaluationId: "bench%2Fhallucination-rate",
+        benchmarkId: "hallucination-rate",
         benchmark: "Hallucination Rate",
         tags: ["hallucination"],
         metricKey: "hallucination_rate",
@@ -570,6 +594,7 @@ describe("lib/model-compare — canonical ID resolution, scale formatting, and d
     const s2 = makeSummary(m2, [
       makeEval({
         evaluationId: "bench%2Fhallucination-rate",
+        benchmarkId: "hallucination-rate",
         benchmark: "Hallucination Rate",
         tags: ["hallucination"],
         metricKey: "hallucination_rate",
@@ -587,6 +612,88 @@ describe("lib/model-compare — canonical ID resolution, scale formatting, and d
     expect(result.rows[0].lowerIsBetter).toBe(true)
     expect(result.rows[0].scaleLabel).toContain("lower is better")
     expect(result.rows[0].bestModelIds).toEqual([m2.id])
+  })
+})
+
+// Readings pinned from a real snapshot: MBPP and MBPP+ are two benchmarks,
+// and LongBench's 2WikiMQA and MuSiQue subsets share a metric name. Each
+// must get its own row, holding its own published score.
+describe("lib/model-compare — one row per published benchmark and metric", () => {
+  const fixture = JSON.parse(
+    readFileSync(
+      path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures/compare-identity/readings.json"),
+      "utf8",
+    ),
+  ) as {
+    readings: Record<string, BenchmarkEvaluation[]>
+    published: Array<{ model_route_id: string; benchmark_id: string; metric_id: string; score: number }>
+  }
+  const llama70 = "meta-llama%2FLlama-3.3-70B-Instruct"
+  const llama8 = "meta-llama%2FLlama-3.1-8B-Instruct"
+  const qwen = "Qwen%2FQwen2.5-7B-Instruct"
+  const wiki = "LongBench / 2WikiMQA / Vanilla LLM / Substring exact match"
+  const musique = "LongBench / MuSiQue / Vanilla LLM / Substring exact match"
+  const cards = Object.fromEntries(
+    [llama70, llama8, qwen].map((id) => [
+      id,
+      makeLiteModelCard({ id, route_id: id, model_name: id, developer: "Meta" }),
+    ]),
+  )
+  const summaries = Object.fromEntries(
+    Object.values(cards).map((card) => [card.id, makeSummary(card, fixture.readings[card.id])]),
+  )
+  const compare = (...ids: string[]) =>
+    buildModelComparisonData(
+      ids.map((id) => cards[id]),
+      summaries,
+    )
+  const rowFor = (result: ReturnType<typeof compare>, benchmarkId: string, metricId: string) => {
+    const rows = result.rows.filter((r) => r.benchmarkKey === benchmarkId && r.metricKey === metricId)
+    expect(rows).toHaveLength(1)
+    return rows[0]
+  }
+
+  it("shows each cell's published score under that reading's own benchmark and metric", () => {
+    const result = compare(llama70, llama8, qwen)
+    for (const row of result.rows) {
+      for (const [id, cell] of Object.entries(row.values)) {
+        const scores = fixture.published
+          .filter((p) => p.model_route_id === id && p.benchmark_id === row.benchmarkKey && p.metric_id === row.metricKey)
+          .map((p) => p.score)
+        expect(scores).toContain(cell.score)
+        expect([cell.benchmark, cell.metric]).toEqual([row.benchmark, row.metric])
+      }
+    }
+    const publishedPairs = new Set(fixture.published.map((p) => JSON.stringify([p.benchmark_id, p.metric_id])))
+    expect(new Set(result.rows.map((r) => JSON.stringify([r.benchmarkKey, r.metricKey])))).toEqual(publishedPairs)
+  })
+
+  it("keeps MBPP and MBPP+ on separate rows", () => {
+    for (const result of [compare(llama70), compare(llama70, llama8, qwen)]) {
+      const mbpp = rowFor(result, "mbpp", "accuracy")
+      expect([mbpp.benchmark, mbpp.metric]).toEqual(["MBPP", "Accuracy"])
+      expect(mbpp.values[llama70].score).toBe(0.8587548638132296)
+      const plus = rowFor(result, "mbpp-plus", "accuracy")
+      expect([plus.benchmark, plus.metric]).toEqual(["MBPP+", "Accuracy"])
+      expect(plus.values[llama70].score).toBe(0.876)
+    }
+  })
+
+  it("keeps LongBench 2WikiMQA and MuSiQue on separate rows", () => {
+    for (const result of [compare(llama8), compare(qwen), compare(llama8, qwen)]) {
+      const wikiRow = rowFor(result, wiki, "score")
+      expect(wikiRow.benchmark).toContain("2WikiMQA")
+      const musiqueRow = rowFor(result, musique, "score")
+      expect(musiqueRow.benchmark).toContain("MuSiQue")
+      if (wikiRow.values[llama8]) {
+        expect(wikiRow.values[llama8].score).toBe(69.5)
+        expect(musiqueRow.values[llama8].score).toBe(33.5)
+      }
+      if (wikiRow.values[qwen]) {
+        expect(wikiRow.values[qwen].score).toBe(58)
+        expect(musiqueRow.values[qwen].score).toBe(33.5)
+      }
+    }
   })
 })
 

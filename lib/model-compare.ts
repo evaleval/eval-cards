@@ -55,6 +55,10 @@ export interface CompareCellValue {
   sourceCount: number
   /** The organisation whose reading the cell shows, for tooltips. */
   sourceLabel?: string
+  /** Benchmark name, metric label and unit of the reading the cell shows. */
+  benchmark: string
+  metric: string
+  unit: string | null
 }
 
 export interface CompareBenchmarkRow {
@@ -151,17 +155,17 @@ function canonicalCompareMetricKey(rawKey: string | null | undefined, fallbackLa
   return norm
 }
 
-function extractBenchmarkSlug(ev: BenchmarkEvaluation): string {
-  const rawEvalId = cleanString(ev.evaluation_id) ?? cleanString(ev.eval_summary_id) ?? ""
-  const decoded = humanizeEvaluationId(rawEvalId)
-  const leaf = decoded.includes("/") ? decoded.slice(decoded.lastIndexOf("/") + 1) : decoded
-  const preferred =
-    cleanString(ev.canonical_display_name) ??
-    (decoded.includes("/") ? cleanString(leaf) : null) ??
-    cleanString(ev.display_name) ??
-    cleanString(ev.benchmark) ??
-    leaf
-  return normalizeScaleKey(preferred) || normalizeScaleKey(leaf) || "benchmark"
+/** A reading's row is its published identity: the evaluation's benchmark id
+ *  and the result's metric id. Two benchmarks with similar names stay on
+ *  separate rows. An evaluation without a benchmark id falls back to its
+ *  evaluation id. A result without a metric id falls back to its metric
+ *  summary id, and with neither it has no row. */
+function readingBenchmarkId(ev: BenchmarkEvaluation): string {
+  return cleanString(ev.benchmark_id) ?? cleanString(ev.eval_summary_id) ?? ev.evaluation_id
+}
+
+function readingMetricId(result: EvaluationResult): string | null {
+  return cleanString(result.metric_key) ?? cleanString(result.metric_summary_id)
 }
 
 function extractBenchmarkDisplayName(ev: BenchmarkEvaluation): string {
@@ -489,7 +493,9 @@ function readingPriority(candidate: RawCandidateReading): number {
   return score
 }
 
-function collapseModelReadings(candidates: RawCandidateReading[]): CompareCellValue {
+function collapseModelReadings(
+  candidates: RawCandidateReading[],
+): { rep: RawCandidateReading; cell: CompareCellValue } {
   // Prefer non-assisted readings whenever any exist for this (benchmark, metric).
   const nonAssisted = candidates.filter((c) => !c.assisted)
   const pool = nonAssisted.length > 0 ? nonAssisted : candidates
@@ -531,14 +537,20 @@ function collapseModelReadings(candidates: RawCandidateReading[]): CompareCellVa
   })
 
   return {
-    score: rep.result.score_details.score,
-    formatted: formattedResult.formatted,
-    scale: formattedResult.scale,
-    comparableScore: formattedResult.comparableScore,
-    comparableScaleKey: formattedResult.comparableScaleKey,
-    lowerIsBetter: formattedResult.scale?.lowerIsBetter ?? lowerIsBetter,
-    sourceCount,
-    sourceLabel,
+    rep,
+    cell: {
+      score: rep.result.score_details.score,
+      formatted: formattedResult.formatted,
+      scale: formattedResult.scale,
+      comparableScore: formattedResult.comparableScore,
+      comparableScaleKey: formattedResult.comparableScaleKey,
+      lowerIsBetter: formattedResult.scale?.lowerIsBetter ?? lowerIsBetter,
+      sourceCount,
+      sourceLabel,
+      benchmark: rep.benchmarkName,
+      metric: rep.metricLabel,
+      unit: cleanString(repConfig?.unit) ?? null,
+    },
   }
 }
 
@@ -672,7 +684,7 @@ export function buildModelComparisonData(
       const nonSlice = allUnique.filter((ev) => !ev.is_slice)
       const activeEvals = nonSlice.length > 0 ? nonSlice : allUnique
 
-      // Group all candidate readings for this model by (benchmarkKey, metricKey)
+      // Group all candidate readings for this model by (benchmark id, metric id)
       // so multiple sources reporting the same benchmark collapse cleanly into one cell.
       const modelBuckets = new Map<string, RawCandidateReading[]>()
 
@@ -697,7 +709,7 @@ export function buildModelComparisonData(
         )
         const selectedResults = leadResults.length > 0 ? leadResults : finiteResults
 
-        const benchmarkKey = extractBenchmarkSlug(ev)
+        const benchmarkKey = readingBenchmarkId(ev)
         const benchmarkName = extractBenchmarkDisplayName(ev)
         const tags = Array.isArray(ev.derived_tags) ? ev.derived_tags : []
         const assisted = isAssistedResult(ev.protocol_condition)
@@ -705,9 +717,10 @@ export function buildModelComparisonData(
         coveredBenchmarkNames.add(benchmarkName)
 
         for (const result of selectedResults) {
+          const metricKey = readingMetricId(result)
+          if (!metricKey) continue
           const metricLabel = getReadingMetricLabel(result)
-          const metricKey = canonicalCompareMetricKey(result.metric_key, metricLabel)
-          const bucketKey = `${benchmarkKey}::${metricKey}`
+          const bucketKey = JSON.stringify([benchmarkKey, metricKey])
           let bucket = modelBuckets.get(bucketKey)
           if (!bucket) {
             bucket = []
@@ -744,18 +757,17 @@ export function buildModelComparisonData(
           : bucket
         if (filteredBucket.length === 0) continue
 
-        const cell = collapseModelReadings(filteredBucket)
+        const { rep, cell } = collapseModelReadings(filteredBucket)
         perModelCells.push(cell)
 
-        const rep = filteredBucket[0]
         let row = rowMap.get(bucketKey)
         if (!row) {
           row = {
             key: bucketKey,
             benchmarkKey: rep.benchmarkKey,
-            benchmark: rep.benchmarkName,
+            benchmark: cell.benchmark,
             metricKey: rep.metricKey,
-            metric: rep.metricLabel,
+            metric: cell.metric,
             tags: new Set(rep.tags),
             values: {},
             firstSeenOrder: seenCounter++,
@@ -793,6 +805,9 @@ export function buildModelComparisonData(
           comparableScaleKey: formattedResult.comparableScaleKey,
           lowerIsBetter: formattedResult.scale?.lowerIsBetter ?? null,
           sourceCount: 1,
+          benchmark: benchmarkName,
+          metric: metricLabel,
+          unit: cleanString(entry.unit) ?? null,
         }
         perModelCells.push(cell)
 
