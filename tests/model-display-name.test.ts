@@ -37,30 +37,12 @@ describe("cleanModelDisplayName", () => {
     expect(cleanModelDisplayName("Nova Pro V1:0")).toBe("Nova Pro V1:0")
   })
 
-  it("rejoins spaced single-digit decimal versions while guarding <version> <size> and dates", () => {
-    expect(cleanModelDisplayName("Muse Wonder 1 0")).toBe("Muse Wonder 1.0")
-    expect(cleanModelDisplayName("Muse Ember 1 0")).toBe("Muse Ember 1.0")
-    expect(cleanModelDisplayName("Mistral Large 4 0")).toBe("Mistral Large 4.0")
-    expect(cleanModelDisplayName("Grok 4 1 Fast")).toBe("Grok 4.1 Fast")
-    expect(cleanModelDisplayName("Gemini 2 5 Flash Preview 04 17")).toBe(
-      "Gemini 2.5 Flash Preview 04 17",
-    )
-    expect(cleanModelDisplayName("Claude 3 7 Sonnet 20250219 Thinking")).toBe(
-      "Claude 3.7 Sonnet 20250219 Thinking",
-    )
-    expect(cleanModelDisplayName("Exaone 4 0 32B")).toBe("Exaone 4.0 32B")
-    expect(cleanModelDisplayName("Exaone 4 0 1 2B")).toBe("Exaone 4.0 1.2B")
-    expect(cleanModelDisplayName("Llama 3 3 Nemotron Super 49B")).toBe(
-      "Llama 3.3 Nemotron Super 49B",
-    )
-    expect(cleanModelDisplayName("Llama Nemotron Super 49B V1 5")).toBe(
-      "Llama Nemotron Super 49B V1.5",
-    )
-    expect(cleanModelDisplayName("Qwen3 5 0 8B Non Reasoning")).toBe(
-      "Qwen3.5 0.8B Non Reasoning",
-    )
-
-    // Negative guards: never turn <version> <size> into a decimal size
+  it("keeps every number as the published name writes it", () => {
+    expect(cleanModelDisplayName("Lfm2 1 2B")).toBe("Lfm2 1 2B")
+    expect(cleanModelDisplayName("Lfm2 2 6B")).toBe("Lfm2 2 6B")
+    expect(cleanModelDisplayName("Exaone 4 0 1 2B")).toBe("Exaone 4 0 1 2B")
+    expect(cleanModelDisplayName("Qwen3 5 0 8B Non Reasoning")).toBe("Qwen3 5 0 8B Non Reasoning")
+    expect(cleanModelDisplayName("Neural Chat 7B V3 1")).toBe("Neural Chat 7B V3 1")
     expect(cleanModelDisplayName("Llama 3 8B")).toBe("Llama 3 8B")
     expect(cleanModelDisplayName("Gemma 2 9B It")).toBe("Gemma 2 9B It")
     expect(cleanModelDisplayName("Gemma 3 4B It")).toBe("Gemma 3 4B It")

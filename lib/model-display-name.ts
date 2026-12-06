@@ -10,10 +10,9 @@
  *    while preserving non-vendor internal colons (`"DeepSeek-R1: 14B"`).
  *  - Strips OpenRouter pricing tags (`" (free)"`, `" ($)"`).
  *  - Normalizes Ollama parameter tags (`"Gemma3:12b"` -> `"Gemma3 12B"`).
- *  - Rejoins hyphen-split spaced decimal versions (`"Mistral Large 4 0"` ->
- *    `"Mistral Large 4.0"`, `"Gemini 2 5 Flash"` -> `"Gemini 2.5 Flash"`,
- *    `"Muse Wonder 1 0"` -> `"Muse Wonder 1.0"`) without ever merging
- *    `<version> <size>` pairs like `"Llama 3 8B"` or `"Gemma 2 9B It"`.
+ *  - Keeps every number as the name writes it. A spaced pair such as
+ *    `"Lfm2 1 2B"` is not rejoined: the name alone cannot tell `LFM2 1.2B`
+ *    from `Lfm2.1 2B`, so the registry's display name is where it is fixed.
  *  - Strips leading `"unknown/"` placeholder org prefixes.
  */
 
@@ -24,50 +23,6 @@ const VENDOR_COLON_PREFIX_RE = /^([A-Za-z0-9._\- ]{2,28}):\s+(\S.+)$/
 const PRICING_TAG_RE = /\s+\((?:free|\$+|\d+%\s*off)\)$/i
 
 const OLLAMA_PARAM_TAG_RE = /:(\d+(?:\.\d+)?[bmkt])\b/gi
-
-// Prefixed single-digit model-version stems that split across spaces
-// (`V1 5` -> `V1.5`, `Qwen3 5` -> `Qwen3.5`).
-const VERSION_STEM_RE = /^(?:v|qwen|llama|gemma|phi|mistral|glm|ernie|jamba|exaone|lfm|seed|step|kimi|grok|claude|gpt|gemini)\d$/i
-
-function rejoinSpacedDecimals(label: string): string {
-  const tokens = label.split(" ")
-  if (tokens.length < 2) return label
-  const merged: string[] = []
-  let i = 0
-  while (i < tokens.length) {
-    const cur = tokens[i]
-    if (i + 1 < tokens.length) {
-      const nxt = tokens[i + 1]
-      // Bare single-digit major + bare single-digit minor (`2`, `5` -> `2.5`).
-      // Never touches 2-digit date codes (`04`, `17`) or `<version> <size>` (`3`, `8B`).
-      if (/^\d$/.test(cur) && /^\d$/.test(nxt)) {
-        merged.push(`${cur}.${nxt}`)
-        i += 2
-        continue
-      }
-      // Decimal parameter size (`0`, `8B` -> `0.8B`), or `1`, `2B` strictly
-      // after an already-merged decimal version (`Exaone 4.0 1.2B`).
-      if (/^\d$/.test(cur) && /^\d[bmkt]$/i.test(nxt)) {
-        const prevIsDecimalVer =
-          merged.length > 0 && /\d\.\d$/.test(merged[merged.length - 1])
-        if (cur === "0" || prevIsDecimalVer) {
-          merged.push(`${cur}.${nxt.slice(0, -1)}${nxt.slice(-1).toUpperCase()}`)
-          i += 2
-          continue
-        }
-      }
-      // Prefixed version token (`V1`, `5` -> `V1.5`; `Qwen3`, `5` -> `Qwen3.5`).
-      if (VERSION_STEM_RE.test(cur) && /^\d$/.test(nxt)) {
-        merged.push(`${cur}.${nxt}`)
-        i += 2
-        continue
-      }
-    }
-    merged.push(cur)
-    i += 1
-  }
-  return merged.join(" ")
-}
 
 export function cleanModelDisplayName(
   name: string,
@@ -101,7 +56,6 @@ export function cleanModelDisplayName(
 
   out = out.replace(PRICING_TAG_RE, "").trim()
   out = out.replace(OLLAMA_PARAM_TAG_RE, (_m, size: string) => ` ${size.toUpperCase()}`)
-  out = rejoinSpacedDecimals(out)
 
   return out || trimmed
 }
