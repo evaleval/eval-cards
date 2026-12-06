@@ -17,6 +17,7 @@ import type {
 } from "@/lib/backend-artifacts"
 import { buildDistributionSeries, buildDistributionSliceAxis } from "@/lib/distribution-series"
 import { formatReading } from "@/lib/headline-readings"
+import type { ModelEvaluationSummary } from "@/lib/benchmark-schema"
 import type { BenchmarkEvalSummary, BenchmarkLeaderboardRow } from "@/lib/eval-processing"
 
 vi.mock("next/navigation", () => import("./next-navigation-stub"))
@@ -325,23 +326,51 @@ describe("one reading as text", () => {
 })
 
 describe("model compare dialog", () => {
-  it("keeps two models' top scores on different metrics of one benchmark apart, and marks no best", async () => {
-    const model = (id: string, metric: string, score: number) =>
-      ({
-        id,
-        model_name: id,
-        model_family_name: id,
-        developer: "Dev",
-        top_scores: [{ benchmark: "ACEBench", metric, score }],
-        benchmark_names: ["ACEBench"],
-      }) as unknown as BenchmarkEvaluationCardData
+  // A /models card carries no readings; the dialog reads each model's
+  // summary. One reading per model, on the benchmark and metric given.
+  const card = (id: string) =>
+    ({ id, route_id: id, model_name: id, model_family_name: id, developer: "Dev", top_scores: [] }) as unknown as BenchmarkEvaluationCardData
+  const summary = (id: string, benchmark: string, metricKey: string, metric: string, score: number, unit: string) =>
+    ({
+      model_info: { name: id, id },
+      evaluations_by_tag: {
+        general: [
+          {
+            evaluation_id: `src%2F${benchmark}`,
+            benchmark_id: benchmark.toLowerCase(),
+            benchmark,
+            canonical_display_name: benchmark,
+            primary_metric_id: metricKey,
+            derived_tags: ["general"],
+            source_metadata: { source_organization_name: "Src", evaluator_relationship: "third_party" },
+            evaluation_results: [
+              {
+                evaluation_name: metric,
+                display_name: metric,
+                metric_key: metricKey,
+                metric_summary_id: `${benchmark.toLowerCase()}%3A${metricKey}`,
+                is_lead_metric: true,
+                metric_config: { evaluation_description: metric, lower_is_better: false, score_type: "continuous", unit },
+                score_details: { score },
+              },
+            ],
+          },
+        ],
+      },
+    }) as unknown as ModelEvaluationSummary
+
+  it("keeps two models' readings on different metrics of one benchmark apart", async () => {
     const container = document.createElement("div")
     document.body.appendChild(container)
     const root = createRoot(container)
     await act(async () => {
       root.render(
         createElement(ModelCompareDialog, {
-          models: [model("m1", "Accuracy", 0.7), model("m2", "Score", 0.9)],
+          models: [card("m1"), card("m2")],
+          initialSummaries: {
+            m1: summary("m1", "ACEBench", "accuracy", "Accuracy", 0.7, "proportion"),
+            m2: summary("m2", "ACEBench", "score", "Score", 0.9, "proportion"),
+          },
           open: true,
           onOpenChange: () => {},
         }),
@@ -356,9 +385,9 @@ describe("model compare dialog", () => {
       expect.stringContaining("Score"),
     ])
     // Each row holds one model's number; the other model's cell is empty.
-    expect(rows[0].textContent).toContain("0.7")
-    expect(rows[0].textContent).not.toContain("0.9")
-    // No cell is marked best: top_scores carries no direction.
+    expect(rows[0].textContent).toContain("70.0%")
+    expect(rows[0].textContent).not.toContain("90.0%")
+    // A row with one model marks no best.
     for (const tr of rows) {
       for (const td of tr.querySelectorAll("td")) {
         expect(td.getAttribute("style") ?? "").not.toContain("background")
@@ -369,22 +398,18 @@ describe("model compare dialog", () => {
   })
 
   it("puts one metric's proportion and percent readings on one scale, and labels other units", async () => {
-    const model = (id: string, score: number, unit: string) =>
-      ({
-        id,
-        model_name: id,
-        model_family_name: id,
-        developer: "Dev",
-        top_scores: [{ benchmark: "B", metric: "Accuracy", score, unit }],
-        benchmark_names: ["B"],
-      }) as unknown as BenchmarkEvaluationCardData
     const container = document.createElement("div")
     document.body.appendChild(container)
     const root = createRoot(container)
     await act(async () => {
       root.render(
         createElement(ModelCompareDialog, {
-          models: [model("m1", 0.8, "proportion"), model("m2", 80, "percent"), model("m3", 7, "points")],
+          models: [card("m1"), card("m2"), card("m3")],
+          initialSummaries: {
+            m1: summary("m1", "B", "accuracy", "Accuracy", 0.8, "proportion"),
+            m2: summary("m2", "B", "accuracy", "Accuracy", 80, "percent"),
+            m3: summary("m3", "B", "accuracy", "Accuracy", 7, "points"),
+          },
           open: true,
           onOpenChange: () => {},
         }),

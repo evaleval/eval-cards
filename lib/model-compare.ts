@@ -10,8 +10,6 @@ import { formatReading } from "@/lib/headline-readings"
 import { normalizeDeveloperName } from "@/lib/known-developers"
 import {
   formatBoundedScaleScore,
-  normalizeMetricKey,
-  normalizeScaleKey,
   resolveMetricScale,
   type CanonicalMetricScale,
 } from "@/lib/metric-scales"
@@ -144,15 +142,6 @@ function humanizePlainUnit(unit: string): string {
   if (lower === "seconds" || lower === "second") return "s"
   if (lower === "milliseconds" || lower === "millisecond" || lower === "ms") return "ms"
   return trimmed.replace(/_/g, " ")
-}
-
-function canonicalCompareMetricKey(rawKey: string | null | undefined, fallbackLabel: string): string {
-  const norm = normalizeMetricKey(rawKey) || normalizeMetricKey(fallbackLabel) || "score"
-  if (norm === "acc") return "accuracy"
-  if (norm === "em") return "exact-match"
-  if (norm === "pass-1" || norm === "pass1" || norm === "pass-at-1") return "pass-at-1"
-  if (norm === "elo-rating" || norm === "arena-elo") return "elo"
-  return norm
 }
 
 /** A reading's row is its published identity: the evaluation's benchmark id
@@ -652,7 +641,8 @@ function buildScoreSummaryLabel(
 /**
  * Build structured side-by-side comparison rows, section groups, shared count,
  * and `Dive deeper` context rows for the selected models from their on-demand
- * `/api/model-summary` payloads (with graceful fallback to `model.top_scores`).
+ * `/api/model-summary` payloads. A model whose summary has not loaded has no
+ * cells: the /models cards carry no readings of their own.
  */
 export function buildModelComparisonData(
   models: readonly BenchmarkEvaluationCardData[],
@@ -775,55 +765,6 @@ export function buildModelComparisonData(
           rowMap.set(bucketKey, row)
         } else {
           for (const tag of rep.tags) row.tags.add(tag)
-        }
-        row.values[model.id] = cell
-      }
-    } else if (Array.isArray(model.top_scores) && model.top_scores.length > 0) {
-      // Backwards-compatible fallback when a caller supplies full card data without fetching summaries.
-      for (const entry of model.top_scores) {
-        if (!Number.isFinite(entry.score)) continue
-        const benchmarkKey = normalizeScaleKey(entry.benchmark) || "benchmark"
-        const benchmarkName = displayName(entry.benchmark)
-        const metricLabel = entry.metric || "Score"
-        const metricKey = canonicalCompareMetricKey(entry.metric, metricLabel)
-        const bucketKey = `${benchmarkKey}::${metricKey}`
-
-        coveredBenchmarkNames.add(benchmarkName)
-
-        const formattedResult = formatCompareScore({
-          score: entry.score,
-          benchmarkId: benchmarkKey,
-          metricId: metricKey,
-          metricName: metricLabel,
-          unit: entry.unit,
-        })
-        const cell: CompareCellValue = {
-          score: entry.score,
-          formatted: formattedResult.formatted,
-          scale: formattedResult.scale,
-          comparableScore: formattedResult.comparableScore,
-          comparableScaleKey: formattedResult.comparableScaleKey,
-          lowerIsBetter: formattedResult.scale?.lowerIsBetter ?? null,
-          sourceCount: 1,
-          benchmark: benchmarkName,
-          metric: metricLabel,
-          unit: cleanString(entry.unit) ?? null,
-        }
-        perModelCells.push(cell)
-
-        let row = rowMap.get(bucketKey)
-        if (!row) {
-          row = {
-            key: bucketKey,
-            benchmarkKey,
-            benchmark: benchmarkName,
-            metricKey,
-            metric: metricLabel,
-            tags: new Set<string>(),
-            values: {},
-            firstSeenOrder: seenCounter++,
-          }
-          rowMap.set(bucketKey, row)
         }
         row.values[model.id] = cell
       }
