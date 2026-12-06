@@ -136,6 +136,7 @@ export const LOGO_FILES: Readonly<Record<string, string>> = {
   huawei: "si-huawei.svg",
   "huawei-bayerlab": "si-huawei.svg",
   "huawei-noah-ustc": "si-huawei.svg",
+  "huawei noah & ustc": "si-huawei.svg",
 
   samsung: "si-samsung.svg",
   intel: "si-intel.svg",
@@ -280,6 +281,7 @@ export const LOGO_FILES: Readonly<Record<string, string>> = {
   thinkingmachines: "org-thinkingmachines.svg",
   "thinking-machines": "org-thinkingmachines.svg",
   "thinking machines": "org-thinkingmachines.svg",
+  "thinking machines lab": "org-thinkingmachines.svg",
 
   poolside: "org-poolside.svg",
 
@@ -320,6 +322,7 @@ export const LOGO_FILES: Readonly<Record<string, string>> = {
 
   eurollm: "org-eurollm.svg",
   "utter-project": "org-eurollm.svg",
+  "utter project": "org-eurollm.svg",
 
   llm360: "org-llm360.svg",
   ifm: "org-llm360.svg",

@@ -710,30 +710,21 @@ describe("v2 view-data perf optimizations (lite models, developer aliases, evalu
     ])
     expect(litePayload.models[0].benchmark_names).toBeUndefined()
 
-    // 2. Aggregated developers + old alias slug preservation
+    // 2. Developers as published: each headline entry once, under its own
+    // name, its page listing the models published under that name.
     const devs = await viewData.getDeveloperList()
-    expect(devs.map((d) => d.developer)).toEqual(["Meta", "Z.AI"])
-    expect(devs[0]).toMatchObject({
-      developer: "Meta",
-      route_id: "Meta",
-      model_count: 2,
-      evaluation_count: 8,
-      popular_evals: [{ benchmark: "MMLU", model_count: 2 }],
-    })
-    expect(devs[1]).toMatchObject({
-      developer: "Z.AI",
-      route_id: "Z.AI",
-      model_count: 14,
-      evaluation_count: 52,
-    })
-
-    // Both canonical `/developers/Meta` and legacy `/developers/meta-llama` resolve to BOTH Meta models
-    const byCanonical = await viewData.getDeveloperSummaryById("Meta")
-    const byLegacyAlias = await viewData.getDeveloperSummaryById("meta-llama")
-    expect(byCanonical?.developer).toBe("Meta")
-    expect(byCanonical?.models.map((m) => m.model_name).sort()).toEqual(["Llama 3.3", "Llama 4"])
-    expect(byLegacyAlias?.developer).toBe("Meta")
-    expect(byLegacyAlias?.models.map((m) => m.model_name).sort()).toEqual(["Llama 3.3", "Llama 4"])
+    expect(devs.map((d) => [d.developer, d.route_id, d.model_count])).toEqual([
+      ["Meta", "Meta", 1],
+      ["meta-llama", "meta-llama", 1],
+      ["Z.AI", "Z.AI", 10],
+      ["zai-org", "zai-org", 4],
+    ])
+    const meta = await viewData.getDeveloperSummaryById("Meta")
+    const metaLlama = await viewData.getDeveloperSummaryById("meta-llama")
+    expect(meta?.developer).toBe("Meta")
+    expect(meta?.models.map((m) => m.model_name)).toEqual(["Llama 4"])
+    expect(metaLlama?.developer).toBe("meta-llama")
+    expect(metaLlama?.models.map((m) => m.model_name)).toEqual(["Llama 3.3"])
 
     // 3. Lightweight metadata-only queries
     expect(await viewData.getModelMetadataById("meta%2Fllama-4")).toEqual({

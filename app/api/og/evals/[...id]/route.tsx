@@ -20,7 +20,7 @@ import {
   modelGroupKey,
   type ModelResultForBenchmark,
 } from "@/lib/eval-processing"
-import { isOfficialDeveloper, normalizeDeveloperName } from "@/lib/known-developers"
+import { isOfficialDeveloper } from "@/lib/known-developers"
 import { mergedSummaryToEvalSummary } from "@/lib/merged-adapter"
 import { stripDeveloperPrefix } from "@/lib/model-variant-parser"
 import { getEvalMetadataById } from "@/lib/view-data"
@@ -109,7 +109,7 @@ export async function GET(
         if (!key || seen.has(key)) continue
         seen.add(key)
         const rawDev = row.model_info?.developer
-        const developer = rawDev && rawDev !== "unknown" ? normalizeDeveloperName(rawDev) : null
+        const developer = rawDev && rawDev !== "unknown" ? rawDev.trim() || null : null
         const formatted = format(row.score)
         if (!scaleHint && formatted.scaleHint) scaleHint = formatted.scaleHint
         leaders.push({

@@ -2154,21 +2154,24 @@ describe("developer addresses", () => {
     })
   })
 
-  it("opens nothing for an address the snapshot does not list, whatever the frontend's name table says", async () => {
+  it("opens nothing for an address the snapshot does not list", async () => {
     await withSnapshot({}, async (dataBackend, snapshotDir) => {
       await writeDevelopers(snapshotDir, { Meta: ["meta-llama"] })
-      // `facebook` maps to Meta in KNOWN_DEVELOPER_NAMES but is no alias here.
       expect(await opened(dataBackend, "facebook")).toBeNull()
+      expect(await opened(dataBackend, "meta")).toBeNull()
       expect(await opened(dataBackend, "bfl")).toBeNull()
     })
   })
 
-  it("resolves addresses as before on a snapshot that predates aliases", async () => {
+  it("opens only route ids on a snapshot that predates aliases", async () => {
     await withSnapshot({}, async (dataBackend, snapshotDir) => {
       await writeDevelopers(snapshotDir, null)
       expect(await opened(dataBackend, "OpenAI")).toEqual({ developer: "OpenAI", models: ["GPT 5"] })
-      expect(await opened(dataBackend, "meta-llama")).toEqual({ developer: "Meta", models: ["Llama 4"] })
-      expect(await opened(dataBackend, "facebook")).toEqual({ developer: "Meta", models: ["Llama 4"] })
+      expect(await opened(dataBackend, "Black%20Forest%20Labs")).toEqual({
+        developer: "Black Forest Labs",
+        models: ["FLUX.1"],
+      })
+      expect(await opened(dataBackend, "meta-llama")).toBeNull()
       expect(await opened(dataBackend, "bfl")).toBeNull()
     })
   })

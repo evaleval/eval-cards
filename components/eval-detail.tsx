@@ -18,7 +18,6 @@ import {
   ALL_DEVELOPERS_PARAM,
   allDevelopersFromUrl,
   isOfficialDeveloper,
-  normalizeDeveloperName,
 } from "@/lib/known-developers"
 import { resolveOrgLogoSrc } from "@/lib/evaluator-logo"
 import { stripDeveloperPrefix } from "@/lib/model-variant-parser"
@@ -177,11 +176,6 @@ function resolveEvalSourceLogoSrc(
     if (!cleaned) return null
     const direct = resolveOrgLogoSrc(cleaned, orgMeta)
     if (direct) return direct
-    const norm = normalizeDeveloperName(cleaned)
-    if (norm && norm !== cleaned) {
-      const fromNorm = resolveOrgLogoSrc(norm, orgMeta)
-      if (fromNorm) return fromNorm
-    }
     const alias = EVAL_SOURCE_LOGO_ALIASES[cleaned.toLowerCase().replace(/\s+/g, " ")]
     if (alias) return resolveOrgLogoSrc(alias, orgMeta)
     return null

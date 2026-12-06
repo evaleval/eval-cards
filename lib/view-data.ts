@@ -6,7 +6,6 @@ import { listValue } from "@duckdb/node-api"
 import { getConnection, serialized } from "@/lib/duckdb"
 import { fetchCollectionContext, fetchCollections, fetchHeadline, fetchOrganizations } from "@/lib/sidecars"
 import { groupEvalsByEvaluator, type EvaluatorGroup } from "@/lib/evaluators"
-import { normalizeDeveloperName } from "@/lib/known-developers"
 import { cleanModelDisplayName, inferMissingDeveloper } from "@/lib/model-display-name"
 import { resolveOpenModelParamsBillions } from "@/lib/model-params"
 import { isMergedEvalId } from "@/lib/utils"
@@ -2633,151 +2632,9 @@ export async function getEvalRowReproducibility(
   }
 }
 
-export interface AggregatedDeveloperGroup {
-  entry: DeveloperListEntry
-  rawNames: string[]
-  rawRouteIds: string[]
-  /** The members' `aliases`; undefined on a snapshot that predates the field. */
-  aliases?: string[]
-}
-
-/**
- * Normalize and aggregate duplicate developer entries (e.g. `Meta` +
- * `meta-llama`, `Z.AI` + `zai-org` + `zhipu-ai`) under their canonical
- * `normalizeDeveloperName()` identity while retaining all raw names & route
- * slugs so existing `/developers/<old-slug>` URLs continue to resolve.
- */
-export function aggregateDeveloperEntries(
-  rawEntries: readonly DeveloperListEntry[],
-): AggregatedDeveloperGroup[] {
-  type Bucket = {
-    canonical: string
-    preferredRouteId: string | null
-    rawNames: Set<string>
-    rawRouteIds: Set<string>
-    aliases?: Set<string>
-    modelCount: number
-    maxBenchmarkCount: number
-    evaluationCount: number
-    popularByBenchmark: Map<string, number>
-    maxPopularLen: number
-  }
-
-  const buckets = new Map<string, Bucket>()
-
-  for (const item of rawEntries) {
-    const rawDev = (item.developer ?? "").trim()
-    if (!rawDev) continue
-    const canonical = normalizeDeveloperName(rawDev)
-    const key = canonical.toLowerCase()
-    let bucket = buckets.get(key)
-    if (!bucket) {
-      bucket = {
-        canonical,
-        preferredRouteId: null,
-        rawNames: new Set(),
-        rawRouteIds: new Set(),
-        modelCount: 0,
-        maxBenchmarkCount: 0,
-        evaluationCount: 0,
-        popularByBenchmark: new Map(),
-        maxPopularLen: 5,
-      }
-      buckets.set(key, bucket)
-    }
-
-    // Prefer exact canonical casing if a later entry matches it.
-    if (rawDev === canonical && bucket.preferredRouteId == null) {
-      bucket.canonical = canonical
-      bucket.preferredRouteId = item.route_id
-    }
-
-    bucket.rawNames.add(rawDev)
-    if (item.route_id) {
-      bucket.rawRouteIds.add(item.route_id)
-      bucket.rawRouteIds.add(decodeLoose(item.route_id))
-    }
-    if (Array.isArray(item.aliases)) {
-      bucket.aliases ??= new Set()
-      for (const alias of item.aliases) bucket.aliases.add(alias)
-    }
-    bucket.modelCount += asNumber(item.model_count)
-    bucket.maxBenchmarkCount = Math.max(bucket.maxBenchmarkCount, asNumber(item.benchmark_count))
-    bucket.evaluationCount += asNumber(item.evaluation_count)
-    const popular = Array.isArray(item.popular_evals) ? item.popular_evals : []
-    if (popular.length > bucket.maxPopularLen) bucket.maxPopularLen = popular.length
-    for (const ev of popular) {
-      if (!ev?.benchmark) continue
-      bucket.popularByBenchmark.set(
-        ev.benchmark,
-        (bucket.popularByBenchmark.get(ev.benchmark) ?? 0) + asNumber(ev.model_count),
-      )
-    }
-  }
-
-  const groups: AggregatedDeveloperGroup[] = []
-  for (const bucket of buckets.values()) {
-    const routeId = bucket.preferredRouteId ?? encodeURIComponent(bucket.canonical)
-    bucket.rawRouteIds.add(routeId)
-    bucket.rawRouteIds.add(bucket.canonical)
-    const popularEvals = [...bucket.popularByBenchmark.entries()]
-      .map(([benchmark, model_count]) => ({ benchmark, model_count }))
-      .sort((a, b) => b.model_count - a.model_count || a.benchmark.localeCompare(b.benchmark))
-      .slice(0, bucket.maxPopularLen)
-    groups.push({
-      entry: {
-        developer: bucket.canonical,
-        route_id: routeId,
-        model_count: bucket.modelCount,
-        benchmark_count: Math.max(bucket.maxBenchmarkCount, bucket.popularByBenchmark.size),
-        evaluation_count: bucket.evaluationCount,
-        popular_evals: popularEvals,
-      },
-      rawNames: [...bucket.rawNames],
-      rawRouteIds: [...bucket.rawRouteIds],
-      aliases: bucket.aliases && [...bucket.aliases],
-    })
-  }
-
-  return groups.sort((a, b) => a.entry.developer.localeCompare(b.entry.developer))
-}
-
-// A merged group's benchmark count is the distinct benchmarks across its
-// members' models, counted as the backend counts one developer's
-// (`headline.developers`); the members' own counts cannot be combined.
-// Built once per process: the groups only change when the snapshot does.
-let developerGroupsCache: Promise<AggregatedDeveloperGroup[]> | undefined
-function aggregateDeveloperGroups(): Promise<AggregatedDeveloperGroup[]> {
-  if (!developerGroupsCache) {
-    const pending = loadDeveloperGroups()
-    developerGroupsCache = pending
-    // Don't pin a transient failure for the process lifetime.
-    pending.catch(() => {
-      if (developerGroupsCache === pending) developerGroupsCache = undefined
-    })
-  }
-  return developerGroupsCache
-}
-
-async function loadDeveloperGroups(): Promise<AggregatedDeveloperGroup[]> {
-  const headline = await fetchHeadline()
-  const groups = aggregateDeveloperEntries(headline.developers ?? [])
-  const pairs = groups.flatMap((g, i) => (g.rawNames.length > 1 ? g.rawNames.map((name) => [i, name]) : []))
-  if (pairs.length === 0) return groups
-  const rows = await readRows<Row>(
-    `SELECT m.g, COUNT(DISTINCT b.benchmark_id) AS n
-     FROM (VALUES ${pairs.map(() => "(?::INTEGER, ?::VARCHAR)").join(", ")}) AS m(g, developer)
-     JOIN models_view v ON v.developer = m.developer,
-     UNNEST(v.benchmark_names) AS b(benchmark_id)
-     GROUP BY m.g`,
-    pairs.flat(),
-  )
-  for (const row of rows) groups[asNumber(row.g)].entry.benchmark_count = asNumber(row.n)
-  return groups
-}
-
 export async function getDeveloperList(): Promise<DeveloperListEntry[]> {
-  return (await aggregateDeveloperGroups()).map((g) => g.entry)
+  const headline = await fetchHeadline()
+  return [...(headline.developers ?? [])].sort((a, b) => a.developer.localeCompare(b.developer))
 }
 
 function decodeLoose(value: string): string {
@@ -2788,55 +2645,30 @@ function decodeLoose(value: string): string {
   }
 }
 
-function findDeveloperGroupByName(
-  groups: readonly AggregatedDeveloperGroup[],
-  target: string,
-): AggregatedDeveloperGroup | undefined {
-  const targetLower = target.trim().toLowerCase()
-  const targetNormalizedLower = normalizeDeveloperName(target).toLowerCase()
-  return groups.find(
-    (g) =>
-      g.entry.developer.toLowerCase() === targetLower ||
-      g.rawNames.some((n) => n.toLowerCase() === targetLower) ||
-      g.entry.developer.toLowerCase() === targetNormalizedLower,
-  )
-}
-
 export async function getDeveloperSummaryById(routeId: string) {
-  const groups = await aggregateDeveloperGroups()
+  const developers = await getDeveloperList()
   // `route_id` is stored pre-percent-encoded for names with spaces/parens
   // (e.g. "Mistral AI" -> "Mistral%20AI"), but the incoming routeId arrives
-  // already decoded (routeIdFromSegments only round-trips %2F). Match both
-  // canonical route_ids and every merged member's route_id. An address no
+  // already decoded (routeIdFromSegments only round-trips %2F). An address no
   // route_id matches is an old developer value: the snapshot lists those as
-  // `aliases`. A snapshot that predates the field falls back to matching
-  // developer names.
+  // the developer's `aliases`.
   const target = decodeLoose(routeId)
-
-  const group =
-    groups.find((g) => g.entry.route_id === routeId) ??
-    groups.find((g) => decodeLoose(g.entry.route_id) === target) ??
-    groups.find((g) => g.rawRouteIds.includes(routeId) || g.rawRouteIds.includes(target)) ??
-    (groups.some((g) => g.aliases)
-      ? groups.find((g) => g.aliases?.includes(target))
-      : findDeveloperGroupByName(groups, target))
-  if (!group) return null
-
-  const names = [
-    ...new Set([group.entry.developer, ...group.rawNames].map((n) => n.trim().toLowerCase())),
-  ].filter((n) => n.length > 0)
-  const placeholders = names.map(() => "?").join(", ")
+  const developer =
+    developers.find((entry) => entry.route_id === routeId) ??
+    developers.find((entry) => decodeLoose(entry.route_id) === target) ??
+    developers.find((entry) => entry.aliases?.includes(target))
+  if (!developer) return null
 
   const modelRows = await readRows<Row>(
     `SELECT ${MODEL_CARD_COLUMNS}
      FROM models_view
-     WHERE lower(trim(developer)) IN (${placeholders})
+     WHERE developer = ?
      ORDER BY benchmarks_count DESC NULLS LAST, evaluations_count DESC NULLS LAST, model_name ASC`,
-    names
+    [developer.developer]
   )
 
   return {
-    ...group.entry,
+    ...developer,
     models: modelRows.map(finalizeModelCard),
   }
 }

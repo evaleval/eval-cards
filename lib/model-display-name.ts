@@ -16,8 +16,6 @@
  *  - Strips leading `"unknown/"` placeholder org prefixes.
  */
 
-import { normalizeDeveloperName } from "@/lib/known-developers"
-
 const VENDOR_COLON_PREFIX_RE = /^([A-Za-z0-9._\- ]{2,28}):\s+(\S.+)$/
 
 const PRICING_TAG_RE = /\s+\((?:free|\$+|\d+%\s*off)\)$/i
@@ -42,8 +40,7 @@ export function cleanModelDisplayName(
     const rest = colonMatch[2].trim()
     const matchesDeveloper =
       Boolean(developer) &&
-      normalizeDeveloperName(prefix).toLowerCase() ===
-        normalizeDeveloperName(developer).toLowerCase()
+      prefix.toLowerCase() === developer!.trim().toLowerCase()
     // Strip vendor colon prefix unless the left side is a versioned model name
     // (e.g. "DeepSeek-R1: 14B", "Qwen3: 32B") or the right side is a bare size.
     if (

@@ -8,7 +8,6 @@ import { fetchGlanceCached } from "@/components/glance"
 import { LabLogo } from "@/components/lab-logo"
 import { areaColor, type AreaId } from "@/lib/benchmark-areas"
 import type { BenchmarkField } from "@/lib/glance"
-import { normalizeDeveloperName } from "@/lib/known-developers"
 import { stripDeveloperPrefix } from "@/lib/model-variant-parser"
 import { routeIdToPath } from "@/lib/utils"
 import type { FieldPoint } from "@/lib/view-data"
@@ -102,7 +101,7 @@ export function selectTopPeersForBarCard(
   // Pass 1: top model per distinct normalized developer
   for (const p of candidates) {
     if (picked.length >= maxPeers) break
-    const devNorm = (normalizeDeveloperName(p.developer) || p.developer?.trim() || "").toLowerCase()
+    const devNorm = (p.developer?.trim() || "").toLowerCase()
     if (devNorm && usedDevelopers.has(devNorm)) continue
     picked.push(p)
     pickedKeys.add(p.key)
@@ -184,7 +183,7 @@ function ComparisonBarCard({
 
   const field = item.initialField ?? fetchedField
   const areaHex = areaColor(item.area)
-  const canonicalFocalDev = normalizeDeveloperName(focalDeveloper) || focalDeveloper || null
+  const canonicalFocalDev = focalDeveloper?.trim() || null
   const focalShortName = compactShortModelName(focalModelName, canonicalFocalDev)
 
   const { bars, isProportion, hasPeers } = useMemo(() => {
@@ -220,7 +219,7 @@ function ComparisonBarCard({
     }
 
     for (const p of peers) {
-      const peerDev = normalizeDeveloperName(p.developer) || p.developer || null
+      const peerDev = p.developer?.trim() || null
       list.push({
         key: `peer::${p.key}`,
         modelName: p.model,

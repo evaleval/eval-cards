@@ -2,11 +2,7 @@
 // ("OpenAI: GPT-4 Turbo" becomes "GPT-4 Turbo"). Display only: no caller
 // decides a model's identity from a name.
 
-import {
-  KNOWN_DEVELOPER_NAMES,
-  OFFICIAL_DEVELOPER_NAMES,
-  normalizeDeveloperName,
-} from "@/lib/known-developers"
+import { OFFICIAL_DEVELOPER_NAMES } from "@/lib/known-developers"
 
 function normOrgSpace(value: string): string {
   return value.trim().toLowerCase().replace(/[\s._-]+/g, " ").trim()
@@ -23,10 +19,6 @@ const KNOWN_ORG_PREFIX_KEYS: ReadonlySet<string> = (() => {
     const compact = normOrgCompact(raw)
     if (spaced) keys.add(spaced)
     if (compact) keys.add(compact)
-  }
-  for (const [alias, canonical] of Object.entries(KNOWN_DEVELOPER_NAMES)) {
-    add(alias)
-    add(canonical)
   }
   for (const official of OFFICIAL_DEVELOPER_NAMES) {
     add(official)
@@ -66,8 +58,8 @@ const KNOWN_ORG_PREFIX_KEYS: ReadonlySet<string> = (() => {
 /**
  * Strip a baked upstream `"<Developer>: <Model>"` prefix (e.g. from OpenRouter /
  * models.dev / HF strings like `"inclusionAI: Ling 3.2 Air"`, `"OpenAI: GPT-4 Turbo"`,
- * `"Z Ai: GLM-5v"`) whenever `<prefix>` matches the raw `developer`, its canonical
- * `normalizeDeveloperName(developer)`, or any known developer/org alias.
+ * `"Z Ai: GLM-5v"`) whenever `<prefix>` matches the published `developer` or a
+ * known lab's name.
  *
  * Non-org colons (e.g. `"DeepSeek-R1: 14B"`, `"Qwen3: 32B"`) are left untouched.
  */
@@ -94,15 +86,11 @@ export function stripDeveloperPrefix(
   if (developer && typeof developer === "string") {
     const rawDev = developer.trim()
     if (rawDev && rawDev.toLowerCase() !== "unknown") {
-      const devNorm = normalizeDeveloperName(rawDev)
-      for (const candidate of [rawDev, devNorm]) {
-        if (!candidate) continue
-        if (
-          normOrgSpace(candidate) === prefixSpace ||
-          (prefixCompact.length >= 2 && normOrgCompact(candidate) === prefixCompact)
-        ) {
-          return remainder
-        }
+      if (
+        normOrgSpace(rawDev) === prefixSpace ||
+        (prefixCompact.length >= 2 && normOrgCompact(rawDev) === prefixCompact)
+      ) {
+        return remainder
       }
     }
   }

@@ -7,7 +7,6 @@ import type {
 } from "@/lib/benchmark-schema"
 import { displayName, nameTokens } from "@/lib/benchmark-names"
 import { formatReading } from "@/lib/headline-readings"
-import { normalizeDeveloperName } from "@/lib/known-developers"
 import {
   formatBoundedScaleScore,
   resolveMetricScale,
@@ -810,7 +809,7 @@ export function buildModelComparisonData(
 
     contextByModelId[model.id] = {
       modelId: model.id,
-      developer: normalizeDeveloperName(model.developer) || model.developer?.trim() || "Unknown developer",
+      developer: model.developer?.trim() || "Unknown developer",
       paramsLabel: formatCompareParams(model, summary),
       benchmarksCount: resolvedBenchmarksCount,
       evaluationsCount: resolvedEvaluationsCount,

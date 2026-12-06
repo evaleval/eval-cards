@@ -7,7 +7,6 @@ import { ChevronDown, ChevronUp, ChevronsUpDown } from "lucide-react"
 import { LabLogo } from "@/components/lab-logo"
 import type { BenchmarkEvaluationCardData } from "@/components/benchmark-evaluation-card"
 import { AREAS, areaColor, areaOf, type AreaId } from "@/lib/benchmark-areas"
-import { normalizeDeveloperName } from "@/lib/known-developers"
 import { modelOpenness } from "@/lib/model-openness"
 import { stripDeveloperPrefix } from "@/lib/model-variant-parser"
 import { cn, routeIdToPath } from "@/lib/utils"
@@ -195,7 +194,7 @@ export function ModelTable<TSort extends ModelTableExtendedSortCol = ModelTableS
               const areas = areaBreakdown(row.tag_stats)
               const benchmarksCount = row.benchmarks_count ?? 0
               const evaluationsCount = row.evaluations_count ?? 0
-              const developerName = normalizeDeveloperName(row.developer) || row.developer?.trim() || "Unknown"
+              const developerName = row.developer?.trim() || "Unknown"
               const coverageTitle =
                 areas.length > 0
                   ? `${benchmarksCount.toLocaleString()} benchmarks · ${areas.map((a) => `${a.label}: ${a.count}`).join(", ")}`

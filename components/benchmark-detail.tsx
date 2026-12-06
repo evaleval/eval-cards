@@ -10,7 +10,6 @@ import { useOrgMetadata } from "@/components/org-metadata-provider"
 import { areaColor, areaOf } from "@/lib/benchmark-areas"
 import { resolveOrgLogoSrc } from "@/lib/evaluator-logo"
 import type { OrgMetaMap } from "@/lib/evaluators"
-import { normalizeDeveloperName } from "@/lib/known-developers"
 import { labLogoSrc } from "@/lib/lab-logos"
 import { stripDeveloperPrefix } from "@/lib/model-variant-parser"
 import { fetchModelGlanceCached, InlineField, ModelGlanceBand } from "@/components/glance"
@@ -201,10 +200,9 @@ function resolveOfficialLinkLogo(
   url: URL,
 ): { logoSrc: string | null; logoAlt?: string } {
   const rawDev = developer?.trim()
-  const normDev = normalizeDeveloperName(rawDev)
-  const devLogo = labLogoSrc(rawDev) ?? labLogoSrc(normDev)
+  const devLogo = labLogoSrc(rawDev)
   if (devLogo) {
-    return { logoSrc: devLogo, logoAlt: normDev || rawDev || undefined }
+    return { logoSrc: devLogo, logoAlt: rawDev || undefined }
   }
 
   const host = url.hostname.toLowerCase()
@@ -251,11 +249,6 @@ export function resolveSourceChipLogoSrc(
     if (!cleaned) return null
     const direct = resolveOrgLogoSrc(cleaned, orgMeta)
     if (direct) return direct
-    const normalized = normalizeDeveloperName(cleaned)
-    if (normalized && normalized !== cleaned) {
-      const fromNorm = resolveOrgLogoSrc(normalized, orgMeta)
-      if (fromNorm) return fromNorm
-    }
     const aliasOrg = SOURCE_CHIP_ALIAS_TO_ORG[cleaned.toLowerCase().replace(/\s+/g, " ")]
     if (aliasOrg) {
       return resolveOrgLogoSrc(aliasOrg, orgMeta)
@@ -3038,9 +3031,7 @@ export function BenchmarkDetail({
   const { mode } = useAudienceMode()
   const orgMeta = useOrgMetadata()
   const isResearchView = mode === "research"
-  const canonicalDeveloper =
-    normalizeDeveloperName(summary.model_info.developer) ||
-    getOrganizationDisplayName(summary.model_info.developer)
+  const canonicalDeveloper = summary.model_info.developer?.trim() || "Unknown Organization"
   const displayModelName = getModelDisplayName(
     summary.model_info.name,
     summary.model_info.developer,
