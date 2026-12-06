@@ -274,6 +274,11 @@ async function buildTradeoffMeta(): Promise<TradeoffMetaPayload> {
               WHEN 'third_party' THEN 3 WHEN 'collaborative' THEN 2 WHEN 'first_party' THEN 1 ELSE 0
             END`
 
+  // A cell exists wherever the model has a headline reading on the
+  // benchmark; its score comes only from the lead metric, so a model tested
+  // on another metric shows as tested without a comparable score.
+  const leadScoreExpr = `CASE WHEN ${metricMatchCol} = lm.metric OR r.metric_id = lm.metric
+              THEN ${comparableScoreExpr} END`
   const matrixObsRows =
     matrixBenchIds.length > 0
       ? await queryRows(`
@@ -288,11 +293,11 @@ async function buildTradeoffMeta(): Promise<TradeoffMetaPayload> {
           SELECT
             r.benchmark_id,
             COALESCE(r.model_route_id, r.model_key) AS model_id,
-            MAX(${comparableScoreExpr}) AS score,
+            MAX(${leadScoreExpr}) AS score,
             arg_max(
               COALESCE(r.source_metadata.evaluator_relationship, ''),
-              [${comparableScoreExpr}, ${relationshipRankExpr}]
-            ) FILTER (WHERE ${comparableScoreExpr} IS NOT NULL) AS score_relationship,
+              [${leadScoreExpr}, ${relationshipRankExpr}]
+            ) FILTER (WHERE ${leadScoreExpr} IS NOT NULL) AS score_relationship,
             BOOL_OR(r.source_metadata.evaluator_relationship = 'third_party') AS has_third_party,
             BOOL_OR(r.source_metadata.evaluator_relationship = 'first_party') AS has_first_party,
             BOOL_OR(r.source_metadata.evaluator_relationship = 'collaborative') AS has_collab,
@@ -300,7 +305,6 @@ async function buildTradeoffMeta(): Promise<TradeoffMetaPayload> {
           FROM eval_results_view r
           JOIN lead_metrics lm
             ON lm.benchmark_id = r.benchmark_id
-           AND (${metricMatchCol} = lm.metric OR r.metric_id = lm.metric)
           WHERE NOT COALESCE(r.is_slice, FALSE)
             AND r.score IS NOT NULL
             ${headlineClause}
