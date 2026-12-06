@@ -125,6 +125,12 @@ describe("normalizeSuiteDisplayName & stripSuitePrefix", () => {
     expect(normalizeSuiteDisplayName("robo bench")).toBe("Robo Bench")
   })
 
+  it("keeps a name the benchmark index already styled", () => {
+    expect(normalizeSuiteDisplayName("OpenAI MRCR v2 8 Needle @ 1M")).toBe("OpenAI MRCR v2 8 Needle @ 1M")
+    expect(normalizeSuiteDisplayName("FactQA HE")).toBe("FactQA HE")
+    expect(normalizeSuiteDisplayName("Zerobench")).toBe("ZEROBench")
+  })
+
   it("strips suite prefixes cleanly from subtask labels", () => {
     expect(stripSuitePrefix("fabv2 1 Earnings Analysis", "FAB v2.1")).toBe("Earnings Analysis")
     expect(stripSuitePrefix("fabv2-1 Overall", "FAB v2.1")).toBe("Overall")

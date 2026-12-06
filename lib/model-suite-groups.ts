@@ -436,6 +436,13 @@ export function normalizeSuiteDisplayName(raw: string): string {
     }
   }
 
+  // A name with a capital past a word's first letter is already styled (by
+  // its source or by the benchmark index's styler, which reads the corpus);
+  // styling it again without that corpus turns "MRCR v2 8 Needle" into
+  // "v2.8" and "FactQA HE" into "He". Slugs and machine Title Case
+  // ("Zerobench") are still styled.
+  if (trimmed.split(" ").some((word) => /[A-Z]/.test(word.slice(1)))) return trimmed
+
   // Handle versioned acronyms like "fabv2 1" -> "FAB v2.1", "emb v1 1" -> "EMB v1.1"
   const compactVersionMatch = trimmed.match(/^([a-z]{2,6})\s*v(\d+)[\s._-]+(\d+)$/i)
   if (compactVersionMatch) {
