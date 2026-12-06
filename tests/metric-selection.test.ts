@@ -1539,7 +1539,7 @@ describe("Per-Source Benchmark View (EvalDetail) — Option 2A post-Hero Quick-C
     expect(text).not.toContain("Qwen3-30B-A3B-Instruct-2507")
   })
 
-  it("adds no model label when every pooled reading is the row's own model", async () => {
+  it("adds no model label when every pooled reading is the row's own model, and tells the readings apart by evaluation id", async () => {
     const text = await expandedText(
       pooledSummary("openai/gpt-4.1-nano", [
         {
@@ -1562,10 +1562,17 @@ describe("Per-Source Benchmark View (EvalDetail) — Option 2A post-Hero Quick-C
     )
     expect(text).toContain("Median across 2 reports")
     expect(text).not.toContain("GPT-4.1 nano")
-    expect(text).not.toContain("gpt-4-1-nano")
     expect(text).not.toContain("Served by")
-    // Cutting the evaluation id gave the namespace (`openai`) as the label.
-    expect(text).not.toContain("openai")
+    // No run time is published, so each reading shows its whole evaluation id.
+    // Cutting the id gave the namespace (`openai`) as the label.
+    const ids = [
+      "artificial-analysis-llms/openai/gpt-4-1-nano/1775918921",
+      "artificial-analysis-llms/openai/gpt-4-1-nano/1793789349",
+    ]
+    for (const id of ids) expect(text).toContain(id)
+    const rest = ids.reduce((t, id) => t.split(id).join(""), text)
+    expect(rest).not.toContain("gpt-4-1-nano")
+    expect(rest).not.toContain("openai")
   })
 
   it("names the readings when one of them states where it was served", async () => {
