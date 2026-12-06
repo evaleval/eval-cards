@@ -647,8 +647,18 @@ describe("lib/model-compare — one row per published benchmark and metric", () 
       ids.map((id) => cards[id]),
       summaries,
     )
-  const rowFor = (result: ReturnType<typeof compare>, benchmarkId: string, metricId: string) => {
-    const rows = result.rows.filter((r) => r.benchmarkKey === benchmarkId && r.metricKey === metricId)
+  // The expected number for a model, benchmark id and metric id is the
+  // one eval_results_view publishes (the fixture's `published`).
+  const publishedScore = (id: string, benchmarkId: string, metricId: string) => {
+    const scores = fixture.published
+      .filter((p) => p.model_route_id === id && p.benchmark_id === benchmarkId && p.metric_id === metricId)
+      .map((p) => p.score)
+    expect(scores).toHaveLength(1)
+    return scores[0]
+  }
+  // Rows are found the way a reader finds them: by the label shown.
+  const rowLabelled = (result: ReturnType<typeof compare>, match: (benchmark: string) => boolean, metric: string) => {
+    const rows = result.rows.filter((r) => match(r.benchmark) && r.metric === metric)
     expect(rows).toHaveLength(1)
     return rows[0]
   }
@@ -668,31 +678,26 @@ describe("lib/model-compare — one row per published benchmark and metric", () 
     expect(new Set(result.rows.map((r) => JSON.stringify([r.benchmarkKey, r.metricKey])))).toEqual(publishedPairs)
   })
 
-  it("keeps MBPP and MBPP+ on separate rows", () => {
+  it("shows MBPP+'s own score under MBPP+, and MBPP's under MBPP", () => {
     for (const result of [compare(llama70), compare(llama70, llama8, qwen)]) {
-      const mbpp = rowFor(result, "mbpp", "accuracy")
-      expect([mbpp.benchmark, mbpp.metric]).toEqual(["MBPP", "Accuracy"])
-      expect(mbpp.values[llama70].score).toBe(0.8587548638132296)
-      const plus = rowFor(result, "mbpp-plus", "accuracy")
-      expect([plus.benchmark, plus.metric]).toEqual(["MBPP+", "Accuracy"])
-      expect(plus.values[llama70].score).toBe(0.876)
+      const plus = rowLabelled(result, (b) => b === "MBPP+", "Accuracy")
+      expect(plus.values[llama70].score).toBe(publishedScore(llama70, "mbpp-plus", "accuracy"))
+      expect([plus.benchmarkKey, plus.metricKey]).toEqual(["mbpp-plus", "accuracy"])
+      const mbpp = rowLabelled(result, (b) => b === "MBPP", "Accuracy")
+      expect(mbpp.values[llama70].score).toBe(publishedScore(llama70, "mbpp", "accuracy"))
+      expect([mbpp.benchmarkKey, mbpp.metricKey]).toEqual(["mbpp", "accuracy"])
     }
   })
 
-  it("keeps LongBench 2WikiMQA and MuSiQue on separate rows", () => {
-    for (const result of [compare(llama8), compare(qwen), compare(llama8, qwen)]) {
-      const wikiRow = rowFor(result, wiki, "score")
-      expect(wikiRow.benchmark).toContain("2WikiMQA")
-      const musiqueRow = rowFor(result, musique, "score")
-      expect(musiqueRow.benchmark).toContain("MuSiQue")
-      if (wikiRow.values[llama8]) {
-        expect(wikiRow.values[llama8].score).toBe(69.5)
-        expect(musiqueRow.values[llama8].score).toBe(33.5)
-      }
-      if (wikiRow.values[qwen]) {
-        expect(wikiRow.values[qwen].score).toBe(58)
-        expect(musiqueRow.values[qwen].score).toBe(33.5)
-      }
+  it("shows each LongBench subset's own score under its own name", () => {
+    const subset = (name: string) => (b: string) => b.includes(name) && /substring exact match/i.test(b)
+    for (const ids of [[llama8, qwen], [llama8], [qwen]]) {
+      const result = compare(...ids)
+      const wikiRow = rowLabelled(result, subset("2WikiMQA"), "Score")
+      for (const id of ids) expect(wikiRow.values[id].score).toBe(publishedScore(id, wiki, "score"))
+      const musiqueRow = rowLabelled(result, subset("MuSiQue"), "Score")
+      for (const id of ids) expect(musiqueRow.values[id].score).toBe(publishedScore(id, musique, "score"))
+      expect([wikiRow.benchmarkKey, musiqueRow.benchmarkKey]).toEqual([wiki, musique])
     }
   })
 })
