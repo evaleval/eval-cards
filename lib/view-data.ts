@@ -1297,7 +1297,8 @@ async function fetchJudgeDisplayNames(rows: Row[]): Promise<Record<string, strin
        LEFT JOIN models_view m
          ON lower(m.model_key) = lower(judges.judge)
          OR list_contains(list_transform(m.raw_model_ids, x -> lower(x)), lower(judges.judge))
-       GROUP BY 1`,
+       GROUP BY 1
+       ORDER BY 1`,
       ids,
       { contextLabel: `judge_names=${ids.length}` }
     )
@@ -1339,10 +1340,10 @@ async function getModelEvaluationRows(modelKey: string): Promise<Row[]> {
   return readRows<Row>(
     caps.leadMetric
       ? `${cells}
-     ORDER BY r.percentile DESC NULLS LAST`
+     ORDER BY r.percentile DESC NULLS LAST, r.rowid`
       : `SELECT cells.*, ${LEGACY_LEAD_METRIC_EXPRESSION} AS is_lead_metric
      FROM (${cells}) cells
-     ORDER BY cells.percentile DESC NULLS LAST`,
+     ORDER BY cells.percentile DESC NULLS LAST, cells.evaluation_id, cells.metric_id`,
     [modelKey],
     { contextLabel: `model_key=${modelKey}` }
   )
@@ -1928,7 +1929,7 @@ export async function getEvalSummaryById(evalId: string): Promise<BenchmarkEvalS
      WHERE r.evaluation_id = ?
        AND r.metric_id = (SELECT primary_metric_id FROM evals_view WHERE evaluation_id = ?)
        AND r.score IS NOT NULL
-     ORDER BY r.position ASC NULLS LAST`,
+     ORDER BY r.position ASC NULLS LAST, r.rowid`,
     [evalId, evalId],
     { contextLabel: `eval_id=${evalId} primary_metric` }
   )
@@ -1940,7 +1941,7 @@ export async function getEvalSummaryById(evalId: string): Promise<BenchmarkEvalS
        LEFT JOIN evals_view e ON r.evaluation_id = e.evaluation_id
        WHERE r.evaluation_id = ?
          AND r.score IS NOT NULL
-       ORDER BY r.position ASC NULLS LAST`,
+       ORDER BY r.position ASC NULLS LAST, r.rowid`,
       [evalId],
       { contextLabel: `eval_id=${evalId} fallback` }
     )
@@ -1989,7 +1990,7 @@ export async function getEvalSummaryById(evalId: string): Promise<BenchmarkEvalS
        LEFT JOIN evals_view e ON r.evaluation_id = e.evaluation_id
        WHERE r.evaluation_id = ?
          AND r.score IS NOT NULL
-       ORDER BY r.position ASC NULLS LAST`,
+       ORDER BY r.position ASC NULLS LAST, r.rowid`,
       [evalId],
       { contextLabel: `eval_id=${evalId} all_metrics` }
     )
@@ -2469,7 +2470,8 @@ export async function getMergedBenchmarkSummary(
          AND r.score IS NOT NULL${headlinePredicate(caps, "         ")}
        ORDER BY r.score_canonical ${direction} NULLS LAST,
                 r.score ${direction} NULLS LAST,
-                r.model_key ASC`,
+                r.model_key ASC,
+                r.rowid`,
       [targetBenchmarkId, selectedMetricId],
       { contextLabel: `merged_results=${row.benchmark_id} metric=${selectedMetricId}` }
     )
@@ -3641,7 +3643,8 @@ export async function getModelStandings(): Promise<Map<string, ModelStanding[]>>
          SELECT benchmark_id, model_key, s, first_party, third_party,
                 rank() OVER (PARTITION BY benchmark_id ORDER BY s DESC) AS rank,
                 COUNT(*) OVER (PARTITION BY benchmark_id) AS total
-         FROM per_model`,
+         FROM per_model
+         ORDER BY benchmark_id, s DESC, model_key`,
         [],
         { contextLabel: "model_standings" },
       )
@@ -3697,7 +3700,7 @@ async function readBenchmarkFields(scope?: { benchmarkId: string; metricId: stri
      )
      SELECT *, rank() OVER (PARTITION BY benchmark_id ORDER BY s DESC) AS rank
      FROM per_model
-     ORDER BY benchmark_id, s DESC`,
+     ORDER BY benchmark_id, s DESC, model_key`,
     scope ? [scope.benchmarkId, scope.metricId] : [],
     { contextLabel: scope ? `benchmark_field=${scope.benchmarkId} metric=${scope.metricId}` : "benchmark_fields" },
   )
@@ -3788,10 +3791,11 @@ async function loadInsights(): Promise<InsightsPayload> {
        SELECT benchmark_id, model_key, any_value(model) AS model,
               AVG(s) FILTER (WHERE relationship = 'first_party') AS lab,
               AVG(s) FILTER (WHERE relationship = 'third_party') AS others,
-              CAST(to_json(list(DISTINCT source) FILTER (WHERE relationship = 'third_party')) AS VARCHAR) AS sources
+              CAST(to_json(list(DISTINCT source ORDER BY source) FILTER (WHERE relationship = 'third_party')) AS VARCHAR) AS sources
        FROM r
        GROUP BY benchmark_id, model_key
-       HAVING lab IS NOT NULL AND others IS NOT NULL`,
+       HAVING lab IS NOT NULL AND others IS NOT NULL
+       ORDER BY benchmark_id, model_key`,
       [],
       { contextLabel: "insights=claims" },
     ),
@@ -3801,10 +3805,12 @@ async function loadInsights(): Promise<InsightsPayload> {
       `WITH r AS (${readings})
        SELECT benchmark_id, strftime(released, '%Y-%m') AS month,
               COUNT(DISTINCT model_key) AS models, MAX(s) AS best,
-              arg_max(model, s) AS best_model, arg_max(developer, s) AS best_developer
+              first(model ORDER BY s DESC, model, model_key) AS best_model,
+              first(developer ORDER BY s DESC, model, model_key) AS best_developer
        FROM r
        WHERE released >= DATE '2022-01-01'
-       GROUP BY 1, 2`,
+       GROUP BY 1, 2
+       ORDER BY 1, 2`,
       [],
       { contextLabel: "insights=lifecycle" },
     ),
@@ -3820,14 +3826,15 @@ async function loadInsights(): Promise<InsightsPayload> {
        -- record cannot set the frontier on its own.
        SELECT benchmark_id,
               list_median((list(s ORDER BY s DESC) FILTER (WHERE open_weights))[1:3]) AS open_best,
-              arg_max(model, s) FILTER (WHERE open_weights) AS open_model,
+              first(model ORDER BY s DESC, model, model_key) FILTER (WHERE open_weights) AS open_model,
               list_median((list(s ORDER BY s DESC) FILTER (WHERE NOT open_weights))[1:3]) AS closed_best,
-              arg_max(model, s) FILTER (WHERE NOT open_weights) AS closed_model,
+              first(model ORDER BY s DESC, model, model_key) FILTER (WHERE NOT open_weights) AS closed_model,
               COUNT(*) FILTER (WHERE open_weights) AS open_n,
               COUNT(*) FILTER (WHERE NOT open_weights) AS closed_n
        FROM per_model
        GROUP BY 1
-       HAVING open_n >= 10 AND closed_n >= 10`,
+       HAVING open_n >= 10 AND closed_n >= 10
+       ORDER BY 1`,
       [],
       { contextLabel: "insights=open_closed" },
     ),
@@ -3835,7 +3842,7 @@ async function loadInsights(): Promise<InsightsPayload> {
       `WITH r AS (${readings}),
        per_model AS (
          SELECT benchmark_id, model_key, any_value(model) AS model, any_value(developer) AS developer, MAX(s) AS s,
-                arg_max(source, s) AS source, CAST(any_value(released) AS VARCHAR) AS released
+                first(source ORDER BY s DESC, source) AS source, CAST(MIN(released) AS VARCHAR) AS released
          FROM r GROUP BY 1, 2
        )
        SELECT * FROM per_model
