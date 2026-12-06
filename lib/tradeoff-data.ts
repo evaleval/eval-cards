@@ -197,6 +197,15 @@ export function resolveMetricLowerIsBetter(metric: MetricDescriptorLike): boolea
  * latency, or capability.
  */
 export function classifyOperationalMetric(metric: MetricDescriptorLike): OperationalKind {
+  const kind = operationalKindFromText(metric)
+  // A cost or a latency is lower-is-better. A metric published as
+  // higher-is-better is the benchmark's score even in dollars or seconds
+  // (smb-bench net worth in USD).
+  if ((kind === "cost" || kind === "latency") && metric.lower_is_better === false) return "capability"
+  return kind
+}
+
+function operationalKindFromText(metric: MetricDescriptorLike): OperationalKind {
   const idText = [metric.metric_id, metric.column_key, metric.metric_name, metric.display_name]
     .filter(Boolean)
     .join(" ")

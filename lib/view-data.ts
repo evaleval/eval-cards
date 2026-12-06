@@ -3165,11 +3165,13 @@ async function loadBenchmarkIndex(evaluator?: string): Promise<BenchmarkIndexPay
             COUNT(DISTINCT COALESCE(r.model_route_id, r.model_key)) AS models,
             COUNT(*) AS results,
             COUNT(DISTINCT r.metric_id) AS distinct_metrics,
+            -- A cost is lower-is-better: a score published as higher-is-better
+            -- in dollars (smb-bench net worth, a vending bank balance) is not one.
             bool_or(regexp_matches(
               COALESCE(r.metric_id, '') || ' ' || COALESCE(r.metric_display_name, '') || ' ' || COALESCE(r.metric_unit, ''),
               '(cost|price|usd|[$]|dollar)',
               'i'
-            )) AS has_cost_metric,
+            ) AND COALESCE(r.lower_is_better, TRUE)) AS has_cost_metric,
             bool_or(regexp_matches(
               COALESCE(r.metric_id, '') || ' ' || COALESCE(r.metric_display_name, '') || ' ' || COALESCE(r.metric_unit, ''),
               '(latency|ttft|time[_ -]?to[_ -]?first|tokens?[_ -]?per[_ -]?second|tok/s|throughput|duration|(^|[^a-z])(ms|seconds?)([^a-z]|$))',
@@ -3281,7 +3283,6 @@ async function loadBenchmarkIndex(evaluator?: string): Promise<BenchmarkIndexPay
   const strings = (value: unknown) =>
     asArray<unknown>(parseMaybeJson(value)).filter((v): v is string => typeof v === "string" && v.length > 0)
 
-  const costPattern = /(cost|price|usd|\$|dollar)/i
   const latencyPattern =
     /(latency|ttft|time[_ -]?to[_ -]?first|tokens?[_ -]?per[_ -]?second|tok\/s|throughput|duration|(?:^|[^a-z])(?:ms|seconds?)(?:[^a-z]|$))/i
 
@@ -3344,9 +3345,6 @@ async function loadBenchmarkIndex(evaluator?: string): Promise<BenchmarkIndexPay
     const evalMetricsCount = asNumber(row.metrics_count, 0)
     if (evalMetricsCount > cur.metricsCount) cur.metricsCount = evalMetricsCount
     const metricNames = strings(row.metric_names)
-    if (!cur.hasCostMetric && metricNames.some((n) => costPattern.test(n))) {
-      cur.hasCostMetric = true
-    }
     if (!cur.hasLatencyMetric && metricNames.some((n) => latencyPattern.test(n))) {
       cur.hasLatencyMetric = true
     }
