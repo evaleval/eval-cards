@@ -8,7 +8,7 @@ import type { BenchmarkEvalSummary } from "@/lib/eval-processing"
 import fixtures from "./fixtures/distribution-eval-summaries.json"
 
 // Fixtures are trimmed real payloads captured from the live
-// /api/eval-summary route (evalcards.evalevalai.com), so these assertions
+// /api/eval-summary route (eval.cards), so these assertions
 // exercise the actual deployed data shape, not a hand-built mock.
 const ALL = "__all__"
 const summaryOf = (k: keyof typeof fixtures) =>

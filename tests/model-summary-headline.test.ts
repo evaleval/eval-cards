@@ -249,7 +249,7 @@ describe("the number of a Researcher-view group", () => {
   })
 
   // Slice evals fold into one group around their parent; with no eval of
-  // the parent's own, the group's number comes from its parts.
+  // the parent's own, the group has no number and lists its parts.
   const slice = (name: string, metric: Metric) =>
     entry(metric, {
       evalId: `livebench%2Fcoding.${name}`,
@@ -257,7 +257,7 @@ describe("the number of a Researcher-view group", () => {
       slice: { parent: "coding" },
     })
 
-  it("is the mean of the parts' lead readings when they are one metric, labelled", () => {
+  it("is no number, and the count of parts, for parts on one metric", () => {
     const groups = buildBenchmarkGroups(
       [
         slice("a", { id: "accuracy", score: 0.4, unit: "proportion", lead: true }),
@@ -267,8 +267,8 @@ describe("the number of a Researcher-view group", () => {
     )
 
     expect(groups).toHaveLength(1)
-    expect(groups[0].avgRawScore).toBeCloseTo(0.5, 12)
-    expect(groups[0].scoreNote).toBe("avg of 2 parts")
+    expect(groups[0].avgRawScore).toBeNaN()
+    expect(groups[0].avgDisplayScore).toBe("2 parts")
   })
 
   it("is no number, and the count of parts, for parts on different metrics", () => {
@@ -283,7 +283,6 @@ describe("the number of a Researcher-view group", () => {
     expect(groups).toHaveLength(1)
     expect(groups[0].avgDisplayScore).toBe("2 parts")
     expect(groups[0].avgRawScore).toBeNaN()
-    expect(groups[0].scoreNote).toBeNull()
   })
 
   it("still gives each folded eval its own Summary row", () => {

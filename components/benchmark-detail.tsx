@@ -1,10 +1,35 @@
 "use client"
 
+import "./detail-redesign.css"
+
 // Force recompile
+import type { ModelGlance } from "@/lib/glance"
+import { ModelComparisonBarGrid, type ModelComparisonCardItem } from "@/components/charts/model-comparison-bar-grid"
+import { LabLogo } from "@/components/lab-logo"
+import { useOrgMetadata } from "@/components/org-metadata-provider"
+import { areaColor, areaOf } from "@/lib/benchmark-areas"
+import { resolveOrgLogoSrc } from "@/lib/evaluator-logo"
+import type { OrgMetaMap } from "@/lib/evaluators"
+import { labLogoSrc } from "@/lib/lab-logos"
+import { stripDeveloperPrefix } from "@/lib/model-variant-parser"
+import { fetchModelGlanceCached, InlineField, ModelGlanceBand } from "@/components/glance"
+import { setupItemLabel } from "@/lib/setup-items"
+import { categoryLabel } from "@/lib/benchmark-tags"
+import {
+  classifyMetricRole,
+  formatOperationalChip,
+  groupModelRowsIntoSuites,
+  type MetricReading,
+  type ModelMetricRowInput,
+  type ModelSuiteGroup,
+  type ProvenanceKind,
+  type SubtaskSpreadSummary,
+} from "@/lib/model-suite-groups"
 import Link from "next/link"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { useAudienceMode } from "@/components/audience-mode-provider"
 import { EmbedButton } from "@/components/embed-button"
+import { RawDataButton } from "@/components/raw-data-button"
 import { formatDateISO, humanizeBenchmarkName, humanizeEvaluationId, routeIdFromModelId, routeIdToPath } from "@/lib/utils"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
@@ -22,7 +47,6 @@ import {
   getRelationshipDisplayName,
   getRelationshipShortLabel,
 } from "@/components/signals/provenance-badge"
-import { RowFlagSquares } from "@/components/signals/flag-squares"
 import { SignalsRowBadges } from "@/components/signals/signals-row-badges"
 import { SignalTooltip } from "@/components/signals/signal-tooltip"
 import { VerifiedBadge } from "@/components/signals/verified-badge"
@@ -44,16 +68,20 @@ import { RunProtocolSummary } from "@/components/protocol-axis-fields"
 import type { BenchmarkCard, BenchmarkEvaluation, EvalTag, EvaluationResult } from "@/lib/benchmark-schema"
 import { getTagColor as getCategoryTone, inferTagsFromBenchmark } from "@/lib/benchmark-schema"
 import { formatTagLabel } from "@/lib/benchmark-tags"
-import type { BenchmarkEvalSummary } from "@/lib/eval-processing"
-import type { ModelSummaryCore } from "@/lib/benchmark-schema"
-import { lookupBenchmarkCard } from "@/lib/benchmark-metadata-utils"
 import {
-  averageReadings,
-  formatReading,
-  partsCountLabel,
-  partsMeanLabel,
-  type AverageableReading,
-} from "@/lib/headline-readings"
+  formatBoundedScaleScore,
+  formatScaleBounds,
+  normalizeScoreToUnit,
+  resolveMetricScale,
+} from "@/lib/metric-scales"
+import type { BenchmarkEvalSummary } from "@/lib/eval-processing"
+import type {
+  ModelEvaluationSummary,
+  ModelSummaryCore,
+  ModelVariantSummary,
+} from "@/lib/benchmark-schema"
+import { lookupBenchmarkCard } from "@/lib/benchmark-metadata-utils"
+import { formatReading, partsCountLabel } from "@/lib/headline-readings"
 import { MetricFilterBar, type MetricFilterItem } from "@/components/metric-filter-control"
 import {
   buildModelMetricFilterOptions,
@@ -85,11 +113,14 @@ import {
   buildOverlapRows,
   countMultiSourceRows,
   formatPlainUnitScore,
+  leadScore,
+  type OverlapAppearance,
   type OverlapLeadReading,
   type OverlapRow,
   type OverlapSummaryCandidate,
   type OverlapSummaryJoinRow,
 } from "@/lib/overlaps"
+import { comparisonRouteIdOf, modelIdentityKeysOf } from "@/lib/model-identity"
 import { ModelPolicyOverview } from "@/components/model-policy-overview"
 import { buildModelPolicySummary } from "@/lib/policy-summaries"
 import {
@@ -113,6 +144,389 @@ import {
   type SplitLabel,
 } from "@/lib/split-peers"
 import { type CSSProperties, Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react"
+
+export interface ModelExternalLink {
+  href: string
+  label: string
+  kind: "huggingface" | "official"
+  title: string
+  logoSrc?: string | null
+  logoAlt?: string
+}
+
+const OFFICIAL_HOST_ORG_MAP: ReadonlyArray<readonly [suffix: string, orgName: string]> = [
+  ["anthropic.com", "Anthropic"],
+  ["openai.com", "OpenAI"],
+  ["deepmind.google", "Google"],
+  ["blog.google", "Google"],
+  ["ai.google.dev", "Google"],
+  ["storage.googleapis.com", "Google"],
+  ["google.com", "Google"],
+  ["ai.meta.com", "Meta"],
+  ["llama.com", "Meta"],
+  ["meta.com", "Meta"],
+  ["mistral.ai", "Mistral AI"],
+  ["x.ai", "xAI"],
+  ["cohere.com", "Cohere"],
+  ["deepseek.com", "DeepSeek"],
+  ["qwenlm.github.io", "Qwen"],
+  ["qwen.ai", "Qwen"],
+  ["alibabacloud.com", "Alibaba"],
+  ["alibaba.com", "Alibaba"],
+  ["amazon.com", "Amazon"],
+  ["aws.amazon.com", "Amazon"],
+  ["nvidia.com", "NVIDIA"],
+  ["microsoft.com", "Microsoft"],
+  ["apple.com", "Apple"],
+  ["ibm.com", "IBM"],
+  ["zhipuai.cn", "Z.AI"],
+  ["z.ai", "Z.AI"],
+  ["moonshot.ai", "Moonshot AI"],
+  ["moonshot.cn", "Moonshot AI"],
+  ["bytedance.com", "ByteDance"],
+  ["minimax.io", "MiniMax"],
+  ["minimaxi.com", "MiniMax"],
+  ["perplexity.ai", "Perplexity AI"],
+  ["ai21.com", "AI21 Labs"],
+  ["allenai.org", "Allen Institute for AI"],
+  ["reka.ai", "Reka AI"],
+  ["writer.com", "Writer"],
+  ["huggingface.co", "Hugging Face"],
+  ["hf.co", "Hugging Face"],
+]
+
+function resolveOfficialLinkLogo(
+  developer: string | null | undefined,
+  url: URL,
+): { logoSrc: string | null; logoAlt?: string } {
+  const rawDev = developer?.trim()
+  const devLogo = labLogoSrc(rawDev)
+  if (devLogo) {
+    return { logoSrc: devLogo, logoAlt: rawDev || undefined }
+  }
+
+  const host = url.hostname.toLowerCase()
+  for (const [suffix, orgName] of OFFICIAL_HOST_ORG_MAP) {
+    if (host === suffix || host.endsWith(`.${suffix}`)) {
+      const hostLogo = labLogoSrc(orgName)
+      if (hostLogo) {
+        return { logoSrc: hostLogo, logoAlt: orgName }
+      }
+    }
+  }
+  return { logoSrc: null }
+}
+
+const SOURCE_CHIP_ALIAS_TO_ORG: Readonly<Record<string, string>> = {
+  "open llm leaderboard": "Hugging Face",
+  "open llm leaderboard v2": "Hugging Face",
+  "hfopenllm-v2": "Hugging Face",
+  "hf open llm leaderboard": "Hugging Face",
+  helm: "Stanford CRFM",
+  "helm capabilities": "Stanford CRFM",
+  "helm lite": "Stanford CRFM",
+  "helm classic": "Stanford CRFM",
+  seal: "Scale",
+  "seal leaderboards": "Scale",
+  "chatbot arena": "LMSYS",
+  arena: "LMSYS",
+  "berkeley function calling leaderboard": "UC Berkeley",
+  bfcl: "UC Berkeley",
+}
+
+/**
+ * Resolve a crisp organization logo path on disk for a source/evaluator chip,
+ * preferring registry org metadata and falling back to local `public/org-logos/`
+ * and well-known leaderboard suite aliases.
+ */
+export function resolveSourceChipLogoSrc(
+  sourceName: string | null | undefined,
+  orgMeta?: OrgMetaMap,
+  fallbackOrgName?: string | null,
+): string | null {
+  const tryOne = (raw: string | null | undefined): string | null => {
+    const cleaned = raw?.trim()
+    if (!cleaned) return null
+    const direct = resolveOrgLogoSrc(cleaned, orgMeta)
+    if (direct) return direct
+    const aliasOrg = SOURCE_CHIP_ALIAS_TO_ORG[cleaned.toLowerCase().replace(/\s+/g, " ")]
+    if (aliasOrg) {
+      return resolveOrgLogoSrc(aliasOrg, orgMeta)
+    }
+    return null
+  }
+
+  return tryOne(sourceName) ?? tryOne(fallbackOrgName)
+}
+
+export function SourceChipLogo({
+  src,
+  size = 14,
+}: {
+  src: string | null | undefined
+  size?: number
+}) {
+  if (!src) return null
+  if (src.endsWith("/huggingface.svg")) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={src}
+        alt=""
+        width={size}
+        height={size}
+        className="src-logo-raw"
+        loading="lazy"
+        aria-hidden
+      />
+    )
+  }
+  const innerSize = Math.max(9, Math.round(size * 0.78))
+  return (
+    <span
+      className="src-logo-plate"
+      style={{ width: size, height: size }}
+      aria-hidden
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={src} alt="" width={innerSize} height={innerSize} loading="lazy" />
+    </span>
+  )
+}
+
+const EXCLUDED_AGGREGATOR_HOSTS = [
+  "artificialanalysis.ai",
+  "lmarena.ai",
+  "lmsys.org",
+  "arena.ai",
+  "vals.ai",
+  "paperswithcode.com",
+  "llm-stats.com",
+  "opencompass.org.cn",
+  "livebench.ai",
+  "seal.scale.com",
+  "epoch.ai",
+  "helm.stanford.edu",
+  "crfm.stanford.edu",
+  "vellum.ai",
+  "evalevalai.com",
+  "swebench.com",
+  "tbench.ai",
+  "kaggle.com",
+  "simple-bench.com",
+]
+
+const OFFICIAL_LAB_HOST_SUFFIXES = [
+  "anthropic.com",
+  "openai.com",
+  "deepmind.google",
+  "blog.google",
+  "ai.google.dev",
+  "storage.googleapis.com",
+  "ai.meta.com",
+  "llama.com",
+  "mistral.ai",
+  "x.ai",
+  "cohere.com",
+  "deepseek.com",
+  "qwenlm.github.io",
+  "qwen.ai",
+  "alibabacloud.com",
+  "amazon.com",
+  "aws.amazon.com",
+  "nvidia.com",
+  "microsoft.com",
+  "apple.com",
+  "arxiv.org",
+]
+
+function parseOfficialCandidateUrl(raw: string | null | undefined): URL | null {
+  if (!raw || typeof raw !== "string") return null
+  const trimmed = raw.trim()
+  if (!/^https?:\/\//i.test(trimmed)) return null
+  let parsed: URL
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    return null
+  }
+  const host = parsed.hostname.toLowerCase()
+  const pathLower = parsed.pathname.toLowerCase()
+  if (!pathLower || pathLower === "/") return null
+  if (/\.(json|jsonl|parquet|csv|tsv)$/i.test(pathLower)) return null
+  if (EXCLUDED_AGGREGATOR_HOSTS.some((bad) => host === bad || host.endsWith(`.${bad}`))) {
+    return null
+  }
+  // A Hugging Face link comes only from the registry-attested model_url.
+  if (host === "huggingface.co" || host === "www.huggingface.co" || host === "hf.co") {
+    return null
+  }
+  if (
+    (host.endsWith("scale.com") || host.endsWith("arcprize.org")) &&
+    pathLower.includes("leaderboard")
+  ) {
+    return null
+  }
+  if (host === "github.com" && /^\/(evaleval|every_eval_ever)\b/.test(pathLower)) {
+    return null
+  }
+  return parsed
+}
+
+function labelForOfficialUrl(url: URL): string {
+  const pathAndQuery = `${url.pathname}${url.search}`.toLowerCase()
+  if (/system[-_]?card/.test(pathAndQuery)) return "System card"
+  if (/model[-_]?card/.test(pathAndQuery)) return "Model card"
+  if (
+    url.hostname.toLowerCase().includes("arxiv.org") ||
+    /technical[-_]?report|whitepaper|\/paper\b|\.pdf($|\?)/.test(pathAndQuery)
+  ) {
+    return "Technical report"
+  }
+  if (/\/(blog|news|index|introducing|announcing|release|launch|updates)\b/.test(pathAndQuery)) {
+    return "Release page"
+  }
+  if (/\/(docs|models)\b/.test(pathAndQuery)) return "Model docs"
+  return "System card / Launch"
+}
+
+function isOfficialLabHost(url: URL): boolean {
+  const host = url.hostname.toLowerCase()
+  return OFFICIAL_LAB_HOST_SUFFIXES.some((suffix) => host === suffix || host.endsWith(`.${suffix}`))
+}
+
+const HF_MODEL_URL_PREFIX = "https://huggingface.co/"
+
+/**
+ * Resolve the single canonical external link for the model detail header:
+ * - A Hugging Face repo only when the snapshot publishes one: `model_url` is
+ *   `https://huggingface.co/<hf_repo_id>` where the registry attests the
+ *   model id as a Hugging Face repo, and NULL otherwise. A model id is never
+ *   taken for a repo.
+ * - Otherwise a URL from an evaluation the model's developer reported
+ *   (`evaluator_relationship = first_party`), such as its system card.
+ * Returns `null` when neither exists.
+ */
+export function resolveModelExternalLink(summary: ModelSummaryCore): ModelExternalLink | null {
+  const allEvaluations = Object.values(summary.evaluations_by_tag ?? {}).flat()
+
+  // 1. The registry-attested Hugging Face repo, as published.
+  const modelUrl = summary.model_info.model_url
+  const repo = modelUrl?.startsWith(HF_MODEL_URL_PREFIX) ? modelUrl.slice(HF_MODEL_URL_PREFIX.length) : null
+  if (modelUrl && repo) {
+    return {
+      href: modelUrl,
+      label: "Hugging Face",
+      kind: "huggingface",
+      title: `View ${repo} on Hugging Face`,
+      logoSrc: "/org-logos/huggingface.svg",
+      logoAlt: "Hugging Face",
+    }
+  }
+
+  // 2. A first-party launch / system card URL from the data. Never guess a URL.
+  const rankedOfficial: Array<{ url: URL; priority: number }> = []
+  const pushCandidate = (raw: string | null | undefined, basePriority: number) => {
+    const parsed = parseOfficialCandidateUrl(raw)
+    if (!parsed) return
+    const pathLower = `${parsed.pathname}${parsed.search}`.toLowerCase()
+    let bonus = 0
+    if (/system[-_]?card|model[-_]?card/.test(pathLower)) bonus += 30
+    else if (/blog|news|index|introducing|release|launch|arxiv|\.pdf($|\?)/.test(pathLower)) bonus += 15
+    if (isOfficialLabHost(parsed)) bonus += 10
+    rankedOfficial.push({ url: parsed, priority: basePriority + bonus })
+  }
+
+  for (const ev of allEvaluations) {
+    if (ev.source_metadata?.evaluator_relationship !== "first_party") continue
+    pushCandidate(ev.model_info?.model_url, 90)
+    const sourceType = ev.source_metadata.source_type
+    const typeBase = sourceType === "documentation" || sourceType === "paper" ? 80 : 65
+    pushCandidate(ev.source_metadata.source_url, typeBase)
+    for (const res of ev.evaluation_results ?? []) {
+      pushCandidate(res.detailed_evaluation_results_url, 55)
+    }
+  }
+
+  if (rankedOfficial.length === 0) return null
+  rankedOfficial.sort((a, b) => b.priority - a.priority)
+  const best = rankedOfficial[0].url
+  const label = labelForOfficialUrl(best)
+  const logo = resolveOfficialLinkLogo(summary.model_info.developer, best)
+  return {
+    href: best.toString(),
+    label,
+    kind: "official",
+    title: `${label} (${best.hostname})`,
+    logoSrc: logo.logoSrc,
+    ...(logo.logoAlt ? { logoAlt: logo.logoAlt } : {}),
+  }
+}
+
+function formatDrawerDate(raw: string | null | undefined): string | null {
+  if (!raw) return null
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  const d = new Date(trimmed)
+  if (Number.isNaN(d.getTime())) return null
+  return d.toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" })
+}
+
+export interface DrawerSignalBadge {
+  key: string
+  label: string
+  tooltip: string
+}
+
+export function buildDrawerSignalBadges(
+  annotations: import("@/lib/backend-artifacts").RowAnnotations | null | undefined,
+): DrawerSignalBadge[] {
+  if (!annotations) return []
+  const badges: DrawerSignalBadge[] = []
+
+  const gap = annotations.reproducibility_gap
+  if (gap?.has_reproducibility_gap === true) {
+    const missing = gap.missing_fields.map(setupItemLabel)
+    const populated = gap.populated_field_count ?? gap.populated_count
+    const required = gap.required_field_count ?? gap.required_count
+    const countLine =
+      populated != null && required != null
+        ? ` ${populated} of ${required} setup items that apply are disclosed.`
+        : ""
+    badges.push({
+      key: "R",
+      label: "Setup items undisclosed",
+      tooltip: `Reproducibility: undisclosed setup items: ${missing.join(", ") || "not listed"}.${countLine}`,
+    })
+  }
+
+  const completeness = annotations.reporting_completeness?.completeness_score
+  if (completeness != null && completeness < 0.5) {
+    const pctVal = Math.round(completeness * 100)
+    badges.push({
+      key: "C",
+      label: `Docs ${pctVal}%`,
+      tooltip: `Benchmark documentation completeness: ${pctVal}% of the documentation schema is populated.`,
+    })
+  }
+
+  const coverage = annotations.provenance?.coverage_cell
+  if (coverage === "self") {
+    badges.push({
+      key: "P-self",
+      label: "Lab only",
+      tooltip: "Provenance: only first-party (developer) reports exist for this result.",
+    })
+  } else if (coverage === "third") {
+    badges.push({
+      key: "P-third",
+      label: "Third-party only",
+      tooltip: "Provenance: only third-party reports exist; the model developer has not self-reported it.",
+    })
+  }
+
+  return badges
+}
 
 interface BenchmarkDetailProps {
   summary: ModelSummaryCore
@@ -174,8 +588,6 @@ interface BenchmarkGroup {
   avgRawScore: number
   avgNormalizedScore: number
   avgDisplayScore: string
-  /** `avg of N parts` beside a mean of parts; null beside a reading. */
-  scoreNote: string | null
   headline: GroupHeadline
   bestRankPosition: number | null
   bestRankTotal: number | null
@@ -188,12 +600,11 @@ interface BenchmarkGroup {
  * The number a Researcher-view group shows under its benchmark's name.
  * `own`: the benchmark's own eval is in the group, and the number is that
  * eval's lead reading. Otherwise the group is the benchmark's parts (one
- * lead reading per part eval): their mean when they are averageable
- * (`parts-mean`), else no number (`parts`).
+ * lead reading per part eval), each listed with its own reading, and the
+ * group has no number (`parts`).
  */
 type GroupHeadline =
   | { kind: "own"; reading: BenchmarkVariant; parts: BenchmarkVariant[] }
-  | { kind: "parts-mean"; parts: BenchmarkVariant[]; mean: number; unit: string | null }
   | { kind: "parts"; parts: BenchmarkVariant[] }
 
 interface CompositeGroup {
@@ -397,8 +808,9 @@ function formatRawScoreValue(score: number, unit?: string) {
   return `${value} ${normalizedUnit}`
 }
 
-function getModelDisplayName(value: string | null | undefined) {
-  return normalizeDisplayLabel(value) || "Unknown Model"
+function getModelDisplayName(value: string | null | undefined, developer?: string | null) {
+  const stripped = value ? stripDeveloperPrefix(value, developer) : ""
+  return normalizeDisplayLabel(stripped) || "Unknown Model"
 }
 
 function getOrganizationDisplayName(value: string | null | undefined) {
@@ -1511,51 +1923,24 @@ function metricNameIfUnnamed(variant: BenchmarkVariant, labels: Array<string | n
   return labels.some((label) => label?.toLowerCase().includes(needle)) ? null : name
 }
 
-function averageableReading(variant: BenchmarkVariant): AverageableReading {
-  const { result, evaluation } = variant
-  const unitlessSecondary = isStatedUnitlessReading(result, evaluation)
-  return {
-    metricKey: result.metric_key,
-    lowerIsBetter: result.metric_config.lower_is_better,
-    split: result.split,
-    unit: unitlessSecondary ? undefined : result.metric_config.unit,
-    score: result.score_details.score,
-    scoreCanonical: unitlessSecondary ? undefined : result.score_canonical,
-    scaleConversion: unitlessSecondary ? undefined : result.scale_conversion,
-  }
+/**
+ * The number on a Researcher-list family header. One group: that group's
+ * number. Several: no number, and `N benchmarks` in its place; each group
+ * shows its own below.
+ */
+export function familyScore(groups: BenchmarkGroup[]): string {
+  return groups.length === 1 ? groups[0].avgDisplayScore : `${groups.length} benchmarks`
 }
 
 /**
  * The group's number: its own eval's lead reading when the group holds the
- * benchmark's own eval (the eval whose id is the group key), else its
- * parts' lead readings, averaged only when they are averageable.
+ * benchmark's own eval (the eval whose id is the group key), else none.
  */
-/**
- * The number on a Researcher-list family header. One group: that group's
- * number. Several: the mean of their own readings when every group's number
- * is its own eval's lead reading and those are averageable (`avg of N`);
- * otherwise no number, and `N benchmarks` in its place.
- */
-export function familyScore(groups: BenchmarkGroup[]): { text: string; note: string | null } {
-  if (groups.length === 1) return { text: groups[0].avgDisplayScore, note: groups[0].scoreNote }
-  const readings = groups.map((group) => (group.headline.kind === "own" ? group.headline.reading : null))
-  const average = readings.every((reading): reading is BenchmarkVariant => reading != null)
-    ? averageReadings(readings.map(averageableReading))
-    : null
-  return average
-    ? { text: formatRawScoreValue(average.mean, average.unit ?? undefined), note: `avg of ${groups.length}` }
-    : { text: `${groups.length} benchmarks`, note: null }
-}
-
 function groupHeadline(group: BenchmarkGroup): GroupHeadline {
   const leads = group.variants.filter((variant) => variant.result.is_lead_metric)
   const reading = leads.find((variant) => variant.evaluation.eval_summary_id === group.key)
   const parts = leads.filter((variant) => variant !== reading)
-  if (reading) return { kind: "own", reading, parts }
-  const average = averageReadings(parts.map(averageableReading))
-  return average
-    ? { kind: "parts-mean", parts, mean: average.mean, unit: average.unit }
-    : { kind: "parts", parts }
+  return reading ? { kind: "own", reading, parts } : { kind: "parts", parts }
 }
 
 // Descending by score, with "no headline number" (NaN) after every number.
@@ -1700,7 +2085,6 @@ export function buildBenchmarkGroups(
         avgRawScore: Number.NaN,
         avgNormalizedScore: Number.NaN,
         avgDisplayScore: "",
-        scoreNote: null,
         headline: { kind: "parts", parts: [] },
         bestRankPosition: null,
         bestRankTotal: null,
@@ -1810,39 +2194,14 @@ export function buildBenchmarkGroups(
         group.avgRawScore = headline.reading.result.score_details.score
         group.avgNormalizedScore = headline.reading.normalizedScore
         group.avgDisplayScore = headline.reading.displayScore
-        group.scoreNote = null
         group.bestRankPosition = headline.reading.rankPosition
         group.bestRankTotal = headline.reading.rankTotal
       } else {
         group.bestRankPosition = null
         group.bestRankTotal = null
-        if (headline.kind === "parts-mean") {
-          group.avgRawScore = headline.mean
-          // The parts share one metric and direction, so their places on
-          // it are averageable too; this is the sort key and signal level.
-          group.avgNormalizedScore =
-            averageReadings(
-              headline.parts.map((variant) => ({
-                ...averageableReading(variant),
-                score: variant.normalizedScore,
-                unit: null,
-                scoreCanonical: undefined,
-                scaleConversion: undefined,
-              })),
-            )?.mean ?? Number.NaN
-          const allPartsUnitless =
-            headline.parts.length > 0 &&
-            headline.parts.every((v) => isStatedUnitlessReading(v.result, v.evaluation))
-          group.avgDisplayScore = allPartsUnitless
-            ? formatReading(headline.mean, null)
-            : formatRawScoreValue(headline.mean, headline.unit ?? undefined)
-          group.scoreNote = partsMeanLabel(headline.parts.length)
-        } else {
-          group.avgRawScore = Number.NaN
-          group.avgNormalizedScore = Number.NaN
-          group.avgDisplayScore = partsCountLabel(headline.parts.length)
-          group.scoreNote = null
-        }
+        group.avgRawScore = Number.NaN
+        group.avgNormalizedScore = Number.NaN
+        group.avgDisplayScore = partsCountLabel(headline.parts.length)
       }
       // Attach a warning if scales were mixed
       if (scaleWarning) {
@@ -1867,6 +2226,7 @@ export function buildBenchmarkGroups(
 export function buildOverlapSummaryInputs(benchmarkGroups: BenchmarkGroup[]) {
   const leadReadings = new Map<string, OverlapLeadReading>()
   const candidates: OverlapSummaryCandidate[] = []
+  const evalCandidates: OverlapSummaryCandidate[] = []
   const joinRows: OverlapSummaryJoinRow[] = []
   for (const group of benchmarkGroups) {
     const ids: string[] = []
@@ -1898,21 +2258,38 @@ export function buildOverlapSummaryInputs(benchmarkGroups: BenchmarkGroup[]) {
     const { headline } = group
     const shown = headline.kind === "own" ? headline.reading : headline.parts[0]
     if (!shown) continue
-    const gc = shown.result.generation_config ?? shown.evaluation.generation_config
-    const source = {
+    const sourceOf = (evaluation: BenchmarkEvaluation) => ({
       groupKey: group.key,
       displayName: group.title,
       evalSummaryIds: ids,
       familyKey:
-        shown.evaluation.family_id ??
-        shown.evaluation.source_metadata.source_organization_name ??
+        evaluation.composite_slug ??
+        evaluation.source_metadata.source_organization_name ??
         "source",
       familyName:
-        shown.evaluation.benchmark_family_name ||
-        getOrganizationDisplayName(shown.evaluation.source_metadata.source_organization_name),
-      collectionId: shown.evaluation.collection_id ?? null,
-      protocolCondition: shown.evaluation.protocol_condition ?? null,
-      studyFamilyKey: shown.evaluation.composite_slug ?? null,
+        evaluation.source_metadata.source_organization_name ||
+        getOrganizationDisplayName(evaluation.source_metadata.source_name),
+      collectionId: evaluation.collection_id ?? null,
+      protocolCondition: evaluation.protocol_condition ?? null,
+      studyFamilyKey: evaluation.composite_slug ?? null,
+    })
+    const readingOf = ({ result, evaluation }: BenchmarkVariant) => {
+      const gc = result.generation_config ?? evaluation.generation_config
+      return {
+        evalSummaryId: evaluation.eval_summary_id ?? "",
+        score: result.score_details.score,
+        unit: result.metric_config.unit ?? null,
+        ...(isStatedUnitlessReading(result, evaluation) ? { statedUnitless: true } : {}),
+        metricSummaryId: result.metric_summary_id ?? "",
+        metricName: getResultMetricName(result),
+        metricKey: result.metric_key ?? null,
+        lowerIsBetter: Boolean(result.metric_config.lower_is_better),
+        split: result.split ?? null,
+        rank: readingRank(result),
+        temperature: gc?.generation_args?.temperature ?? null,
+        maxTokens: gc?.generation_args?.max_tokens ?? null,
+        annotations: result.evalcards?.annotations ?? null,
+      }
     }
     const parts = headline.parts.map((variant) => ({
       evalSummaryId: variant.evaluation.eval_summary_id ?? "",
@@ -1926,41 +2303,48 @@ export function buildOverlapSummaryInputs(benchmarkGroups: BenchmarkGroup[]) {
       rank: readingRank(variant.result),
     }))
     if (headline.kind === "own") {
-      const { result, evaluation } = headline.reading
       candidates.push({
-        ...source,
-        score: result.score_details.score,
-        unit: result.metric_config.unit ?? null,
-        ...(isStatedUnitlessReading(result, evaluation) ? { statedUnitless: true } : {}),
-        metricSummaryId: result.metric_summary_id ?? "",
-        metricName: getResultMetricName(result),
-        metricKey: result.metric_key ?? null,
-        lowerIsBetter: Boolean(result.metric_config.lower_is_better),
-        split: result.split ?? null,
-        temperature: gc?.generation_args?.temperature ?? null,
-        maxTokens: gc?.generation_args?.max_tokens ?? null,
-        annotations: result.evalcards?.annotations ?? null,
+        ...sourceOf(shown.evaluation),
+        ...readingOf(headline.reading),
+        groupKey: shown.evaluation.benchmark_id ?? group.key,
+        rowKey: group.key,
         ...(parts.length > 0 ? { ownEvalParts: parts } : {}),
       })
-      continue
+    } else {
+      candidates.push({
+        ...sourceOf(shown.evaluation),
+        score: Number.NaN,
+        unit: null,
+        metricSummaryId: "",
+        metricName: Array.from(new Set(parts.map((part) => part.metricName))).join(", "),
+        metricKey: null,
+        lowerIsBetter: false,
+        split: null,
+        temperature: null,
+        maxTokens: null,
+        annotations: null,
+        parts,
+      })
     }
-    const mean = headline.kind === "parts-mean"
-    candidates.push({
-      ...source,
-      score: mean ? headline.mean : Number.NaN,
-      unit: mean ? headline.unit : null,
-      metricSummaryId: "",
-      metricName: Array.from(new Set(parts.map((part) => part.metricName))).join(", "),
-      metricKey: mean ? (shown.result.metric_key ?? null) : null,
-      lowerIsBetter: mean && Boolean(shown.result.metric_config.lower_is_better),
-      split: null,
-      temperature: null,
-      maxTokens: null,
-      annotations: null,
-      parts,
-    })
+    // Every other evaluation of the group is a source reading of its own: its lead reading,
+    // under its own benchmark.
+    const shownIds = new Set([headline.kind === "own" ? headline.reading.evaluation.eval_summary_id : undefined])
+    for (const variant of group.variants) {
+      const id = variant.evaluation.eval_summary_id
+      if (!id || shownIds.has(id) || !variant.result.is_lead_metric) continue
+      if (!Number.isFinite(variant.result.score_details.score)) continue
+      shownIds.add(id)
+      evalCandidates.push({
+        ...sourceOf(variant.evaluation),
+        ...readingOf(variant),
+        groupKey: variant.evaluation.benchmark_id ?? group.key,
+        rowKey: id,
+        displayName: variant.evaluation.display_name || group.title,
+        evalSummaryIds: [id],
+      })
+    }
   }
-  return { leadReadings, candidates, joinRows }
+  return { leadReadings, candidates: [...candidates, ...evalCandidates], joinRows }
 }
 
 function getEvaluationVariantLabel(evaluation: BenchmarkEvaluation) {
@@ -2152,17 +2536,7 @@ function resolveSplitPeers({
   }
 }
 
-// The current model's route id in the comparison index (see the
-// `currentModelRouteId` memo). Pages request the model's slice under it.
-export function comparisonRouteIdOf(summary: ModelSummaryCore): string {
-  const explicit =
-    (summary as any).model_route_id ||
-    (summary.model_info as any).model_route_id ||
-    (summary as any).variant_key
-  if (typeof explicit === "string" && explicit.length > 0) return explicit
-  const id = summary.model_info.id || ""
-  return id ? encodeURIComponent(id) : ""
-}
+export { comparisonRouteIdOf }
 
 // Per-(eval, metric) leaderboards sourced from comparison-index.json.
 export function buildBenchmarkHistograms({
@@ -2389,6 +2763,260 @@ export function buildBenchmarkHistograms({
   return result
 }
 
+const metricToken = (raw: string | null | undefined) => (raw ?? "").toLowerCase().replace(/[^a-z0-9@]+/g, "")
+
+/** Whether a reading is on the metric a standing is read on. */
+export function readsStandingMetric(reading: OverlapAppearance | undefined, metric: string | null | undefined): boolean {
+  const leadMetric = metricToken(metric)
+  return Boolean(leadMetric) && (metricToken(reading?.metricName) === leadMetric || metricToken(reading?.metricKey) === leadMetric)
+}
+
+/** The row's reading that is the model's published standing on its benchmark
+ *  (`standing.metric`, `standing.score`), if one is. */
+export function standingReadingOf(
+  row: OverlapRow,
+  standing: { metric: string | null; score: number } | null | undefined,
+): OverlapAppearance | undefined {
+  const best = standing?.score
+  if (best == null || !Number.isFinite(best)) return undefined
+  return row.appearances.find((a) => readsStandingMetric(a, standing?.metric) && readingShowsScore(row, a, best))
+}
+
+/** Whether one of a model-list row's readings is `score`, a standing's 0-1
+ *  reading: its value on the row's scale, or its canonical score. */
+function readingShowsScore(row: OverlapRow, reading: OverlapAppearance, score: number): boolean {
+  const value = reading.score
+  if (!Number.isFinite(value)) return false
+  return [
+    value,
+    value / 100,
+    row.scaleKind === "bounded" && row.scaleMin != null && row.scaleMax != null
+      ? normalizeScoreToUnit(value, { min: row.scaleMin, max: row.scaleMax, kind: "bounded" })
+      : null,
+    reading.scoreCanonical,
+  ].some((v) => v != null && Number.isFinite(v) && Math.abs(v - score) < 1e-6)
+}
+
+export interface ScoreBarWhisker {
+  lo: number
+  hi: number
+  label: string
+  kind: "sources" | "se"
+}
+
+export function computeRowWhisker(opts: {
+  score: number
+  appearancesCount: number
+  min?: number
+  max?: number
+  isPercentScale?: boolean
+  formatValue?: (v: number) => string
+  uncertainty?: {
+    value: number
+    canonicalValue?: number | null
+    isPercentScale?: boolean
+    displayValue: string
+  } | null
+}): ScoreBarWhisker | null {
+  const { score, appearancesCount, min, max, isPercentScale, formatValue, uncertainty } = opts
+  if (!Number.isFinite(score)) return null
+
+  if (
+    appearancesCount > 1 &&
+    min != null &&
+    max != null &&
+    Number.isFinite(min) &&
+    Number.isFinite(max) &&
+    max > min + 1e-6
+  ) {
+    const onPctScale = Boolean(isPercentScale) && (max > 1.0001 || min > 1.0001)
+    const lo = onPctScale ? min / 100 : min
+    const hi = onPctScale ? max / 100 : max
+    if (lo >= 0 && hi <= 1.0001 && hi > lo) {
+      const fmt = formatValue ?? ((v: number) => `${(onPctScale ? v : v * 100).toFixed(1)}%`)
+      return {
+        lo: Math.max(0, Math.min(1, lo)),
+        hi: Math.max(0, Math.min(1, hi)),
+        label: `Spread across ${appearancesCount} sources: ${fmt(min)}–${fmt(max)}`,
+        kind: "sources",
+      }
+    }
+  }
+
+  if (uncertainty && Number.isFinite(uncertainty.value) && uncertainty.value > 0) {
+    const seUnit =
+      typeof uncertainty.canonicalValue === "number" &&
+      Number.isFinite(uncertainty.canonicalValue) &&
+      uncertainty.canonicalValue > 0 &&
+      uncertainty.canonicalValue < 1
+        ? uncertainty.canonicalValue
+        : uncertainty.isPercentScale || uncertainty.value > 1
+          ? uncertainty.value / 100
+          : uncertainty.value
+    if (seUnit > 0 && seUnit < 1) {
+      return {
+        lo: Math.max(0, score - seUnit),
+        hi: Math.min(1, score + seUnit),
+        label: `±${uncertainty.displayValue} SE`,
+        kind: "se",
+      }
+    }
+  }
+
+  return null
+}
+
+/** Calm Vals.ai-style filled horizontal bar (0–100%) with optional median/leader
+ *  reference ticks and high-contrast multi-source spread or ±SE whisker bracket. */
+export function InlineScoreBar({
+  score,
+  color,
+  spread,
+  whisker,
+  ariaLabel,
+}: {
+  score: number
+  color: string
+  spread?: { min: number; q1: number; median: number; q3: number; max: number } | null
+  whisker?: ScoreBarWhisker | null
+  ariaLabel: string
+}) {
+  const [hovered, setHovered] = useState(false)
+  const clamp01 = (v: number) => Math.max(0, Math.min(1, v))
+  const clamped = clamp01(score)
+  const pctStr = (v: number) => `${(clamp01(v) * 100).toFixed(1)}%`
+  const medianPct = spread && Number.isFinite(spread.median) ? clamp01(spread.median) * 100 : null
+  const leaderPct = spread && Number.isFinite(spread.max) ? clamp01(spread.max) * 100 : null
+  const whiskerLoPct = whisker ? clamp01(whisker.lo) * 100 : null
+  const whiskerHiPct = whisker ? clamp01(whisker.hi) * 100 : null
+  const whiskerWidthPct =
+    whiskerLoPct != null && whiskerHiPct != null
+      ? Math.max(0.8, whiskerHiPct - whiskerLoPct)
+      : null
+
+  const tooltipLines: string[] = []
+  if (whisker) tooltipLines.push(whisker.label)
+  if (spread && Number.isFinite(spread.median)) {
+    const parts = [`Median ${pctStr(spread.median)}`]
+    if (Number.isFinite(spread.max)) parts.push(`Top ${pctStr(spread.max)}`)
+    tooltipLines.push(parts.join(" · "))
+  }
+  const titleText = tooltipLines.length > 0 ? tooltipLines.join(" · ") : `${ariaLabel} (${pctStr(clamped)})`
+
+  return (
+    <span
+      className="score-bar-track"
+      data-score-bar="true"
+      role="img"
+      aria-label={whisker ? `${ariaLabel} (${whisker.label})` : ariaLabel}
+      title={titleText}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+    >
+      {[25, 50, 75].map((x) => (
+        <span key={x} className="score-bar-grid" style={{ left: `${x}%` }} aria-hidden />
+      ))}
+      <span
+        className="score-bar-fill"
+        style={{
+          width: `${(clamped * 100).toFixed(2)}%`,
+          background: color,
+        }}
+        aria-hidden
+      />
+      {medianPct != null && (
+        <span
+          className="score-bar-ref median"
+          style={{ left: `${medianPct.toFixed(2)}%` }}
+          title={`Field median: ${pctStr(spread!.median)}`}
+          aria-hidden
+        />
+      )}
+      {leaderPct != null && (
+        <span
+          className="score-bar-ref leader"
+          style={{ left: `${leaderPct.toFixed(2)}%` }}
+          title={`Top leader: ${pctStr(spread!.max)}`}
+          aria-hidden
+        />
+      )}
+      {whisker && whiskerLoPct != null && whiskerWidthPct != null && (
+        <span
+          className="score-bar-whisker"
+          data-whisker-kind={whisker.kind}
+          style={{
+            left: `${whiskerLoPct.toFixed(2)}%`,
+            width: `${whiskerWidthPct.toFixed(2)}%`,
+          }}
+          title={whisker.label}
+          aria-label={whisker.label}
+        >
+          <span className="score-bar-whisker-cap left" aria-hidden />
+          <span className="score-bar-whisker-line" aria-hidden />
+          <span className="score-bar-whisker-cap right" aria-hidden />
+        </span>
+      )}
+      {hovered && tooltipLines.length > 0 && (
+        <span
+          className="score-bar-tip"
+          style={{
+            left: `${Math.min(82, Math.max(18, clamped * 100))}%`,
+          }}
+        >
+          {tooltipLines.map((line, i) => (
+            <span key={i} className={i === 0 && whisker ? "score-bar-tip-strong" : ""}>
+              {line}
+            </span>
+          ))}
+        </span>
+      )}
+    </span>
+  )
+}
+
+/** Hoverable micro-bar strip showing performance across a suite's subtasks. */
+function SubtaskSparkbar({
+  spread,
+  areaHex,
+  fullWidth = false,
+}: {
+  spread: SubtaskSpreadSummary
+  areaHex: string
+  fullWidth?: boolean
+}) {
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null)
+  const active = hoveredIdx != null ? spread.scores[hoveredIdx] : null
+  return (
+    <div
+      className={`suite-sparkbar-wrap${fullWidth ? " full" : ""}`}
+      style={{ ["--suite-area" as string]: areaHex }}
+      onMouseLeave={() => setHoveredIdx(null)}
+      onClick={(e) => e.stopPropagation()}
+      title={`Subtask spread: ${spread.minDisplay} – ${spread.maxDisplay} (strongest: ${spread.strongest.label} ${spread.strongest.raw}; weakest: ${spread.weakest.label} ${spread.weakest.raw})`}
+    >
+      <div className="suite-sparkbar" role="img" aria-label={`Subtask spread ${spread.minDisplay} to ${spread.maxDisplay}`}>
+        {spread.scores.map((pt, i) => (
+          <span
+            key={`${pt.subtaskKey}-${i}`}
+            className={`suite-sparkbar-bar${hoveredIdx === i ? " active" : ""}`}
+            style={{ height: `${Math.max(12, Math.round(pt.norm * 100))}%` }}
+            onMouseEnter={() => setHoveredIdx(i)}
+          />
+        ))}
+      </div>
+      {active && (
+        <div className="suite-sparkbar-tip">
+          {active.label}: <strong>{active.raw}</strong>
+          {active.rank ? ` · #${active.rank.position}/${active.rank.total}` : ""}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** The family / category plot controls belong to the retired plot grids. */
+const LEGACY_PLOT_CONTROLS: boolean = false
+
 export function BenchmarkDetail({
   summary,
   benchmarkCards,
@@ -2401,9 +3029,58 @@ export function BenchmarkDetail({
   initialMetricKey,
 }: BenchmarkDetailProps) {
   const { mode } = useAudienceMode()
+  const orgMeta = useOrgMetadata()
   const isResearchView = mode === "research"
+  const canonicalDeveloper = summary.model_info.developer?.trim() || "Unknown Organization"
+  const displayModelName = getModelDisplayName(
+    summary.model_info.name,
+    summary.model_info.developer,
+  )
   const router = useRouter()
   const pathname = usePathname()
+  const [benchmarkOrder, setBenchmarkOrder] = useState<Map<string, number>>(new Map())
+  const [benchmarkInfo, setBenchmarkInfo] = useState<Map<string, ModelGlance["benchmarks"][number]>>(new Map())
+  const [fieldModelKey, setFieldModelKey] = useState("")
+  // Until the standings arrive a row cannot know whether it has a plot, so
+  // it says it is loading rather than that it has none.
+  const [standingsLoaded, setStandingsLoaded] = useState(false)
+  // Category for every benchmark, plottable or not.
+  const [benchmarkCategories, setBenchmarkCategories] = useState<Map<string, string>>(new Map())
+  const [relatedGroupById, setRelatedGroupById] = useState<Map<string, string>>(new Map())
+  useEffect(() => {
+    const controller = new AbortController()
+    fetch("/api/benchmark-categories", { signal: controller.signal })
+      .then((r) => (r.ok ? r.json() : {}))
+      .then((map: Record<string, [string, string | null]>) => {
+        const entries = Object.entries(map)
+        setBenchmarkCategories(new Map(entries.map(([id, [category]]) => [id, category])))
+        setRelatedGroupById(new Map(entries.filter(([, [, g]]) => g).map(([id, [, g]]) => [id, g as string])))
+      })
+      .catch(() => {})
+    return () => controller.abort()
+  }, [])
+  const standingsRouteId = comparisonRouteIdOf(summary)
+  useEffect(() => {
+    if (!standingsRouteId) return
+    let live = true
+    fetchModelGlanceCached(standingsRouteId)
+      .then((g: ModelGlance | null) => {
+        if (!live) return
+        const order = new Map<string, number>()
+        ;(g?.benchmarks ?? []).forEach((b, i) => {
+          order.set(b.id, i)
+        })
+        setBenchmarkOrder(order)
+        setBenchmarkInfo(new Map((g?.benchmarks ?? []).map((b) => [b.id, b])))
+        // Older cached payloads carry no modelKey; the route id is the same key.
+        setFieldModelKey(g?.modelKey || standingsRouteId)
+        setStandingsLoaded(true)
+      })
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [standingsRouteId])
   const searchParams = useSearchParams()
   const [benchmarkSearch, setBenchmarkSearch] = useState("")
   // Sort dropdown was removed — ordering is driven by the source/category
@@ -2426,14 +3103,39 @@ export function BenchmarkDetail({
   // overlaps, else source) — see `groupingMode` just after `overlapsRows`.
   const [pickedGroupingMode, setGroupingMode] = useState<"source" | "category" | "overlaps" | null>(null)
   const [overlapsFilter, setOverlapsFilter] = useState<"all" | "multi">("all")
-  const [expandedOverlapRows, setExpandedOverlapRows] = useState<Set<string>>(new Set())
-  const toggleOverlapRow = (key: string) =>
-    setExpandedOverlapRows((prev) => {
-      const next = new Set(prev)
-      if (next.has(key)) next.delete(key)
-      else next.add(key)
-      return next
-    })
+  const [selectedOverlapCategory, setSelectedOverlapCategory] = useState<string | null>(null)
+  const [expandedOverlapRows, setExpandedOverlapRows] = useState<Set<string>>(() => {
+    const raw = searchParams.get("open")
+    if (!raw) return new Set()
+    return new Set(
+      raw
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean),
+    )
+  })
+  const [suiteViewModeByKey, setSuiteViewModeByKey] = useState<Record<string, "matrix" | "strips">>({})
+  const [suiteSortByKey, setSuiteSortByKey] = useState<Record<string, "default" | "score" | "rank">>({})
+  const [activePivotBySuite, setActivePivotBySuite] = useState<Record<string, string | null>>({})
+  const [distStyle, setDistStyle] = useState<"beeswarm" | "histogram">(() => {
+    const param = searchParams.get("style")?.toLowerCase()
+    return param === "histogram" ? "histogram" : "beeswarm"
+  })
+  const syncOpenUrl = useCallback(
+    (nextSet: Set<string>) => {
+      if (embedSurface) return
+      const list = Array.from(nextSet).filter(Boolean)
+      replaceUrlQueryParam(pathname, searchParams, "open", list.length > 0 ? list.join(",") : null)
+    },
+    [embedSurface, pathname, searchParams],
+  )
+  const toggleOverlapRow = (key: string) => {
+    const next = new Set(expandedOverlapRows)
+    if (next.has(key)) next.delete(key)
+    else next.add(key)
+    setExpandedOverlapRows(next)
+    syncOpenUrl(next)
+  }
   const [expandedFamilies, setExpandedFamilies] = useState<Set<string>>(new Set())
   const toggleFamily = (key: string) =>
     setExpandedFamilies((prev) => {
@@ -2635,6 +3337,41 @@ export function BenchmarkDetail({
     () => Object.values(summary.evaluations_by_tag).flat(),
     [summary.evaluations_by_tag]
   )
+  // Who reported each of this model's evaluations, by evaluation id: the
+  // list's source chips colour the lab's own reports apart from third
+  // parties'. Both id spellings are keyed (eval_summary_id is the raw
+  // warehouse id the comparison index uses).
+  const relationshipByEvalId = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const evaluation of allEvaluations) {
+      const rel = evaluation.source_metadata?.evaluator_relationship
+      if (!rel) continue
+      for (const id of [evaluation.eval_summary_id, evaluation.evaluation_id]) if (id) map.set(id, rel)
+    }
+    return map
+  }, [allEvaluations])
+
+  const evaluationById = useMemo(() => {
+    // One evaluation arrives as several objects (one per tag, or per group of its results);
+    // the entry keeps every result once.
+    const map = new Map<string, BenchmarkEvaluation>()
+    const resultKey = (r: BenchmarkEvaluation["evaluation_results"][number]) =>
+      JSON.stringify([r.metric_summary_id, r.metric_key, r.split ?? null, r.score_details?.score])
+    for (const evaluation of allEvaluations) {
+      for (const id of new Set([evaluation.eval_summary_id, evaluation.evaluation_id])) {
+        if (!id) continue
+        const seen = map.get(id)
+        if (!seen) {
+          map.set(id, evaluation)
+          continue
+        }
+        const have = new Set(seen.evaluation_results.map(resultKey))
+        const more = evaluation.evaluation_results.filter((r) => !have.has(resultKey(r)))
+        if (more.length > 0) map.set(id, { ...seen, evaluation_results: [...seen.evaluation_results, ...more] })
+      }
+    }
+    return map
+  }, [allEvaluations])
   
   const reportingStats = useMemo(() => {
     const organizations = new Set<string>()
@@ -2918,7 +3655,7 @@ export function BenchmarkDetail({
         title: group.canonicalTitle,
         label: narrative.label,
         description: narrative.description,
-        scoreText: group.scoreNote ? `${group.avgDisplayScore} (${group.scoreNote})` : group.avgDisplayScore,
+        scoreText: group.avgDisplayScore,
         level,
       }
     })
@@ -3389,33 +4126,10 @@ export function BenchmarkDetail({
   // Every identifier the current model may appear under in comparison-index.
   // Used to (a) pull our own score out of `by_model` and (b) drop ourselves
   // out of the peer score list.
-  const currentModelIdentityKeys = useMemo(() => {
-    const id = summary.model_info.id || ""
-    // Include BOTH the plain id and its encoded (route_id) form: comparison
-    // score rows are keyed by the percent-encoded route, while the summary
-    // exposes the plain `id`. Without the encoded forms the current model
-    // never matches its own score row (so it isn't excluded from peers).
-    const keys = new Set<string>(
-      [
-        id,
-        id && encodeURIComponent(id),
-        (summary as any).model_route_id,
-        (summary as any).variant_key,
-        (summary as any).model_group_id,
-        (summary as any).model_group_id && encodeURIComponent((summary as any).model_group_id),
-        (summary.model_info as any).family_id,
-        (summary.model_info as any).model_route_id,
-        ...((summary as any).raw_model_ids ?? []),
-      ].filter(Boolean) as string[]
-    )
-    return keys
-  }, [summary])
+  const currentModelIdentityKeys = useMemo(() => modelIdentityKeysOf(summary), [summary])
 
   // The model_route_id that keys into comparison-index.by_model (which is keyed
-  // by the GROUP route_id). The page renders the selected variant as `summary`,
-  // so prefer its carried-through model_route_id, then variant_key, and finally
-  // encode the plain id — never the legacy `__` form, which the v2 backend's
-  // percent-encoded keys don't use.
+  // by the GROUP route_id); the page renders the selected variant as `summary`.
   const currentModelRouteId = useMemo(() => comparisonRouteIdOf(summary), [summary])
 
   const overlapSummaryInputs = useMemo(() => buildOverlapSummaryInputs(benchmarkGroups), [benchmarkGroups])
@@ -3432,7 +4146,7 @@ export function BenchmarkDetail({
 
   // Cross-suite overlaps table data — see lib/overlaps.ts for the row
   // semantics (multi-family rows via benchmark_index + comparison-index,
-  // single-family rows merged from the summary payload, stats, dedup).
+  // single-family rows merged from the summary payload, lead reading, dedup).
   const overlapsRows = useMemo<OverlapRow[]>(() => {
     const familyDisplayByKey = new Map<string, string>()
     for (const fam of evalHierarchy?.families ?? []) {
@@ -3460,7 +4174,9 @@ export function BenchmarkDetail({
   // overlaps (cross-suite comparison) when this model has any, falling back to
   // source when it has none so the section never opens empty. Source remains
   // one click away for the full result set.
-  const groupingMode = pickedGroupingMode ?? (overlapsRows.length > 0 ? "overlaps" : "source")
+  // One view: a list with a row per benchmark. The source / category plot
+  // grids it used to alternate with are retired.
+  const groupingMode: "source" | "category" | "overlaps" = pickedGroupingMode ?? "overlaps"
 
   // Overlaps rows after the Show toggle + search box — shared by the §4
   // header count and the overlaps table so the two never disagree.
@@ -5194,6 +5910,26 @@ export function BenchmarkDetail({
     )
   }, [embedHistogramTarget])
 
+  const rawDataModelSummary = useMemo<ModelEvaluationSummary>(() => {
+    const asEval = summary as Partial<ModelEvaluationSummary> & Partial<ModelVariantSummary>
+    const resolvedRouteId =
+      asEval.model_route_id ||
+      (summary.model_info as { model_route_id?: string }).model_route_id ||
+      (asEval.family_id ? routeIdFromModelId(asEval.family_id) : undefined) ||
+      routeIdFromModelId(summary.model_info.id)
+    const resolvedGroupId =
+      asEval.model_group_id || asEval.family_id || summary.model_info.id
+    return {
+      ...summary,
+      model_group_id: resolvedGroupId,
+      model_route_id: resolvedRouteId,
+      model_family_name:
+        asEval.model_family_name || asEval.family_name || summary.model_info.name,
+      raw_model_ids: asEval.raw_model_ids ?? [summary.model_info.id],
+      variants: asEval.variants ?? [],
+    }
+  }, [summary])
+
   // Histogram embed renders just the matched plotbox tile and nothing
   // else — no header, no §1-4. We use a thin shell that keeps the
   // plotbox sized to fill the iframe.
@@ -5217,7 +5953,7 @@ export function BenchmarkDetail({
   }
 
   return (
-    <div className="space-y-12">
+    <div className="space-y-9">
       {!embedReportedMetricsOnly && (
       <>
       {/* ============================================================
@@ -5227,44 +5963,115 @@ export function BenchmarkDetail({
         <div className="kicker">Evaluation Card</div>
         <div className="mt-3 flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">
           <div className="min-w-0">
-            <h1 className="ec-page-h1">{getModelDisplayName(summary.model_info.name)}</h1>
-            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-[color:var(--fg-muted)]">
-              <span>{getOrganizationDisplayName(summary.model_info.developer)}</span>
+            <h1 className="ec-page-h1">{displayModelName}</h1>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <span className="model-chip lead">
+                <LabLogo developer={canonicalDeveloper} size={20} />
+                {canonicalDeveloper}
+              </span>
               {summary.model_info.release_date && (
-                <>
-                  <span className="text-[color:var(--fg-subtle)]">·</span>
-                  <span>Released {formatDate(summary.model_info.release_date).split(",")[0]}</span>
-                </>
+                <span className="model-chip">
+                  <i>Released</i>
+                  {formatDate(summary.model_info.release_date).split(",")[0]}
+                </span>
               )}
-              {summary.model_info.additional_details?.deployment_context && (
-                <>
-                  <span className="text-[color:var(--fg-subtle)]">·</span>
-                  <span>{summary.model_info.additional_details.deployment_context}</span>
-                </>
+              {((summary.model_info.modalities?.input?.length ?? 0) > 0 ||
+                (summary.model_info.modalities?.output?.length ?? 0) > 0) && (
+                <span className="model-chip">
+                  <i>Modalities</i>
+                  {summary.model_info.modalities?.input?.join(", ") || "text"} →{" "}
+                  {summary.model_info.modalities?.output?.join(", ") || "text"}
+                </span>
               )}
               {formatParamsBillions(summary.model_info.additional_details?.params_billions) && (
-                <>
-                  <span className="text-[color:var(--fg-subtle)]">·</span>
-                  <span>{formatParamsBillions(summary.model_info.additional_details?.params_billions)}</span>
-                </>
+                <span className="model-chip">
+                  <i>Size</i>
+                  {formatParamsBillions(summary.model_info.additional_details?.params_billions)}
+                </span>
               )}
-              {/* model-resolution-rework: served-by inference platform (nullable). */}
+              {summary.model_info.additional_details?.deployment_context && (
+                <span className="model-chip">
+                  <i>Access</i>
+                  {summary.model_info.additional_details.deployment_context}
+                </span>
+              )}
               {summary.model_info.inference_platform && (
-                <>
-                  <span className="text-[color:var(--fg-subtle)]">·</span>
-                  <span>Served by {summary.model_info.inference_platform}</span>
-                </>
+                <span className="model-chip">
+                  <i>Served by</i>
+                  {summary.model_info.inference_platform}
+                </span>
               )}
+              <span className="model-chip id" title="System id">
+                {summary.model_info.id}
+              </span>
+              {(() => {
+                const externalLink = resolveModelExternalLink(summary)
+                if (!externalLink) return null
+                const isHfLogo =
+                  externalLink.kind === "huggingface" ||
+                  externalLink.logoSrc?.endsWith("/huggingface.svg")
+                return (
+                  <a
+                    href={externalLink.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className={`model-chip model-chip-link ${externalLink.kind}`}
+                    title={externalLink.title}
+                    data-model-external-link={externalLink.kind}
+                  >
+                    {externalLink.logoSrc ? (
+                      isHfLogo ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={externalLink.logoSrc}
+                          alt=""
+                          width={15}
+                          height={15}
+                          className="model-chip-hf-logo"
+                          aria-hidden
+                        />
+                      ) : (
+                        <span
+                          className="lab-logo model-chip-org-logo"
+                          style={{ width: 16, height: 16 }}
+                          aria-hidden
+                        >
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img src={externalLink.logoSrc} alt="" width={11} height={11} />
+                        </span>
+                      )
+                    ) : null}
+                    <span>{externalLink.label}</span>
+                    <ArrowUpRight className="h-3.5 w-3.5 shrink-0 opacity-75" aria-hidden />
+                  </a>
+                )
+              })()}
+              <RawDataButton modelSummary={rawDataModelSummary} variantStyle="chip" />
             </div>
           </div>
 
-          <div className="lg:w-[280px]">
-            <div className="kicker mb-2">Identifier</div>
-            <div className="font-mono text-[12px] text-[color:var(--fg)] break-all">
-              ec/models/{summary.model_info.id}
-            </div>
-            <div className="mt-4 flex items-center gap-2">
-              <span className="kicker shrink-0">Documented</span>
+          <div className="lg:w-[340px]">
+            {evaluatorMix.grand > 0 && (
+              <div className="model-who">
+                <div className="kicker mb-2">Who reported its {evaluatorMix.grand} results</div>
+                <div className="who-bar" role="img" aria-label={`${evaluatorMix.firstTotal} from the lab, ${evaluatorMix.thirdTotal} from third parties`}>
+                  {evaluatorMix.firstTotal > 0 && <span style={{ flexGrow: evaluatorMix.firstTotal, background: "var(--fg)" }} />}
+                  {evaluatorMix.thirdTotal > 0 && <span style={{ flexGrow: evaluatorMix.thirdTotal, background: "var(--accent)" }} />}
+                  {evaluatorMix.collabTotal + evaluatorMix.otherTotal > 0 && (
+                    <span style={{ flexGrow: evaluatorMix.collabTotal + evaluatorMix.otherTotal, background: "var(--fg-subtle)" }} />
+                  )}
+                </div>
+                <div className="model-who-legend">
+                  <span><i style={{ background: "var(--fg)" }} /><b>{evaluatorMix.firstTotal}</b> lab&apos;s own</span>
+                  <span><i style={{ background: "var(--accent)" }} /><b>{evaluatorMix.thirdTotal}</b> third party</span>
+                  {evaluatorMix.collabTotal + evaluatorMix.otherTotal > 0 && (
+                    <span><i style={{ background: "var(--fg-subtle)" }} /><b>{evaluatorMix.collabTotal + evaluatorMix.otherTotal}</b> other</span>
+                  )}
+                </div>
+              </div>
+            )}
+            <div className="mt-3 flex items-center gap-2">
+              <span className="kicker shrink-0" title="Share of results that disclose every setup item that applies">Documented</span>
               <div className="relative h-[3px] flex-1 bg-[color:var(--bg-surface)]">
                 <div
                   className="absolute inset-y-0 left-0 bg-[color:var(--accent)]"
@@ -5274,9 +6081,6 @@ export function BenchmarkDetail({
               <span className="font-mono text-[11px] tabular-nums text-[color:var(--fg)]">
                 {documentedPct}%
               </span>
-            </div>
-            <div className="mt-1 text-right font-mono text-[10px] uppercase tracking-[0.15em] text-[color:var(--fg-subtle)]">
-              {Math.max(0, reproducibilityResultsTotal - reproducibilityGapCount)} / {reproducibilityResultsTotal} reported
             </div>
 
             {/* model-resolution-rework: lineage + resolution provenance.
@@ -5292,6 +6096,7 @@ export function BenchmarkDetail({
                     <dd className="min-w-0 truncate text-right">
                       <Link
                         href={`/models/${routeIdToPath(routeIdFromModelId(summary.lineage_origin_model_id))}`}
+                        prefetch={false}
                         className="font-mono hover:text-[color:var(--accent)]"
                       >
                         {summary.lineage_origin_model_id}
@@ -5317,303 +6122,15 @@ export function BenchmarkDetail({
         </div>
       </header>
 
-      {/* ============================================================
-         Lede — paper-style abstract
-         ============================================================ */}
-      <section>
-        {isResearchView ? (
-          <div className="space-y-3 max-w-[64rem]">
-            {activeMetricOption ? (
-              <p className="text-[16px] leading-[1.7] text-[color:var(--fg)]">
-                <strong>{getModelDisplayName(summary.model_info.name)}</strong> reports{" "}
-                <strong>{activeMetricOption.label}</strong> across{" "}
-                <strong>{benchmarkGroups.length}</strong> of{" "}
-                <strong>{baselineBenchmarkGroups.length}</strong> benchmark{baselineBenchmarkGroups.length === 1 ? "" : "s"} ({scopedReportingStats.resultCount} report{scopedReportingStats.resultCount === 1 ? "" : "s"}), sourced from{" "}
-                <strong>{scopedReportingStats.organizationCount}</strong> reporting organization{scopedReportingStats.organizationCount === 1 ? "" : "s"} ({scopedReportingStats.sourceTypeCount} source type{scopedReportingStats.sourceTypeCount === 1 ? "" : "s"}).{" "}
-                {scopedReportingStats.missingGenerationConfigs > 0
-                  ? `${scopedReportingStats.missingGenerationConfigs} ${scopedReportingStats.missingGenerationConfigs === 1 ? "entry is" : "entries are"} missing generation config, limiting cross-slice comparability.`
-                  : "Generation configuration is present across the filtered result set."}
-              </p>
-            ) : (
-              <p className="text-[16px] leading-[1.7] text-[color:var(--fg)]">
-                <strong>{getModelDisplayName(summary.model_info.name)}</strong> reports{" "}
-                <strong>{summary.total_evaluations}</strong> result{summary.total_evaluations === 1 ? "" : "s"} across{" "}
-                <strong>{baselineBenchmarkGroups.length}</strong> benchmark{baselineBenchmarkGroups.length === 1 ? "" : "s"}, sourced from{" "}
-                <strong>{reportingStats.organizationCount}</strong> reporting organization{reportingStats.organizationCount === 1 ? "" : "s"} ({reportingStats.sourceTypeCount} source type{reportingStats.sourceTypeCount === 1 ? "" : "s"}).{" "}
-                {reportingStats.missingGenerationConfigs > 0
-                  ? `${reportingStats.missingGenerationConfigs} entries are missing generation config, limiting cross-slice comparability.`
-                  : "Generation configuration is present across the result set."}
-              </p>
-            )}
-            {(setupDrivenBenchmarkCount > 0 || sliceDrivenBenchmarkCount > 0) && (
-              <p className="text-[13px] leading-[1.7] text-[color:var(--fg-muted)]">
-                Of the {activeMetricOption ? "matching" : "reported"} benchmarks,{" "}
-                <span
-                  className="text-[color:var(--fg)]"
-                  title="The reporter recorded distinct setup variants (e.g. with vs. without chain-of-thought) for this benchmark"
-                >
-                  {setupDrivenBenchmarkCount}
-                </span>{" "}
-                break out by setup variant and{" "}
-                <span
-                  className="text-[color:var(--fg)]"
-                  title="The reporter recorded distinct slices (e.g. subject-level or difficulty-level sub-scores)"
-                >
-                  {sliceDrivenBenchmarkCount}
-                </span>{" "}
-                break out by slice.
-                {scopedReportingStats.libraryList.length > 0 && (
-                  <>
-                    {" "}Scores come from these evaluation harnesses:{" "}
-                    <span className="text-[color:var(--fg)]">{scopedReportingStats.libraryList.join(", ")}</span>.
-                  </>
-                )}
-              </p>
-            )}
-          </div>
-        ) : (
-          <div className="max-w-[64rem]">
-            <ModelPolicyOverview
-              modelName={getModelDisplayName(summary.model_info.name)}
-              policySummary={modelPolicySummary}
-              scaleNote={modelSizeCaveat}
-            />
-          </div>
-        )}
-      </section>
+      {/* AT A GLANCE — where this model stands across the corpus. */}
+      <ModelGlanceBand
+        routeId={comparisonRouteIdOf(summary)}
+        modelName={displayModelName}
+        verificationRatio={summary.independent_verification_ratio}
+        styleMode={distStyle}
+        onStyleModeChange={setDistStyle}
+      />
 
-      {/* ============================================================
-         §1 Identification — hairline data list
-         ============================================================ */}
-      <section>
-        <div className="section-head">
-          <h2>
-            <span className="font-mono text-[12px] tracking-[0.1em] text-[color:var(--accent)] mr-3">§1</span>
-            Identification
-          </h2>
-          <span className="micro-meta-link font-mono text-[11px] tracking-[0.1em]">Model record</span>
-        </div>
-        <dl className="ec-datalist max-w-[64rem]">
-          <dt>Model name</dt>
-          <dd>{getModelDisplayName(summary.model_info.name)}</dd>
-
-          <dt>Developer</dt>
-          <dd>{getOrganizationDisplayName(summary.model_info.developer)}</dd>
-
-          {summary.model_info.model_version && (
-            <>
-              <dt>Version</dt>
-              <dd>{summary.model_info.model_version}</dd>
-            </>
-          )}
-
-          {summary.model_info.release_date && (
-            <>
-              <dt>Released</dt>
-              <dd>{formatDate(summary.model_info.release_date).split(",")[0]}</dd>
-            </>
-          )}
-
-          {formatParamsBillions(summary.model_info.additional_details?.params_billions) && (
-            <>
-              <dt>Parameters</dt>
-              <dd>{formatParamsBillions(summary.model_info.additional_details?.params_billions)}</dd>
-            </>
-          )}
-
-          {(summary.model_info.architecture || summary.model_info.inference_engine) && (
-            <>
-              <dt>Architecture</dt>
-              <dd>{summary.model_info.architecture || summary.model_info.inference_engine}</dd>
-            </>
-          )}
-
-          {((summary.model_info.modalities?.input?.length ?? 0) > 0 || (summary.model_info.modalities?.output?.length ?? 0) > 0) && (
-            <>
-              <dt>Modalities</dt>
-              <dd>
-                {(summary.model_info.modalities?.input?.join(", ") || "Text")} → {(summary.model_info.modalities?.output?.join(", ") || "Text")}
-              </dd>
-            </>
-          )}
-
-          {summary.model_info.additional_details?.deployment_context && (
-            <>
-              <dt>Access</dt>
-              <dd>{summary.model_info.additional_details.deployment_context}</dd>
-            </>
-          )}
-
-          <dt>System ID</dt>
-          <dd className="font-mono text-[13px]">{summary.model_info.id}</dd>
-
-          {summary.model_info.model_url && (
-            <>
-              <dt>Reference</dt>
-              <dd>
-                <a
-                  href={summary.model_info.model_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-[color:var(--accent)] hover:text-[color:var(--accent-hover)]"
-                >
-                  {summary.model_info.model_url.replace(/^https?:\/\//, "").replace(/\/$/, "")}
-                  <ExternalLink className="h-3 w-3" />
-                </a>
-              </dd>
-            </>
-          )}
-
-          <dt>Updated</dt>
-          <dd>{formatDate(summary.last_updated).split(",")[0]}</dd>
-        </dl>
-      </section>
-
-      {/* ============================================================
-         §2 Benchmark coverage
-         ============================================================ */}
-      <section>
-        <div className="section-head">
-          <h2>
-            <span className="font-mono text-[12px] tracking-[0.1em] text-[color:var(--accent)] mr-3">§2</span>
-            Benchmark coverage
-            {activeMetricOption && (
-              <span className="ml-2 font-mono text-[12px] font-normal text-[color:var(--accent)]">
-                · {activeMetricOption.label}
-              </span>
-            )}
-          </h2>
-          <span className="font-mono text-[10px] uppercase tracking-[0.15em] text-[color:var(--fg-subtle)]">
-            {activeMetricOption
-              ? `${benchmarkGroups.length} of ${baselineBenchmarkGroups.length} ${baselineBenchmarkGroups.length === 1 ? "benchmark" : "benchmarks"} · ${activeMetricOption.label}`
-              : `${filteredBenchmarkGroups.length} shown · ${baselineBenchmarkGroups.length} reported`}
-          </span>
-        </div>
-
-        <p className="text-[14px] leading-[1.7] text-[color:var(--fg-muted)] max-w-[64rem] mb-6">
-          {isResearchView
-            ? "Benchmark-first view of this model's reported results, grouped by category."
-            : "The public evidence behind this model, grouped by category. The strongest and most variable signals are listed first."}
-          {policyHighlights.length > 0 && !isResearchView && (
-            <>
-              {" "}
-              <span className="text-[color:var(--fg)]">{policyHighlights.length} headline finding{policyHighlights.length === 1 ? "" : "s"}.</span>
-            </>
-          )}
-        </p>
-
-        {/* Strong / Weak / Spread — hairline rows */}
-        {(strongRankedBenchmarks.length > 0 || weakRankedBenchmarks.length > 0 || repeatedBenchmarkCount > 0) && (
-          <dl className="ec-datalist max-w-[64rem] mb-8">
-            {strongRankedBenchmarks.length > 0 && (
-              <>
-                <dt>Ranks high in</dt>
-                <dd>
-                  <div className="flex flex-wrap gap-1.5">
-                    {strongRankedBenchmarks.map((group) => {
-                      const rank = getGroupPeerRank(group)
-                      return (
-                        <button
-                          key={`strong-${group.key}`}
-                          type="button"
-                          onClick={() => jumpToDeepDive(group.key)}
-                          className="ec-tag outline hover:border-[color:var(--accent)] hover:text-[color:var(--accent)] transition-colors"
-                          title={group.title}
-                        >
-                          <span className="truncate max-w-[14rem] normal-case tracking-normal text-[12px] font-medium text-[color:var(--fg)]">
-                            {group.title}
-                          </span>
-                          {rank && rank.total > 0 && (
-                            <span className="font-mono tabular-nums text-[color:var(--fg-muted)]">
-                              #{rank.position}/{rank.total}
-                            </span>
-                          )}
-                        </button>
-                      )
-                    })}
-                  </div>
-                </dd>
-              </>
-            )}
-            {weakRankedBenchmarks.length > 0 && (
-              <>
-                <dt>Ranks low in</dt>
-                <dd>
-                  <div className="flex flex-wrap gap-1.5">
-                    {weakRankedBenchmarks.map((group) => {
-                      const rank = getGroupPeerRank(group)
-                      return (
-                        <button
-                          key={`weak-${group.key}`}
-                          type="button"
-                          onClick={() => jumpToDeepDive(group.key)}
-                          className="ec-tag outline hover:border-[color:var(--accent)] hover:text-[color:var(--accent)] transition-colors"
-                          title={group.title}
-                        >
-                          <span className="truncate max-w-[14rem] normal-case tracking-normal text-[12px] font-medium text-[color:var(--fg)]">
-                            {group.title}
-                          </span>
-                          {rank && rank.total > 0 && (
-                            <span className="font-mono tabular-nums text-[color:var(--fg-muted)]">
-                              #{rank.position}/{rank.total}
-                            </span>
-                          )}
-                        </button>
-                      )
-                    })}
-                  </div>
-                </dd>
-              </>
-            )}
-            {repeatedBenchmarkCount > 0 && (
-              <>
-                <dt>Slice spread</dt>
-                <dd>
-                  {repeatedBenchmarkCount} benchmark{repeatedBenchmarkCount === 1 ? "" : "s"} include multiple slices or setups.
-                </dd>
-              </>
-            )}
-            {benchmarkGroups.some((g) => (g as { __scaleWarning?: boolean }).__scaleWarning) && (
-              <>
-                <dt>Scale notes</dt>
-                <dd className="text-[color:var(--fg-muted)]">
-                  Some scores were auto-renormalized due to mixed scales (e.g., 0–1 vs 0–100).
-                </dd>
-              </>
-            )}
-          </dl>
-        )}
-      </section>
-
-      {/* ============================================================
-         §3 Who reports what — Researcher view gets the donut + per-
-         category bars; Summary view gets a single plain-language
-         sentence so the section exists in both views without burying
-         non-technical readers in provenance breakdowns.
-         ============================================================ */}
-      {evaluatorMix.grand > 0 && (
-        <section>
-          <div className="section-head">
-            <h2>
-              <span className="font-mono text-[12px] tracking-[0.1em] text-[color:var(--accent)] mr-3">§3</span>
-              Who reports what
-              {activeMetricOption && (
-                <span className="ml-2 font-mono text-[12px] font-normal text-[color:var(--accent)]">
-                  · {activeMetricOption.label}
-                </span>
-              )}
-            </h2>
-            <span className="font-mono text-[10px] uppercase tracking-[0.15em] text-[color:var(--fg-subtle)]">
-              {isResearchView ? "First-party · third-party · per category" : "Source of these scores"}
-            </span>
-          </div>
-          {isResearchView ? (
-            <EvaluatorMix mix={evaluatorMix} />
-          ) : (
-            <EvaluatorMixSummary mix={evaluatorMix} />
-          )}
-        </section>
-      )}
       </>
       )}
 
@@ -5629,14 +6146,13 @@ export function BenchmarkDetail({
             // no clue which model these reported metrics belong to.
             <div className="min-w-0">
               <div className="kicker mb-1">Reported metrics</div>
-              <h2 className="truncate">{getModelDisplayName(summary.model_info.name)}</h2>
+              <h2 className="truncate">{displayModelName}</h2>
               <div className="text-[12px] text-[color:var(--fg-muted)] mt-0.5">
-                {getOrganizationDisplayName(summary.model_info.developer)}
+                {canonicalDeveloper}
               </div>
             </div>
           ) : (
             <h2>
-              <span className="font-mono text-[12px] tracking-[0.1em] text-[color:var(--accent)] mr-3">§4</span>
               Reported metrics
               {activeMetricOption && (
                 <span className="ml-2 font-mono text-[12px] font-normal text-[color:var(--accent)]">
@@ -5659,56 +6175,16 @@ export function BenchmarkDetail({
                 size="sm"
               />
             )}
-            {isResearchView && (
-              <div
-                className="ec-mode-toggle"
-                title={
-                  groupingMode === "source"
-                    ? "View by source: family-rooted plotboxes / accordions, no cross-family collapse."
-                    : groupingMode === "category"
-                      ? "View by category: same composite/standalone units, grouped by curated tag."
-                      : "Scores: one row per benchmark, merged across sources, with mean and 95% CI."
-                }
-              >
-                <button
-                  type="button"
-                  className={groupingMode === "overlaps" ? "on" : ""}
-                  onClick={() => setGroupingMode("overlaps")}
-                  aria-label="Scores"
-                  title="Score table, one row per benchmark, merged across sources"
-                >
-                  Scores
-                </button>
-                <button
-                  type="button"
-                  className={groupingMode === "source" ? "on" : ""}
-                  onClick={() => setGroupingMode("source")}
-                  aria-label="Plots by source"
-                  title="Plots grouped by source"
-                >
-                  Plots by source
-                </button>
-                <button
-                  type="button"
-                  className={groupingMode === "category" ? "on" : ""}
-                  onClick={() => setGroupingMode("category")}
-                  aria-label="Plots by category"
-                  title="Plots grouped by category"
-                >
-                  Plots by category
-                </button>
-              </div>
-            )}
           </div>
         </div>
 
         {isResearchView && !embedReportedMetricsOnly && (
           <p className="text-[14px] leading-[1.7] text-[color:var(--fg-muted)] max-w-[64rem] mb-6">
             {groupingMode === "overlaps"
-              ? "One row per benchmark, with the mean and 95% CI across this model's appearances when more than one source reports it. Expand a row for per-source scores, generation settings, and flags. Filter to Overlaps only for cross-suite duplicates."
-              : groupingMode === "category"
-                ? "This model's results in the context of other reported evaluations. Plots are grouped by benchmark categories."
-                : "This model's results in the context of other reported evaluations. Plots are grouped by benchmark family."}
+              ? distStyle === "histogram"
+                ? "One row per benchmark, grouped by category. Bars show the peer score distribution across 0–100%; the vertical pin marks this model. Hover any bar for bin counts and score."
+                : "One row per benchmark, grouped by category. Every dot is a model, placed left to right by score; dots stack only where models share a score. Hover one to see which model it is. This model is ringed."
+              : ""}
           </p>
         )}
 
@@ -5801,7 +6277,7 @@ export function BenchmarkDetail({
 
           {/* Grid/list toggle lives here so it can be hidden in Overlaps
               mode without yanking layout in the section header above. */}
-          {groupingMode !== "overlaps" && (
+          {LEGACY_PLOT_CONTROLS && groupingMode !== "overlaps" && (
             <div className="ec-mode-toggle">
               <button
                 type="button"
@@ -5859,7 +6335,7 @@ export function BenchmarkDetail({
           </div>
         )}
 
-        {groupingMode === "category" && availableCategories.length > 0 && (
+        {LEGACY_PLOT_CONTROLS && groupingMode === "category" && availableCategories.length > 0 && (
           <div className="mb-5 flex flex-wrap items-center gap-2">
             <span className="kicker mr-2">Category</span>
             <button
@@ -5891,38 +6367,420 @@ export function BenchmarkDetail({
           </div>
         )}
 
-        {groupingMode === "overlaps" && overlapsRows.length > 0 && (
-          <div className="mb-5 flex flex-wrap items-center gap-2">
-            <span className="kicker mr-2">Show</span>
-            <button
-              type="button"
-              onClick={() => setOverlapsFilter("all")}
-              className={`ec-pill ${overlapsFilter === "all" ? "on" : ""}`}
-            >
-              All ({overlapsRows.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setOverlapsFilter("multi")}
-              className={`ec-pill ${overlapsFilter === "multi" ? "on" : ""}`}
-            >
-              Overlaps only ({countMultiSourceRows(overlapsRows)})
-            </button>
-          </div>
-        )}
 
         {groupingMode === "overlaps" ? (() => {
           const query = benchmarkSearch.trim().toLowerCase()
-          const visibleOverlaps = visibleOverlapsRows
-          return visibleOverlaps.length === 0 ? (
+          const normalizeLookupKey = (raw: string) =>
+            raw
+              .toLowerCase()
+              .replace(/[_-]+/g, " ")
+              .replace(/\s+/g, " ")
+              .trim()
+
+          // Build normalized lookup indexes once per render so case/slug/hyphen
+          // differences never cause avoidable misses against `model-glance`.
+          const buildNormalizedMap = <T,>(src: Map<string, T>) => {
+            const norm = new Map<string, T>()
+            for (const [k, v] of src.entries()) {
+              const lower = k.toLowerCase()
+              if (!norm.has(lower)) norm.set(lower, v)
+              const spaced = normalizeLookupKey(k)
+              if (spaced && !norm.has(spaced)) norm.set(spaced, v)
+            }
+            return norm
+          }
+          const benchmarkInfoNorm = buildNormalizedMap(benchmarkInfo)
+          const benchmarkOrderNorm = buildNormalizedMap(benchmarkOrder)
+          const benchmarkCategoriesNorm = buildNormalizedMap(benchmarkCategories)
+          const relatedGroupNorm = buildNormalizedMap(relatedGroupById)
+
+          const idsOf = (r: (typeof visibleOverlapsRows)[number]): string[] => {
+            const keyTail = r.canonicalKey.split(/\/|%2F/).pop() ?? r.canonicalKey
+            const ids = [
+              r.canonicalKey,
+              r.canonicalKey.toLowerCase(),
+              keyTail,
+              keyTail.toLowerCase(),
+              normalizeLookupKey(keyTail),
+              normalizeLookupKey(r.canonicalDisplayName),
+            ]
+            // In eval id order: the row's benchmark does not depend on which reading leads.
+            const byEvalId = [...r.appearances].sort((x, y) =>
+              x.evalSummaryId < y.evalSummaryId ? -1 : x.evalSummaryId > y.evalSummaryId ? 1 : 0,
+            )
+            for (const a of byEvalId) {
+              const evalObj = a.evalSummaryId ? evaluationById.get(a.evalSummaryId) : undefined
+              if (evalObj?.benchmark) {
+                ids.push(evalObj.benchmark, evalObj.benchmark.toLowerCase(), normalizeLookupKey(evalObj.benchmark))
+              }
+              let decodedFull = a.evalSummaryId
+              try {
+                decodedFull = decodeURIComponent(a.evalSummaryId)
+              } catch {
+                // keep raw
+              }
+              const last = decodedFull.split("/").pop() ?? a.evalSummaryId.split("%2F").pop()
+              if (!last) continue
+              let decodedLast = last
+              try {
+                decodedLast = decodeURIComponent(last)
+              } catch {
+                // keep raw
+              }
+              ids.push(decodedLast, decodedLast.toLowerCase(), normalizeLookupKey(decodedLast))
+            }
+            return ids
+          }
+          const lookupWithNorm = <T,>(
+            map: Map<string, T>,
+            normMap: Map<string, T>,
+            r: (typeof visibleOverlapsRows)[number],
+          ): T | null => {
+            for (const id of idsOf(r)) {
+              if (!id) continue
+              const hit = map.get(id)
+              if (hit !== undefined) return hit
+            }
+            for (const id of idsOf(r)) {
+              if (!id) continue
+              const normHit = normMap.get(id.toLowerCase()) ?? normMap.get(normalizeLookupKey(id))
+              if (normHit !== undefined) return normHit
+            }
+            return null
+          }
+          const orderOf = (r: (typeof visibleOverlapsRows)[number]) =>
+            lookupWithNorm(benchmarkOrder, benchmarkOrderNorm, r) ?? Number.MAX_SAFE_INTEGER
+          const infoOf = (r: (typeof visibleOverlapsRows)[number]) =>
+            lookupWithNorm(benchmarkInfo, benchmarkInfoNorm, r)
+          const categoryOf = (r: (typeof visibleOverlapsRows)[number]) =>
+            infoOf(r)?.category ??
+            lookupWithNorm(benchmarkCategories, benchmarkCategoriesNorm, r) ??
+            "general"
+          const groupOf = (r: (typeof visibleOverlapsRows)[number]) =>
+            infoOf(r)?.groupKey ?? lookupWithNorm(relatedGroupById, relatedGroupNorm, r) ?? null
+          const nameOf = (r: (typeof visibleOverlapsRows)[number]) => infoOf(r)?.name ?? r.canonicalDisplayName
+          // The registry benchmark of a row whose evaluations all report on one; null for a row
+          // the benchmark index fills from several (its "gpqa" entry holds a GPQA Diamond run).
+          const oneBenchmarkOf = (r: (typeof visibleOverlapsRows)[number]) => {
+            const ids = new Set(
+              r.appearances.flatMap((a) => {
+                const id = a.evalSummaryId ? evaluationById.get(a.evalSummaryId)?.benchmark_id : undefined
+                return id ? [id] : []
+              }),
+            )
+            return ids.size === 1 ? [...ids][0] : null
+          }
+          // A benchmark's standing (score, field, spread) describes one
+          // reading: the model's best on the lead metric (`info.metric`,
+          // `info.score`). Only a row that leads with that reading carries it.
+          const readsLeadMetric = (r: (typeof visibleOverlapsRows)[number]) =>
+            readsStandingMetric(r.appearances[0], infoOf(r)?.metric)
+          const holdsStanding = (r: (typeof visibleOverlapsRows)[number]) =>
+            r.appearances.length > 0 && standingReadingOf(r, infoOf(r)) === r.appearances[0]
+          // A row computes no number. It leads with one published reading
+          // (`appearances[0]`, chosen in lib/overlaps: the model's merged-board
+          // cell, else the backend's rule among the row's readings). Its
+          // number, metric, source, evaluation and rank are that reading's.
+          // A row's rank is the backend's rank of its lead reading
+          // (`position`/`total` on that source's metric); none for parts.
+          const rankOf = (r: (typeof visibleOverlapsRows)[number]) => {
+            const lead = r.appearances[0]
+            return lead && !lead.parts ? lead.rank ?? null : null
+          }
+
+          const describeMissingPeerStrip = (opts: {
+            row?: OverlapRow | null
+            reading?: MetricReading | null
+            isSecondaryPivot?: boolean
+            peerCount?: number | null
+          }): { label: string; title: string } => {
+            if (opts.isSecondaryPivot) {
+              return {
+                label: "Secondary metric",
+                title: "Peer strip tracks the benchmark's primary metric rather than this secondary measure.",
+              }
+            }
+            if (opts.peerCount != null && opts.peerCount > 0 && opts.peerCount < 5) {
+              return {
+                label: "Too few peers",
+                title: `Only ${opts.peerCount} model${opts.peerCount === 1 ? "" : "s"} scored — at least 5 peers are needed to plot a peer strip.`,
+              }
+            }
+            const plainUnit = opts.row?.plainUnit ?? opts.reading?.plainUnit ?? null
+            const statedUnitless = Boolean(opts.row?.statedUnitless ?? opts.reading?.statedUnitless)
+            const role = opts.reading?.role
+            if (plainUnit || statedUnitless || role === "operational") {
+              const unitDesc = plainUnit ? `${plainUnit} units` : "a non-percentage scale"
+              return {
+                label: "Non-% scale",
+                title: `Reported in ${unitDesc}; inline peer strips are plotted for 0–100% normalized benchmarks.`,
+              }
+            }
+            if (opts.row && !Number.isFinite(leadScore(opts.row))) {
+              return {
+                label: "Sub-parts only",
+                title: "This source reports separate sub-parts without a single headline score.",
+              }
+            }
+            if (opts.row?.isPercentScale && leadScore(opts.row) > 1.5) {
+              return {
+                label: "No peer strip",
+                title: "This source reports scores on a 0–100% scale not yet indexed in the 0–1 peer standings.",
+              }
+            }
+            return {
+              label: "No peer strip",
+              title: "No peer distribution is indexed for this benchmark (fewer than 5 comparable models or a non-primary metric).",
+            }
+          }
+
+          const fmtRowScore = (r: OverlapRow, v: number) => {
+            if (!Number.isFinite(v)) return "—"
+            if (r.scaleKind === "bounded" && (r.scaleDisplayStyle === "index" || r.scaleDisplayStyle === "points")) {
+              return formatBoundedScaleScore(v, {
+                kind: "bounded",
+                min: r.scaleMin ?? null,
+                max: r.scaleMax ?? null,
+                displayStyle: r.scaleDisplayStyle,
+                label: formatScaleBounds({ min_score: r.scaleMin, max_score: r.scaleMax, scale_kind: "bounded" }),
+                source: "",
+              })
+            }
+            if (r.plainUnit) return formatPlainUnitScore(v, r.plainUnit)
+            if (r.statedUnitless) return formatReading(v, null)
+            return r.isPercentScale ? `${v.toFixed(1)}%` : `${(v * 100).toFixed(1)}%`
+          }
+
+          const toProvenance = (rel: string | undefined): ProvenanceKind =>
+            rel === "first_party"
+              ? "first_party"
+              : rel === "third_party"
+                ? "third_party"
+                : rel === "collaborative"
+                  ? "collaborative"
+                  : "unspecified"
+
+          // Every other metric an evaluation reports for the model, beside the reading a row shows.
+          const otherReadingsOf = (
+            evalObj: BenchmarkEvaluation | undefined,
+            shown: { metricSummaryId?: string; metricKey?: string | null } | undefined,
+            from: Pick<MetricReading, "provenance" | "sourceName" | "evalHref" | "evalSummaryId">,
+          ): MetricReading[] => {
+            const readings: MetricReading[] = []
+            for (const res of evalObj?.evaluation_results ?? []) {
+              if (
+                (shown?.metricSummaryId && res.metric_summary_id === shown.metricSummaryId) ||
+                (shown?.metricKey && res.metric_key === shown.metricKey)
+              ) {
+                continue
+              }
+              const scoreVal = res.score_details?.score
+              if (typeof scoreVal !== "number" || !Number.isFinite(scoreVal)) continue
+              const mLabel = getMetricDisplayLabel(res)
+              const mUnit = res.metric_config?.unit ?? null
+              const mRole = classifyMetricRole({
+                metricId: res.metric_summary_id ?? res.metric_key ?? res.evaluation_name,
+                label: mLabel,
+                unit: mUnit,
+                isPrimaryHint: false,
+                lowerIsBetter: res.metric_config?.lower_is_better,
+              })
+              const roleNormalized = mRole === "primary" ? "secondary" : mRole
+              const mIsPercent = !mUnit || mUnit === "%" || mUnit === "percent" || mUnit === "proportion"
+              const mDisplay = mRole === "operational"
+                ? formatRawScoreValue(scoreVal, mUnit ?? undefined)
+                : mIsPercent && scoreVal >= 0 && scoreVal <= 1
+                  ? `${(scoreVal * 100).toFixed(1)}%`
+                  : formatRawScoreValue(scoreVal, mUnit ?? undefined)
+              readings.push({
+                metricId: res.metric_key ?? res.metric_summary_id ?? mLabel,
+                label: mLabel,
+                role: roleNormalized,
+                value: scoreVal,
+                displayValue: mDisplay,
+                unit: mUnit,
+                isPercentScale: mIsPercent && scoreVal > 1.5,
+                plainUnit: mRole === "operational" ? mUnit : null,
+                lowerIsBetter: res.metric_config?.lower_is_better ?? null,
+                ...from,
+              })
+            }
+            return readings
+          }
+
+          const rowInputs: ModelMetricRowInput<OverlapRow>[] = visibleOverlapsRows.map((row) => {
+            const info = infoOf(row)
+            const cat = categoryOf(row)
+            const leadApp = row.appearances[0]
+            const value = leadScore(row)
+            const evalId = leadApp?.evalSummaryId ?? ""
+            const evalObj = evalId ? evaluationById.get(evalId) : undefined
+            const evalHref = info?.href ?? `/evals/${routeIdToPath(evalId || row.canonicalKey)}`
+            const prov = toProvenance(evalId ? relationshipByEvalId.get(evalId) : undefined)
+            const primaryLabel = leadApp?.metricName || info?.metric || "Score"
+            const primaryRole = classifyMetricRole({
+              metricId: leadApp?.metricKey ?? leadApp?.metricSummaryId ?? primaryLabel,
+              label: primaryLabel,
+              unit: row.plainUnit ?? leadApp?.unit,
+              isPrimaryHint: true,
+              lowerIsBetter: leadApp?.lowerIsBetter,
+            })
+
+            const primaryReading: MetricReading = {
+              metricId: leadApp?.metricKey ?? leadApp?.metricSummaryId ?? primaryLabel,
+              label: primaryLabel,
+              role: primaryRole === "operational" ? "operational" : "primary",
+              value,
+              displayValue: Number.isFinite(value)
+                ? fmtRowScore(row, value)
+                : partsCountLabel((leadApp?.parts ?? leadApp?.ownEvalParts)?.length ?? 0),
+              canonicalValue:
+                (holdsStanding(row) ? info?.score : null) ??
+                (Number.isFinite(value) &&
+                row.scaleKind === "bounded" &&
+                row.scaleMin != null &&
+                row.scaleMax != null
+                  ? normalizeScoreToUnit(value, {
+                      min: row.scaleMin,
+                      max: row.scaleMax,
+                      kind: "bounded",
+                    })
+                  : Number.isFinite(value) && !row.plainUnit && !row.statedUnitless
+                    ? (row.isPercentScale ? value / 100 : value)
+                    : null),
+              unit: row.plainUnit ?? leadApp?.unit ?? null,
+              isPercentScale: row.isPercentScale,
+              plainUnit: row.plainUnit,
+              statedUnitless: row.statedUnitless,
+              lowerIsBetter: leadApp?.lowerIsBetter ?? null,
+              rank: rankOf(row),
+              provenance: prov,
+              sourceName: leadApp?.familyName ?? "Unknown",
+              evalHref,
+              evalSummaryId: evalId,
+            }
+
+            // Every other metric of every source's evaluation and of its parts, each under
+            // its own evaluation.
+            const extraMetrics = row.appearances.flatMap((app) => {
+              const from = (id: string) => ({
+                provenance: toProvenance(relationshipByEvalId.get(id)),
+                sourceName: app.familyName,
+                evalHref: app === leadApp && id === evalId ? evalHref : `/evals/${routeIdToPath(id)}`,
+                evalSummaryId: id,
+              })
+              const own = app.evalSummaryId
+                ? otherReadingsOf(evaluationById.get(app.evalSummaryId), app, from(app.evalSummaryId))
+                : []
+              const ofParts = (app.parts ?? app.ownEvalParts ?? []).flatMap((part) => {
+                const partEval = evaluationById.get(part.evalSummaryId)
+                const partLead = partEval?.evaluation_results.find((r) => r.is_lead_metric)
+                return otherReadingsOf(
+                  partEval,
+                  { metricSummaryId: partLead?.metric_summary_id, metricKey: partLead?.metric_key },
+                  from(part.evalSummaryId),
+                )
+              })
+              return [...own, ...ofParts]
+            })
+
+            const rowSources = row.appearances.map((a) => ({
+              key: a.familyKey,
+              name: a.familyName,
+              provenance: toProvenance(relationshipByEvalId.get(a.evalSummaryId)),
+              displayScore: a.displayScore || undefined,
+            }))
+
+            const attachedParts = (leadApp?.parts ?? leadApp?.ownEvalParts)?.map((p) => ({
+              ...p,
+              evalHref: `/evals/${routeIdToPath(p.evalSummaryId)}?from=${encodeURIComponent(effectiveDetailHref)}${effectiveMetricKey ? `&metric=${encodeURIComponent(effectiveMetricKey)}` : ""}`,
+            }))
+
+            return {
+              rowKey: row.rowKey,
+              canonicalKey: row.canonicalKey,
+              displayName: nameOf(row),
+              evalSummaryId: evalId,
+              evalHref,
+              category: cat,
+              area: areaOf(cat),
+              isSlice: Boolean(evalObj?.is_slice),
+              parentBenchmarkId: evalObj?.parent_benchmark_id ?? null,
+              benchmarkId: oneBenchmarkOf(row),
+              parentBenchmarkName: evalObj?.parent_benchmark_display_name ?? null,
+              readsLeadMetric: readsLeadMetric(row),
+              holdsStanding: holdsStanding(row),
+              leadIsMergedCell: Boolean(row.leadIsMergedCell),
+              sourceKey: evalObj?.composite_slug ?? leadApp?.familyKey ?? "default",
+              sourceName: leadApp?.familyName ?? "Unknown",
+              provenance: prov,
+              relatedGroupKey: groupOf(row),
+              primary: primaryReading,
+              extraMetrics,
+              parts: attachedParts,
+              sources: rowSources,
+              orderIndex: orderOf(row),
+              raw: row,
+            }
+          })
+
+          const allSuites = groupModelRowsIntoSuites(rowInputs)
+
+          const suiteCategoryCounts = new Map<string, number>()
+          for (const s of allSuites) {
+            suiteCategoryCounts.set(s.category, (suiteCategoryCounts.get(s.category) ?? 0) + 1)
+          }
+          const categoryRank = (c: string) =>
+            c === "general" ? Number.MAX_SAFE_INTEGER : -(suiteCategoryCounts.get(c) ?? 0)
+
+          const sortedAllSuites = [...allSuites].sort(
+            (a, b) =>
+              categoryRank(a.category) - categoryRank(b.category) ||
+              a.category.localeCompare(b.category) ||
+              a.orderIndex - b.orderIndex ||
+              a.displayName.localeCompare(b.displayName, undefined, { numeric: true, sensitivity: "base" }),
+          )
+
+          const orderedCategories = Array.from(suiteCategoryCounts.entries()).sort(
+            ([ca], [cb]) => categoryRank(ca) - categoryRank(cb) || ca.localeCompare(cb),
+          )
+
+          const visibleSuites = selectedOverlapCategory
+            ? sortedAllSuites.filter((s) => s.category === selectedOverlapCategory)
+            : sortedAllSuites
+
+          const expandableSlugs = visibleSuites
+            .filter((s) => s.hasSubtasks)
+            .map((s) => s.openSlug)
+          const allSuitesExpanded =
+            expandableSlugs.length > 0 && expandableSlugs.every((slug) => expandedOverlapRows.has(slug))
+
+          const listGrid = embedReportedMetricsOnly
+            ? "grid-cols-[minmax(0,1.6fr)_140px_minmax(120px,1fr)]"
+            : "grid-cols-[minmax(0,1.45fr)_148px_minmax(0,2.35fr)_minmax(145px,1fr)]"
+
+          return visibleSuites.length === 0 ? (
             <div className="border border-dashed border-[color:var(--border-soft)] bg-[color:var(--bg-warm)] py-12 px-6 text-center font-mono text-[11px] uppercase tracking-[0.2em] text-[color:var(--fg-subtle)]">
               <div>
                 {query
                   ? "No overlaps match your search"
-                  : overlapsFilter === "multi"
-                    ? "No benchmarks with multiple sources. Switch to All to see single-source results."
-                    : "No benchmark results found for this model"}
+                  : selectedOverlapCategory
+                    ? `No benchmarks in ${categoryLabel(selectedOverlapCategory)}`
+                    : overlapsFilter === "multi"
+                      ? "No benchmarks with multiple sources. Switch to All to see single-source results."
+                      : "No benchmark results found for this model"}
               </div>
+              {selectedOverlapCategory && (
+                <div className="mt-4">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedOverlapCategory(null)}
+                    className="btn-ec outline"
+                  >
+                    Show all categories
+                  </button>
+                </div>
+              )}
               {effectiveMetricKey && (
                 <div className="mt-4">
                   <button
@@ -5936,293 +6794,1478 @@ export function BenchmarkDetail({
               )}
             </div>
           ) : (
-            <div className="overflow-hidden border border-[color:var(--border-soft)]">
-              <div className="grid grid-cols-[minmax(0,2.2fr)_56px_minmax(0,1.6fr)_minmax(0,1.4fr)_minmax(0,1.6fr)] items-baseline gap-3 border-b border-[color:var(--border-strong)] bg-[color:var(--bg-warm)] px-3 py-2 font-mono text-[10px] uppercase tracking-[0.15em] text-[color:var(--fg-subtle)]">
-                <div>Benchmark</div>
-                <div className="text-center">N</div>
-                <div>Mean (95% CI)</div>
-                <div>Range</div>
-                <div>Sources</div>
-              </div>
-              {visibleOverlaps.map((row, idx) => {
-                const fmtNum = (v: number) =>
-                  row.plainUnit
-                    ? formatPlainUnitScore(v, row.plainUnit).split(" ")[0]
-                    : row.statedUnitless
-                      ? formatReading(v, null)
-                      : row.isPercentScale
-                        ? v.toFixed(1)
-                        : (v * 100).toFixed(1)
-                const fmt = (v: number) =>
-                  row.plainUnit
-                    ? formatPlainUnitScore(v, row.plainUnit)
-                    : row.statedUnitless
-                      ? formatReading(v, null)
-                      : `${fmtNum(v)}%`
-                const isSingle = row.appearances.length < 2
-                // A source that reports the benchmark only through its parts:
-                // their mean, labelled, or no number when they have none.
-                const parts = row.appearances[0]?.parts ?? null
-                const hasNumber = Number.isFinite(row.mean)
-                const isOpen = expandedOverlapRows.has(row.rowKey)
-                const isLast = idx === visibleOverlaps.length - 1
-                const ciLabel = row.ci95
-                  ? row.appearances.length === 2
-                    ? (() => {
-                        const halfWidth = (row.ci95.high - row.ci95.low) / 2 || 0
-                        return row.statedUnitless
-                          ? `±${formatReading(halfWidth, null)} (n=2, wide)`
-                          : `±${halfWidth.toFixed(1)} (n=2, wide)`
-                      })()
-                    : `[${fmt(row.ci95.low)}, ${fmt(row.ci95.high)}]`
-                  : "—"
-                const strongText = isSingle
-                  ? "text-[color:var(--fg-muted)]"
-                  : "text-[color:var(--fg)]"
-                return (
-                  <Fragment key={`overlap-${row.rowKey}`}>
-                    <button
-                      type="button"
-                      onClick={() => toggleOverlapRow(row.rowKey)}
-                      aria-expanded={isOpen}
-                      className="grid w-full grid-cols-[minmax(0,2.2fr)_56px_minmax(0,1.6fr)_minmax(0,1.4fr)_minmax(0,1.6fr)] items-baseline gap-3 px-3 py-3 text-left transition-colors hover:bg-[color:var(--bg-warm)]"
-                      style={{
-                        borderBottom:
-                          isLast && !isOpen ? "none" : "1px solid var(--border-soft)",
-                      }}
-                    >
-                      <div className="min-w-0">
-                        <div className={`truncate text-[13px] font-semibold ${strongText}`}>
-                          {row.canonicalDisplayName}
-                        </div>
-                        <div className="mt-0.5 font-mono text-[10px] uppercase tracking-[0.12em] text-[color:var(--fg-subtle)]">
-                          {humanizeEvaluationId(row.canonicalKey)}
-                        </div>
-                      </div>
-                      <div className={`text-center font-mono text-[12px] tabular-nums ${strongText}`}>
-                        {row.appearances.length}
-                      </div>
-                      <div className={`font-mono text-[12px] tabular-nums ${strongText}`}>
-                        {hasNumber ? fmt(row.mean) : partsCountLabel(parts?.length ?? 0)}
-                        {hasNumber && (
-                          <div className="mt-0.5 font-mono text-[10px] tabular-nums text-[color:var(--fg-subtle)]">
-                            {parts ? partsMeanLabel(parts.length) : ciLabel}
-                          </div>
-                        )}
-                      </div>
-                      <div className={`font-mono text-[11px] tabular-nums ${isSingle ? "text-[color:var(--fg-subtle)]" : "text-[color:var(--fg-muted)]"}`}>
-                        {!hasNumber
-                          ? null
-                          : isSingle
-                          ? `${fmtNum(row.min)} to ${fmt(row.max)}`
-                          : `${fmt(row.min)} – ${fmt(row.max)}`}
-                        {!isSingle && (
-                          <div className="mt-0.5 font-mono text-[10px] tabular-nums text-[color:var(--fg-subtle)]">
-                            Δ {fmt(row.max - row.min)}
-                          </div>
-                        )}
-                      </div>
-                      <div className={`flex items-center gap-1.5 font-mono text-[11px] tabular-nums ${isSingle ? "text-[color:var(--fg-subtle)]" : "text-[color:var(--fg-muted)]"}`}>
-                        {row.appearances.length} source{row.appearances.length === 1 ? "" : "s"}
-                        <ChevronDown
-                          className="h-3.5 w-3.5 shrink-0 self-center text-[color:var(--fg-muted)] transition-transform"
-                          style={{ transform: isOpen ? "rotate(0deg)" : "rotate(-90deg)" }}
-                        />
-                      </div>
-                    </button>
-                    {isOpen && (
-                      <div
-                        className="bg-[color:var(--bg-warm)] px-3 py-2"
-                        style={{
-                          borderBottom: isLast ? "none" : "1px solid var(--border-soft)",
+            <>
+              {/* Sticky category filter pills + Beeswarm/Histogram toggle + Expand/Collapse all suites */}
+              {!embedReportedMetricsOnly && (
+                <div className="model-cat-rail" role="region" aria-label="Filter reported metrics by category">
+                  {orderedCategories.length > 1 && (
+                    <>
+                      <button
+                        type="button"
+                        className={`model-cat-pill${selectedOverlapCategory === null ? " on" : ""}`}
+                        onClick={() => setSelectedOverlapCategory(null)}
+                      >
+                        All <span className="cnt">{sortedAllSuites.length}</span>
+                      </button>
+                      {orderedCategories.map(([cat, count]) => {
+                        const isOn = selectedOverlapCategory === cat
+                        return (
+                          <button
+                            key={cat}
+                            type="button"
+                            className={`model-cat-pill${isOn ? " on" : ""}`}
+                            onClick={() => setSelectedOverlapCategory(isOn ? null : cat)}
+                          >
+                            {cat !== "general" && (
+                              <span className="area-dot" style={{ background: areaColor(areaOf(cat)) }} />
+                            )}
+                            <span>{categoryLabel(cat)}</span>
+                            <span className="cnt">{count}</span>
+                          </button>
+                        )
+                      })}
+                    </>
+                  )}
+                  <div className="model-cat-actions">
+                    <span className="dist-style-toggle" role="group" aria-label="Reported metrics view mode">
+                      <button
+                        type="button"
+                        className={distStyle === "beeswarm" ? "on" : ""}
+                        aria-pressed={distStyle === "beeswarm"}
+                        title="Compact list with score bars and expandable peer beeswarm"
+                        onClick={() => setDistStyle("beeswarm")}
+                      >
+                        List
+                      </button>
+                      <button
+                        type="button"
+                        className={distStyle === "histogram" ? "on" : ""}
+                        aria-pressed={distStyle === "histogram"}
+                        title="4-column benchmark comparison bar grid"
+                        onClick={() => setDistStyle("histogram")}
+                      >
+                        Bar grid
+                      </button>
+                    </span>
+                    {distStyle !== "histogram" && expandableSlugs.length > 0 && (
+                      <button
+                        type="button"
+                        className="model-cat-pill"
+                        onClick={() => {
+                          const next = new Set(expandedOverlapRows)
+                          if (allSuitesExpanded) {
+                            for (const slug of expandableSlugs) next.delete(slug)
+                          } else {
+                            for (const slug of expandableSlugs) next.add(slug)
+                          }
+                          setExpandedOverlapRows(next)
+                          syncOpenUrl(next)
                         }}
                       >
-                        <div className="hidden grid-cols-[minmax(0,1.8fr)_minmax(0,0.9fr)_minmax(0,0.9fr)_minmax(0,0.9fr)_minmax(0,1.6fr)] items-center gap-3 px-1 py-1.5 font-mono text-[10px] uppercase tracking-[0.15em] text-[color:var(--fg-subtle)] sm:grid">
-                          <div>Source</div>
-                          <div>Score</div>
-                          <div>Temperature</div>
-                          <div>Max tokens</div>
-                          <div>Flags</div>
-                        </div>
-                        {row.appearances.map((app) => {
-                          const notReported = (
-                            <span className="text-[color:var(--fg-subtle)]">not reported</span>
-                          )
-                          const metricLinkSuffix = effectiveMetricKey
-                            ? `&metric=${encodeURIComponent(effectiveMetricKey)}`
-                            : ""
-                          const sourceNode =
-                            app.sourceKind === "comparison-index" && app.evalSummaryId ? (
-                              <Link
-                                href={`/evals/${routeIdToPath(app.evalSummaryId)}?from=${encodeURIComponent(effectiveDetailHref)}${metricLinkSuffix}`}
-                                className="ec-tag outline hover:border-[color:var(--accent)] hover:text-[color:var(--accent)] transition-colors"
-                                style={{ fontSize: 10 }}
-                                title={`${app.familyName} · ${app.metricName} — view eval`}
+                        {allSuitesExpanded ? "Collapse all suites" : `Expand all (${expandableSlugs.length})`}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {distStyle === "histogram" && !embedReportedMetricsOnly ? (
+                (() => {
+                  const barGridItems: ModelComparisonCardItem[] = visibleSuites.map((suite) => {
+                    const metricLinkSuffix = effectiveMetricKey
+                      ? `&metric=${encodeURIComponent(effectiveMetricKey)}`
+                      : ""
+                    if (suite.hasSubtasks) {
+                      const aggregateRaw = suite.officialAggregateRaw
+                      const aggregateInfo = aggregateRaw ? infoOf(aggregateRaw) : null
+                      const aggregateStanding =
+                        suite.officialAggregate?.rank ?? (aggregateRaw ? rankOf(aggregateRaw) : null)
+                      const baseHref =
+                        aggregateInfo?.href ??
+                        suite.officialAggregate?.evalHref ??
+                        suite.subtasks[0]?.evalHref ??
+                        "/evals"
+                      const href = `${baseHref}${baseHref.includes("?") ? "&" : "?"}from=${encodeURIComponent(effectiveDetailHref)}${metricLinkSuffix}`
+                      const score =
+                        (aggregateRaw && holdsStanding(aggregateRaw) ? aggregateInfo?.score : null) ??
+                        suite.officialAggregate?.canonicalValue ??
+                        suite.officialAggregate?.value ??
+                        null
+                      const displayScore =
+                        suite.officialAggregate?.displayValue ??
+                        (suite.subtaskSpread
+                          ? `${suite.subtaskSpread.minDisplay}–${suite.subtaskSpread.maxDisplay}`
+                          : "—")
+                      const isProportionScore = Boolean(
+                        aggregateInfo ||
+                          (suite.officialAggregate &&
+                            !suite.officialAggregate.plainUnit &&
+                            !suite.officialAggregate.statedUnitless),
+                      )
+                      const embedEvalId =
+                        aggregateRaw?.appearances[0]?.evalSummaryId ??
+                        suite.officialAggregate?.evalSummaryId ??
+                        suite.subtasks[0]?.primary.evalSummaryId ??
+                        null
+                      const embedPath = embedEvalId
+                        ? `/embed/eval/histogram/${routeIdToPath(embedEvalId)}?model=${encodeURIComponent(routeIdToPath(standingsRouteId))}${effectiveMetricKey ? `&metric=${encodeURIComponent(effectiveMetricKey)}` : ""}`
+                        : null
+                      return {
+                        key: suite.suiteKey,
+                        benchmarkId: aggregateInfo?.id ?? null,
+                        benchmarkName: suite.displayName,
+                        href,
+                        area: suite.area,
+                        category: suite.category,
+                        score,
+                        displayScore,
+                        isProportionScore,
+                        rank: aggregateStanding,
+                        subtaskCount: suite.subtasks.length,
+                        embedPath,
+                      }
+                    }
+
+                    const row = suite.singleRaw
+                    if (!row) {
+                      const fallbackHref = suite.officialAggregate?.evalHref ?? "/evals"
+                      const href = `${fallbackHref}${fallbackHref.includes("?") ? "&" : "?"}from=${encodeURIComponent(effectiveDetailHref)}${metricLinkSuffix}`
+                      return {
+                        key: suite.suiteKey,
+                        benchmarkId: null,
+                        benchmarkName: suite.displayName,
+                        href,
+                        area: suite.area,
+                        category: suite.category,
+                        score:
+                          suite.officialAggregate?.canonicalValue ??
+                          suite.officialAggregate?.value ??
+                          null,
+                        displayScore: suite.officialAggregate?.displayValue ?? "—",
+                        isProportionScore: Boolean(
+                          suite.officialAggregate &&
+                            !suite.officialAggregate.plainUnit &&
+                            !suite.officialAggregate.statedUnitless,
+                        ),
+                        rank: suite.officialAggregate?.rank ?? null,
+                        embedPath: null,
+                      }
+                    }
+                    const info = infoOf(row)
+                    const baseHref =
+                      info?.href ??
+                      `/evals/${routeIdToPath(row.appearances[0]?.evalSummaryId ?? row.canonicalKey)}`
+                    const href = `${baseHref}${baseHref.includes("?") ? "&" : "?"}from=${encodeURIComponent(effectiveDetailHref)}${metricLinkSuffix}`
+                    const rawLead = Number.isFinite(leadScore(row)) ? leadScore(row) : null
+                    const score =
+                      (holdsStanding(row) ? info?.score : null) ??
+                      (rawLead != null
+                        ? row.scaleKind === "bounded" &&
+                          row.scaleMin != null &&
+                          row.scaleMax != null
+                          ? normalizeScoreToUnit(rawLead, {
+                              min: row.scaleMin,
+                              max: row.scaleMax,
+                              kind: "bounded",
+                            })
+                          : row.isPercentScale && rawLead > 1.0001
+                            ? rawLead / 100
+                            : rawLead
+                        : null)
+                    const displayScore =
+                      rawLead != null
+                        ? fmtRowScore(row, rawLead)
+                        : suite.officialAggregate?.displayValue ?? "—"
+                    const isProportionScore = Boolean(
+                      info ||
+                        row.scaleKind === "bounded" ||
+                        (!row.plainUnit && !row.statedUnitless),
+                    )
+                    const embedEvalId = row.appearances[0]?.evalSummaryId ?? null
+                    const embedPath = embedEvalId
+                      ? `/embed/eval/histogram/${routeIdToPath(embedEvalId)}?model=${encodeURIComponent(routeIdToPath(standingsRouteId))}${effectiveMetricKey ? `&metric=${encodeURIComponent(effectiveMetricKey)}` : ""}`
+                      : null
+                    return {
+                      key: row.rowKey,
+                      benchmarkId: info?.id ?? null,
+                      benchmarkName: suite.displayName,
+                      href,
+                      area: suite.area,
+                      category: suite.category,
+                      score,
+                      displayScore,
+                      isProportionScore,
+                      rank: rankOf(row),
+                      embedPath,
+                    }
+                  })
+                  return (
+                    <ModelComparisonBarGrid
+                      items={barGridItems}
+                      focalModelKey={fieldModelKey || standingsRouteId}
+                      focalModelName={displayModelName}
+                      focalDeveloper={canonicalDeveloper}
+                    />
+                  )
+                })()
+              ) : (
+              <div className="overflow-hidden border border-[color:var(--border-soft)]">
+                <div className={`grid ${listGrid} model-metrics-colhead items-center gap-3`}>
+                  <div>Benchmark</div>
+                  <div>Score</div>
+                  {!embedReportedMetricsOnly && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-[10px] font-normal text-[color:var(--fg-subtle)]">0%</span>
+                      <span>Score bar</span>
+                      <span className="font-mono text-[10px] font-normal text-[color:var(--fg-subtle)]">100%</span>
+                    </div>
+                  )}
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+                    <span>Sources</span>
+                    <span className="model-src-key lab">Lab&apos;s own</span>
+                    <span className="model-src-key third">Third party</span>
+                  </div>
+                </div>
+                {visibleSuites.map((suite, idx) => {
+                  const isLast = idx === visibleSuites.length - 1
+                  const startsGroup = idx === 0 || visibleSuites[idx - 1].category !== suite.category
+                  const areaHex = areaColor(suite.area)
+                  const rowToggleKey = suite.hasSubtasks
+                    ? suite.openSlug
+                    : suite.singleRaw?.rowKey ?? suite.openSlug
+                  const isOpen =
+                    expandedOverlapRows.has(rowToggleKey) ||
+                    expandedOverlapRows.has(suite.openSlug) ||
+                    expandedOverlapRows.has(suite.suiteKey)
+                  const metricLinkSuffix = effectiveMetricKey
+                    ? `&metric=${encodeURIComponent(effectiveMetricKey)}`
+                    : ""
+
+                  // ========================================================
+                  // Branch A: Multi-subtask Parent Suite Row (56-60px)
+                  // ========================================================
+                  if (suite.hasSubtasks) {
+                    const drawerView = suiteViewModeByKey[suite.suiteKey] ?? "matrix"
+                    const drawerSort = suiteSortByKey[suite.suiteKey] ?? "default"
+                    const aggregateRaw = suite.officialAggregateRaw
+                    const aggregateInfo = aggregateRaw ? infoOf(aggregateRaw) : null
+                    const totalMetricsCount =
+                      1 + suite.secondaryMetrics.length + suite.operational.length + suite.matrixColumns.length
+                    const sortedSubtasks = [...suite.subtasks].sort((a, b) => {
+                      if (drawerSort === "score") {
+                        const aVal = Number.isFinite(a.primary.value) ? a.primary.value : -Infinity
+                        const bVal = Number.isFinite(b.primary.value) ? b.primary.value : -Infinity
+                        return a.primary.lowerIsBetter ? aVal - bVal : bVal - aVal
+                      }
+                      if (drawerSort === "rank") {
+                        const aR = a.primary.rank ? a.primary.rank.position / Math.max(1, a.primary.rank.total) : Infinity
+                        const bR = b.primary.rank ? b.primary.rank.position / Math.max(1, b.primary.rank.total) : Infinity
+                        return aR - bR
+                      }
+                      return a.label.localeCompare(b.label, undefined, { numeric: true, sensitivity: "base" })
+                    })
+
+                    return (
+                      <Fragment key={`suite-${suite.suiteKey}`}>
+                        {startsGroup && (
+                          <div className="model-group-head">
+                            {suite.category !== "general" && (
+                              <span className="area-dot" style={{ background: areaHex }} />
+                            )}
+                            {categoryLabel(suite.category)}
+                            <span>{suiteCategoryCounts.get(suite.category)}</span>
+                          </div>
+                        )}
+                        <div
+                          role="button"
+                          tabIndex={0}
+                          onClick={() => toggleOverlapRow(suite.openSlug)}
+                          onKeyDown={(e) => {
+                            if (e.target !== e.currentTarget) return
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault()
+                              toggleOverlapRow(suite.openSlug)
+                            }
+                          }}
+                          aria-expanded={isOpen}
+                          data-suite-row={suite.openSlug}
+                          className={`grid w-full ${listGrid} model-row-compact is-suite gap-3 text-left transition-colors hover:bg-[color:var(--bg-warm)]`}
+                          style={{
+                            ["--suite-area" as string]: areaHex,
+                            borderBottom: isLast && !isOpen ? "none" : "1px solid var(--border-soft)",
+                          }}
+                        >
+                          {/* Col 1: Flush-left Normalized Suite Name + Subtasks Expand Pill + Operational Strip */}
+                          <div className="min-w-0">
+                            <div className="suite-title-line">
+                              {suite.officialAggregate ? (
+                                <Link
+                                  href={suite.officialAggregate.evalHref}
+                                  prefetch={false}
+                                  className="model-bench-name truncate text-[13px] font-semibold text-[color:var(--fg)]"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  {suite.displayName}
+                                </Link>
+                              ) : (
+                                <span className="truncate text-[13px] font-semibold text-[color:var(--fg)]">
+                                  {suite.displayName}
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                className={`suite-count-pill${isOpen ? " open" : ""}`}
+                                aria-expanded={isOpen}
+                                aria-label={`${isOpen ? "Collapse" : "Expand"} ${suite.displayName} subtasks`}
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  toggleOverlapRow(suite.openSlug)
+                                }}
                               >
-                                {app.familyName}
-                              </Link>
-                            ) : (
-                              <span
-                                className="text-[12px] text-[color:var(--fg-muted)]"
-                                title={`${app.familyName} · ${app.metricName}`}
-                              >
-                                {app.familyName}
-                              </span>
-                            )
-                          const scoreNode = Number.isFinite(app.score)
-                            ? fmt(app.score)
-                            : partsCountLabel(app.parts?.length ?? 0)
-                          const temperatureNode =
-                            app.temperature != null
-                              ? Number.isInteger(app.temperature)
-                                ? app.temperature.toFixed(1)
-                                : app.temperature
-                              : notReported
-                          const maxTokensNode =
-                            app.maxTokens != null ? app.maxTokens : notReported
-                          const flagsNode = (
-                            <RowFlagSquares annotations={app.annotations} />
-                          )
-                          return (
-                            <div
-                              key={`${row.rowKey}::${app.familyKey}::${app.evalSummaryId}`}
-                              className="border-t border-[color:var(--border-soft)]"
-                            >
-                              {/* Wide layout: single-row grid */}
-                              <div className="hidden grid-cols-[minmax(0,1.8fr)_minmax(0,0.9fr)_minmax(0,0.9fr)_minmax(0,0.9fr)_minmax(0,1.6fr)] items-center gap-3 px-1 py-2 sm:grid">
-                                <div className="min-w-0">{sourceNode}</div>
-                                <div className="font-mono text-[12px] tabular-nums text-[color:var(--fg)]">
-                                  {scoreNode}
-                                </div>
-                                <div className="font-mono text-[11px] tabular-nums text-[color:var(--fg-muted)]">
-                                  {temperatureNode}
-                                </div>
-                                <div className="font-mono text-[11px] tabular-nums text-[color:var(--fg-muted)]">
-                                  {maxTokensNode}
-                                </div>
-                                <div className="flex flex-wrap items-center gap-1">
-                                  {flagsNode}
-                                </div>
+                                <span>
+                                  {suite.subtasks.length} {suite.subtasks.length === 1 ? "subtask" : "subtasks"}
+                                  {totalMetricsCount > 1 ? ` · ${totalMetricsCount} metrics` : ""}
+                                </span>
+                                <span className={`suite-chevron${isOpen ? " open" : ""}`} aria-hidden>
+                                  <ChevronDown className="h-3 w-3 -rotate-90" />
+                                </span>
+                              </button>
+                            </div>
+                            {suite.operational.length > 0 && (
+                              <div className="suite-op-strip">
+                                {suite.operational.slice(0, 3).map((op, i) => (
+                                  <Fragment key={`${op.metricId}-${i}`}>
+                                    {i > 0 && <span className="dot-sep">·</span>}
+                                    <span title={`${op.label}: ${op.displayValue}`}>
+                                      {formatOperationalChip(op)}
+                                    </span>
+                                  </Fragment>
+                                ))}
                               </div>
-                              {/* Narrow layout: stacked label/value block */}
-                              <div className="px-1 py-2 sm:hidden">
-                                <div className="flex items-start justify-between gap-2">
-                                  <div className="min-w-0">{sourceNode}</div>
-                                  <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
-                                    {flagsNode}
-                                  </div>
+                            )}
+                          </div>
+
+                          {/* Col 2: Official Overall + Rank + Subtask Spread (never fabricated average) */}
+                          <div className="min-w-0">
+                            {suite.officialAggregate ? (
+                              <>
+                                <div className="suite-score-head">
+                                  <span className="suite-score-val">
+                                    {suite.officialAggregate.displayValue}
+                                  </span>
+                                  {suite.uncertainty && Number.isFinite(suite.uncertainty.value) && (
+                                    <span className="suite-stderr">±{suite.uncertainty.displayValue}</span>
+                                  )}
+                                  {suite.officialAggregate.rank && (
+                                    <span
+                                      className={`font-mono text-[11px] ${suite.officialAggregate.rank.position <= 3 ? "model-rank top" : "model-rank"}`}
+                                    >
+                                      #{suite.officialAggregate.rank.position}
+                                      <span>/{suite.officialAggregate.rank.total}</span>
+                                    </span>
+                                  )}
                                 </div>
-                                <dl className="mt-1.5 grid grid-cols-[88px_minmax(0,1fr)] gap-x-3 gap-y-1">
-                                  <dt className="font-mono text-[10px] uppercase tracking-[0.15em] text-[color:var(--fg-subtle)]">
-                                    Score
-                                  </dt>
-                                  <dd className="font-mono text-[12px] tabular-nums text-[color:var(--fg)]">
-                                    {scoreNode}
-                                  </dd>
-                                  <dt className="font-mono text-[10px] uppercase tracking-[0.15em] text-[color:var(--fg-subtle)]">
-                                    Temperature
-                                  </dt>
-                                  <dd className="font-mono text-[11px] tabular-nums text-[color:var(--fg-muted)]">
-                                    {temperatureNode}
-                                  </dd>
-                                  <dt className="font-mono text-[10px] uppercase tracking-[0.15em] text-[color:var(--fg-subtle)]">
-                                    Max tokens
-                                  </dt>
-                                  <dd className="font-mono text-[11px] tabular-nums text-[color:var(--fg-muted)]">
-                                    {maxTokensNode}
-                                  </dd>
-                                </dl>
-                              </div>
-                              {(app.parts ?? app.ownEvalParts) && (() => {
-                                const partList = (app.parts ?? app.ownEvalParts)!
-                                const isPartsAverage = Boolean(app.parts)
-                                const partHeading = isPartsAverage
-                                  ? Number.isFinite(app.score)
-                                    ? `Component parts (${partList.length} · averaged into ${fmt(app.score)})`
-                                    : `Component parts (${partList.length})`
-                                  : `Component parts (${partList.length})`
-                                return (
+                                {suite.subtaskSpread && (
                                   <div
-                                    data-overlap-parts-panel=""
-                                    className="ml-3 mr-1 mb-2.5 mt-0.5 border border-[color:var(--border-soft)] border-l-2 border-l-[color:var(--border-strong)] bg-[color:var(--bg)] px-3 py-2"
+                                    className="suite-score-sub"
+                                    title={`Strongest: ${suite.subtaskSpread.strongest.label} (${suite.subtaskSpread.strongest.raw}) · Weakest: ${suite.subtaskSpread.weakest.label} (${suite.subtaskSpread.weakest.raw})`}
                                   >
-                                    <div className="mb-1.5 flex items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-[0.14em] text-[color:var(--fg-subtle)]">
-                                      <span>{partHeading}</span>
-                                    </div>
-                                    <div className="hidden grid-cols-[minmax(0,2fr)_minmax(0,1.1fr)_minmax(0,0.8fr)_minmax(0,0.8fr)] items-center gap-3 border-b border-[color:var(--border-soft)] pb-1 font-mono text-[9.5px] uppercase tracking-[0.14em] text-[color:var(--fg-subtle)] sm:grid">
-                                      <div>Part</div>
-                                      <div>Metric</div>
-                                      <div className="text-right">Score</div>
-                                      <div className="text-right">Rank</div>
-                                    </div>
-                                    <ul className="divide-y divide-[color:var(--border-soft)]">
-                                      {partList.map((part) => (
-                                        <li
-                                          key={part.evalSummaryId}
-                                          className="py-1.5 text-[12px]"
-                                        >
-                                          {/* Wide layout: aligned with inner Part / Metric / Score / Rank headers */}
-                                          <div className="hidden grid-cols-[minmax(0,2fr)_minmax(0,1.1fr)_minmax(0,0.8fr)_minmax(0,0.8fr)] items-baseline gap-3 sm:grid">
-                                            <Link
-                                              href={`/evals/${routeIdToPath(part.evalSummaryId)}?from=${encodeURIComponent(effectiveDetailHref)}${metricLinkSuffix}`}
-                                              className="truncate text-[color:var(--fg)] underline-offset-2 hover:text-[color:var(--accent)] hover:underline"
-                                            >
-                                              {part.name}
-                                            </Link>
-                                            <span className="truncate font-mono text-[11px] text-[color:var(--fg-muted)]">
-                                              {part.metricName}
-                                            </span>
-                                            <span className="text-right font-mono tabular-nums text-[color:var(--fg)]">
-                                              {part.displayScore}
-                                            </span>
-                                            <span className="text-right font-mono text-[11px] tabular-nums text-[color:var(--fg-muted)]">
-                                              {part.rank ? `#${part.rank.position}/${part.rank.total}` : "—"}
-                                            </span>
-                                          </div>
-                                          {/* Narrow layout */}
-                                          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 sm:hidden">
-                                            <Link
-                                              href={`/evals/${routeIdToPath(part.evalSummaryId)}?from=${encodeURIComponent(effectiveDetailHref)}${metricLinkSuffix}`}
-                                              className="min-w-0 truncate text-[color:var(--fg)] hover:text-[color:var(--accent)]"
-                                            >
-                                              {part.name}
-                                            </Link>
-                                            <span className="shrink-0 font-mono tabular-nums text-[color:var(--fg)]">
-                                              {part.displayScore}
-                                            </span>
-                                            <div className="flex w-full items-center justify-between font-mono text-[10.5px] text-[color:var(--fg-muted)]">
-                                              <span className="truncate">{part.metricName}</span>
-                                              <span className="shrink-0 tabular-nums">
-                                                {part.rank ? `#${part.rank.position}/${part.rank.total}` : "—"}
-                                              </span>
-                                            </div>
-                                          </div>
-                                        </li>
-                                      ))}
-                                    </ul>
+                                    {suite.subtaskSpread.minDisplay}–{suite.subtaskSpread.maxDisplay}
                                   </div>
+                                )}
+                              </>
+                            ) : (
+                              <>
+                                <div className="suite-score-head">
+                                  <span className="font-mono text-[11.5px] font-medium text-[color:var(--fg-muted)]">
+                                    {suite.subtasks.length} subtasks
+                                  </span>
+                                </div>
+                                {suite.subtaskSpread && (
+                                  <div
+                                    className="suite-score-sub"
+                                    title={`Strongest: ${suite.subtaskSpread.strongest.label} (${suite.subtaskSpread.strongest.raw}) · Weakest: ${suite.subtaskSpread.weakest.label} (${suite.subtaskSpread.weakest.raw})`}
+                                  >
+                                    {suite.subtaskSpread.minDisplay}–{suite.subtaskSpread.maxDisplay}
+                                  </div>
+                                )}
+                              </>
+                            )}
+                          </div>
+
+                          {/* Col 3: Calm Filled Score Bar (+ whisker) & Subtask Profile Sparkbar */}
+                          {!embedReportedMetricsOnly && (() => {
+                            const suiteBarScore =
+                              aggregateInfo && Number.isFinite(aggregateInfo.score)
+                                ? aggregateInfo.score
+                                : typeof suite.officialAggregate?.canonicalValue === "number" &&
+                                    Number.isFinite(suite.officialAggregate.canonicalValue) &&
+                                    suite.officialAggregate.canonicalValue >= 0 &&
+                                    suite.officialAggregate.canonicalValue <= 1
+                                  ? suite.officialAggregate.canonicalValue
+                                  : null
+                            const suiteWhisker =
+                              suiteBarScore != null
+                                ? computeRowWhisker({
+                                    score: suiteBarScore,
+                                    appearancesCount: aggregateRaw?.appearances.length ?? 1,
+                                    min: aggregateRaw?.min,
+                                    max: aggregateRaw?.max,
+                                    isPercentScale: aggregateRaw?.isPercentScale,
+                                    formatValue: aggregateRaw ? (v) => fmtRowScore(aggregateRaw, v) : undefined,
+                                    uncertainty: suite.uncertainty,
+                                  })
+                                : null
+                            return (
+                              <div className="suite-visual-cell self-center">
+                                {suiteBarScore != null ? (
+                                  <div className="suite-strip-wrap">
+                                    <InlineScoreBar
+                                      score={suiteBarScore}
+                                      color={areaHex}
+                                      spread={aggregateInfo?.spread ?? null}
+                                      whisker={suiteWhisker}
+                                      ariaLabel={`${suite.displayName}: ${suite.officialAggregate?.displayValue ?? `${(suiteBarScore * 100).toFixed(1)}%`}`}
+                                    />
+                                  </div>
+                                ) : null}
+                                {suite.subtaskSpread ? (
+                                  <SubtaskSparkbar
+                                    spread={suite.subtaskSpread}
+                                    areaHex={areaHex}
+                                    fullWidth={suiteBarScore == null}
+                                  />
+                                ) : suiteBarScore == null && !standingsLoaded ? (
+                                  <span className="mchart-plot inline loading" aria-label="Loading" />
+                                ) : suiteBarScore == null ? (
+                                  <span className="font-mono text-[10px] text-[color:var(--fg-subtle)]">
+                                    expand for {suite.subtasks.length} subtasks
+                                  </span>
+                                ) : null}
+                              </div>
+                            )
+                          })()}
+
+                          {/* Col 4: Deduplicated Source Chips */}
+                          <div className="flex min-w-0 items-center justify-between gap-1.5">
+                            <span className="model-sources">
+                              {suite.sources.map((src, sIdx) => {
+                                const kind =
+                                  src.provenance === "first_party"
+                                    ? "lab"
+                                    : src.provenance === "third_party"
+                                      ? "third"
+                                      : "other"
+                                const logoSrc = resolveSourceChipLogoSrc(src.name, orgMeta)
+                                return (
+                                  <span
+                                    key={`${src.key}-${sIdx}`}
+                                    className={`model-src ${kind}`}
+                                    title={`${src.name} · ${kind === "lab" ? "the lab's own report" : kind === "third" ? "third party" : "relationship not stated"}`}
+                                  >
+                                    <SourceChipLogo src={logoSrc} size={14} />
+                                    <span className="model-src-label">{src.name}</span>
+                                  </span>
+                                )
+                              })}
+                            </span>
+                            <ChevronDown
+                              className="h-3.5 w-3.5 shrink-0 text-[color:var(--fg-muted)] transition-transform"
+                              style={{ transform: isOpen ? "rotate(0deg)" : "rotate(-90deg)" }}
+                            />
+                          </div>
+                        </div>
+
+                        {/* Expanded Indented Suite Drawer */}
+                        {isOpen && (
+                          <div
+                            className="suite-drawer"
+                            data-suite-drawer={suite.openSlug}
+                            style={{
+                              ["--suite-area" as string]: areaHex,
+                              borderBottom: isLast ? "none" : "1px solid var(--border-soft)",
+                            }}
+                          >
+                            <div className="suite-drawer-head">
+                              <div className="suite-drawer-meta">
+                                <span>
+                                  {suite.displayName} · {suite.subtasks.length} subtasks
+                                </span>
+                                {suite.subtaskSpread && (
+                                  <span>
+                                    · range {suite.subtaskSpread.minDisplay}–{suite.subtaskSpread.maxDisplay}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="suite-drawer-controls">
+                                {!embedReportedMetricsOnly && (
+                                  <div className="suite-seg-toggle" role="group" aria-label="Suite breakdown view">
+                                    <button
+                                      type="button"
+                                      className={drawerView === "matrix" ? "on" : ""}
+                                      onClick={() =>
+                                        setSuiteViewModeByKey((prev) => ({ ...prev, [suite.suiteKey]: "matrix" }))
+                                      }
+                                    >
+                                      Subtask Matrix
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className={drawerView === "strips" ? "on" : ""}
+                                      onClick={() =>
+                                        setSuiteViewModeByKey((prev) => ({ ...prev, [suite.suiteKey]: "strips" }))
+                                      }
+                                    >
+                                      Peer Beeswarm
+                                    </button>
+                                  </div>
+                                )}
+                                <div className="suite-seg-toggle" role="group" aria-label="Sort subtasks">
+                                  {(["default", "score", "rank"] as const).map((modeKey) => (
+                                    <button
+                                      key={modeKey}
+                                      type="button"
+                                      className={drawerSort === modeKey ? "on" : ""}
+                                      onClick={() =>
+                                        setSuiteSortByKey((prev) => ({ ...prev, [suite.suiteKey]: modeKey }))
+                                      }
+                                    >
+                                      {modeKey === "default" ? "Default" : modeKey === "score" ? "Score ↓" : "Rank ↑"}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            </div>
+
+                            {drawerView === "matrix" && !embedReportedMetricsOnly && aggregateInfo && fieldModelKey && (
+                              <div className="model-drawer-beeswarm mb-3" data-drawer-beeswarm={suite.openSlug}>
+                                <div className="model-drawer-beeswarm-head">
+                                  <span>Overall peer distribution</span>
+                                  <span className="tabular-nums">
+                                    #{aggregateInfo.rank} of {aggregateInfo.total.toLocaleString()} models
+                                    {aggregateInfo.spread
+                                      ? ` · median ${(aggregateInfo.spread.median * 100).toFixed(1)}%`
+                                      : ""}
+                                  </span>
+                                </div>
+                                <InlineField benchmark={aggregateInfo} modelKey={fieldModelKey} styleMode="beeswarm" />
+                              </div>
+                            )}
+
+                            {drawerView === "strips" && !embedReportedMetricsOnly ? (
+                              <div className="suite-peer-strip-list">
+                                {suite.officialAggregate && aggregateRaw && (
+                                  <div className="suite-peer-strip-row bg-[color:var(--bg-warm)]">
+                                    <Link
+                                      href={suite.officialAggregate.evalHref}
+                                      prefetch={false}
+                                      className="truncate text-[12px] font-semibold text-[color:var(--fg)] hover:text-[color:var(--accent)]"
+                                    >
+                                      Overall
+                                    </Link>
+                                    <span className="font-mono text-[12px] font-semibold tabular-nums text-[color:var(--fg)]">
+                                      {suite.officialAggregate.displayValue}
+                                    </span>
+                                    <div>
+                                      {aggregateInfo && aggregateRaw && holdsStanding(aggregateRaw) && fieldModelKey ? (
+                                        <InlineField benchmark={aggregateInfo} modelKey={fieldModelKey} styleMode="beeswarm" />
+                                      ) : (
+                                        <span className="font-mono text-[10px] text-[color:var(--fg-subtle)]">—</span>
+                                      )}
+                                    </div>
+                                    <span className="text-right font-mono text-[11px] tabular-nums text-[color:var(--fg-muted)]">
+                                      {suite.officialAggregate.rank
+                                        ? `#${suite.officialAggregate.rank.position}/${suite.officialAggregate.rank.total}`
+                                        : "—"}
+                                    </span>
+                                  </div>
+                                )}
+                                {sortedSubtasks.map((sub) => {
+                                  const subInfo = sub.raw ? infoOf(sub.raw) : null
+                                  return (
+                                    <div key={sub.subtaskKey} className="suite-peer-strip-row">
+                                      <Link
+                                        href={sub.evalHref}
+                                        prefetch={false}
+                                        className="truncate text-[12px] text-[color:var(--fg)] hover:text-[color:var(--accent)]"
+                                      >
+                                        {sub.label}
+                                      </Link>
+                                      <span className="font-mono text-[12px] tabular-nums text-[color:var(--fg)]">
+                                        {sub.primary.displayValue}
+                                      </span>
+                                      <div>
+                                        {subInfo && sub.raw && holdsStanding(sub.raw) && fieldModelKey ? (
+                                          <InlineField benchmark={subInfo} modelKey={fieldModelKey} styleMode="beeswarm" />
+                                        ) : (() => {
+                                          const missing = describeMissingPeerStrip({
+                                            row: sub.raw ?? null,
+                                            reading: sub.primary,
+                                            peerCount: sub.primary.rank?.total ?? null,
+                                          })
+                                          return (
+                                            <span
+                                              className="font-mono text-[10px] text-[color:var(--fg-subtle)]"
+                                              title={missing.title}
+                                            >
+                                              {missing.label}
+                                            </span>
+                                          )
+                                        })()}
+                                      </div>
+                                      <span
+                                        className={`text-right font-mono text-[11px] tabular-nums ${
+                                          sub.primary.rank && sub.primary.rank.position === 1
+                                            ? "font-semibold text-[color:var(--accent)]"
+                                            : "text-[color:var(--fg-muted)]"
+                                        }`}
+                                      >
+                                        {sub.primary.rank
+                                          ? `#${sub.primary.rank.position}/${sub.primary.rank.total}`
+                                          : "—"}
+                                      </span>
+                                    </div>
+                                  )
+                                })}
+                              </div>
+                            ) : (
+                              <div className="suite-matrix-scroll">
+                                <table className="suite-matrix">
+                                  <thead>
+                                    <tr>
+                                      <th>Subtask</th>
+                                      <th className="num">
+                                        {suite.officialAggregate?.label || sortedSubtasks[0]?.primary.label || "Score"}
+                                      </th>
+                                      {suite.matrixColumns.map((col) => (
+                                        <th key={col.key} className="num">
+                                          {col.label}
+                                        </th>
+                                      ))}
+                                      <th className="num">Rank</th>
+                                      {!suite.sourcesUniform && <th>Source</th>}
+                                    </tr>
+                                  </thead>
+                                  <tbody>
+                                    {suite.officialAggregate && (
+                                      <tr className="is-overall">
+                                        <td>
+                                          <Link
+                                            href={suite.officialAggregate.evalHref}
+                                            prefetch={false}
+                                            className="text-[color:var(--fg)] underline-offset-2 hover:text-[color:var(--accent)] hover:underline"
+                                          >
+                                            Overall
+                                          </Link>
+                                        </td>
+                                        <td className="num">
+                                          <span className="suite-subtask-bar-cell">
+                                            {typeof suite.officialAggregate.canonicalValue === "number" && (
+                                              <span className="suite-subtask-bar" aria-hidden>
+                                                <span
+                                                  style={{
+                                                    width: `${Math.max(2, Math.min(100, suite.officialAggregate.canonicalValue * 100))}%`,
+                                                  }}
+                                                />
+                                              </span>
+                                            )}
+                                            <span>{suite.officialAggregate.displayValue}</span>
+                                          </span>
+                                        </td>
+                                        {suite.matrixColumns.map((col) => {
+                                          const hits =
+                                            col.role === "secondary"
+                                              ? suite.secondaryMetrics.filter((m) => `sec:${m.label.toLowerCase()}` === col.key)
+                                              : suite.operational.filter((m) => `op:${m.label.toLowerCase()}` === col.key)
+                                          return (
+                                            <td key={col.key} className="num text-[color:var(--fg-muted)]">
+                                              {hits.length > 0
+                                                ? hits
+                                                    .map((hit) =>
+                                                      `${col.role === "operational" ? formatOperationalChip(hit) : hit.displayValue}${hits.length > 1 ? ` (${hit.sourceName})` : ""}`,
+                                                    )
+                                                    .join(" · ")
+                                                : "—"}
+                                            </td>
+                                          )
+                                        })}
+                                        <td
+                                          className={`num ${
+                                            suite.officialAggregate.rank?.position === 1
+                                              ? "font-semibold text-[color:var(--accent)]"
+                                              : "text-[color:var(--fg-muted)]"
+                                          }`}
+                                        >
+                                          {suite.officialAggregate.rank
+                                            ? `#${suite.officialAggregate.rank.position}/${suite.officialAggregate.rank.total}`
+                                            : "—"}
+                                        </td>
+                                        {!suite.sourcesUniform && (
+                                          <td className="font-mono text-[10.5px] text-[color:var(--fg-muted)]">
+                                            {aggregateRaw && aggregateRaw.appearances.length > 1
+                                              ? aggregateRaw.appearances.map((a) => `${a.familyName} ${a.displayScore}`).join(", ")
+                                              : suite.officialAggregate.sourceName}
+                                          </td>
+                                        )}
+                                      </tr>
+                                    )}
+                                    {sortedSubtasks.map((sub) => {
+                                      const barPct =
+                                        typeof sub.primary.canonicalValue === "number"
+                                          ? Math.max(2, Math.min(100, sub.primary.canonicalValue * 100))
+                                          : null
+                                      return (
+                                        <tr key={sub.subtaskKey}>
+                                          <td>
+                                            <Link
+                                              href={sub.evalHref}
+                                              prefetch={false}
+                                              className="text-[color:var(--fg)] underline-offset-2 hover:text-[color:var(--accent)] hover:underline"
+                                            >
+                                              {sub.label}
+                                            </Link>
+                                          </td>
+                                          <td className="num">
+                                            <span className="suite-subtask-bar-cell">
+                                              {barPct != null && (
+                                                <span className="suite-subtask-bar" aria-hidden>
+                                                  <span style={{ width: `${barPct}%` }} />
+                                                </span>
+                                              )}
+                                              <span>{sub.primary.displayValue}</span>
+                                              {sub.uncertainty && Number.isFinite(sub.uncertainty.value) && (
+                                                <span className="suite-stderr">±{sub.uncertainty.displayValue}</span>
+                                              )}
+                                            </span>
+                                          </td>
+                                          {suite.matrixColumns.map((col) => {
+                                            const hits =
+                                              col.role === "secondary"
+                                                ? sub.secondary.filter((m) => `sec:${m.label.toLowerCase()}` === col.key)
+                                                : sub.operational.filter((m) => `op:${m.label.toLowerCase()}` === col.key)
+                                            return (
+                                              <td key={col.key} className="num text-[color:var(--fg-muted)]">
+                                                {hits.length > 0
+                                                ? hits
+                                                    .map((hit) =>
+                                                      `${col.role === "operational" ? formatOperationalChip(hit) : hit.displayValue}${hits.length > 1 ? ` (${hit.sourceName})` : ""}`,
+                                                    )
+                                                    .join(" · ")
+                                                : "—"}
+                                              </td>
+                                            )
+                                          })}
+                                          <td
+                                            className={`num ${
+                                              sub.primary.rank?.position === 1
+                                                ? "font-semibold text-[color:var(--accent)]"
+                                                : "text-[color:var(--fg-muted)]"
+                                            }`}
+                                          >
+                                            {sub.primary.rank
+                                              ? `#${sub.primary.rank.position}/${sub.primary.rank.total}`
+                                              : "—"}
+                                          </td>
+                                          {!suite.sourcesUniform && (
+                                            <td className="font-mono text-[10.5px] text-[color:var(--fg-muted)]">
+                                              {sub.sources
+                                                .map((s) => (sub.sources.length > 1 && s.displayScore ? `${s.name} ${s.displayScore}` : s.name))
+                                                .join(", ")}
+                                            </td>
+                                          )}
+                                        </tr>
+                                      )
+                                    })}
+                                  </tbody>
+                                </table>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </Fragment>
+                    )
+                  }
+
+                  // ========================================================
+                  // Branch B: Compact Single-Task Row (~54-56px, with optional
+                  // inline secondary metric pivot chips & operational strip)
+                  // ========================================================
+                  const row = suite.singleRaw
+                  if (!row) {
+                    const fallbackReading =
+                      suite.officialAggregate ??
+                      suite.secondaryMetrics[0] ??
+                      suite.operational[0] ??
+                      null
+                    const fallbackHref = fallbackReading?.evalHref ?? "/evals"
+                    return (
+                      <Fragment key={`overlap-${suite.suiteKey}`}>
+                        {startsGroup && (
+                          <div className="model-group-head">
+                            {suite.category !== "general" && (
+                              <span className="area-dot" style={{ background: areaHex }} />
+                            )}
+                            {categoryLabel(suite.category)}
+                            <span>{suiteCategoryCounts.get(suite.category)}</span>
+                          </div>
+                        )}
+                        <div
+                          className={`grid w-full ${listGrid} model-row-compact gap-3 text-left`}
+                          style={{
+                            borderBottom: isLast ? "none" : "1px solid var(--border-soft)",
+                          }}
+                        >
+                          <div className="min-w-0">
+                            <div className="truncate text-[13px] font-semibold text-[color:var(--fg)]">
+                              <Link
+                                href={fallbackHref}
+                                prefetch={false}
+                                className="model-bench-name text-[color:var(--fg)]"
+                              >
+                                {suite.displayName}
+                              </Link>
+                            </div>
+                            {suite.operational.length > 0 && (
+                              <div className="suite-op-strip">
+                                {suite.operational.slice(0, 3).map((op, i) => (
+                                  <Fragment key={`${op.metricId}-${i}`}>
+                                    {i > 0 && <span className="dot-sep">·</span>}
+                                    <span title={`${op.label}: ${op.displayValue}`}>
+                                      {formatOperationalChip(op)}
+                                    </span>
+                                  </Fragment>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                          <div className="min-w-0 font-mono text-[12px] tabular-nums text-[color:var(--fg)]">
+                            <div className="suite-score-head">
+                              <span className="suite-score-val">
+                                {fallbackReading?.displayValue ?? "—"}
+                              </span>
+                            </div>
+                          </div>
+                          {!embedReportedMetricsOnly && <div className="min-w-0" />}
+                          <div className="min-w-0">
+                            {suite.sources.length > 0 && (
+                              <div className="model-sources">
+                                {suite.sources.slice(0, 2).map((src) => (
+                                  <span key={src.key} className="model-src other">
+                                    <span className="model-src-label">{src.name}</span>
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </Fragment>
+                    )
+                  }
+                  const fmt = (v: number) => fmtRowScore(row, v)
+                  const isSingle = row.appearances.length < 2
+                  const parts = row.appearances[0]?.parts ?? null
+                  const value = leadScore(row)
+                  const hasNumber = Number.isFinite(value)
+                  const rank = rankOf(row)
+                  const info = infoOf(row)
+                  const activePivotId = activePivotBySuite[suite.suiteKey] ?? null
+                  const activePivotReading = activePivotId
+                    ? suite.secondaryMetrics.find((m) => m.metricId === activePivotId) ?? null
+                    : null
+                  const shownScoreText = activePivotReading
+                    ? activePivotReading.displayValue
+                    : hasNumber
+                      ? fmt(value)
+                      : partsCountLabel(parts?.length ?? 0)
+                  const shownMetricSub = activePivotReading
+                    ? activePivotReading.label
+                    : readsLeadMetric(row)
+                      ? info?.metric
+                      : row.appearances[0]?.metricName
+
+                  return (
+                    <Fragment key={`overlap-${row.rowKey}`}>
+                      {startsGroup && (
+                        <div className="model-group-head">
+                          {suite.category !== "general" && (
+                            <span className="area-dot" style={{ background: areaHex }} />
+                          )}
+                          {categoryLabel(suite.category)}
+                          <span>{suiteCategoryCounts.get(suite.category)}</span>
+                        </div>
+                      )}
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => toggleOverlapRow(row.rowKey)}
+                        onKeyDown={(e) => {
+                          if (e.target !== e.currentTarget) return
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault()
+                            toggleOverlapRow(row.rowKey)
+                          }
+                        }}
+                        aria-expanded={isOpen}
+                        className={`grid w-full ${listGrid} model-row-compact gap-3 text-left transition-colors hover:bg-[color:var(--bg-warm)]`}
+                        style={{
+                          borderBottom:
+                            isLast && !isOpen ? "none" : "1px solid var(--border-soft)",
+                        }}
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate text-[13px] font-semibold text-[color:var(--fg)]">
+                            {(() => {
+                              const href = info?.href ?? `/evals/${routeIdToPath(row.appearances[0]?.evalSummaryId ?? row.canonicalKey)}`
+                              const link = (
+                                <Link
+                                  href={href}
+                                  prefetch={false}
+                                  className="model-bench-name text-[color:var(--fg)]"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  {info?.name ?? suite.displayName}
+                                </Link>
+                              )
+                              return info ? (
+                                <SignalTooltip content={<BenchmarkHoverCard info={info} />} contentClassName="max-w-[26rem]">
+                                  {link}
+                                </SignalTooltip>
+                              ) : (
+                                link
+                              )
+                            })()}
+                          </div>
+                          {suite.operational.length > 0 && (
+                            <div className="suite-op-strip">
+                              {suite.operational.slice(0, 3).map((op, i) => (
+                                <Fragment key={`${op.metricId}-${i}`}>
+                                  {i > 0 && <span className="dot-sep">·</span>}
+                                  <span title={`${op.label}: ${op.displayValue}`}>
+                                    {formatOperationalChip(op)}
+                                  </span>
+                                </Fragment>
+                              ))}
+                            </div>
+                          )}
+                          {(() => {
+                            const primaryChipLabel =
+                              suite.officialAggregate?.label ||
+                              info?.metric ||
+                              row.appearances[0]?.metricName ||
+                              "Primary"
+                            const primaryNorm = primaryChipLabel.toLowerCase().replace(/[^a-z0-9@^+]+/g, " ").trim()
+                            const distinctSecondary = suite.secondaryMetrics.filter((sec) => {
+                              const secNorm = sec.label.toLowerCase().replace(/[^a-z0-9@^+]+/g, " ").trim()
+                              return Boolean(secNorm) && secNorm !== primaryNorm
+                            })
+                            if (distinctSecondary.length === 0) return null
+                            return (
+                              <div className="suite-pivot-chips" onClick={(e) => e.stopPropagation()}>
+                                <button
+                                  type="button"
+                                  className={`suite-pivot-chip${activePivotId === null ? " on" : ""}`}
+                                  onClick={() =>
+                                    setActivePivotBySuite((prev) => ({ ...prev, [suite.suiteKey]: null }))
+                                  }
+                                >
+                                  {primaryChipLabel}
+                                </button>
+                                {distinctSecondary.slice(0, 3).map((sec) => (
+                                  <button
+                                    key={sec.metricId}
+                                    type="button"
+                                    className={`suite-pivot-chip${activePivotId === sec.metricId ? " on" : ""}`}
+                                    onClick={() =>
+                                      setActivePivotBySuite((prev) => ({
+                                        ...prev,
+                                        [suite.suiteKey]: prev[suite.suiteKey] === sec.metricId ? null : sec.metricId,
+                                      }))
+                                    }
+                                    title={`Pivot score cell to ${sec.label}`}
+                                  >
+                                    {sec.label} {sec.displayValue}
+                                  </button>
+                                ))}
+                              </div>
+                            )
+                          })()}
+                        </div>
+                        <div className="min-w-0 font-mono text-[12px] tabular-nums text-[color:var(--fg)]">
+                          <div className="suite-score-head">
+                            <span className="suite-score-val">{shownScoreText}</span>
+                            {suite.uncertainty && !activePivotReading && Number.isFinite(suite.uncertainty.value) && (
+                              <span className="suite-stderr">±{suite.uncertainty.displayValue}</span>
+                            )}
+                            {rank && !activePivotReading && (
+                              <span className={`text-[11px] ${rank.position <= 3 ? "model-rank top" : "model-rank"}`}>
+                                #{rank.position}
+                                <span>/{rank.total}</span>
+                              </span>
+                            )}
+                          </div>
+                          {(shownMetricSub || (hasNumber && !isSingle)) && (
+                            <div className="suite-score-sub">
+                              {shownMetricSub}
+                              {hasNumber && !isSingle && !activePivotReading && (
+                                <span>
+                                  {shownMetricSub ? " · " : ""}
+                                  {fmt(row.min)}–{fmt(row.max)} ({row.appearances.length} src)
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                        {!embedReportedMetricsOnly && (() => {
+                          const rowBarScore = (() => {
+                            if (activePivotReading) {
+                              const c = activePivotReading.canonicalValue
+                              return typeof c === "number" && Number.isFinite(c) && c >= 0 && c <= 1 ? c : null
+                            }
+                            if (info && holdsStanding(row) && Number.isFinite(info.score)) return info.score
+                            if (
+                              hasNumber &&
+                              row.scaleKind === "bounded" &&
+                              row.scaleMin != null &&
+                              row.scaleMax != null
+                            ) {
+                              return normalizeScoreToUnit(value, {
+                                min: row.scaleMin,
+                                max: row.scaleMax,
+                                kind: "bounded",
+                              })
+                            }
+                            if (hasNumber && !row.plainUnit && !row.statedUnitless) {
+                              const scaled = row.isPercentScale && value > 1.0001 ? value / 100 : value
+                              return scaled >= 0 && scaled <= 1 ? scaled : null
+                            }
+                            return null
+                          })()
+                          const rowWhisker =
+                            !activePivotReading && rowBarScore != null
+                              ? computeRowWhisker({
+                                  score: rowBarScore,
+                                  appearancesCount: row.appearances.length,
+                                  min: row.min,
+                                  max: row.max,
+                                  isPercentScale: row.isPercentScale,
+                                  formatValue: fmt,
+                                  uncertainty: suite.uncertainty,
+                                })
+                              : null
+                          return (
+                            <div className="self-center">
+                              {rowBarScore != null ? (
+                                <InlineScoreBar
+                                  score={rowBarScore}
+                                  color={areaHex}
+                                  spread={activePivotReading || !holdsStanding(row) ? null : info?.spread ?? null}
+                                  whisker={rowWhisker}
+                                  ariaLabel={`${info?.name ?? suite.displayName}: ${shownScoreText}`}
+                                />
+                              ) : !standingsLoaded ? (
+                                <span className="mchart-plot inline loading" aria-label="Loading" />
+                              ) : (() => {
+                                const missing = describeMissingPeerStrip({
+                                  row,
+                                  reading: activePivotReading ?? suite.officialAggregate,
+                                  isSecondaryPivot: Boolean(activePivotReading),
+                                  peerCount: info?.total ?? rank?.total ?? null,
+                                })
+                                return (
+                                  <span
+                                    className="font-mono text-[10px] text-[color:var(--fg-subtle)]"
+                                    title={missing.title}
+                                  >
+                                    {missing.label}
+                                  </span>
                                 )
                               })()}
-                              <RunProtocolSummary
-                                collectionId={app.collectionId}
-                                protocolCondition={app.protocolCondition}
-                                familyKey={
-                                  app.studyFamilyKey && topLevelFamilyKeys.has(app.studyFamilyKey)
-                                    ? app.studyFamilyKey
-                                    : null
-                                }
-                                evalSummaryId={app.evalSummaryId}
-                                collections={summary.collections}
-                              />
                             </div>
                           )
-                        })}
+                        })()}
+                        <div className="flex min-w-0 items-center justify-between gap-1.5">
+                          <span className="model-sources">
+                            {suite.rawRowCount > 1 && suite.sources.length > row.appearances.length
+                              ? suite.sources.map((src, i) => {
+                                  const kind =
+                                    src.provenance === "first_party"
+                                      ? "lab"
+                                      : src.provenance === "third_party"
+                                        ? "third"
+                                        : "other"
+                                  const logoSrc = resolveSourceChipLogoSrc(src.name, orgMeta)
+                                  return (
+                                    <span
+                                      key={`${src.key}-${i}`}
+                                      className={`model-src ${kind}`}
+                                      title={`${src.name}${src.displayScore ? `: ${src.displayScore}` : ""} · ${
+                                        kind === "lab" ? "the lab's own report" : kind === "third" ? "third party" : "relationship not stated"
+                                      }`}
+                                    >
+                                      <SourceChipLogo src={logoSrc} size={14} />
+                                      <span className="model-src-label">{src.name}</span>
+                                    </span>
+                                  )
+                                })
+                              : row.appearances.map((a, i) => {
+                                  const rel = relationshipByEvalId.get(a.evalSummaryId)
+                                  const kind = rel === "first_party" ? "lab" : rel === "third_party" ? "third" : "other"
+                                  const appEvalObj = a.evalSummaryId ? evaluationById.get(a.evalSummaryId) : undefined
+                                  const logoSrc = resolveSourceChipLogoSrc(
+                                    a.familyName,
+                                    orgMeta,
+                                    appEvalObj?.source_metadata?.source_organization_name,
+                                  )
+                                  return (
+                                    <span
+                                      key={`${a.familyKey}-${i}`}
+                                      className={`model-src ${kind}`}
+                                      title={`${a.familyName}: ${a.displayScore || "—"} · ${
+                                        kind === "lab" ? "the lab's own report" : kind === "third" ? "third party" : "relationship not stated"
+                                      }`}
+                                    >
+                                      <SourceChipLogo src={logoSrc} size={14} />
+                                      <span className="model-src-label">{a.familyName}</span>
+                                    </span>
+                                  )
+                                })}
+                          </span>
+                          <ChevronDown
+                            className="h-3.5 w-3.5 shrink-0 text-[color:var(--fg-muted)] transition-transform"
+                            style={{ transform: isOpen ? "rotate(0deg)" : "rotate(-90deg)" }}
+                          />
+                        </div>
                       </div>
-                    )}
-                  </Fragment>
-                )
-              })}
-            </div>
+                      {isOpen && (() => {
+                        const evalDetailHref =
+                          info?.href ??
+                          `/evals/${routeIdToPath(row.appearances[0]?.evalSummaryId ?? row.canonicalKey)}`
+                        const memberRows = suite.memberRaws?.length ? suite.memberRaws : [row]
+                        const drawerReadings = memberRows.flatMap((member) =>
+                          member.appearances.map((app) => ({ member, app })),
+                        )
+                        const isMultiSource = drawerReadings.length > 1
+                        const embedStripHref = info
+                          ? `/embed/eval/strip/${encodeURIComponent(info.id)}?model=${encodeURIComponent(routeIdToPath(standingsRouteId))}${distStyle === "histogram" ? "&style=histogram" : ""}`
+                          : null
+
+                        return (
+                          <div
+                            className="model-row-drawer"
+                            data-row-drawer={row.rowKey}
+                            style={{
+                              borderBottom: isLast ? "none" : "1px solid var(--border-soft)",
+                            }}
+                          >
+                            {!embedReportedMetricsOnly && info && holdsStanding(row) && fieldModelKey && (
+                              <div className="model-drawer-beeswarm" data-drawer-beeswarm={row.rowKey}>
+                                <div className="model-drawer-beeswarm-head">
+                                  <span>Peer distribution</span>
+                                  <span className="tabular-nums">
+                                    #{info.rank} of {info.total.toLocaleString()} models
+                                    {info.spread ? ` · median ${(info.spread.median * 100).toFixed(1)}%` : ""}
+                                  </span>
+                                </div>
+                                <InlineField benchmark={info} modelKey={fieldModelKey} styleMode="beeswarm" />
+                              </div>
+                            )}
+                            {drawerReadings.map(({ member, app }, appIdx) => {
+                              const fmt = (v: number) => fmtRowScore(member, v)
+                              const evalObj = app.evalSummaryId ? evaluationById.get(app.evalSummaryId) : undefined
+                              const rel = relationshipByEvalId.get(app.evalSummaryId)
+                              const provLabel =
+                                rel === "first_party"
+                                  ? "Lab-reported"
+                                  : rel === "third_party"
+                                    ? "Third-party"
+                                    : rel === "collaborative"
+                                      ? "Collaborative"
+                                      : null
+                              const provKind =
+                                rel === "first_party"
+                                  ? "lab"
+                                  : rel === "third_party"
+                                    ? "third"
+                                    : "other"
+                              const scoreText = Number.isFinite(app.score)
+                                ? fmt(app.score)
+                                : partsCountLabel(app.parts?.length ?? 0)
+                              const testDate = formatDrawerDate(
+                                evalObj?.evaluation_results?.[0]?.evaluation_timestamp ?? evalObj?.retrieved_timestamp,
+                              )
+
+                              // Gather actual disclosed setup / generation config fields (never empty "not reported" columns)
+                              const setupPairs: Array<[string, string]> = []
+                              if (app.temperature != null) {
+                                setupPairs.push([
+                                  "Temp",
+                                  Number.isInteger(app.temperature)
+                                    ? app.temperature.toFixed(1)
+                                    : String(app.temperature),
+                                ])
+                              }
+                              if (app.maxTokens != null) {
+                                setupPairs.push(["Max tokens", app.maxTokens.toLocaleString()])
+                              }
+                              if (app.split) {
+                                setupPairs.push(["Split", app.split])
+                              }
+                              if (evalObj?.eval_library?.name) {
+                                setupPairs.push(["Harness", formatEvalLibrary(evalObj.eval_library)])
+                              }
+                              const genDetails = evalObj?.generation_config?.additional_details
+                              if (genDetails && typeof genDetails === "object") {
+                                const topP = (genDetails as Record<string, unknown>).top_p
+                                if (topP != null && String(topP).trim() !== "") {
+                                  setupPairs.push(["Top-p", String(topP)])
+                                }
+                                const shots =
+                                  (genDetails as Record<string, unknown>).num_fewshot ??
+                                  (genDetails as Record<string, unknown>).few_shot ??
+                                  (genDetails as Record<string, unknown>).shots
+                                if (shots != null && String(shots).trim() !== "") {
+                                  setupPairs.push(["Shots", String(shots)])
+                                }
+                              }
+
+                              const signalBadges = buildDrawerSignalBadges(app.annotations)
+                              const otherMetrics = otherReadingsOf(evalObj, app, {
+                                provenance: "unspecified",
+                                sourceName: app.familyName,
+                                evalHref: "",
+                                evalSummaryId: app.evalSummaryId,
+                              })
+
+                              const drawerLogoSrc = resolveSourceChipLogoSrc(
+                                app.familyName,
+                                orgMeta,
+                                evalObj?.source_metadata?.source_organization_name,
+                              )
+
+                              const sourceLabel =
+                                app.evalSummaryId ? (
+                                  <span className="model-drawer-source-wrap">
+                                    <SourceChipLogo src={drawerLogoSrc} size={15} />
+                                    <Link
+                                      href={`/evals/${routeIdToPath(app.evalSummaryId)}?from=${encodeURIComponent(effectiveDetailHref)}${metricLinkSuffix}`}
+                                      prefetch={false}
+                                      className="model-drawer-source-link"
+                                      title={`${app.familyName} · ${app.metricName} — view eval`}
+                                    >
+                                      {app.familyName}
+                                    </Link>
+                                  </span>
+                                ) : (
+                                  <span className="model-drawer-source-wrap">
+                                    <SourceChipLogo src={drawerLogoSrc} size={15} />
+                                    <span
+                                      className="model-drawer-source-name"
+                                      title={`${app.familyName} · ${app.metricName}`}
+                                    >
+                                      {app.familyName}
+                                    </span>
+                                  </span>
+                                )
+
+                              return (
+                                <div
+                                  key={`${member.rowKey}::${app.familyKey}::${app.evalSummaryId}::${app.metricSummaryId}`}
+                                  className={`model-drawer-item${appIdx > 0 ? " has-border" : ""}`}
+                                >
+                                  <div className="model-drawer-row">
+                                    <div className="model-drawer-main">
+                                      <div className="model-drawer-source-line">
+                                        {sourceLabel}
+                                        {provLabel && (
+                                          <span className={`model-drawer-prov ${provKind}`}>{provLabel}</span>
+                                        )}
+                                        {isMultiSource && (
+                                          <span className="model-drawer-score">{scoreText}</span>
+                                        )}
+                                        {app.metricName && (
+                                          <span className="model-drawer-submeta">{app.metricName}</span>
+                                        )}
+                                        {testDate && (
+                                          <span className="model-drawer-submeta">· {testDate}</span>
+                                        )}
+                                      </div>
+
+                                      <div className="model-drawer-meta-line">
+                                        {setupPairs.length > 0 ? (
+                                          <span className="model-drawer-config">
+                                            {setupPairs.map(([label, val], pIdx) => (
+                                              <Fragment key={`${label}-${pIdx}`}>
+                                                {pIdx > 0 && <span className="sep">·</span>}
+                                                <span>
+                                                  <i>{label}:</i> {val}
+                                                </span>
+                                              </Fragment>
+                                            ))}
+                                          </span>
+                                        ) : (
+                                          <span className="model-drawer-undisclosed">
+                                            Generation config not disclosed
+                                          </span>
+                                        )}
+
+                                        {signalBadges.length > 0 && (
+                                          <span className="model-drawer-signals">
+                                            {signalBadges.map((sig) => (
+                                              <SignalTooltip key={sig.key} content={sig.tooltip}>
+                                                <span className="model-drawer-signal" aria-label={sig.tooltip}>
+                                                  {sig.label}
+                                                </span>
+                                              </SignalTooltip>
+                                            ))}
+                                          </span>
+                                        )}
+                                      </div>
+                                      {otherMetrics.length > 0 && (
+                                        <div className="model-drawer-meta-line" data-drawer-other-metrics="">
+                                          <span className="model-drawer-config">
+                                            {otherMetrics.map((m, mIdx) => (
+                                              <Fragment key={`${m.metricId}-${mIdx}`}>
+                                                {mIdx > 0 && <span className="sep">·</span>}
+                                                <span>
+                                                  <i>{m.label}:</i> {m.displayValue}
+                                                </span>
+                                              </Fragment>
+                                            ))}
+                                          </span>
+                                        </div>
+                                      )}
+                                    </div>
+
+                                    {appIdx === 0 && !embedReportedMetricsOnly && (
+                                      <div className="model-drawer-actions">
+                                        <Link
+                                          href={`${evalDetailHref}${evalDetailHref.includes("?") ? "&" : "?"}from=${encodeURIComponent(effectiveDetailHref)}${metricLinkSuffix}`}
+                                          prefetch={false}
+                                          className="model-drawer-open-link"
+                                        >
+                                          Open benchmark
+                                          <ArrowUpRight className="h-3 w-3 shrink-0" aria-hidden />
+                                        </Link>
+                                        {embedStripHref && info && (
+                                          <EmbedButton
+                                            embedPath={embedStripHref}
+                                            label={`${info.name} strip`}
+                                            defaultHeight={190}
+                                            size="sm"
+                                          />
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+
+                                  {(app.parts ?? app.ownEvalParts) && (() => {
+                                    const partList = (app.parts ?? app.ownEvalParts)!
+                                    const partHeading = `Component parts (${partList.length})`
+                                    return (
+                                      <div
+                                        data-overlap-parts-panel=""
+                                        className="mt-2.5 border border-[color:var(--border-soft)] border-l-2 border-l-[color:var(--border-strong)] bg-[color:var(--bg)] px-3 py-2"
+                                      >
+                                        <div className="mb-1.5 flex items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-[0.14em] text-[color:var(--fg-subtle)]">
+                                          <span>{partHeading}</span>
+                                        </div>
+                                        <div className="hidden grid-cols-[minmax(0,2fr)_minmax(0,1.1fr)_minmax(0,0.8fr)_minmax(0,0.8fr)] items-center gap-3 border-b border-[color:var(--border-soft)] pb-1 font-mono text-[9.5px] uppercase tracking-[0.14em] text-[color:var(--fg-subtle)] sm:grid">
+                                          <div>Part</div>
+                                          <div>Metric</div>
+                                          <div className="text-right">Score</div>
+                                          <div className="text-right">Rank</div>
+                                        </div>
+                                        <ul className="divide-y divide-[color:var(--border-soft)]">
+                                          {partList.map((part) => (
+                                            <li
+                                              key={part.evalSummaryId}
+                                              className="py-1.5 text-[12px]"
+                                            >
+                                              <div className="hidden grid-cols-[minmax(0,2fr)_minmax(0,1.1fr)_minmax(0,0.8fr)_minmax(0,0.8fr)] items-baseline gap-3 sm:grid">
+                                                <Link
+                                                  href={`/evals/${routeIdToPath(part.evalSummaryId)}?from=${encodeURIComponent(effectiveDetailHref)}${metricLinkSuffix}`}
+                                                  prefetch={false}
+                                                  className="truncate text-[color:var(--fg)] underline-offset-2 hover:text-[color:var(--accent)] hover:underline"
+                                                >
+                                                  {part.name}
+                                                </Link>
+                                                <span className="truncate font-mono text-[11px] text-[color:var(--fg-muted)]">
+                                                  {part.metricName}
+                                                </span>
+                                                <span className="text-right font-mono tabular-nums text-[color:var(--fg)]">
+                                                  {part.displayScore}
+                                                </span>
+                                                <span className="text-right font-mono text-[11px] tabular-nums text-[color:var(--fg-muted)]">
+                                                  {part.rank ? `#${part.rank.position}/${part.rank.total}` : "—"}
+                                                </span>
+                                              </div>
+                                              <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 sm:hidden">
+                                                <Link
+                                                  href={`/evals/${routeIdToPath(part.evalSummaryId)}?from=${encodeURIComponent(effectiveDetailHref)}${metricLinkSuffix}`}
+                                                  prefetch={false}
+                                                  className="min-w-0 truncate text-[color:var(--fg)] hover:text-[color:var(--accent)]"
+                                                >
+                                                  {part.name}
+                                                </Link>
+                                                <span className="shrink-0 font-mono tabular-nums text-[color:var(--fg)]">
+                                                  {part.displayScore}
+                                                </span>
+                                                <div className="flex w-full items-center justify-between font-mono text-[10.5px] text-[color:var(--fg-muted)]">
+                                                  <span className="truncate">{part.metricName}</span>
+                                                  <span className="shrink-0 tabular-nums">
+                                                    {part.rank ? `#${part.rank.position}/${part.rank.total}` : "—"}
+                                                  </span>
+                                                </div>
+                                              </div>
+                                              {(() => {
+                                                const partEval = evaluationById.get(part.evalSummaryId)
+                                                const partLead = partEval?.evaluation_results.find((r) => r.is_lead_metric)
+                                                const partOther = otherReadingsOf(
+                                                  partEval,
+                                                  { metricSummaryId: partLead?.metric_summary_id, metricKey: partLead?.metric_key },
+                                                  { provenance: "unspecified", sourceName: app.familyName, evalHref: "", evalSummaryId: part.evalSummaryId },
+                                                )
+                                                if (partOther.length === 0) return null
+                                                return (
+                                                  <div className="mt-0.5 font-mono text-[10.5px] text-[color:var(--fg-muted)]" data-part-other-metrics="">
+                                                    {partOther.map((m, mIdx) => (
+                                                      <Fragment key={`${m.metricId}-${mIdx}`}>
+                                                        {mIdx > 0 && " · "}
+                                                        {m.label}: {m.displayValue}
+                                                      </Fragment>
+                                                    ))}
+                                                  </div>
+                                                )
+                                              })()}
+                                            </li>
+                                          ))}
+                                        </ul>
+                                      </div>
+                                    )
+                                  })()}
+                                  <RunProtocolSummary
+                                    collectionId={app.collectionId}
+                                    protocolCondition={app.protocolCondition}
+                                    familyKey={
+                                      app.studyFamilyKey && topLevelFamilyKeys.has(app.studyFamilyKey)
+                                        ? app.studyFamilyKey
+                                        : null
+                                    }
+                                    evalSummaryId={app.evalSummaryId}
+                                    collections={summary.collections}
+                                  />
+                                </div>
+                              )
+                            })}
+                          </div>
+                        )
+                      })()}
+                    </Fragment>
+                  )
+                })}
+              </div>
+              )}
+            </>
           )
         })() : filteredBenchmarkGroups.length === 0 ||
         (benchmarkViewMode === "grid" && plotboxUnits.length === 0) ? (
@@ -6699,7 +8742,7 @@ export function BenchmarkDetail({
                       // got absorbed into an earlier family's merged row).
                       if (allRows.length === 0) return null
                       const { firstParty, thirdParty } = partyRowsFor(allRows)
-                      const { text: familyScoreText, note: familyScoreNote } = familyScore(family.groups)
+                      const familyScoreText = familyScore(family.groups)
                       // Best peer rank across this family's groups
                       let bestRank: { position: number; total: number } | null = null
                       for (const g of family.groups) {
@@ -6748,9 +8791,6 @@ export function BenchmarkDetail({
                             </div>
                             <div className="font-mono text-[13px] tabular-nums text-[color:var(--fg)]">
                               {familyScoreText}
-                              {familyScoreNote && (
-                                <span className="ml-1 text-[10px] text-[color:var(--fg-subtle)]">{familyScoreNote}</span>
-                              )}
                             </div>
                             <div className="font-mono text-[10.5px] tabular-nums text-[color:var(--fg-muted)] min-w-[60px] text-right">
                               {bestRank
@@ -6784,9 +8824,6 @@ export function BenchmarkDetail({
                                           </button>
                                           <span className="font-mono text-[10px] tabular-nums text-[color:var(--fg-muted)]">
                                             {childGroup.avgDisplayScore}
-                                            {childGroup.scoreNote && (
-                                              <span className="ml-1 text-[color:var(--fg-subtle)]">{childGroup.scoreNote}</span>
-                                            )}
                                             {childRank && (
                                               <span className="ml-2 text-[color:var(--fg-subtle)]">
                                                 #{childRank.position}{childRank.total ? `/${childRank.total}` : ""}
@@ -7054,29 +9091,68 @@ function BenchmarkResultCard({
   const formatDate = formatDateISO
 
   const { score } = result.score_details
-  const { min_score = 0, max_score = 1, unit, lower_is_better } = result.metric_config
+  const resolvedCardScale = resolveMetricScale({
+    benchmarkId: evaluation.benchmark ?? evaluation.evaluation_id,
+    evaluationId: evaluation.evaluation_id,
+    metricId: result.metric_key ?? result.metric_summary_id,
+    metricName: result.display_name ?? result.evaluation_name,
+    unit: result.metric_config.unit,
+    declaredMin: result.metric_config.min_score,
+    declaredMax: result.metric_config.max_score,
+    lowerIsBetter: result.metric_config.lower_is_better,
+    observedScore: score,
+  })
+  const effectiveMinScore =
+    resolvedCardScale?.kind === "bounded" && resolvedCardScale.min != null
+      ? resolvedCardScale.min
+      : (result.metric_config.min_score ?? 0)
+  const effectiveMaxScore =
+    resolvedCardScale?.kind === "bounded" && resolvedCardScale.max != null
+      ? resolvedCardScale.max
+      : (result.metric_config.max_score ?? 1)
+  const isUnboundedCard = resolvedCardScale?.kind === "unbounded" || result.metric_config.scale_kind === "unbounded"
+  const { unit, lower_is_better } = result.metric_config
+  const min_score = effectiveMinScore
+  const max_score = effectiveMaxScore
   const detailEntries = result.score_details.details
     ? Object.entries(result.score_details.details)
     : []
   const numericBreakdown = detailEntries.filter(([, value]) => typeof value === "number")
   const structuredBreakdown = detailEntries.filter(([, value]) => typeof value !== "number")
   
-  // Normalize to 0-1 for color coding
-  let normalized = (score - min_score) / (max_score - min_score)
-  if (lower_is_better) normalized = 1 - normalized
+  // Normalize to 0-1 for color coding / progress bar (guarded against unbounded or degenerate scales)
+  let normalized =
+    !isUnboundedCard && max_score > min_score
+      ? Math.max(0, Math.min(1, (score - min_score) / (max_score - min_score)))
+      : 0.5
+  if (lower_is_better && !isUnboundedCard) normalized = 1 - normalized
   
-  const isHigh = normalized >= 0.8
-  const isMedium = normalized >= 0.6
+  const isHigh = !isUnboundedCard && normalized >= 0.8
+  const isMedium = !isUnboundedCard && normalized >= 0.6
   
-    let displayScore = formatRawScoreValue(score)
-    let displayUnit = normalizeDisplayLabel(unit) || "Score"
+  let displayScore = formatRawScoreValue(score)
+  let displayUnit = normalizeDisplayLabel(unit) || "Score"
   const evaluationVariant = getEvaluationVariantLabel(evaluation)
   
-    if (unit === 'points') {
+  if (resolvedCardScale?.kind === "bounded" && resolvedCardScale.min != null && resolvedCardScale.max != null) {
+    if (resolvedCardScale.displayStyle === "index") {
       displayScore = score.toFixed(1)
-      displayUnit = "/ 10"
-    } else if (unit === 'accuracy' || unit === 'pass@1' || !unit) {
-      displayUnit = normalizeDisplayLabel(unit) || "Accuracy"
+      displayUnit = `/ ${resolvedCardScale.max}`
+    } else if (resolvedCardScale.displayStyle === "points" && resolvedCardScale.max > 1) {
+      displayScore = score.toFixed(1)
+      displayUnit = `/ ${resolvedCardScale.max}`
+    } else if (resolvedCardScale.displayStyle === "percent") {
+      displayScore = formatBoundedScaleScore(score, resolvedCardScale)
+      displayUnit = "Percent"
+    }
+  } else if (isUnboundedCard) {
+    displayScore = formatRawScoreValue(score)
+    displayUnit = resolvedCardScale?.unit || normalizeDisplayLabel(unit) || "Unbounded"
+  } else if (unit === 'points') {
+    displayScore = score.toFixed(1)
+    displayUnit = max_score > 1 ? `/ ${max_score}` : "Points"
+  } else if (unit === 'accuracy' || unit === 'pass@1' || !unit) {
+    displayUnit = normalizeDisplayLabel(unit) || "Accuracy"
   }
 
   return (
@@ -7210,7 +9286,13 @@ function BenchmarkResultCard({
                   <div>
                     <div className="font-medium text-lg">Overall Score</div>
                     <div className="text-xs text-muted-foreground">
-                      {result.metric_config.score_type} • {result.metric_config.min_score}-{result.metric_config.max_score} • {result.metric_config.lower_is_better ? 'Lower is better' : 'Higher is better'}
+                      {result.metric_config.score_type} •{" "}
+                      {formatScaleBounds({
+                        min_score: isUnboundedCard ? resolvedCardScale?.min : min_score,
+                        max_score: isUnboundedCard ? resolvedCardScale?.max : max_score,
+                        scale_kind: isUnboundedCard ? "unbounded" : "bounded",
+                      })}{" "}
+                      • {result.metric_config.lower_is_better ? 'Lower is better' : 'Higher is better'}
                     </div>
                   </div>
                   <div className="text-2xl font-bold text-primary">{displayScore}</div>
@@ -7669,11 +9751,7 @@ export function BenchmarkDeepDiveDialogPanel({
           </div>
 
           <div className="text-right shrink-0">
-            {group.headline.kind !== "parts" && (
-              <div className="kicker mb-1">
-                {group.headline.kind === "own" ? "Score" : `Avg of ${group.headline.parts.length} parts`}
-              </div>
-            )}
+            {group.headline.kind === "own" && <div className="kicker mb-1">Score</div>}
             <div className="text-[24px] font-semibold tabular-nums leading-none">
               {group.avgDisplayScore}
             </div>
@@ -7849,6 +9927,7 @@ export function BenchmarkDeepDiveDialogPanel({
                   <Link
                     key={`${entry.canonicalDisplayName}::${app.evalSummaryId}`}
                     href={`/evals/${routeIdToPath(app.evalSummaryId)}${qs ? `?${qs}` : ""}`}
+                    prefetch={false}
                     className="flex items-center justify-between gap-4 border-r border-b border-[color:var(--border-soft)] px-3 py-2 transition-colors hover:bg-[color:var(--bg-warm)]"
                     style={{
                       background: app.isCurrent ? "var(--bg-warm)" : "var(--bg)",
@@ -8122,7 +10201,7 @@ export function BenchmarkDeepDiveDialogPanel({
         })()}
 
         <div className="flex justify-end border-t border-[color:var(--border-soft)] pt-4">
-          <Link href={group.evalDetailHref} className="btn-ec outline">
+          <Link href={group.evalDetailHref} prefetch={false} className="btn-ec outline">
             View full leaderboard
           </Link>
         </div>
@@ -9140,145 +11219,66 @@ function LegendDot({ color, label, pct }: { color: string; label: string; pct: n
 
 function EvaluatorMix({ mix }: { mix: EvaluatorMixData }) {
   const { rows, firstTotal, thirdTotal, collabTotal, otherTotal, grand } = mix
-  const R = 64
-  const sw = 18
-  const C = 2 * Math.PI * R
-  const fFirst = firstTotal / grand
-  const fThird = thirdTotal / grand
-  const fCollab = collabTotal / grand
-  const fOther = otherTotal / grand
-  const lFirst = C * fFirst
-  const lThird = C * fThird
-  const lCollab = C * fCollab
-  const lOther = C * fOther
+  // One part-to-whole bar says who reported this model's results. The
+  // per-category rows repeat it only when there is more than one category
+  // to compare; with a single category they would just redraw the total.
+  const kinds = [
+    { key: "first", label: "Lab's own", n: firstTotal, color: "var(--fg)" },
+    { key: "third", label: "Third party", n: thirdTotal, color: "var(--accent)" },
+    { key: "collab", label: "Collaborative", n: collabTotal, color: "var(--area-agents)" },
+    { key: "other", label: "Unspecified", n: otherTotal, color: "var(--fg-subtle)" },
+  ].filter((kind) => kind.n > 0)
+  const pct = (n: number, of: number) => Math.round((n / Math.max(1, of)) * 100)
 
   return (
-    <div className="grid grid-cols-1 gap-10 lg:grid-cols-[220px_1fr] lg:items-start">
-      {/* Donut */}
-      <div className="relative mx-auto h-[200px] w-[200px] lg:mx-0">
-        <svg width="200" height="200" viewBox="-100 -100 200 200" style={{ transform: "rotate(-90deg)" }}>
-          <circle r={R} cx="0" cy="0" fill="none" stroke="var(--bg-surface)" strokeWidth={sw} />
-          <circle
-            r={R} cx="0" cy="0" fill="none"
-            stroke="var(--fg)" strokeWidth={sw}
-            strokeDasharray={`${lFirst} ${C - lFirst}`}
-            strokeDashoffset="0"
-          />
-          <circle
-            r={R} cx="0" cy="0" fill="none"
-            stroke="var(--accent)" strokeWidth={sw}
-            strokeDasharray={`${lThird} ${C - lThird}`}
-            strokeDashoffset={`${-lFirst}`}
-          />
-          <circle
-            r={R} cx="0" cy="0" fill="none"
-            stroke="var(--accent-hover)" strokeWidth={sw}
-            strokeDasharray={`${lCollab} ${C - lCollab}`}
-            strokeDashoffset={`${-(lFirst + lThird)}`}
-          />
-          <circle
-            r={R} cx="0" cy="0" fill="none"
-            stroke="var(--fg-subtle)" strokeWidth={sw}
-            strokeDasharray={`${lOther} ${C - lOther}`}
-            strokeDashoffset={`${-(lFirst + lThird + lCollab)}`}
-          />
-        </svg>
-        <div className="absolute inset-0 flex flex-col items-center justify-center">
-          <div
-            className="font-mono text-[9.5px] uppercase tracking-[0.16em] text-[color:var(--fg-subtle)] text-center max-w-[80%]"
-            title="One row per (model, benchmark, metric-path) reported result"
-          >
-            Reported results
+    <div className="who-mix">
+      <div className="who-legend">
+        {kinds.map((kind) => (
+          <div key={kind.key} className="who-stat">
+            <div className="v">
+              {kind.n}
+              <span>{pct(kind.n, grand)}%</span>
+            </div>
+            <div className="l">
+              <i style={{ background: kind.color }} />
+              {kind.label}
+            </div>
           </div>
-          <div className="text-[36px] font-bold leading-[1.05] tracking-[-0.02em] text-[color:var(--fg)] tabular-nums">
-            {grand}
-          </div>
+        ))}
+        <div className="who-stat total">
+          <div className="v">{grand}</div>
+          <div className="l" title="One per (model, benchmark, metric) reported result">Reported results</div>
         </div>
       </div>
 
-      {/* Legend + per-category bars */}
-      <div>
-        <div className="flex flex-wrap items-baseline gap-x-6 gap-y-2 mb-4">
-          <div className="flex items-center gap-2">
-            <span className="inline-block h-3.5 w-3.5" style={{ background: "var(--fg)" }} />
-            <span className="text-[13px]">
-              <strong className="font-semibold tabular-nums">{firstTotal}</strong>
-              <span className="text-[color:var(--fg-muted)]"> first-party</span>
-              <span className="ml-1.5 font-mono text-[11px] text-[color:var(--fg-subtle)] tabular-nums">
-                {Math.round(fFirst * 100)}%
-              </span>
-            </span>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="inline-block h-3.5 w-3.5" style={{ background: "var(--accent)" }} />
-            <span className="text-[13px]">
-              <strong className="font-semibold tabular-nums">{thirdTotal}</strong>
-              <span className="text-[color:var(--fg-muted)]"> third-party · independent</span>
-              <span className="ml-1.5 font-mono text-[11px] text-[color:var(--fg-subtle)] tabular-nums">
-                {Math.round(fThird * 100)}%
-              </span>
-            </span>
-          </div>
-          {collabTotal > 0 && (
-            <div className="flex items-center gap-2">
-              <span className="inline-block h-3.5 w-3.5" style={{ background: "var(--accent-hover)" }} />
-              <span className="text-[13px]">
-                <strong className="font-semibold tabular-nums">{collabTotal}</strong>
-                <span className="text-[color:var(--fg-muted)]"> collaborative</span>
-              </span>
-            </div>
-          )}
-          {otherTotal > 0 && (
-            <div className="flex items-center gap-2">
-              <span className="inline-block h-3.5 w-3.5" style={{ background: "var(--fg-subtle)" }} />
-              <span className="text-[13px]">
-                <strong className="font-semibold tabular-nums">{otherTotal}</strong>
-                <span className="text-[color:var(--fg-muted)]"> unspecified</span>
-              </span>
-            </div>
-          )}
-        </div>
-
-        <div className="border-t border-[color:var(--border-soft)]">
-          {rows.map((row, i) => {
-            const f = row.first / row.total
-            const t = row.third / row.total
-            const c = row.collab / row.total
-            const o = row.other / row.total
-            return (
-              <div
-                key={row.label}
-                className="grid items-center gap-4 py-3 sm:grid-cols-[180px_1fr_140px]"
-                style={{ borderBottom: i < rows.length - 1 ? "1px solid var(--border-soft)" : "none" }}
-              >
-                <div>
-                  <div className="text-[13px] font-medium capitalize">{row.label}</div>
-                  <div className="font-mono text-[10px] uppercase tracking-[0.1em] text-[color:var(--fg-subtle)] mt-0.5">
-                    {row.total} result{row.total === 1 ? "" : "s"}
-                  </div>
-                </div>
-                <div className="flex h-3 overflow-hidden bg-[color:var(--bg-surface)]">
-                  {f > 0 && <div style={{ width: `${f * 100}%`, background: "var(--fg)" }} title={`${row.first} first-party`} />}
-                  {t > 0 && <div style={{ width: `${t * 100}%`, background: "var(--accent)" }} title={`${row.third} third-party`} />}
-                  {c > 0 && <div style={{ width: `${c * 100}%`, background: "var(--accent-hover)" }} title={`${row.collab} collaborative`} />}
-                  {o > 0 && <div style={{ width: `${o * 100}%`, background: "var(--fg-subtle)" }} title={`${row.other} unspecified`} />}
-                </div>
-                <div className="text-right font-mono text-[11px] tabular-nums text-[color:var(--fg-muted)]">
-                  <span className="text-[color:var(--fg)]">{row.first}</span>
-                  <span className="text-[color:var(--fg-subtle)]"> · </span>
-                  <span style={{ color: "var(--accent)" }}>{row.third}</span>
-                  {(row.collab > 0 || row.other > 0) && (
-                    <>
-                      <span className="text-[color:var(--fg-subtle)]"> · </span>
-                      <span className="text-[color:var(--fg-subtle)]">{row.collab + row.other}</span>
-                    </>
-                  )}
-                </div>
-              </div>
-            )
-          })}
-        </div>
+      <div className="who-bar" role="img" aria-label={kinds.map((k) => `${k.n} ${k.label}`).join(", ")}>
+        {kinds.map((kind) => (
+          <span key={kind.key} style={{ flexGrow: kind.n, background: kind.color }} title={`${kind.n} ${kind.label}`} />
+        ))}
       </div>
+
+      {rows.length > 1 && (
+        <div className="who-rows">
+          {rows.map((row) => (
+            <div key={row.label} className="who-row">
+              <span className="name">
+                <span className="area-dot" style={{ background: areaColor(areaOf(row.category)) }} />
+                {row.label}
+              </span>
+              <span className="who-bar thin">
+                {row.first > 0 && <span style={{ flexGrow: row.first, background: "var(--fg)" }} title={`${row.first} lab's own`} />}
+                {row.third > 0 && <span style={{ flexGrow: row.third, background: "var(--accent)" }} title={`${row.third} third party`} />}
+                {row.collab > 0 && <span style={{ flexGrow: row.collab, background: "var(--area-agents)" }} title={`${row.collab} collaborative`} />}
+                {row.other > 0 && <span style={{ flexGrow: row.other, background: "var(--fg-subtle)" }} title={`${row.other} unspecified`} />}
+              </span>
+              <span className="n">
+                {row.first} · {row.third}
+                {row.collab + row.other > 0 ? ` · ${row.collab + row.other}` : ""}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   )
 }
@@ -9376,5 +11376,91 @@ function CategoryStatsView({
         )
       })}
     </div>
+  )
+}
+
+/** Benchmark-card briefs already fetched this session, by benchmark id. */
+const briefCache = new Map<string, Promise<BenchmarkBriefPayload | null>>()
+type BenchmarkBriefPayload = {
+  overview: string | null
+  goal: string | null
+  tasks: string[]
+  size: string | null
+  format: string | null
+  methods: string[]
+  limitations: string | null
+}
+function loadBrief(id: string): Promise<BenchmarkBriefPayload | null> {
+  let pending = briefCache.get(id)
+  if (!pending) {
+    pending = fetch(`/api/benchmark-brief?id=${encodeURIComponent(id)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null)
+    briefCache.set(id, pending)
+  }
+  return pending
+}
+
+/** What a benchmark is, shown when its name is hovered in the model list:
+ *  the corpus facts at once, and the benchmark card's own account of the
+ *  eval as soon as it loads (only mounted while the card is open). */
+export function BenchmarkHoverCard({
+  info,
+  initialBrief,
+}: {
+  info: ModelGlance["benchmarks"][number]
+  initialBrief?: BenchmarkBriefPayload | null
+}) {
+  const [brief, setBrief] = useState<BenchmarkBriefPayload | null | undefined>(initialBrief)
+  useEffect(() => {
+    if (initialBrief !== undefined) return
+    let live = true
+    loadBrief(info.id).then((b) => {
+      if (live) setBrief(b)
+    })
+    return () => {
+      live = false
+    }
+  }, [info.id, initialBrief])
+  const newest = info.newestModelDate
+    ? new Date(`${info.newestModelDate.slice(0, 10)}T00:00:00Z`).toLocaleDateString("en-US", {
+        month: "short",
+        year: "numeric",
+        timeZone: "UTC",
+      })
+    : null
+  const clip = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1).trimEnd()}…` : t)
+  const what = brief?.overview ?? info.description
+  return (
+    <span className="bench-hover">
+      <strong>
+        <span className="area-dot" style={{ background: areaColor(info.area) }} />
+        {info.name}
+      </strong>
+      {what && <span className="desc">{clip(what, 320)}</span>}
+      {brief && (brief.goal || brief.tasks.length > 0 || brief.size || brief.methods.length > 0) && (
+        <span className="facts card">
+          {brief.goal && <span><i>Goal</i>{clip(brief.goal, 200)}</span>}
+          {brief.tasks.length > 0 && <span><i>Tasks</i>{brief.tasks.join("; ")}</span>}
+          {(brief.size || brief.format) && (
+            <span><i>Data</i>{[brief.size, brief.format].filter(Boolean).join(" · ")}</span>
+          )}
+          {brief.methods.length > 0 && <span><i>Scored by</i>{clip(brief.methods.join("; "), 160)}</span>}
+          {brief.limitations && <span className="warn"><i>Limitation</i>{clip(brief.limitations, 200)}</span>}
+        </span>
+      )}
+      <span className="facts">
+        <span><i>Category</i>{categoryLabel(info.category)}</span>
+        {info.metric && <span><i>Metric</i>{info.metric}</span>}
+        <span><i>Models</i>{info.modelsCount.toLocaleString()}</span>
+        {info.sources.length > 0 && <span><i>Sources</i>{info.sources.join(", ")}</span>}
+        {newest && <span><i>Newest model</i>{info.newestModelName ? `${info.newestModelName}, ` : ""}{newest}</span>}
+        <span>
+          <i>Status</i>
+          {info.activity === "active" ? "In use" : info.activity === "dormant" ? "Dormant" : "Not dated"}
+          {info.saturationIndex != null && ` · saturation ${Math.round(info.saturationIndex * 100)}%`}
+        </span>
+      </span>
+    </span>
   )
 }

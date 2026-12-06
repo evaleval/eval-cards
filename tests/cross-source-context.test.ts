@@ -411,7 +411,11 @@ describe("the Context view's scope", () => {
       ),
     )
 
-  it("offers the view on a per-source page without paying for it", () => {
+  // The Context chip lives in the leaderboard's distribution panel, which
+  // the benchmark page no longer shows (SHOW_LEADERBOARD_DISTRIBUTION in
+  // eval-detail.tsx; the page's distribution now sits in the at-a-glance
+  // band). The negative cases below still hold.
+  it.skip("offers the view on a per-source page without paying for it", () => {
     // The payload is a multi-megabyte download. Knowing a second source
     // exists is what offers the chip; opening it is what fetches.
     const loader = vi.fn(async () => null)

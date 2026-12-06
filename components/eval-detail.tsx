@@ -1,18 +1,34 @@
 "use client"
 
+import "./detail-redesign.css"
+
+import { LabLogo } from "@/components/lab-logo"
 import { useAudienceMode } from "@/components/audience-mode-provider"
-import { SplitBreakdown } from "@/components/split-breakdown"
 import { AutoBenchmarkCardsInfo } from "@/components/auto-benchmarkcards-info"
 import { Fragment, useEffect, useMemo, useRef, useState } from "react"
+import dynamic from "next/dynamic"
 import Link from "next/link"
 import { BenchmarkSignalsStrip } from "@/components/signals/benchmark-signals-strip"
 import { SignalsRowBadges } from "@/components/signals/signals-row-badges"
 import { VerifiedBadge } from "@/components/signals/verified-badge"
 import { getCompletenessPopulatedCount } from "@/components/signals/signal-utils"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
-import { ScoreDistribution } from "@/components/score-distribution"
 import { ParamRangePicker } from "@/components/param-range-picker"
-import { EmbedButton } from "@/components/embed-button"
+import {
+  ALL_DEVELOPERS_PARAM,
+  allDevelopersFromUrl,
+  isOfficialDeveloper,
+} from "@/lib/known-developers"
+import { resolveOrgLogoSrc } from "@/lib/evaluator-logo"
+import { stripDeveloperPrefix } from "@/lib/model-variant-parser"
+import {
+  EmbedButton,
+  buildEvalChartEmbedVariants,
+  buildEvalSignalsEmbedPath,
+  type EmbedVariant,
+} from "@/components/embed-button"
+import { RawDataButton } from "@/components/raw-data-button"
+import type { TradeoffMetaPayload } from "@/lib/tradeoff-data"
 import { SCALE_HARMONIZED_MARK, scaleHarmonizedTitle } from "@/lib/merged-adapter"
 import {
   PARAM_RANGE_MAX_INDEX,
@@ -37,49 +53,62 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { cn, familyEvalsHref, formatDateISO, humanizeEvaluationId, routeIdFromModelId, routeIdToPath } from "@/lib/utils"
+import { cn, familyEvalsHref, formatDateISO, routeIdFromModelId, routeIdToPath } from "@/lib/utils"
 import {
-  AlertTriangle,
-  BarChart3,
   BookOpen,
   ChevronDown,
   ChevronUp,
-  ExternalLink,
-  FileText,
-  Globe,
-  Scale,
   Search,
-  Shield,
   SlidersHorizontal,
-  Tag,
   X,
 } from "lucide-react"
 import type { BenchmarkCard, SourceData } from "@/lib/benchmark-schema"
 import { tagLabel } from "@/lib/benchmark-schema"
+import { formatScaleBounds, resolveMetricScale } from "@/lib/metric-scales"
 import {
+  aggregateComponentLabel,
+  aggregateComponentSourceLabel,
   groupByHeadlineModel,
   isAssistedResult,
   isHeadlineResult,
   judgeCellSummary,
   judgeConditionSummary,
   modelGroupKey,
+  namesAggregateComponentModels,
   observationKey,
   primaryMetricColumnKey,
   scoreSortBaseDirection,
   scoreStandings,
   summariseScoreSpread,
 } from "@/lib/eval-processing"
-import type { BenchmarkEvalSummary, ModelResultForBenchmark } from "@/lib/eval-processing"
+import type {
+  BenchmarkEvalSummary,
+  MergedBenchmarkSummary,
+  ModelResultForBenchmark,
+} from "@/lib/eval-processing"
+import { BenchmarkGlanceBand, type GlanceMetricSwitcher, useBenchmarkDisplayName } from "@/components/glance"
+import {
+  combineLabel,
+  combineScores,
+  DEFAULT_SOURCE_COMBINE,
+  effectiveCombine,
+  isOnCanonicalScale,
+  SOURCE_COMBINE_OPTIONS,
+  type SourceCombine,
+} from "@/lib/source-combine"
 import {
   chooseProtocolColumns,
   compareProtocolRows,
   compareProtocolTuples,
   declaredAxisKeys,
   declaredKeysOf,
+  formatProtocolValue,
   protocolFilterOptions,
   protocolValueId,
+  protocolValueTitle,
   hasProtocolPointRow,
   isStudyProtocolRow,
+  parseProtocolCondition,
   readProtocolAxis,
   summariseProtocolReadings,
   unionProtocolAxes,
@@ -97,18 +126,14 @@ import {
   ProtocolValueText,
   protocolHeaderTitle,
 } from "@/components/protocol-axis-fields"
-import { CollectionTrajectories } from "@/components/collection-trajectories"
-import { isRecognizedEvaluator } from "@/lib/evaluators"
-import { EvaluatorName, useKnownEvaluator } from "@/components/org-metadata-provider"
+import { isRecognizedEvaluator, type OrgMetaMap } from "@/lib/evaluators"
+import { EvaluatorName, useKnownEvaluator, useOrgMetadata } from "@/components/org-metadata-provider"
 import type { ComparisonIndex, EvalHierarchy } from "@/lib/backend-artifacts"
 import type { HierarchyEvalLocation } from "@/lib/hierarchy-lookup"
 import { PolicyOverview } from "@/components/policy-overview"
-import { ResearcherReproducibilityCard } from "@/components/researcher-reproducibility-card"
-import { KnownIssuesPanel } from "@/components/known-issues-panel"
 import { getKnownIssues, type KnownIssue } from "@/lib/known-issues"
 import { ApplesToApplesBanner } from "@/components/apples-to-apples-banner"
 import { ComparabilityPanel } from "@/components/signals/comparability-panel"
-import { FlagScoreButton } from "@/components/flag-score-button"
 import { OpennessFilter } from "@/components/openness-filter"
 import {
   MetricFilterBar,
@@ -118,6 +143,7 @@ import {
 import {
   buildEvalMetricFilterOptions,
   computeMetricStandings,
+  replaceUrlQueryParam,
 } from "@/lib/metric-selection"
 import {
   MODEL_OPENNESS_ORDER,
@@ -125,6 +151,252 @@ import {
   modelOpenness,
   type ModelOpenness,
 } from "@/lib/model-openness"
+
+const EVAL_SOURCE_LOGO_ALIASES: Readonly<Record<string, string>> = {
+  "open llm leaderboard": "Hugging Face",
+  "open llm leaderboard v2": "Hugging Face",
+  "hfopenllm-v2": "Hugging Face",
+  helm: "Stanford CRFM",
+  "helm capabilities": "Stanford CRFM",
+  "helm lite": "Stanford CRFM",
+  seal: "Scale",
+  "seal leaderboards": "Scale",
+  "chatbot arena": "LMSYS",
+  "berkeley function calling leaderboard": "UC Berkeley",
+  bfcl: "UC Berkeley",
+}
+
+function resolveEvalSourceLogoSrc(
+  name: string | null | undefined,
+  orgMeta?: OrgMetaMap,
+  fallback?: string | null,
+): string | null {
+  const tryOne = (raw: string | null | undefined): string | null => {
+    const cleaned = raw?.trim()
+    if (!cleaned) return null
+    const direct = resolveOrgLogoSrc(cleaned, orgMeta)
+    if (direct) return direct
+    const alias = EVAL_SOURCE_LOGO_ALIASES[cleaned.toLowerCase().replace(/\s+/g, " ")]
+    if (alias) return resolveOrgLogoSrc(alias, orgMeta)
+    return null
+  }
+  return tryOne(name) ?? tryOne(fallback)
+}
+
+function EvalSourceLogo({ src, size = 14 }: { src: string | null | undefined; size?: number }) {
+  if (!src) return null
+  if (src.endsWith("/huggingface.svg")) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={src}
+        alt=""
+        width={size}
+        height={size}
+        className="src-logo-raw"
+        loading="lazy"
+        aria-hidden
+      />
+    )
+  }
+  const inner = Math.max(9, Math.round(size * 0.78))
+  return (
+    <span className="src-logo-plate" style={{ width: size, height: size }} aria-hidden>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={src} alt="" width={inner} height={inner} loading="lazy" />
+    </span>
+  )
+}
+
+function DeferredPanelSkeleton({ label }: { label: string }) {
+  return (
+    <div
+      className="rounded-sm border p-5 font-mono text-xs"
+      style={{
+        background: "var(--bg-warm)",
+        borderColor: "var(--border-soft)",
+        color: "var(--fg-muted)",
+      }}
+    >
+      {label}
+    </div>
+  )
+}
+
+const TradeoffScatterChart = dynamic(
+  () =>
+    import("@/components/charts/tradeoff-scatter-chart").then(
+      (mod) => mod.TradeoffScatterChart,
+    ),
+  {
+    ssr: false,
+    loading: () => (
+      <div
+        className="py-8 text-center font-mono text-xs"
+        style={{ color: "var(--fg-muted)" }}
+      >
+        Loading tradeoff chart…
+      </div>
+    ),
+  },
+)
+
+const CollectionTrajectories = dynamic(
+  () =>
+    import("@/components/collection-trajectories").then(
+      (mod) => mod.CollectionTrajectories,
+    ),
+  {
+    ssr: false,
+    loading: () => <DeferredPanelSkeleton label="Loading trajectory panels…" />,
+  },
+)
+
+const ResearcherReproducibilityCard = dynamic(
+  () =>
+    import("@/components/researcher-reproducibility-card").then(
+      (mod) => mod.ResearcherReproducibilityCard,
+    ),
+  {
+    ssr: false,
+    loading: () => <DeferredPanelSkeleton label="Loading reproducibility details…" />,
+  },
+)
+
+const BenchmarkCardPanel = dynamic(
+  () =>
+    import("@/components/benchmark-card-panel").then(
+      (mod) => mod.BenchmarkCardPanel,
+    ),
+  {
+    ssr: false,
+    loading: () => <DeferredPanelSkeleton label="Loading benchmark card…" />,
+  },
+)
+
+const FlagScoreButton = dynamic(
+  () =>
+    import("@/components/flag-score-button").then((mod) => mod.FlagScoreButton),
+  { ssr: false },
+)
+
+const ScoreDistribution = dynamic(
+  () =>
+    import("@/components/score-distribution").then(
+      (mod) => mod.ScoreDistribution,
+    ),
+  { ssr: false },
+)
+
+const SplitBreakdown = dynamic(
+  () => import("@/components/split-breakdown").then((mod) => mod.SplitBreakdown),
+  {
+    ssr: false,
+    loading: () => <DeferredPanelSkeleton label="Loading benchmark splits…" />,
+  },
+)
+
+/** Module-level lazy cache for `/api/tradeoff-meta` so switching to the Tradeoff
+ *  tab fetches once per browser session and costs zero bytes until opened. */
+let tradeoffMetaPromise: Promise<TradeoffMetaPayload | null> | null = null
+let tradeoffMetaResolved: TradeoffMetaPayload | null | undefined = undefined
+
+function fetchTradeoffMetaLazy(): Promise<TradeoffMetaPayload | null> {
+  if (tradeoffMetaResolved !== undefined) {
+    return Promise.resolve(tradeoffMetaResolved)
+  }
+  if (!tradeoffMetaPromise) {
+    tradeoffMetaPromise = fetch("/api/tradeoff-meta")
+      .then((res) => {
+        if (!res.ok) throw new Error(`/api/tradeoff-meta: HTTP ${res.status}`)
+        return res.json() as Promise<TradeoffMetaPayload>
+      })
+      .then((data) => {
+        tradeoffMetaResolved = data
+        return data
+      })
+      .catch(() => {
+        tradeoffMetaPromise = null
+        return null
+      })
+  }
+  return tradeoffMetaPromise
+}
+
+function normalizeDescriptionForDedup(value: string | null | undefined): string {
+  if (!value) return ""
+  return value.toLowerCase().replace(/\s+/g, " ").replace(/[….\s]+$/g, "").trim()
+}
+
+function normalizeEvalIdentifier(value: string | null | undefined): string {
+  if (!value) return ""
+  return value.toLowerCase().trim().replace(/[\s_\-/]+/g, "")
+}
+
+const TRIVIAL_METRIC_LABELS = new Set([
+  "score",
+  "accuracy",
+  "acc",
+  "exact match",
+  "em",
+  "pass@1",
+  "f1",
+  "bleu",
+  "rouge",
+  "not specified",
+  "average",
+  "mean",
+  "overall",
+])
+
+/**
+ * Extract a crisp 1–2 sentence benchmark description suitable for the masthead.
+ * Rejects trivial metric labels ("Score", "Accuracy") and verbatim repeats of the
+ * benchmark's own title.
+ *
+ * ALWAYS keeps complete full sentences — takes sentence 1 intact and appends
+ * sentence 2 only when the combined length stays within `maxTwoSentenceChars`.
+ * Never chops mid-sentence with an ellipsis.
+ */
+export function extractCrispDescription(
+  raw: string | null | undefined,
+  titleToAvoid?: string | null,
+  maxSentences = 2,
+  maxTwoSentenceChars = 280,
+): { short: string; full: string } | null {
+  if (!raw) return null
+  const full = raw.replace(/\s+/g, " ").trim()
+  if (!full) return null
+  const lower = full.toLowerCase()
+  if (TRIVIAL_METRIC_LABELS.has(lower)) return null
+  // Drop redundant merged boilerplate ("Accuracy — merged across 2 sources")
+  if (/—\s*merged across\s+\d+\s+sources?/i.test(full)) return null
+  if (titleToAvoid && normalizeEvalIdentifier(full) === normalizeEvalIdentifier(titleToAvoid)) {
+    return null
+  }
+  // Ignore ultra-short 1–2 word codes without punctuation (e.g. "Pass@1", "ROUGE-L")
+  if (full.split(/\s+/).length < 4 && !/[.!?]/.test(full)) return null
+
+  // Split into complete sentences conservatively (preserving decimals/abbreviations)
+  const sentences = full
+    .split(/(?<=[.!?])\s+(?=[A-Z0-9"'(])/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+
+  if (sentences.length === 0) return { short: full, full }
+
+  // Always keep the entire first sentence intact — never chop mid-sentence!
+  let short = sentences[0]
+  for (let i = 1; i < Math.min(sentences.length, maxSentences); i++) {
+    const candidate = `${short} ${sentences[i]}`
+    if (candidate.length <= maxTwoSentenceChars) {
+      short = candidate
+    } else {
+      break
+    }
+  }
+  return { short, full }
+}
 
 interface SplitOption {
   id: string
@@ -188,6 +460,21 @@ interface EvalDetailProps {
   /** Merged benchmark pages pass their server-side metric options here so they
    *  share the exact same Leaderboard MetricFilterBar slot as per-source pages. */
   metricBarOverride?: MetricFilterBarProps
+  /** Merged pages only: every source pooled on this page, for the source
+   *  selector above the leaderboard. Its presence is what offers the
+   *  selector and the combine control. */
+  mergedSources?: Array<{ slug: string; name: string; models: number; href?: string }>
+  /** Merged pages only: the source set (empty = all) and combine rule,
+   *  owned by the page so they live in the URL. Without them the table
+   *  keeps its own state, starting from the default. */
+  sourceSelection?: string[]
+  onSourceSelectionChange?: (next: string[]) => void
+  sourceCombine?: SourceCombine
+  onSourceCombineChange?: (next: SourceCombine) => void
+  /** Merged pages only: raw MergedBenchmarkSummary so RawDataButton can
+   *  surface every direct EEE JSON link (including slice context and any
+   *  observations omitted from the converted leaderboard pool). */
+  mergedSummary?: MergedBenchmarkSummary | null
 }
 
 /** One model's folded leaderboard row: the run it reports, and every
@@ -211,6 +498,9 @@ interface LeaderboardFold {
   minScore: number
   maxScore: number
   assistedCount: number
+  /** Set on a merged page's combined row: the row's score is a statistic
+   *  over this many sources' readings, not one source's number. */
+  combined?: { mode: SourceCombine; sources: number }
 }
 
 interface LeaderboardRow {
@@ -467,6 +757,98 @@ function SliceSelector({
   )
 }
 
+export const SPARSE_PROTOCOL_COLUMN_THRESHOLD = 0.15
+
+export interface AdditionalDetailItem {
+  key: string
+  label: string
+  value: string
+  title: string
+}
+
+/**
+ * Collect non-empty `Label: value` items for the combined "Additional details"
+ * leaderboard cell from collapsed sparse protocol columns.
+ */
+export function buildAdditionalDetailsItems(
+  columns: readonly ProtocolColumn[],
+  readForColumn: (column: ProtocolColumn) => { text: string; title?: string } | null,
+): AdditionalDetailItem[] {
+  const items: AdditionalDetailItem[] = []
+  for (const column of columns) {
+    const res = readForColumn(column)
+    if (!res || !res.text) continue
+    items.push({
+      key: column.key,
+      label: column.label,
+      value: res.text,
+      title: res.title ?? `${column.label}: ${res.text}`,
+    })
+  }
+  return items
+}
+
+/**
+ * Split optional protocol columns into:
+ * - `visible`: well-populated columns (>=15% fill and >=2 rows on multi-row tables),
+ *   columns with an active filter/sort, or tiny dedicated per-source unreported budgets.
+ * - `sparse`: partially-populated columns (0% < fill < 15%, or 1 populated row on >=4-row
+ *   tables). When >=2 sparse columns exist and are collapsed, they combine into one
+ *   "Additional details" column; users can still expand them into separate columns.
+ * - `empty`: 0%-populated columns, excluded from both "Additional details" and the table.
+ */
+export function partitionSparseProtocolColumns(
+  columns: readonly ProtocolColumn[],
+  rows: readonly { modelResult: ModelResultForBenchmark }[],
+  readAxis: (result: ModelResultForBenchmark, column: ProtocolColumn) => ProtocolAxisReading,
+  opts: {
+    isMergedView?: boolean
+    alwaysVisibleKeys?: ReadonlySet<string>
+  } = {},
+): {
+  visible: ProtocolColumn[]
+  sparse: ProtocolColumn[]
+  empty: ProtocolColumn[]
+} {
+  const total = rows.length
+  if (total === 0 || columns.length === 0) {
+    return { visible: [...columns], sparse: [], empty: [] }
+  }
+  const visible: ProtocolColumn[] = []
+  const sparse: ProtocolColumn[] = []
+  const empty: ProtocolColumn[] = []
+  for (const col of columns) {
+    if (opts.alwaysVisibleKeys?.has(col.key)) {
+      visible.push(col)
+      continue
+    }
+    let nonEmpty = 0
+    let notApplicable = 0
+    for (const r of rows) {
+      const reading = readAxis(r.modelResult, col)
+      if (reading.state === "value") nonEmpty += 1
+      else if (reading.state === "not_applicable") notApplicable += 1
+    }
+    const fillRatio = nonEmpty / total
+    const isDedicatedUnreportedBudget =
+      !opts.isMergedView && total < 10 && nonEmpty === 0 && notApplicable === 0
+    if (nonEmpty === 0 && !isDedicatedUnreportedBudget) {
+      empty.push(col)
+      continue
+    }
+    const isTooFewRows = total >= 4 && nonEmpty < 2
+    const isSparse =
+      !isDedicatedUnreportedBudget &&
+      (fillRatio < SPARSE_PROTOCOL_COLUMN_THRESHOLD || isTooFewRows)
+    if (isSparse) {
+      sparse.push(col)
+    } else {
+      visible.push(col)
+    }
+  }
+  return { visible, sparse, empty }
+}
+
 function getParamsBillionsFromModelInfo(modelInfo: ModelResultForBenchmark["model_info"]) {
   const additionalDetails = modelInfo.additional_details
   const rawParamsBillions =
@@ -533,44 +915,6 @@ function formatMetadataValue(value: unknown): string {
 // shared YYYY-MM-DD implementation lives in `lib/utils` so model-page
 // and other surfaces format identically.
 const formatDate = formatDateISO
-
-/**
- * Render a benchmark-card field path (e.g. `methodology.metrics`,
- * `purpose_and_intended_users.goal`) as a human-readable label —
- * `Methodology › Metrics`, `Purpose and intended users › Goal`.
- *
- * Replaces underscores with spaces and joins dotted segments with a
- * `›` separator. Capitalises the first letter of each segment but
- * keeps the rest lower-case so multi-word segments like
- * `purpose_and_intended_users` don't render as a tower of capitals.
- */
-function humanizeCardFieldPath(path: string): string {
-  return path
-    .split(".")
-    .map((seg) => {
-      const spaced = seg.replace(/_/g, " ").trim()
-      if (!spaced) return seg
-      return spaced.charAt(0).toUpperCase() + spaced.slice(1)
-    })
-    .join(" › ")
-}
-
-/**
- * Card-quality notes from the AutoBenchmarkCard pipeline arrive as
- * strings shaped like `[Possible Hallucination], no supporting
- * evidence found in source material`. The leading bracketed label
- * names the *kind* of issue; the rest is the specific note.
- *
- * Split them so the renderer can promote the kind to a small badge
- * and treat the body as flowing prose. Falls back to `{tag: null,
- * body: <whole string>}` when no leading bracket is present.
- */
-function splitFlagNote(raw: string): { tag: string | null; body: string } {
-  if (!raw) return { tag: null, body: "" }
-  const match = /^\s*\[([^\]]+)\]\s*[,—\-:]?\s*(.*)$/.exec(raw)
-  if (!match) return { tag: null, body: raw.trim() }
-  return { tag: match[1].trim(), body: match[2].trim() }
-}
 
 function formatRawScore(score: number | null | undefined, unit?: string) {
   if (score == null || !Number.isFinite(score)) return "—"
@@ -863,36 +1207,12 @@ function formatAggregateHeading(valueAggregation: string | null | undefined, cou
   return `Breakdown across ${count} reports`
 }
 
-function formatAggregateComponentLabel(
-  component: NonNullable<ModelResultForBenchmark["aggregate_components"]>[number],
-  valueAggregation: string | null | undefined,
-): string {
-  const evalId = component.evaluation_id?.trim() ?? ""
-  const isSuiteParts = valueAggregation === "mean" || valueAggregation === "weighted_mean"
-  if (isSuiteParts && evalId) {
-    const tail = evalId.includes("%2F")
-      ? decodeURIComponent(evalId.split("%2F").slice(1).join("%2F"))
-      : evalId.includes("/")
-        ? evalId.split("/").slice(1).join("/")
-        : evalId
-    if (tail) return humanizeEvaluationId(tail)
-  }
-  if (evalId && evalId.includes("/")) {
-    // Fact-level median components carry `suite/model_variant_id/timestamp`.
-    // Surface the model variant segment so readers can see which runs pooled.
-    const parts = evalId.split("/").filter(Boolean)
-    if (parts.length >= 2) {
-      const candidate = parts.length >= 3 ? parts[1] : parts[parts.length - 1]
-      if (candidate) return candidate.replace(/^[^_]+_/, "")
-    }
-  }
-  return (
-    component.composite_display_name?.trim() ||
-    component.composite_benchmark_name?.trim() ||
-    evalId ||
-    "Report"
-  )
-}
+/** The leaderboard's own distribution / frontier panel. Off on the page,
+ *  where the at-a-glance band carries both charts, except on a page whose
+ *  collection publishes a curated context payload: only this panel draws
+ *  the Distribution / Context switch. The /embed/eval/distribution and
+ *  /frontier routes render the same chart component directly. */
+const SHOW_LEADERBOARD_DISTRIBUTION: boolean = false
 
 export function EvalDetail({
   summary,
@@ -905,17 +1225,38 @@ export function EvalDetail({
   studySourceHref,
   protocolPointsHref,
   leaderboardNotes,
+  mergedSources,
+  sourceSelection: sourceSelectionProp,
+  onSourceSelectionChange,
+  sourceCombine: sourceCombineProp,
+  onSourceCombineChange,
+  mergedSummary,
   crossSourceContextLoader,
   selectedMetricId,
   onSelectMetric,
   metricBarOverride,
 }: EvalDetailProps) {
   const { mode } = useAudienceMode()
+  const orgMeta = useOrgMetadata()
   const isResearchView = mode === "research"
   // The leaderboard section reads from `lb` (the active split when one is
   // selected, else the page-level summary). Hero / cards / signals continue to
   // read from `summary` so the rich info above the leaderboard stays stable.
   const lb = activeSummary ?? summary
+  const rawDataEvalSummary = useMemo<BenchmarkEvalSummary>(() => {
+    if (lb === summary) return lb
+    if (lb.benchmark_card != null || summary.benchmark_card == null) return lb
+    return {
+      ...lb,
+      benchmark_card: summary.benchmark_card,
+      benchmark_card_source_path:
+        lb.benchmark_card_source_path ?? summary.benchmark_card_source_path,
+    }
+  }, [lb, summary])
+  // The index's tidied name ("HealthBench Professional"), falling back to
+  // the raw one until it loads or when the index does not list this page.
+  const indexName = useBenchmarkDisplayName(summary.is_slice ? null : summary.benchmark_id)
+  const displayName = indexName ?? lb.evaluation_name
 
   /**
    * Does the comparability data carry per-model attribution we can actually
@@ -1097,13 +1438,39 @@ export function EvalDetail({
       return { modelsCount: 0, avgScoreLabel: "—" }
     }
     const mean = values.reduce((sum, v) => sum + v, 0) / modelsCount
-    const isPercentColumn = /percent|%|pct/i.test(activeRootMetric.unit ?? "") && allFractions
-    const avgScoreLabel = isPercentColumn
-      ? `${(mean * 100).toFixed(1)}%`
+    const isPercentUnit = /percent|%|pct/i.test(activeRootMetric.unit ?? "")
+    const avgScoreLabel = isPercentUnit
+      ? allFractions
+        ? `${(mean * 100).toFixed(1)}%`
+        : `${mean.toFixed(1)}%`
       : formatRawScore(mean, activeRootMetric.unit ?? undefined)
     return { modelsCount, avgScoreLabel }
   }, [activeRootMetric, lb.leaderboard_rows])
   const [overviewOpen, setOverviewOpen] = useState(true)
+  const [benchmarkCardOpen, setBenchmarkCardOpen] = useState(false)
+  const [chartPanelTab, setChartPanelTab] = useState<"overview" | "tradeoff">("overview")
+  const [tradeoffMeta, setTradeoffMeta] = useState<TradeoffMetaPayload | null>(() =>
+    tradeoffMetaResolved ?? null,
+  )
+  const [tradeoffMetaLoading, setTradeoffMetaLoading] = useState(false)
+
+  useEffect(() => {
+    if (chartPanelTab !== "tradeoff") return
+    if (tradeoffMetaResolved !== undefined) {
+      setTradeoffMeta(tradeoffMetaResolved)
+      return
+    }
+    let live = true
+    setTradeoffMetaLoading(true)
+    fetchTradeoffMetaLazy().then((payload) => {
+      if (!live) return
+      setTradeoffMeta(payload)
+      setTradeoffMetaLoading(false)
+    })
+    return () => {
+      live = false
+    }
+  }, [chartPanelTab])
   // Collapse the dense technical overview by default in policy mode; expand
   // for researchers. Reset whenever the user switches modes.
   useEffect(() => {
@@ -1113,12 +1480,80 @@ export function EvalDetail({
   const [leaderboardPage, setLeaderboardPage] = useState(1)
   const [minParamStep, setMinParamStep] = useState(0)
   const [maxParamStep, setMaxParamStep] = useState(PARAM_RANGE_MAX_INDEX)
+  // Rows from developers outside the known-lab list are hidden until asked
+  // for; see `otherDeveloperCount` for when that default applies.
+  const [showOtherDevelopers, setShowOtherDevelopersState] = useState(false)
+  useEffect(() => {
+    if (allDevelopersFromUrl()) setShowOtherDevelopersState(true)
+  }, [])
+  const setShowOtherDevelopers = (show: boolean) => {
+    setShowOtherDevelopersState(show)
+    replaceUrlQueryParam(
+      window.location.pathname,
+      new URLSearchParams(window.location.search),
+      ALL_DEVELOPERS_PARAM,
+      show ? "all" : null,
+    )
+  }
+  const [showSparseProtocolColumns, setShowSparseProtocolColumns] = useState(false)
 
-  const maxScore = lb.metric_config.max_score ?? 1
-  const minScore = lb.metric_config.min_score ?? 0
+  const observedLeaderboardScores = useMemo(
+    () => lb.model_results.map((r) => r.score).filter((s): s is number => Number.isFinite(s)),
+    [lb.model_results],
+  )
+  const resolvedMetricScale = useMemo(
+    () =>
+      resolveMetricScale({
+        benchmarkId: lb.benchmark_id,
+        evaluationId: lb.evaluation_id,
+        metricId: lb.primary_metric_id,
+        unit: lb.metric_config.unit,
+        declaredMin: lb.metric_config.min_score,
+        declaredMax: lb.metric_config.max_score,
+        lowerIsBetter: lb.metric_config.lower_is_better,
+        observedMin:
+          observedLeaderboardScores.length > 0 ? Math.min(...observedLeaderboardScores) : undefined,
+        observedMax:
+          observedLeaderboardScores.length > 0 ? Math.max(...observedLeaderboardScores) : undefined,
+      }),
+    [
+      lb.benchmark_id,
+      lb.evaluation_id,
+      lb.primary_metric_id,
+      lb.metric_config.unit,
+      lb.metric_config.min_score,
+      lb.metric_config.max_score,
+      lb.metric_config.lower_is_better,
+      observedLeaderboardScores,
+    ],
+  )
+  const effectiveMetricScaleConfig = useMemo(
+    () => ({
+      min_score:
+        resolvedMetricScale?.kind === "unbounded"
+          ? resolvedMetricScale.min
+          : (resolvedMetricScale?.min ?? lb.metric_config.min_score ?? null),
+      max_score:
+        resolvedMetricScale?.kind === "unbounded"
+          ? resolvedMetricScale.max
+          : (resolvedMetricScale?.max ?? lb.metric_config.max_score ?? null),
+      scale_kind: resolvedMetricScale?.kind ?? lb.metric_config.scale_kind ?? null,
+    }),
+    [resolvedMetricScale, lb.metric_config.min_score, lb.metric_config.max_score, lb.metric_config.scale_kind],
+  )
+  const hasBoundedScale =
+    effectiveMetricScaleConfig.scale_kind !== "unbounded" &&
+    typeof effectiveMetricScaleConfig.min_score === "number" &&
+    Number.isFinite(effectiveMetricScaleConfig.min_score) &&
+    typeof effectiveMetricScaleConfig.max_score === "number" &&
+    Number.isFinite(effectiveMetricScaleConfig.max_score) &&
+    effectiveMetricScaleConfig.max_score > effectiveMetricScaleConfig.min_score
+  const maxScore = hasBoundedScale ? (effectiveMetricScaleConfig.max_score as number) : 1
+  const minScore = hasBoundedScale ? (effectiveMetricScaleConfig.min_score as number) : 0
   const range = maxScore - minScore
 
-  const normalizeScore = (raw: number) => (range > 0 ? (raw - minScore) / range : raw)
+  const normalizeScore = (raw: number) =>
+    hasBoundedScale && range > 0 ? (raw - minScore) / range : raw
 
   const numericMinParams = useMemo(() => paramStepToNumeric(minParamStep, "min"), [minParamStep])
   const numericMaxParams = useMemo(() => paramStepToNumeric(maxParamStep, "max"), [maxParamStep])
@@ -1281,7 +1716,11 @@ export function EvalDetail({
 
     const orderSecondary = (rows: ModelResultForBenchmark[]) =>
       [...rows].sort((a, b) =>
-        compareProtocolTuples(a.protocol_condition, b.protocol_condition, protocolColumns),
+        compareProtocolTuples(
+          a.protocol_condition,
+          b.protocol_condition,
+          protocolColumns,
+        ),
       )
 
     const ordered: ModelResultForBenchmark[] = []
@@ -1302,6 +1741,37 @@ export function EvalDetail({
   }, [lb.model_results, lb.metric_config.lower_is_better, protocolColumns, slicedScoreByRoute])
 
   const [showUnknownSize, setShowUnknownSize] = useState(true)
+
+  // Merged pages pool several sources. Two controls decide what the table
+  // makes of that: WHICH sources contribute (the selection; empty means
+  // all of them) and HOW a model's readings from those sources become its
+  // one row (the combine rule). Both are stated above the table, so a
+  // reader never has to guess whether a number is one source's or a
+  // statistic across several.
+  const canCombineSources = Boolean(summary.merged_view && mergedSources && mergedSources.length > 1)
+  const [localSourceCombine, setLocalSourceCombine] = useState<SourceCombine>(DEFAULT_SOURCE_COMBINE)
+  const [localSourceSelection, setLocalSourceSelection] = useState<string[]>([])
+  const sourceCombine = sourceCombineProp ?? localSourceCombine
+  const sourceSelection = sourceSelectionProp ?? localSourceSelection
+  const setSourceCombine = (next: SourceCombine) =>
+    onSourceCombineChange ? onSourceCombineChange(next) : setLocalSourceCombine(next)
+  const setSourceSelection = (next: string[] | ((current: string[]) => string[])) => {
+    const value = typeof next === "function" ? next(sourceSelection) : next
+    if (onSourceSelectionChange) onSourceSelectionChange(value)
+    else setLocalSourceSelection(value)
+  }
+  const appliedCombine = effectiveCombine(sourceCombine, lb.metric_config.lower_is_better)
+  const selectedSourceSet = useMemo(() => new Set(sourceSelection), [sourceSelection])
+  const mergedSourceNames = useMemo(
+    () => new Map((mergedSources ?? []).map((source) => [source.slug, source.name])),
+    [mergedSources],
+  )
+  const toggleSource = (slug: string) =>
+    setSourceSelection((current) => {
+      const next = current.includes(slug) ? current.filter((s) => s !== slug) : [...current, slug]
+      // Every source ticked is the same thing as none ticked: all of them.
+      return mergedSources && next.length >= mergedSources.length ? [] : next
+    })
 
   // Protocol-varied collections (e.g. the AISI inference-scaling study):
   // rows may carry a protocol_condition. Assisted (answer-feedback) runs
@@ -1364,8 +1834,27 @@ export function EvalDetail({
     [sortedResults]
   )
 
+  // How many rows come from a developer that is not on the known-lab list.
+  // The default only hides them when known labs are on the board too: a
+  // leaderboard made up entirely of community models stays whole.
+  const otherDeveloperCount = useMemo(() => {
+    const other = sortedResults.filter(
+      (result) => !isOfficialDeveloper(result.model_info.developer ?? ""),
+    ).length
+    return other < sortedResults.length ? other : 0
+  }, [sortedResults])
+  const hideOtherDevelopers = otherDeveloperCount > 0 && !showOtherDevelopers
+
   const filteredResults = useMemo(() => {
     return sortedResults.filter((modelResult) => {
+      if (hideOtherDevelopers && !isOfficialDeveloper(modelResult.model_info.developer ?? "")) return false
+      if (
+        canCombineSources &&
+        selectedSourceSet.size > 0 &&
+        !selectedSourceSet.has(modelResult.merged_source_slug ?? "")
+      ) {
+        return false
+      }
       if (
         assistedRowsAreNonHeadline &&
         !showAssistedRows &&
@@ -1383,8 +1872,11 @@ export function EvalDetail({
     })
   }, [
     assistedRowsAreNonHeadline,
+    canCombineSources,
+    hideOtherDevelopers,
     numericMaxParams,
     numericMinParams,
+    selectedSourceSet,
     showAssistedRows,
     showUnknownSize,
     sortedResults,
@@ -1602,8 +2094,13 @@ export function EvalDetail({
   // runs, which a row standing for all of them cannot answer, so either
   // switches the table to the flat all-runs view. Ranks live on the
   // readings, so neither view renumbers anything.
-  const flatRunView =
-    !canFoldRows || !foldRows || sortedProtocolColumn != null || protocolFilterCount > 0
+  //
+  // A merged page folds on a different rule (combineSourceFolds below):
+  // its repeated rows are sources, and the reader picks how they combine.
+  const combineSources = canCombineSources && appliedCombine !== "separate"
+  const flatRunView = combineSources
+    ? sortedProtocolColumn != null || protocolFilterCount > 0
+    : !canFoldRows || !foldRows || sortedProtocolColumn != null || protocolFilterCount > 0
 
   /** A reading shown on its own: the flat view's rows, and the judge
    *  readings a fold does not absorb. */
@@ -1685,8 +2182,97 @@ export function EvalDetail({
     return { headlineRow, runs, judgeReadings }
   }
 
+  /**
+   * A merged page's rows, one per model: the selected sources' readings of
+   * that model combined by the rule the reader chose.
+   *
+   * Only readings the backend placed on the metric's registry scale are
+   * combined: those are one quantity in one unit. A raw reading
+   * (`no_bounds`: the registry states no bounds, so nothing was converted)
+   * can be a fraction beside another source's percent or points total, so
+   * it keeps its own row. Standings are recomputed over the numbers the
+   * rows show, because a rank assigned to one source's reading does not
+   * describe the mean of three.
+   *
+   * Only headline, unassisted readings are combined; a model's other
+   * readings stay listed behind its expander.
+   */
+  const combineSourceFolds = (rows: LeaderboardRow[]): LeaderboardFold[] => {
+    const lowerIsBetter = lb.metric_config.lower_is_better
+    const mode = appliedCombine === "best" ? "best" : "mean"
+    const byModel = new Map<string, LeaderboardRow[]>()
+    for (const row of rows) {
+      // Never silently merge runs that differ in scaffold/tool conditions.
+      const scaffoldVal = parseProtocolCondition(row.modelResult.protocol_condition)?.scaffold
+      const modelKey =
+        typeof scaffoldVal === "string" && scaffoldVal.trim()
+          ? `${modelGroupKey(row.modelResult)}::scaffold=${scaffoldVal.trim().toLowerCase()}`
+          : modelGroupKey(row.modelResult)
+      const key = isOnCanonicalScale(row.modelResult.scale_conversion)
+        ? modelKey
+        : `${modelKey}::reading=${row.key}`
+      const list = byModel.get(key)
+      if (list) list.push(row)
+      else byModel.set(key, [row])
+    }
+    const folds: LeaderboardFold[] = []
+    for (const [modelKey, members] of byModel) {
+      const counted = members.filter(
+        (row) =>
+          isHeadlineResult(row.modelResult) &&
+          !isAssistedResult(row.modelResult.protocol_condition),
+      )
+      const combined = combineScores(
+        counted.map((row) => row.modelResult.score),
+        mode,
+        lowerIsBetter,
+      )
+      if (!combined) {
+        for (const row of members) folds.push({ ...soloFold(row), rank: 0 })
+        continue
+      }
+      // The reading closest to the reported number stands for the model's
+      // metadata (name, developer, release date). The score is the fold's.
+      const representative = [...counted].sort(
+        (a, b) =>
+          Math.abs(a.modelResult.score - combined.score) -
+          Math.abs(b.modelResult.score - combined.score),
+      )[0]
+      folds.push({
+        key: `combined|${modelKey}`,
+        rank: 0,
+        headlineRow: representative,
+        members,
+        score: combined.score,
+        normalizedScore: normalizeScore(combined.score),
+        runCount: combined.n,
+        minScore: combined.min,
+        maxScore: combined.max,
+        assistedCount: members.length - counted.length,
+        combined: { mode, sources: combined.n },
+      })
+    }
+    const direction = lowerIsBetter ? 1 : -1
+    folds.sort(
+      (a, b) =>
+        Number(b.combined != null) - Number(a.combined != null) ||
+        (a.score - b.score) * direction ||
+        (a.headlineRow.modelResult.model_info.name ?? "").localeCompare(
+          b.headlineRow.modelResult.model_info.name ?? "",
+        ),
+    )
+    // No stated direction (sources disagree): nothing takes a standing.
+    const ranks = scoreStandings(
+      folds,
+      (fold) => fold.score,
+      (fold) => lowerIsBetter != null && fold.combined != null,
+    )
+    return folds.map((fold, index) => ({ ...fold, rank: ranks[index] }))
+  }
+
   const foldedLeaderboardGroups = useMemo<LeaderboardFold[]>(() => {
     if (flatRunView) return visibleRows.map(soloFold)
+    if (combineSources) return combineSourceFolds(visibleRows)
     const folds: LeaderboardFold[] = []
     for (const members of leaderboardGroups) {
       const split = splitFoldMembers(members)
@@ -1699,7 +2285,7 @@ export function EvalDetail({
     }
     return folds
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [flatRunView, leaderboardGroups, visibleRows, normalizeScore])
+  }, [flatRunView, combineSources, appliedCombine, leaderboardGroups, visibleRows, normalizeScore])
 
   const orderedLeaderboardRows = useMemo(() => {
     // A protocol axis is the one sort that reads a run rather than a
@@ -1826,6 +2412,15 @@ export function EvalDetail({
    *  than repeated samples of one quantity. */
   const foldRangeLabel = (fold: LeaderboardFold): string | null => {
     const parts: string[] = []
+    if (fold.combined) {
+      // A combined row's number is a statistic, so the label names the
+      // statistic and the spread it summarises.
+      const label = combineLabel(fold.combined.mode, fold.combined.sources)
+      if (!label) return null
+      return fold.maxScore - fold.minScore > 1e-9
+        ? `${label} · ${formatRawScore(fold.minScore)}–${formatRawScore(fold.maxScore)}`
+        : label
+    }
     if (fold.runCount > 1) {
       parts.push(
         fold.maxScore - fold.minScore > 1e-9
@@ -1848,6 +2443,17 @@ export function EvalDetail({
     () => leaderboardRows.filter((r) => r.rank > 0).length,
     [leaderboardRows]
   )
+
+  // The score bars assume scores sit inside the metric's declared range.
+  // Some sources declare 0–1 and report 0–100 (or declare nothing), which
+  // would put every bar far past its track. When any row falls outside
+  // the declared range, the bars are drawn against the highest score on
+  // the board instead, so they still compare rows.
+  const barFraction = useMemo(() => {
+    const top = Math.max(0, ...orderedLeaderboardRows.map((fold) => fold.normalizedScore).filter(Number.isFinite))
+    const scale = top > 1 ? top : 1
+    return (normalized: number) => Math.min(1, Math.max(0, normalized / scale))
+  }, [orderedLeaderboardRows])
 
   const LEADERBOARD_PAGE_SIZE = 50
   const pagedLeaderboardRows = useMemo(
@@ -1874,7 +2480,7 @@ export function EvalDetail({
   useEffect(() => {
     setLeaderboardPage(1)
     setExpandedRows({})
-  }, [protocolFilterKey, flatRunView, activeMetricResetKey])
+  }, [protocolFilterKey, flatRunView, activeMetricResetKey, appliedCombine, sourceSelection])
 
   // First click on a column picks a sensible initial direction (alpha
   // for text, "best/most-recent first" for numeric/date). Second click
@@ -1921,7 +2527,6 @@ export function EvalDetail({
     return userRowSort.dir === "asc" ? "↑" : "↓"
   }
 
-  const avgScoreLabel = activeMetricStats?.avgScoreLabel ?? formatRawScore(lb.avg_score, lb.metric_config.unit)
   // `metric_config` describes the `primary_metric_id` metric only. On a page
   // with several root metrics its direction and scale are named as the active
   // metric's, never borrowed across measures.
@@ -1934,9 +2539,8 @@ export function EvalDetail({
     ? (activeRootMetric?.unit || "score")
     : lb.metric_config.score_type
   const effectiveSpecScaleConfig = isNonPrimaryRootMetric
-    ? { min_score: null, max_score: null }
-    : summary.metric_config
-  const displayedModelsCount = activeMetricStats ? activeMetricStats.modelsCount : summary.models_count
+    ? { min_score: null, max_score: null, scale_kind: null }
+    : effectiveMetricScaleConfig
   const scoreDirectionLabel = `${primaryMetricPrefix}${
     effectiveHeroLowerIsBetter == null
       ? lb.merged_view
@@ -1946,22 +2550,64 @@ export function EvalDetail({
         ? "Lower scores rank higher"
         : "Higher scores rank higher"
   }`
-  const scaleLabel = (cfg: { min_score?: number | null; max_score?: number | null }) =>
-    cfg.min_score == null && cfg.max_score == null
-      ? "not reported"
-      : `${cfg.min_score ?? "not reported"} – ${cfg.max_score ?? "not reported"}`
+  const scaleLabel = (cfg: {
+    min_score?: number | null
+    max_score?: number | null
+    scale_kind?: "bounded" | "unbounded" | null
+  }) => formatScaleBounds(cfg)
   const leaderboardTitle = isResearchView ? "Leaderboard" : "Reporting Comparison"
   const sourceDatasetLabel = summary.source_data?.hf_repo ?? summary.source_data?.dataset_name ?? "Summary source"
-  const instanceDataLabel = summary.instance_data?.available
-    ? `${summary.instance_data.url_count.toLocaleString()} linked URL${summary.instance_data.url_count === 1 ? "" : "s"}`
-    : "Not linked"
   const leaderboardDescription = isResearchView
     ? "Models ranked by raw score for this benchmark."
     : "Model results with benchmark context, upstream dataset detail, and optional instance-data links."
-  const reportingCompleteness = summary.evalcards?.annotations?.reporting_completeness
-  const documentationPopulatedCount = reportingCompleteness
-    ? getCompletenessPopulatedCount(reportingCompleteness)
-    : null
+
+  const activeProtocolColumnKeys = useMemo(() => {
+    const keys = new Set<string>()
+    for (const [k, vals] of Object.entries(protocolFilters)) {
+      if (vals && vals.length > 0) keys.add(k)
+    }
+    if (userRowSort.key.startsWith("protocol:")) {
+      keys.add(userRowSort.key.slice("protocol:".length))
+    }
+    return keys
+  }, [protocolFilters, userRowSort.key])
+
+  const partitionedProtocolColumns = useMemo(
+    () =>
+      partitionSparseProtocolColumns(protocolColumns, leaderboardRows, protocolReading, {
+        isMergedView: Boolean(summary.merged_view),
+        alwaysVisibleKeys: activeProtocolColumnKeys,
+      }),
+    [protocolColumns, leaderboardRows, protocolReading, summary.merged_view, activeProtocolColumnKeys],
+  )
+  const sparseProtocolColumns = partitionedProtocolColumns.sparse
+  const emptyProtocolColumnKeys = useMemo(
+    () => new Set(partitionedProtocolColumns.empty.map((c) => c.key)),
+    [partitionedProtocolColumns.empty],
+  )
+  const visibleProtocolColumns = useMemo(
+    () =>
+      showSparseProtocolColumns
+        ? protocolColumns.filter((c) => !emptyProtocolColumnKeys.has(c.key))
+        : partitionedProtocolColumns.visible,
+    [showSparseProtocolColumns, protocolColumns, emptyProtocolColumnKeys, partitionedProtocolColumns.visible],
+  )
+  const showAdditionalDetailsColumn =
+    !showSparseProtocolColumns &&
+    sparseProtocolColumns.length >= 2
+  const sparseProtocolColumnKeySet = useMemo(
+    () => new Set(sparseProtocolColumns.map((c) => c.key)),
+    [sparseProtocolColumns],
+  )
+  const mobileProtocolColumns = useMemo(
+    () =>
+      showAdditionalDetailsColumn
+        ? [...visibleProtocolColumns, ...sparseProtocolColumns]
+        : visibleProtocolColumns,
+    [showAdditionalDetailsColumn, visibleProtocolColumns, sparseProtocolColumns],
+  )
+  const desktopTableColSpan =
+    7 + visibleProtocolColumns.length + (showAdditionalDetailsColumn ? 1 : 0)
 
   const toggleRow = (key: string) =>
     setExpandedRows((current) => ({
@@ -2078,11 +2724,211 @@ export function EvalDetail({
         `${activeMetricLabel ?? "Selected metric"} reported on ${summary.evaluation_name}.`)
     : summary.metric_config.evaluation_description
 
-  const heroLede = isResearchView
-    ? activeMetricNarrative
-    : (summary.benchmark_card?.benchmark_details?.overview?.trim()
-       || summary.benchmark_card?.purpose_and_intended_users?.goal?.trim()
-       || activeMetricNarrative)
+  // Crisp 1–2 sentence benchmark description for the leaderboard masthead.
+  // Guards against ancestor-card leak (same check as PolicyOverview) and
+  // deduplicates downstream against BenchmarkCardPanel and PolicyOverview.
+  const mastheadDesc = useMemo(() => {
+    const card = summary.benchmark_card
+    const cardName = card?.benchmark_details?.name
+    const cardNameNorm = normalizeEvalIdentifier(cardName)
+    const evalIdentifiers = [
+      summary.evaluation_name,
+      summary.benchmark_id,
+      summary.composite_benchmark_key,
+      summary.composite_benchmark_name,
+      summary.canonical_display_name,
+      summary.evaluation_id,
+    ].map(normalizeEvalIdentifier)
+    const cardMatchesEval =
+      !cardName ||
+      evalIdentifiers.some(
+        (id) =>
+          id.length > 0 &&
+          cardNameNorm.length > 0 &&
+          (id.includes(cardNameNorm) || cardNameNorm.includes(id)),
+      )
+
+    const overview = cardMatchesEval ? card?.benchmark_details?.overview : null
+    const goal = cardMatchesEval ? card?.purpose_and_intended_users?.goal : null
+    const splitCount =
+      (summary.subtasks?.length ?? 0) +
+      (summary.leaderboard_metrics?.filter((m) => m.scope === "subtask").length ?? 0)
+    const isParentMultiSlice = (summary.leaderboard_metrics?.length ?? 0) > 1 && splitCount > 1
+
+    const fromOverview = extractCrispDescription(overview, displayName)
+    if (fromOverview) return { ...fromOverview, source: "overview" as const }
+    const fromGoal = extractCrispDescription(goal, displayName)
+    if (fromGoal) return { ...fromGoal, source: "goal" as const }
+    if (!isParentMultiSlice) {
+      const fromMetric = extractCrispDescription(activeMetricNarrative, displayName)
+      if (fromMetric) return { ...fromMetric, source: "metric" as const }
+    }
+    return null
+  }, [
+    summary.benchmark_card,
+    summary.evaluation_name,
+    summary.benchmark_id,
+    summary.composite_benchmark_key,
+    summary.composite_benchmark_name,
+    summary.canonical_display_name,
+    summary.evaluation_id,
+    summary.subtasks,
+    summary.leaderboard_metrics,
+    displayName,
+    activeMetricNarrative,
+  ])
+
+  const benchmarkCardKnownIssues = useMemo(
+    () =>
+      getKnownIssues(
+        summary.evaluation_name,
+        summary.composite_benchmark_name,
+        summary.composite_benchmark_key,
+        summary.family_id,
+        summary.benchmark_id,
+        summary.benchmark_card?.benchmark_details?.name,
+      ),
+    [
+      summary.evaluation_name,
+      summary.composite_benchmark_name,
+      summary.composite_benchmark_key,
+      summary.family_id,
+      summary.benchmark_id,
+      summary.benchmark_card?.benchmark_details?.name,
+    ],
+  )
+
+  const hasBenchmarkCard = useMemo(
+    () =>
+      hasRenderableBenchmarkCard(summary.benchmark_card, {
+        evaluationName: summary.evaluation_name,
+        isResearchView,
+        suppressDescriptionText: mastheadDesc?.full ?? mastheadDesc?.short ?? null,
+        knownIssuesCount: benchmarkCardKnownIssues.length,
+      }),
+    [
+      summary.benchmark_card,
+      summary.evaluation_name,
+      isResearchView,
+      mastheadDesc,
+      benchmarkCardKnownIssues.length,
+    ],
+  )
+
+  const canShowTradeoff = useMemo(() => {
+    const count = Math.max(
+      lb.model_results?.length ?? 0,
+      lb.leaderboard_rows?.length ?? 0,
+      lb.models_count ?? 0,
+    )
+    return count >= 3
+  }, [lb.model_results, lb.leaderboard_rows, lb.models_count])
+
+  const hasGlanceBand = Boolean(!summary.is_slice && summary.benchmark_id)
+
+  const singleMetricEmbedParam = (() => {
+    if (!metricBarOverride?.value) return null
+    const activeItem = metricBarOverride.items.find(
+      (item) => item.key === metricBarOverride.value,
+    )
+    if (activeItem?.isDefault) return null
+    return metricBarOverride.value
+  })()
+  const activeMetricParam = metricBarOverride
+    ? singleMetricEmbedParam
+    : isNonPrimaryRootMetric
+      ? (activeRootMetric?.column_key ?? null)
+      : null
+
+  const evalChartEmbedVariants = useMemo<EmbedVariant[]>(() => {
+    const metricsCount = Math.max(
+      1,
+      summary.metrics_count ?? summary.leaderboard_metrics?.length ?? 1,
+    )
+    const activeSourceSlug = sourceSelection.length === 1 ? sourceSelection[0] : null
+    const activeSliceParam = splitConfig?.label === "Slice" ? splitConfig.activeId : null
+    const base = buildEvalChartEmbedVariants(summary.evaluation_id, {
+      metricsCount,
+      source: activeSourceSlug,
+      metric: activeMetricParam,
+      slice: activeSliceParam,
+    })
+    const pathId = routeIdToPath(summary.evaluation_id)
+    const metricAmp = activeMetricParam ? `&metric=${encodeURIComponent(activeMetricParam)}` : ""
+    const extras: EmbedVariant[] = [
+      {
+        id: "signals",
+        label: "Signals",
+        embedPath: buildEvalSignalsEmbedPath(summary.evaluation_id, { source: activeSourceSlug }),
+        defaultHeight: 220,
+      },
+      {
+        id: "both",
+        label: "Distribution + Frontier",
+        embedPath: `/embed/eval/distribution/${pathId}?view=both${metricAmp}`,
+        defaultHeight: 420,
+      },
+    ]
+    if (scaffoldContext) {
+      extras.push({
+        id: "context",
+        label: "Context",
+        embedPath: `/embed/eval/distribution/${pathId}?view=context${metricAmp}`,
+        defaultHeight: 420,
+      })
+    }
+    return [...base, ...extras]
+  }, [
+    summary.evaluation_id,
+    summary.metrics_count,
+    summary.leaderboard_metrics?.length,
+    sourceSelection,
+    activeMetricParam,
+    splitConfig?.label,
+    splitConfig?.activeId,
+    scaffoldContext,
+  ])
+
+  const glanceMetricSwitcher = useMemo<GlanceMetricSwitcher | null>(() => {
+    if (metricBarOverride && metricBarOverride.items.length > 1) {
+      return {
+        items: metricBarOverride.items.map((item) => ({
+          key: item.key,
+          label: item.label,
+          count: item.count,
+          isDefault: item.isDefault,
+        })),
+        activeKey: metricBarOverride.value ?? null,
+        onSelect: (nextKey) => metricBarOverride.onChange(nextKey),
+      }
+    }
+    if (
+      hasMultiMetricLeaderboard &&
+      evalMetricFilterItems.length > 1 &&
+      !lb.merged_view &&
+      splitConfig?.label !== "Metric"
+    ) {
+      return {
+        items: evalMetricFilterItems.map((item) => ({
+          key: item.key,
+          label: item.label,
+          count: item.count,
+          isDefault: item.isDefault,
+        })),
+        activeKey: activeRootMetric?.column_key ?? null,
+        onSelect: (nextKey) => handleSelectRootMetric(nextKey),
+      }
+    }
+    return null
+  }, [
+    metricBarOverride,
+    hasMultiMetricLeaderboard,
+    evalMetricFilterItems,
+    lb.merged_view,
+    splitConfig?.label,
+    activeRootMetric?.column_key,
+    handleSelectRootMetric,
+  ])
 
   const metricFilterBarNode = metricBarOverride ? (
     <MetricFilterBar
@@ -2121,139 +2967,251 @@ export function EvalDetail({
     />
   ) : null
 
+
+  // The board's own chart, which reads its unit and direction.
+  const distributionChart = (points: Array<{ result: ModelResultForBenchmark; rank: number | null }>) =>
+    points.length >= 3 ? (
+      <ScoreDistribution
+        series={[{
+          key: "primary",
+          label: lb.metric_config.unit ?? "Score",
+          values: points.map((p) => p.result.score),
+          unit: lb.metric_config.unit,
+          lowerIsBetter: lb.metric_config.lower_is_better,
+          points: points.map(({ result, rank }) => ({
+            score: result.score,
+            releaseDate: result.model_info.release_date,
+            modelName: result.model_info.name,
+            developer: result.model_info.developer ?? null,
+            rank,
+            provenance:
+              result.source_metadata?.evaluator_relationship === "first_party"
+                ? "first_party"
+                : result.source_metadata?.evaluator_relationship === "third_party"
+                  ? "third_party"
+                  : "unspecified",
+          })),
+        }]}
+        context={scaffoldContext}
+        contextLoader={contextLoader}
+        contextApplies={contextApplies}
+      />
+    ) : null
+  const leaderboardDistribution = distributionChart(
+    unassistedLeaderboardRows.map((r) => ({ result: r.modelResult, rank: r.rank })),
+  )
+  // The glance band describes the whole benchmark, so where it has no
+  // comparable higher-is-better field (lower-is-better or unbounded boards)
+  // it draws this chart over every unassisted headline row, before the
+  // board's own filters; the chart ranks within what it draws.
+  const benchmarkDistribution = distributionChart(
+    sortedResults
+      .filter((result) => isHeadlineResult(result) && !isAssistedResult(result.protocol_condition))
+      .map((result) => ({ result, rank: null })),
+  )
+
   return (
-    <div className="space-y-12">
-      {/* HERO ------------------------------------------------ */}
-      <header className="motion-academic-enter">
-        {evaluatorList.length > 0 && (
-          <div
-            className="font-mono uppercase"
-            style={{
-              fontSize: 11,
-              letterSpacing: "0.16em",
-              color: "var(--fg-subtle)",
-              margin: "0 0 10px",
-            }}
-          >
-            <span style={{ color: "var(--fg-muted)" }}>Reported by </span>
-            {evaluatorList.slice(0, 2).map((name, i) => (
-              <span key={name} style={{ color: "var(--fg)" }}>
-                {i > 0 ? ", " : null}
-                <EvaluatorName display={name} linkName={resolveEvaluatorName(name)} />
-                <VerifiedBadge
-                  verified={verifiedEvaluators.has(name)}
-                  recognized={isRecognizedEvaluator(name)}
-                  size="sm"
-                  className="ml-1 align-middle"
-                />
+    <div className="space-y-5">
+      {/* COMPACT 2-COLUMN MASTHEAD (<= 130px) ----------------- */}
+      <header className="eval-masthead motion-academic-enter">
+        <div className="eval-masthead-main">
+          {evaluatorList.length > 0 && (
+            <div className="eval-masthead-kicker">
+              <span>Reported by</span>
+              <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                {evaluatorList.slice(0, 2).map((name, i) => {
+                  const logoSrc = resolveEvalSourceLogoSrc(name, orgMeta)
+                  return (
+                    <span key={name} className="eval-reported-org" style={{ color: "var(--fg)" }}>
+                      <EvalSourceLogo src={logoSrc} size={14} />
+                      <EvaluatorName display={name} linkName={resolveEvaluatorName(name)} />
+                      <VerifiedBadge
+                        verified={verifiedEvaluators.has(name)}
+                        recognized={isRecognizedEvaluator(name)}
+                        size="sm"
+                        className="align-middle"
+                      />
+                      {i < Math.min(evaluatorList.length, 2) - 1 ? (
+                        <span style={{ color: "var(--fg-subtle)", marginLeft: -3 }}>,</span>
+                      ) : null}
+                    </span>
+                  )
+                })}
+                {evaluatorList.length > 2 ? (
+                  <span>+{evaluatorList.length - 2} more</span>
+                ) : null}
               </span>
-            ))}
-            {evaluatorList.length > 2 ? (
-              <span style={{ color: "var(--fg)" }}> +{evaluatorList.length - 2} more</span>
-            ) : null}
+            </div>
+          )}
+          <h1 className="eval-masthead-h1">{displayName}</h1>
+          <div className="eval-masthead-badges">
+            {headerOrg && (
+              <>
+                <span>{headerOrg}</span>
+                <span style={{ color: "var(--fg-subtle)" }}>·</span>
+              </>
+            )}
+            {effectiveHeroScoreType && (
+              <>
+                <span>{effectiveHeroScoreType}</span>
+                <span style={{ color: "var(--fg-subtle)" }}>·</span>
+              </>
+            )}
+            <span>
+              {primaryMetricPrefix}
+              {effectiveHeroLowerIsBetter == null
+                ? lb.merged_view
+                  ? "Sources disagree on direction"
+                  : "Direction not reported"
+                : effectiveHeroLowerIsBetter
+                  ? "Lower is better ↓"
+                  : "Higher is better ↑"}
+            </span>
+            {lb.derived_tags && lb.derived_tags.some((t) => t !== "general") && (
+              <>
+                <span style={{ color: "var(--fg-subtle)" }}>·</span>
+                <span>{lb.derived_tags.filter((t) => t !== "general").map(tagLabel).join(", ")}</span>
+              </>
+            )}
+            {lb.tags?.languages && lb.tags.languages.length > 0 && (
+              <>
+                <span style={{ color: "var(--fg-subtle)" }}>·</span>
+                <span>{lb.tags.languages.slice(0, 3).join(", ")}</span>
+              </>
+            )}
+            {studyAttributions.length > 0 &&
+              studyAttributions.map((study) => {
+                const listingHref = studyListingHref(study)
+                return (
+                  <span key={study.collection_id} className="eval-masthead-study">
+                    <span style={{ color: "var(--fg-subtle)" }} className="mr-2">·</span>
+                    Part of{" "}
+                    {listingHref ? (
+                      <Link
+                        href={listingHref}
+                        prefetch={false}
+                        className="underline underline-offset-2 hover:text-[color:var(--accent)]"
+                        style={{ fontWeight: 500, color: "var(--fg)" }}
+                      >
+                        {study.name}
+                      </Link>
+                    ) : (
+                      <span style={{ fontWeight: 500, color: "var(--fg)" }}>{study.name}</span>
+                    )}
+                    {study.url && (
+                      <>
+                        {" "}
+                        <a
+                          href={study.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="underline underline-offset-2 hover:text-[color:var(--accent)]"
+                        >
+                          paper ↗
+                        </a>
+                      </>
+                    )}
+                  </span>
+                )
+              })}
           </div>
-        )}
-        <h1
-          className="font-bold tracking-[-0.025em]"
-          style={{ fontSize: "clamp(40px, 5vw, 60px)", lineHeight: 1.04, margin: "0 0 12px" }}
-        >
-          {lb.evaluation_name}
-        </h1>
-        <div
-          className="mb-6 flex flex-wrap items-center gap-3 font-mono text-[11px] uppercase tracking-[0.12em]"
-          style={{ color: "var(--fg-muted)" }}
-        >
-          {headerOrg && (
-            <>
-              <span>{headerOrg}</span>
-              <span style={{ color: "var(--fg-subtle)" }}>·</span>
-            </>
-          )}
-          <span>{effectiveHeroScoreType}</span>
-          <span style={{ color: "var(--fg-subtle)" }}>·</span>
-          <span>
-            {primaryMetricPrefix}
-            {effectiveHeroLowerIsBetter == null
-              ? lb.merged_view
-                ? "Sources disagree on direction"
-                : "Direction not reported"
-              : effectiveHeroLowerIsBetter
-                ? "Lower is better ↓"
-                : "Higher is better ↑"}
-          </span>
-          {lb.derived_tags && lb.derived_tags.length > 0 && (
-            <>
-              <span style={{ color: "var(--fg-subtle)" }}>·</span>
-              <span>{lb.derived_tags.map(tagLabel).join(", ")}</span>
-            </>
-          )}
-          {lb.tags?.languages && lb.tags.languages.length > 0 && (
-            <>
-              <span style={{ color: "var(--fg-subtle)" }}>·</span>
-              <span>{lb.tags.languages.slice(0, 3).join(", ")}</span>
-            </>
+          {mastheadDesc && (
+            <p className="eval-masthead-lede" title={mastheadDesc.full}>
+              {mastheadDesc.short}
+            </p>
           )}
         </div>
-        {/* Study attribution, curated collections only. A study is what a
-            result is PART OF; the org that ran it is named above. */}
-        {studyAttributions.length > 0 && (
-          <div className="-mt-3 mb-6 text-[13px]" style={{ color: "var(--fg-muted)" }}>
-            {studyAttributions.map((study) => {
-              const listingHref = studyListingHref(study)
+
+        <div className="eval-masthead-side">
+          <div className="eval-masthead-actions">
+            {canCombineSources && mergedSources && mergedSources.length > 0 && (() => {
+              const selectedMergedSource =
+                sourceSelection.length === 1
+                  ? mergedSources.find((src) => src.slug === sourceSelection[0])
+                  : undefined
               return (
-              <div key={study.collection_id}>
-                Part of{" "}
-                {listingHref ? (
-                  <Link
-                    href={listingHref}
-                    className="underline underline-offset-2 hover:text-[color:var(--accent)]"
-                    style={{ fontWeight: 600, color: "var(--fg)" }}
+                <div className="inline-flex max-w-full min-w-0 flex-wrap items-center gap-2">
+                  <select
+                    aria-label="Filter by source"
+                    className="ec-select max-w-full min-w-0"
+                    style={{ fontSize: 12.5, height: 30, padding: "2px 24px 2px 10px", maxWidth: 220 }}
+                    value={sourceSelection.length === 1 ? sourceSelection[0] : "__all__"}
+                    onChange={(e) => {
+                      const val = e.target.value
+                      setSourceSelection(val === "__all__" ? [] : [val])
+                    }}
                   >
-                    {study.name}
-                  </Link>
-                ) : (
-                  <span style={{ fontWeight: 600, color: "var(--fg)" }}>{study.name}</span>
-                )}
-                {study.url && (
-                  <>
-                    {" · "}
-                    <a
-                      href={study.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="underline underline-offset-2 hover:text-[color:var(--accent)]"
+                    <option value="__all__">All {mergedSources.length} sources</option>
+                    {mergedSources.map((src) => (
+                      <option key={src.slug} value={src.slug}>
+                        {src.name} ({src.models})
+                      </option>
+                    ))}
+                  </select>
+                  {selectedMergedSource?.href && (
+                    <Link
+                      href={selectedMergedSource.href}
+                      prefetch={false}
+                      className="font-mono text-[10.5px] text-[color:var(--fg-muted)] hover:text-[color:var(--accent)] underline underline-offset-2 whitespace-nowrap"
+                      title={`Open ${selectedMergedSource.name}'s own evaluation page`}
                     >
-                      paper ↗
-                    </a>
-                  </>
-                )}
-              </div>
+                      Open source page ↗
+                    </Link>
+                  )}
+                </div>
               )
-            })}
+            })()}
+            {hasBenchmarkCard && summary.benchmark_card && (
+              <button
+                type="button"
+                className={`eval-card-trigger${benchmarkCardOpen ? " open" : ""}`}
+                aria-expanded={benchmarkCardOpen}
+                data-benchmark-card-trigger
+                onClick={() => setBenchmarkCardOpen((prev) => !prev)}
+              >
+                <BookOpen className="h-3.5 w-3.5" />
+                <span>Benchmark card</span>
+                {benchmarkCardOpen ? (
+                  <ChevronUp className="h-3.5 w-3.5" />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5" />
+                )}
+              </button>
+            )}
+            <RawDataButton
+              evalSummary={rawDataEvalSummary}
+              mergedSummary={mergedSummary}
+              constituentSources={mergedSources}
+              selectedMetricId={metricBarOverride?.value ?? selectedMetricId ?? null}
+              selectedSliceId={mergedSummary?.selected_slice_id ?? null}
+            />
           </div>
-        )}
-        {/* Summary view renders the description inside the "At a glance"
-            card just below — avoid duplicating it in the hero. Researcher
-            view's heroLede is the metric-config description (different
-            text from the overview), so it stays. */}
-        {isResearchView && (
-          <p
-            style={{
-              fontSize: 17,
-              lineHeight: 1.65,
-              color: "var(--fg)",
-              maxWidth: 760,
-              margin: 0,
-            }}
-          >
-            {heroLede}
-          </p>
-        )}
+        </div>
       </header>
 
-      {/* AT A GLANCE (Summary view only) — pinned above the benchmark
-          card so non-technical readers land on plain-language framing
-          first. */}
+      {/* BENCHMARK CARD — collapsed by default, toggled from the masthead trigger */}
+      {hasBenchmarkCard && summary.benchmark_card && benchmarkCardOpen && (
+        <BenchmarkCardCollapsible
+          card={summary.benchmark_card}
+          sourcePath={summary.benchmark_card_source_path}
+          isResearchView={isResearchView}
+          defaultOpen={true}
+          open={benchmarkCardOpen}
+          onOpenChange={setBenchmarkCardOpen}
+          defaultRisksOpen={false}
+          evaluationName={summary.evaluation_name}
+          sourceDataFallback={
+            summary.source_data && !Array.isArray(summary.source_data)
+              ? summary.source_data
+              : null
+          }
+          suppressDescriptionText={mastheadDesc?.full ?? mastheadDesc?.short ?? null}
+          knownIssues={benchmarkCardKnownIssues}
+        />
+      )}
+
+      {/* AT A GLANCE (Summary view only) — pinned above the glance band
+          so non-technical readers land on plain-language framing first. */}
       {!isResearchView && (
         <PolicyOverview
           summary={summary}
@@ -2263,36 +3221,84 @@ export function EvalDetail({
               : undefined
           }
           modelsCount={activeMetricStats?.modelsCount}
+          shownMastheadDescription={mastheadDesc?.full ?? mastheadDesc?.short ?? null}
+          shownMastheadShort={mastheadDesc?.short ?? null}
         />
       )}
 
-      {/* BENCHMARK CARD — top-level collapsible. In Researcher view it
-          defaults open (methodology is the headline). In Summary view
-          it defaults collapsed so non-technical readers aren't drowned
-          in the dataset/methodology/risks fields up front. Suppressed
-          entirely when there's nothing useful to show. */}
-      {summary.benchmark_card && (
-        <BenchmarkCardCollapsible
-          card={summary.benchmark_card}
-          sourcePath={summary.benchmark_card_source_path}
-          isResearchView={isResearchView}
-          defaultOpen={isResearchView}
-          defaultRisksOpen={false}
-          evaluationName={summary.evaluation_name}
-          sourceDataFallback={
-            summary.source_data && !Array.isArray(summary.source_data)
-              ? summary.source_data
-              : null
-          }
-          knownIssues={getKnownIssues(
-            summary.evaluation_name,
-            summary.composite_benchmark_name,
-            summary.composite_benchmark_key,
-            summary.family_id,
-            summary.benchmark_id,
-            summary.benchmark_card.benchmark_details?.name,
-          )}
-        />
+      {/* CHARTS BAND — Overview (Distribution & Frontier) + lazy Tradeoff scatter
+          + unified EmbedButton exposing Distribution, Frontier, Tradeoff,
+          Multi-metric grid, and Signals embed routes. */}
+      {(hasGlanceBand || canShowTradeoff) && (
+        <div className="space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {canShowTradeoff ? (
+              <div className="ec-mode-toggle" role="tablist" aria-label="Benchmark visualizations">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={chartPanelTab === "overview"}
+                  className={chartPanelTab === "overview" ? "on" : ""}
+                  onClick={() => setChartPanelTab("overview")}
+                >
+                  {hasGlanceBand ? "Distribution & Frontier" : "Overview"}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={chartPanelTab === "tradeoff"}
+                  className={chartPanelTab === "tradeoff" ? "on" : ""}
+                  onClick={() => setChartPanelTab("tradeoff")}
+                >
+                  Tradeoff
+                </button>
+              </div>
+            ) : (
+              <span />
+            )}
+            <EmbedButton
+              label="Embed chart"
+              defaultHeight={460}
+              size="sm"
+              variants={evalChartEmbedVariants}
+            />
+          </div>
+
+          {chartPanelTab === "overview" ? (
+            hasGlanceBand ? (
+              <BenchmarkGlanceBand
+                benchmarkId={summary.is_slice ? null : summary.benchmark_id}
+                metric={activeMetricParam}
+                metricSwitcher={glanceMetricSwitcher}
+                fieldFallback={
+                  SHOW_LEADERBOARD_DISTRIBUTION || scaffoldContext != null ? null : benchmarkDistribution
+                }
+              />
+            ) : null
+          ) : canShowTradeoff ? (
+            <section
+              className="ec-card"
+              style={{ padding: "16px 20px" }}
+              aria-label="Score vs cost, speed, and parameter tradeoff"
+            >
+              {tradeoffMetaLoading && !tradeoffMeta ? (
+                <div
+                  className="py-8 text-center font-mono text-xs"
+                  style={{ color: "var(--fg-muted)" }}
+                >
+                  Loading cost, speed, and model metadata for tradeoff view…
+                </div>
+              ) : (
+                <TradeoffScatterChart
+                  summary={lb}
+                  meta={tradeoffMeta}
+                  initialMetric={activeRootMetric?.column_key ?? null}
+                  embedVariants={evalChartEmbedVariants}
+                />
+              )}
+            </section>
+          ) : null}
+        </div>
       )}
 
       {/* TECHNICAL OVERVIEW — secondary, collapsed by default in policy mode.
@@ -2310,7 +3316,7 @@ export function EvalDetail({
               background: "var(--bg)",
             }}
           >
-            <div className="flex items-center gap-3">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
               <span className="kicker kicker-fg">
                 {isResearchView ? "Metric & signals" : "Technical details"}
               </span>
@@ -2318,7 +3324,7 @@ export function EvalDetail({
                 className="font-mono text-[10px] uppercase tracking-[0.12em]"
                 style={{ color: "var(--fg-subtle)" }}
               >
-                metric spec · completeness · comparability{summary.subtasks?.length ? " · splits" : ""}
+                reproducibility · completeness · provenance · comparability{summary.subtasks?.length ? " · splits" : ""}
               </span>
             </div>
             {overviewOpen ? (
@@ -2350,69 +3356,25 @@ export function EvalDetail({
               }
             />
 
-            {/* Metric spec / nested datalist (paper-aligned hairline def-list) */}
-            <div className="ec-card warm" style={{ padding: "18px 22px" }}>
-              <div className="kicker mb-3">
-                {isResearchView ? "Metric specification" : "Reading context"}
-              </div>
-              <dl className="ec-datalist">
-                <dt>Composite</dt>
-                <dd>{summary.composite_benchmark_name}</dd>
-                <dt>{isResearchView ? "Benchmark ID" : "What this covers"}</dt>
-                <dd className="break-words">
-                  {isResearchView
-                    ? humanizeEvaluationId(summary.evaluation_id)
-                    : activeMetricNarrative}
-                </dd>
-                <dt>{isResearchView ? "Score scale" : "How to read scores"}</dt>
-                <dd>
-                  {isResearchView
-                    ? `${primaryMetricPrefix}${scaleLabel(effectiveSpecScaleConfig)}`
-                    : scoreDirectionLabel}
-                </dd>
-                <dt>Models</dt>
-                <dd className="font-mono tabular-nums">{displayedModelsCount.toLocaleString()}</dd>
-                <dt>{activeRootMetric ? "Avg score" : hasMultiMetricLeaderboard ? "Measures" : "Avg score"}</dt>
-                <dd className="font-mono tabular-nums">
-                  {activeRootMetric
-                    ? avgScoreLabel
-                    : hasMultiMetricLeaderboard
-                      ? summary.metrics_count ?? summary.leaderboard_metrics?.length ?? 1
-                      : avgScoreLabel}
-                </dd>
-                {summary.tags?.domains && summary.tags.domains.length > 0 && (
-                  <>
-                    <dt>Domain tags</dt>
-                    <dd className="capitalize">
-                      {summary.tags.domains.slice(0, 4).join(", ")}
-                      {summary.tags.domains.length > 4 ? ` +${summary.tags.domains.length - 4} more` : ""}
-                    </dd>
-                  </>
-                )}
-                <dt>Upstream dataset</dt>
-                <dd>{sourceDatasetLabel}</dd>
-                <dt>Instance data</dt>
-                <dd>{instanceDataLabel}</dd>
-                {reportingCompleteness && (
-                  <>
-                    <dt>Card completeness</dt>
-                    <dd className="font-mono tabular-nums" style={{ color: "var(--accent)" }}>
-                      {Math.round(reportingCompleteness.completeness_score * 100)}%
-                      <span className="ml-1" style={{ color: "var(--fg-muted)" }}>
-                        ({documentationPopulatedCount}/{reportingCompleteness.total_fields_evaluated} fields)
-                      </span>
-                    </dd>
-                  </>
-                )}
-              </dl>
-            </div>
+            {/* Accessible metric metadata (replaces redundant visible SCORE SCALE / AVG SCORE bar) */}
+            <dl className="sr-only">
+              <dt>{isResearchView ? "Score scale" : "How to read scores"}</dt>
+              <dd>
+                {isResearchView
+                  ? `${primaryMetricPrefix}${scaleLabel(effectiveSpecScaleConfig)}`
+                  : scoreDirectionLabel}
+              </dd>
+              <dt>Upstream dataset</dt>
+              <dd>{sourceDatasetLabel}</dd>
+            </dl>
 
             {/* The compact BenchmarkSignalsStrip above already covers
              *  completeness and comparability with paper-aligned framing,
              *  so the standalone rounded shadcn cards that used to live
              *  here are intentionally dropped. */}
 
-            {!hasMultiMetricLeaderboard && (summary.root_metrics?.length || summary.subtasks?.length) ? (
+            {!hasMultiMetricLeaderboard &&
+            ((summary.root_metrics?.length ?? 0) > 1 || (summary.subtasks?.length ?? 0) > 0) ? (
               <section
                 style={{
                   padding: 22,
@@ -2462,23 +3424,37 @@ export function EvalDetail({
       </Collapsible>
 
       {/* Comparability deep-dive — sits with the rest of the eval
-          metadata above the leaderboard. Auto-hidden by the panel
-          itself when there are no divergence groups to show. */}
-      <ComparabilityPanel
-        comparability={
-          isNonPrimaryRootMetric ? undefined : summary.evalcards?.annotations?.benchmark_comparability
+          metadata above the leaderboard. Hidden when setupChecks === 0 &&
+          sourceChecks === 0 (the R·S·P·C·X strip already shows X is N/A). */}
+      {(() => {
+        const compSummary = isNonPrimaryRootMetric ? undefined : summary.comparability_summary
+        const compAnnotation = isNonPrimaryRootMetric
+          ? undefined
+          : summary.evalcards?.annotations?.benchmark_comparability
+        const setupChecks = compSummary?.groups_with_variant_check ?? 0
+        const sourceChecks = compSummary?.groups_with_cross_party_check ?? 0
+        const hasDivergenceGroups =
+          (compAnnotation?.variant_divergence_groups?.length ?? 0) > 0 ||
+          (compAnnotation?.cross_party_divergence_groups?.length ?? 0) > 0
+        if (compSummary && setupChecks === 0 && sourceChecks === 0 && !hasDivergenceGroups) {
+          return null
         }
-        summary={isNonPrimaryRootMetric ? undefined : summary.comparability_summary}
-        modelResults={isNonPrimaryRootMetric ? [] : summary.model_results}
-        leaderboardMetrics={activeRootMetric ? [activeRootMetric] : summary.leaderboard_metrics}
-        leaderboardRows={
-          activeRootMetric
-            ? (summary.leaderboard_rows ?? []).filter((r) =>
-                isNumericScore(r.values[activeRootMetric.column_key]),
-              )
-            : summary.leaderboard_rows
-        }
-      />
+        return (
+          <ComparabilityPanel
+            comparability={compAnnotation}
+            summary={compSummary}
+            modelResults={isNonPrimaryRootMetric ? [] : summary.model_results}
+            leaderboardMetrics={activeRootMetric ? [activeRootMetric] : summary.leaderboard_metrics}
+            leaderboardRows={
+              activeRootMetric
+                ? (summary.leaderboard_rows ?? []).filter((r) =>
+                    isNumericScore(r.values[activeRootMetric.column_key]),
+                  )
+                : summary.leaderboard_rows
+            }
+          />
+        )
+      })()}
 
       {hasMultiMetricLeaderboard ? (
         <section>
@@ -2528,7 +3504,7 @@ export function EvalDetail({
                   : "higher is better ↑"}
               {isResearchView && (
                 <>
-                  {" · "}scale {scaleLabel(lb.metric_config)}
+                  {" · "}scale {scaleLabel(effectiveMetricScaleConfig)}
                 </>
               )}
             </span>
@@ -2588,6 +3564,106 @@ export function EvalDetail({
                   )}
                 </p>
               )}
+            </div>
+          )}
+
+          {/* SOURCES — merged pages only. Which sources feed the table,
+              and how a model that several of them measured becomes one
+              row. The sentence underneath always states the rule in
+              force, so the reader never has to infer it from the rows. */}
+          {canCombineSources && mergedSources && (
+            <div
+              className="mb-4 border border-[color:var(--border-soft)] bg-[color:var(--bg-warm)] px-4 py-3"
+              data-testid="source-controls"
+            >
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                <span className="kicker kicker-fg">Sources</span>
+                <div className="flex flex-wrap gap-1.5" role="group" aria-label="Sources included">
+                  <button
+                    type="button"
+                    className={`ec-pill ${sourceSelection.length === 0 ? "on" : ""}`}
+                    aria-pressed={sourceSelection.length === 0}
+                    onClick={() => setSourceSelection([])}
+                  >
+                    All {mergedSources.length}
+                  </button>
+                  {mergedSources.map((source) => {
+                    const on = selectedSourceSet.has(source.slug)
+                    const logoSrc = resolveEvalSourceLogoSrc(source.name, orgMeta)
+                    return (
+                      <button
+                        key={source.slug}
+                        type="button"
+                        className={`ec-pill ${on ? "on" : ""}`}
+                        aria-pressed={on}
+                        onClick={() => toggleSource(source.slug)}
+                        title={`${source.models.toLocaleString()} ${source.models === 1 ? "model" : "models"} reported by ${source.name}`}
+                        style={{ textTransform: "none", letterSpacing: "0.02em" }}
+                      >
+                        <span className="eval-source-pill-inner">
+                          <EvalSourceLogo src={logoSrc} size={14} />
+                          <span>{source.name}</span>
+                          <span className="tabular-nums" style={{ opacity: 0.6 }}>
+                            {source.models.toLocaleString()}
+                          </span>
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+              <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+                <span className="kicker kicker-fg">Combine</span>
+                <div className="ec-mode-toggle" role="group" aria-label="How sources are combined">
+                  {SOURCE_COMBINE_OPTIONS.map((option) => (
+                    <button
+                      key={option.id}
+                      type="button"
+                      className={sourceCombine === option.id ? "on" : ""}
+                      aria-pressed={sourceCombine === option.id}
+                      onClick={() => setSourceCombine(option.id)}
+                      title={option.hint}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <p className="mt-2.5 text-[12px] leading-[1.6]" style={{ color: "var(--fg-muted)" }}>
+                {(() => {
+                  const scope =
+                    sourceSelection.length === 0
+                      ? `all ${mergedSources.length} sources`
+                      : sourceSelection.length === 1
+                        ? (mergedSources.find((s) => s.slug === sourceSelection[0])?.name ?? "1 source")
+                        : `${sourceSelection.length} selected sources`
+                  if (flatRunView && combineSources) {
+                    return `Sorting or filtering by a protocol setting asks about individual readings, so every reading from ${scope} is listed on its own row.`
+                  }
+                  if (appliedCombine === "separate") {
+                    return `One row per model and source, from ${scope}. Nothing is averaged; a model appears once for each source that reports it.`
+                  }
+                  const rule =
+                    appliedCombine === "best"
+                      ? "the best score any of them reports"
+                      : "the mean of their scores"
+                  return (
+                    <>
+                      One row per model, from {scope}. Where more than one source reports a model,
+                      its score is <strong style={{ color: "var(--fg)" }}>{rule}</strong>, labelled
+                      on the row with the range; a model only one source reports shows that
+                      source&apos;s score unchanged. Only scores on the metric&apos;s declared scale
+                      are combined; a score the source published on its own scale keeps its own
+                      row. Ranks follow the scores the rows show. Expand a row for each
+                      source&apos;s own number.
+                      {sourceCombine === "best" && appliedCombine !== "best" && (
+                        <> The sources disagree on this metric&apos;s direction, so there is no
+                        &ldquo;best&rdquo; to pick and the mean is shown instead.</>
+                      )}
+                    </>
+                  )
+                })()}
+              </p>
             </div>
           )}
 
@@ -2712,14 +3788,6 @@ export function EvalDetail({
           )}
 
           {(() => {
-            const singleMetricEmbedParam = (() => {
-              if (!metricBarOverride?.value) return null
-              const activeItem = metricBarOverride.items.find(
-                (item) => item.key === metricBarOverride.value,
-              )
-              if (activeItem?.isDefault) return null
-              return metricBarOverride.value
-            })()
             const singleEmbedMetricQs = singleMetricEmbedParam
               ? `?metric=${encodeURIComponent(singleMetricEmbedParam)}`
               : ""
@@ -2728,60 +3796,20 @@ export function EvalDetail({
               : ""
             return (
               <>
-          {unassistedLeaderboardRows.length >= 3 && (
+          {/* The distribution / frontier panel moved to the at-a-glance band
+              at the top of the page; the embeds render it on their own. */}
+          {(SHOW_LEADERBOARD_DISTRIBUTION || scaffoldContext != null) &&
+            leaderboardDistribution && (
             <div className="mb-4">
               <div className="flex justify-end mb-2">
                 <EmbedButton
                   label="Score distribution"
                   defaultHeight={420}
                   size="sm"
-                  variants={[
-                    {
-                      id: "distribution",
-                      label: "Distribution",
-                      embedPath: `/embed/eval/distribution/${routeIdToPath(summary.evaluation_id)}${singleEmbedMetricQs}`,
-                    },
-                    {
-                      id: "frontier",
-                      label: "Frontier",
-                      embedPath: `/embed/eval/frontier/${routeIdToPath(summary.evaluation_id)}${singleEmbedMetricQs}`,
-                    },
-                    {
-                      id: "both",
-                      label: "Both",
-                      embedPath: `/embed/eval/distribution/${routeIdToPath(summary.evaluation_id)}?view=both${singleEmbedMetricAmp}`,
-                    },
-                    // Same gate as the Context chip: the server-built
-                    // scaffold-context payload on this page's summary.
-                    ...(scaffoldContext
-                      ? [
-                          {
-                            id: "context",
-                            label: "Context",
-                            embedPath: `/embed/eval/distribution/${routeIdToPath(summary.evaluation_id)}?view=context${singleEmbedMetricAmp}`,
-                          },
-                        ]
-                      : []),
-                  ]}
+                  variants={evalChartEmbedVariants}
                 />
               </div>
-              <ScoreDistribution
-                series={[{
-                  key: "primary",
-                  label: lb.metric_config.unit ?? "Score",
-                  values: unassistedLeaderboardRows.map((r) => r.modelResult.score),
-                  unit: lb.metric_config.unit,
-                  lowerIsBetter: lb.metric_config.lower_is_better,
-                  points: unassistedLeaderboardRows.map((r) => ({
-                    score: r.modelResult.score,
-                    releaseDate: r.modelResult.model_info.release_date,
-                    modelName: r.modelResult.model_info.name,
-                  })),
-                }]}
-                context={scaffoldContext}
-                contextLoader={contextLoader}
-                contextApplies={contextApplies}
-              />
+              {leaderboardDistribution}
             </div>
           )}
 
@@ -2816,9 +3844,46 @@ export function EvalDetail({
             </div>
           )}
 
-          <div className="flex items-end justify-end gap-4 mb-2">
+          <div className="flex flex-wrap items-center justify-end gap-3 mb-2">
+            {(otherDeveloperCount > 0 || sparseProtocolColumns.length > 0) && (
+              <div className="mr-auto flex flex-wrap items-center gap-3">
+                {otherDeveloperCount > 0 && (
+                  <label className="claims-check" title="Known labs are shown by default. Tick to add models from every other developer.">
+                    <input
+                      type="checkbox"
+                      checked={showOtherDevelopers}
+                      onChange={(e) => {
+                        setShowOtherDevelopers(e.target.checked)
+                        setLeaderboardPage(1)
+                      }}
+                    />
+                    Show other developers ({otherDeveloperCount})
+                  </label>
+                )}
+                {sparseProtocolColumns.length > 0 && (
+                  <button
+                    type="button"
+                    className={`ec-pill${showSparseProtocolColumns ? " on" : ""}`}
+                    aria-expanded={showSparseProtocolColumns}
+                    data-sparse-columns-toggle=""
+                    title={
+                      showSparseProtocolColumns
+                        ? `Collapse sparse columns: ${sparseProtocolColumns.map((c) => c.label).join(", ")}`
+                        : sparseProtocolColumns.length >= 2
+                          ? `Expand Additional details into ${sparseProtocolColumns.length} separate columns: ${sparseProtocolColumns.map((c) => c.label).join(", ")}`
+                          : `Show sparse column (<15% populated): ${sparseProtocolColumns.map((c) => c.label).join(", ")}`
+                    }
+                    onClick={() => setShowSparseProtocolColumns((prev) => !prev)}
+                  >
+                    {showSparseProtocolColumns
+                      ? `Hide ${sparseProtocolColumns.length} sparse ${sparseProtocolColumns.length === 1 ? "column" : "columns"}`
+                      : `+${sparseProtocolColumns.length} sparse ${sparseProtocolColumns.length === 1 ? "column" : "columns"}`}
+                  </button>
+                )}
+              </div>
+            )}
             {leaderboardNotes && leaderboardNotes.length > 0 && (
-              <div className="mr-auto space-y-1" style={{ maxWidth: 720 }}>
+              <div className={otherDeveloperCount > 0 || sparseProtocolColumns.length > 0 ? "space-y-1" : "mr-auto space-y-1"} style={{ maxWidth: 720 }}>
                 {leaderboardNotes.map((note) => (
                   <p key={note} className="text-[12px] leading-[1.6]" style={{ color: "var(--fg-muted)" }}>
                     {SCALE_HARMONIZED_MARK} {note}
@@ -2915,7 +3980,10 @@ export function EvalDetail({
                           className="hover:text-[color:var(--accent)] transition-colors"
                           style={{ color: "var(--fg)", fontWeight: 500, fontSize: 14 }}
                         >
-                          {modelResult.model_info.name}
+                          {stripDeveloperPrefix(
+                            modelResult.model_info.name,
+                            modelResult.model_info.developer,
+                          )}
                         </Link>
                         {modelResult.model_info.developer && (
                           <span
@@ -2948,13 +4016,31 @@ export function EvalDetail({
                             instead of one run's value. */}
                         {fold.members.length > 1 ? (
                           <ProtocolNarrowRanges
-                            columns={protocolColumns}
-                            summaryFor={(column) => foldProtocolSummary(fold, column)}
+                            columns={mobileProtocolColumns}
+                            summaryFor={(column) => {
+                              const summaryVal = foldProtocolSummary(fold, column)
+                              if (
+                                sparseProtocolColumnKeySet.has(column.key) &&
+                                summaryVal?.text === "Not reported"
+                              ) {
+                                return null
+                              }
+                              return summaryVal
+                            }}
                           />
                         ) : (
                           <ProtocolNarrowItems
-                            columns={protocolColumns}
-                            readingFor={(column) => protocolReading(modelResult, column)}
+                            columns={mobileProtocolColumns}
+                            readingFor={(column) => {
+                              const reading = protocolReading(modelResult, column)
+                              if (
+                                sparseProtocolColumnKeySet.has(column.key) &&
+                                reading.state !== "value"
+                              ) {
+                                return { state: "not_applicable", raw: null }
+                              }
+                              return reading
+                            }}
                           />
                         )}
                       </td>
@@ -3002,7 +4088,7 @@ export function EvalDetail({
             {/* Desktop (≥ lg): full rich table with sortable columns,
                 row expansion, score bar, evaluator/source/release/updated. */}
             <div className="overflow-x-auto hidden lg:block">
-            <table className="ec-htable" style={{ minWidth: 980 }}>
+            <table className="ec-htable ec-htable-tight" style={{ minWidth: 980 }}>
               <thead>
                 <tr>
                   <th
@@ -3028,7 +4114,7 @@ export function EvalDetail({
                       onClick={() => cycleRowSort("developer")}
                     />
                   </th>
-                  {protocolColumns.map((column) => {
+                  {visibleProtocolColumns.map((column) => {
                     const sortKey: RowSortKey = `protocol:${column.key}`
                     const active = userRowSort.key === sortKey
                     return (
@@ -3054,6 +4140,20 @@ export function EvalDetail({
                       </th>
                     )
                   })}
+                  {showAdditionalDetailsColumn && (
+                    <th
+                      className="hidden lg:table-cell ec-axis"
+                      style={{ minWidth: 168 }}
+                      data-additional-details-header=""
+                      title={
+                        sparseProtocolColumns.length >= 2
+                          ? `Combined sparse protocol details (${sparseProtocolColumns.map((c) => c.label).join(", ")}). Use "+${sparseProtocolColumns.length} sparse columns" above to expand into individual columns.`
+                          : `Sparse protocol details (${sparseProtocolColumns.map((c) => c.label).join(", ")}). Use "+1 sparse column" above to expand into its own column.`
+                      }
+                    >
+                      Additional details
+                    </th>
+                  )}
                   <th className="num" style={{ minWidth: 136 }}>
                     <SortableTh
                       label={lb.metric_config.unit ?? "Score"}
@@ -3112,6 +4212,7 @@ export function EvalDetail({
                   // telling them apart — without it the run list is a column of
                   // unexplained numbers.
                   const foldSourceOf = (row: LeaderboardRow) =>
+                    mergedSourceNames.get(row.modelResult.merged_source_slug ?? "") ||
                     row.modelResult.evaluator_display_name?.trim() ||
                     row.modelResult.source_metadata.source_name?.trim() ||
                     row.modelResult.source_metadata.source_organization_name?.trim() ||
@@ -3120,6 +4221,30 @@ export function EvalDetail({
                   const foldHasSources =
                     new Set(fold.members.map((member) => foldSourceOf(member) ?? "")).size > 1
                   const foldHasAssisted = fold.assistedCount > 0
+                  // A combined row stands for several sources' readings, so
+                  // its Evaluator and Source cells describe all of them
+                  // rather than borrowing one member's.
+                  const combinedSources = fold.combined
+                    ? Array.from(
+                        new Set(
+                          fold.members
+                            .filter(
+                              (member) =>
+                                isHeadlineResult(member.modelResult) &&
+                                !isAssistedResult(member.modelResult.protocol_condition),
+                            )
+                            .map((member) => foldSourceOf(member) ?? "source"),
+                        ),
+                      )
+                    : []
+                  const isCombinedRow = combinedSources.length > 1
+                  const combinedRelationships = isCombinedRow
+                    ? new Set(
+                        fold.members.map(
+                          (member) => member.modelResult.source_metadata.evaluator_relationship,
+                        ),
+                      )
+                    : null
                   const isExpanded = expandedRows[key] ?? false
                   const slices = modelResult.score_details.details
                     ? Object.entries(modelResult.score_details.details).filter(([, value]) => typeof value === "number")
@@ -3181,6 +4306,11 @@ export function EvalDetail({
                   const isTopRank = rank === 1
                   const rankColor = rank === 1 ? "var(--accent)" : "var(--fg-muted)"
                   const isAssisted = isAssistedResult(modelResult.protocol_condition)
+                  // The metric's name under every model says nothing when
+                  // every row on the page reports the same metric.
+                  const metricLabelVaries =
+                    new Set(pagedLeaderboardRows.map((f) => f.headlineRow.modelResult.metric_source_label ?? "")).size > 1
+                  const metricSourceLabel = metricLabelVaries ? modelResult.metric_source_label : null
                   // Assisted first: an assisted row is also a non-headline
                   // row in the current contract, and "the model was told the
                   // answer" is the reason a reader needs.
@@ -3234,7 +4364,10 @@ export function EvalDetail({
                                 className="font-semibold text-[14px] hover:text-[color:var(--accent)] transition-colors"
                                 style={{ color: "var(--fg)" }}
                               >
-                                {modelResult.model_info.name}
+                                {stripDeveloperPrefix(
+                                  modelResult.model_info.name,
+                                  modelResult.model_info.developer,
+                                )}
                               </Link>
                               {isAssisted && (
                                 <span
@@ -3252,27 +4385,27 @@ export function EvalDetail({
                                   assisted
                                 </span>
                               )}
-                              {(judgeLabel || modelResult.metric_source_label) && (
+                              {familyLabel && (
+                                <span
+                                  className="ml-2 font-mono uppercase"
+                                  style={{ fontSize: 10, letterSpacing: "0.08em", color: "var(--fg-subtle)" }}
+                                >
+                                  {familyLabel}
+                                </span>
+                              )}
+                              {(judgeLabel || metricSourceLabel) && (
                                 <div
                                   className="mt-0.5 truncate"
                                   style={{ fontSize: 11, color: "var(--fg-muted)" }}
                                   title={judgeTooltip}
                                 >
                                   {judgeLabel}
-                                  {judgeLabel && modelResult.metric_source_label ? " · " : null}
-                                  {modelResult.metric_source_label && (
+                                  {judgeLabel && metricSourceLabel ? " · " : null}
+                                  {metricSourceLabel && (
                                     <span className="font-mono" style={{ fontSize: 10 }}>
-                                      {modelResult.metric_source_label}
+                                      {metricSourceLabel}
                                     </span>
                                   )}
-                                </div>
-                              )}
-                              {familyLabel && (
-                                <div
-                                  className="mt-0.5 font-mono uppercase truncate"
-                                  style={{ fontSize: 10, letterSpacing: "0.08em", color: "var(--fg-subtle)" }}
-                                >
-                                  {familyLabel}
                                 </div>
                               )}
                               {/* Mobile-only developer line. On desktop the
@@ -3301,12 +4434,13 @@ export function EvalDetail({
                         </td>
 
                         <td className="hidden lg:table-cell align-top">
-                          <div className="text-[13px] truncate" style={{ color: "var(--fg-muted)" }}>
-                            {modelResult.model_info.developer ?? "Unknown developer"}
+                          <div className="flex items-center gap-2 text-[13px]" style={{ color: "var(--fg-muted)" }}>
+                            <LabLogo developer={modelResult.model_info.developer} />
+                            <span className="truncate">{modelResult.model_info.developer ?? "Unknown developer"}</span>
                           </div>
                         </td>
 
-                        {protocolColumns.map((column) => {
+                        {visibleProtocolColumns.map((column) => {
                           // A row standing for several runs has no single
                           // value for an axis the study varied, so the cell
                           // states the range those runs covered rather than
@@ -3320,10 +4454,10 @@ export function EvalDetail({
                             >
                               {isFolded ? (
                                 <span
-                                  title={summary?.title ?? "Not applicable"}
+                                  title={summary?.title ?? `${column.label} not reported`}
                                   style={{ color: summary ? "var(--fg)" : "var(--fg-subtle)" }}
                                 >
-                                  {summary?.text ?? "Not applicable"}
+                                  {summary?.text ?? "—"}
                                 </span>
                               ) : (
                                 <ProtocolValueText
@@ -3335,6 +4469,56 @@ export function EvalDetail({
                           )
                         })}
 
+                        {showAdditionalDetailsColumn && (() => {
+                          const detailItems = buildAdditionalDetailsItems(
+                            sparseProtocolColumns,
+                            (column) => {
+                              if (isFolded) {
+                                const summaryVal = foldProtocolSummary(fold, column)
+                                return summaryVal
+                                  ? { text: summaryVal.text, title: summaryVal.title }
+                                  : null
+                              }
+                              const reading = protocolReading(modelResult, column)
+                              if (reading.state !== "value") return null
+                              const formatted = formatProtocolValue(reading, column)
+                              if (!formatted) return null
+                              return {
+                                text: formatted,
+                                title: protocolValueTitle(reading, column),
+                              }
+                            },
+                          )
+                          return (
+                            <td
+                              className="hidden lg:table-cell align-top ec-axis"
+                              data-additional-details-cell=""
+                            >
+                              {detailItems.length === 0 ? (
+                                <span
+                                  className="font-mono"
+                                  style={{ fontSize: 11, color: "var(--fg-subtle)" }}
+                                >
+                                  —
+                                </span>
+                              ) : (
+                                <div className="ec-additional-details">
+                                  {detailItems.map((item) => (
+                                    <span
+                                      key={item.key}
+                                      className="ec-detail-chip"
+                                      title={item.title}
+                                    >
+                                      <span className="ec-detail-chip-k">{item.label}:</span>{" "}
+                                      <span className="ec-detail-chip-v">{item.value}</span>
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </td>
+                          )
+                        })()}
+
                         <td className="num align-top">
                           {/* Score with inline performance bar so the
                               previously-dedicated bar column can be
@@ -3342,9 +4526,31 @@ export function EvalDetail({
                               this same number. Caption shows shot/CoT
                               setup or a differing dataset name when
                               available; otherwise it's omitted. */}
-                          <div className="flex items-baseline justify-end gap-2 tabular-nums" style={{ fontSize: 15, fontWeight: 600 }}>
+                          <div className="flex items-center justify-end gap-3 tabular-nums" style={{ fontSize: 15, fontWeight: 600 }}>
+                            {/* The bar sits beside the number, so a row is
+                                one line tall. A combined row carries one
+                                dot per source on the same track. */}
+                            <span className="ec-scorebar hidden md:block" aria-hidden>
+                              <span
+                                className="fill"
+                                style={{
+                                  width: `${Math.max(2, barFraction(normalizedScore) * 100)}%`,
+                                  opacity: isTopRank ? 1 : 0.35 + 0.45 * barFraction(normalizedScore),
+                                }}
+                              />
+                              {isCombinedRow &&
+                                fold.maxScore - fold.minScore > 1e-9 &&
+                                foldUnassistedRows(fold).map((member) => (
+                                  <span
+                                    key={`tick-${member.key}`}
+                                    className="tick"
+                                    title={`${foldSourceOf(member) ?? "source"}: ${formatRawScore(member.modelResult.score)}`}
+                                    style={{ left: `${barFraction(member.normalizedScore) * 100}%` }}
+                                  />
+                                ))}
+                            </span>
                             <RescaledMark modelResult={modelResult} />
-                            <span>{formatRawScore(fold.score, undefined)}</span>
+                            <span style={{ minWidth: 52 }}>{formatRawScore(fold.score, undefined)}</span>
                           </div>
                           {isFolded && foldRangeLabel(fold) && (
                             // The row reports ONE run's score, so it has to
@@ -3354,31 +4560,16 @@ export function EvalDetail({
                             // is not evidence about the rest.
                             <div
                               className="mt-0.5 text-right"
-                              style={{ fontSize: 10, color: "var(--fg-subtle)" }}
-                              title={`This row reports the run the producer picked as ${modelResult.model_info.name}'s headline report on this page. Expand it to see every run the study reported.`}
+                              style={{ fontSize: 10, color: fold.combined ? "var(--fg-muted)" : "var(--fg-subtle)" }}
+                              title={
+                                fold.combined
+                                  ? `${combinedSources.join(", ")} each report ${modelResult.model_info.name}. This row shows the ${fold.combined.mode === "best" ? "best" : "mean"} of their scores; expand it for each source's own number.`
+                                  : `This row reports the run the producer picked as ${modelResult.model_info.name}'s headline report on this page. Expand it to see every run the study reported.`
+                              }
                             >
                               {foldRangeLabel(fold)}
                             </div>
                           )}
-                          <div
-                            className="mt-1 hidden md:block"
-                            style={{
-                              position: "relative",
-                              height: 4,
-                              background: "var(--bg-surface)",
-                              overflow: "hidden",
-                            }}
-                          >
-                            <div
-                              style={{
-                                position: "absolute",
-                                inset: 0,
-                                width: `${Math.max(2, normalizedScore * 100)}%`,
-                                background: isTopRank ? "var(--accent)" : "var(--fg-muted)",
-                                opacity: isTopRank ? 1 : 0.55,
-                              }}
-                            />
-                          </div>
                           {setupLabel && (
                             <div
                               className="mt-1 font-mono uppercase truncate text-right"
@@ -3417,18 +4608,67 @@ export function EvalDetail({
                               padding: "2px 6px",
                               letterSpacing: "0.08em",
                               whiteSpace: "nowrap",
-                              background: isThirdParty ? "var(--accent)" : "var(--bg-surface)",
-                              color: isThirdParty ? "var(--accent-fg)" : "var(--fg-muted)",
-                              border: isThirdParty ? "none" : "1px solid var(--border-soft)",
+                              background:
+                                isThirdParty && !(combinedRelationships && combinedRelationships.size > 1)
+                                  ? "var(--accent)"
+                                  : "var(--bg-surface)",
+                              color:
+                                isThirdParty && !(combinedRelationships && combinedRelationships.size > 1)
+                                  ? "var(--accent-fg)"
+                                  : "var(--fg-muted)",
+                              border:
+                                isThirdParty && !(combinedRelationships && combinedRelationships.size > 1)
+                                  ? "none"
+                                  : "1px solid var(--border-soft)",
                             }}
+                            title={
+                              combinedRelationships && combinedRelationships.size > 1
+                                ? "This row combines self-reported and third-party readings."
+                                : undefined
+                            }
                           >
-                            {evaluatorTag}
+                            {combinedRelationships && combinedRelationships.size > 1 ? "MIXED" : evaluatorTag}
                           </span>
                         </td>
 
-                        <td className="num hidden lg:table-cell align-top">
-                          {sourceTypeLabel ? (
-                            <span className="inline-flex items-center justify-end gap-1">
+                        <td className="num hidden lg:table-cell align-top whitespace-nowrap">
+                          {isCombinedRow ? (
+                            <span
+                              className="inline-flex flex-col items-end"
+                              style={{ fontSize: 11, color: "var(--fg-muted)", lineHeight: 1.45 }}
+                              title={combinedSources.join(", ")}
+                            >
+                              {combinedSources.slice(0, 2).map((name) => {
+                                const logoSrc = resolveEvalSourceLogoSrc(name, orgMeta)
+                                return (
+                                  <span
+                                    key={name}
+                                    className="inline-flex items-center gap-1 font-mono"
+                                    style={{ maxWidth: 160, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                                  >
+                                    <EvalSourceLogo src={logoSrc} size={13} />
+                                    <span className="truncate">{name}</span>
+                                  </span>
+                                )
+                              })}
+                              {combinedSources.length > 2 && (
+                                <span className="font-mono" style={{ color: "var(--fg-subtle)" }}>
+                                  +{combinedSources.length - 2} more
+                                </span>
+                              )}
+                            </span>
+                          ) : sourceTypeLabel ? (
+                            <span className="inline-flex items-center justify-end gap-1.5">
+                              <EvalSourceLogo
+                                src={resolveEvalSourceLogoSrc(
+                                  sourceEvaluatorName ??
+                                    modelResult.source_metadata.source_organization_name ??
+                                    modelResult.source_metadata.source_name,
+                                  orgMeta,
+                                  sourceTypeLabel,
+                                )}
+                                size={13}
+                              />
                               {sourceEvaluatorName ? (
                                 <EvaluatorName
                                   display={sourceTypeLabel}
@@ -3470,7 +4710,7 @@ export function EvalDetail({
                         </td>
 
                         <td
-                          className="num hidden xl:table-cell align-top font-mono tabular-nums"
+                          className="num hidden xl:table-cell align-top font-mono tabular-nums whitespace-nowrap"
                           style={{ fontSize: 11, color: "var(--fg-muted)" }}
                         >
                           {modelResult.model_info.release_date
@@ -3487,7 +4727,7 @@ export function EvalDetail({
                               protocol axis, or the panel stops short of
                               the table's right edge. */}
                           <td
-                            colSpan={7 + protocolColumns.length}
+                            colSpan={desktopTableColSpan}
                             style={{ background: "var(--bg-warm)", padding: 0 }}
                           >
                             <div className="space-y-5 px-4 py-5 sm:px-6">
@@ -3669,6 +4909,7 @@ export function EvalDetail({
                                 const minScore = finiteScores.length > 0 ? Math.min(...finiteScores) : null
                                 const maxScore = finiteScores.length > 0 ? Math.max(...finiteScores) : null
                                 const isSuiteParts = agg === "mean" || agg === "weighted_mean"
+                                const namesModels = namesAggregateComponentModels(comps, modelResult.model_info.id)
                                 const summaryPrefix =
                                   agg === "median"
                                     ? "Median"
@@ -3713,13 +4954,15 @@ export function EvalDetail({
                                     </div>
                                     <div className="divide-y divide-[color:var(--border-soft)]">
                                       {comps.map((component, i) => {
-                                        const compLabel = formatAggregateComponentLabel(component, agg)
-                                        const sourceLabel =
-                                          component.source_name?.trim() ||
-                                          component.source_organization_name?.trim() ||
-                                          component.composite_display_name?.trim() ||
-                                          component.composite_benchmark_name?.trim() ||
-                                          ""
+                                        const compLabel = aggregateComponentLabel(
+                                          component,
+                                          agg,
+                                          namesModels,
+                                          comps,
+                                          summary.composite_benchmark_name,
+                                        )
+                                        const platform = component.inference_platform?.trim()
+                                        const sourceLabel = aggregateComponentSourceLabel(component)
                                         const childHref =
                                           isSuiteParts && component.evaluation_id?.includes("%2F")
                                             ? `/evals/${routeIdToPath(component.evaluation_id)}`
@@ -3746,6 +4989,14 @@ export function EvalDetail({
                                                   title={component.evaluation_id || compLabel}
                                                 >
                                                   {compLabel}
+                                                </span>
+                                              )}
+                                              {platform && (
+                                                <span
+                                                  className="block truncate text-[11px]"
+                                                  style={{ color: "var(--fg-muted)" }}
+                                                >
+                                                  Served by {platform}
                                                 </span>
                                               )}
                                             </div>
@@ -3917,7 +5168,7 @@ export function EvalDetail({
                 {leaderboardRows.length === 0 && (
                   <tr>
                     <td
-                      colSpan={7 + protocolColumns.length}
+                      colSpan={desktopTableColSpan}
                       style={{ padding: "32px 16px", textAlign: "center", color: "var(--fg-muted)" }}
                     >
                       No leaderboard entries match the selected parameter range.
@@ -4011,6 +5262,7 @@ function MultiMetricLeaderboard({
   // The sole-evaluator fallback only holds when that sole value is itself
   // an org with an evaluator page.
   const isKnownEvaluator = useKnownEvaluator()
+  const orgMeta = useOrgMetadata()
   const soleEvaluator = (() => {
     if (knownEvaluatorByLower.size !== 1) return null
     const only = Array.from(knownEvaluatorByLower.values())[0]
@@ -4567,7 +5819,12 @@ function MultiMetricLeaderboard({
             // Same ×100 presentation as the leaderboard cells, so the
             // distribution axis and frontier labels match the table.
             const scale = percentDisplayColumns.has(metric.column_key) ? 100 : 1
-            const points: Array<{ score: number; releaseDate: string | null; modelName: string }> = []
+            const points: Array<{
+              score: number
+              releaseDate: string | null
+              modelName: string
+              developer: string | null
+            }> = []
             for (const r of sizeFilteredRows) {
               const score = r.values[metric.column_key]
               if (!isNumericScore(score)) continue
@@ -4575,6 +5832,7 @@ function MultiMetricLeaderboard({
                 score: score * scale,
                 releaseDate: r.model_info?.release_date ?? null,
                 modelName: r.model_info?.name ?? "",
+                developer: r.model_info?.developer ?? null,
               })
             }
             if (points.length < 3) return null
@@ -4611,7 +5869,7 @@ function MultiMetricLeaderboard({
           )
         }
 
-        if (distSeries.length === 0) return null
+        if (distSeries.length === 0 || !SHOW_LEADERBOARD_DISTRIBUTION) return null
         const targetDistKey = activeRootMetric?.column_key ?? primaryMetricKey
         return (
           <div className="mb-4">
@@ -4620,23 +5878,26 @@ function MultiMetricLeaderboard({
                 label="Score distribution"
                 defaultHeight={420}
                 size="sm"
-                variants={[
+                variants={buildEvalChartEmbedVariants(summary.evaluation_id, {
+                  metricsCount: Math.max(
+                    1,
+                    summary.metrics_count ?? summary.leaderboard_metrics?.length ?? 1,
+                  ),
+                  metric: embedMetricParam ?? null,
+                }).concat([
                   {
-                    id: "distribution",
-                    label: "Distribution",
-                    embedPath: `/embed/eval/distribution/${routeIdToPath(summary.evaluation_id)}${embedMetricQs}`,
-                  },
-                  {
-                    id: "frontier",
-                    label: "Frontier",
-                    embedPath: `/embed/eval/frontier/${routeIdToPath(summary.evaluation_id)}${embedMetricQs}`,
+                    id: "signals",
+                    label: "Signals",
+                    embedPath: buildEvalSignalsEmbedPath(summary.evaluation_id),
+                    defaultHeight: 220,
                   },
                   {
                     id: "both",
                     label: "Both",
                     embedPath: `/embed/eval/distribution/${routeIdToPath(summary.evaluation_id)}?view=both${embedMetricAmp}`,
+                    defaultHeight: 420,
                   },
-                ]}
+                ])}
               />
             </div>
             <ScoreDistribution
@@ -4809,7 +6070,7 @@ function MultiMetricLeaderboard({
                           className="font-semibold text-[14px] hover:text-[color:var(--accent)] transition-colors"
                           style={{ color: "var(--fg)" }}
                         >
-                          {row.model_info.name}
+                          {stripDeveloperPrefix(row.model_info.name, row.model_info.developer)}
                         </Link>
                         {familyLabel && (
                           <div
@@ -4897,8 +6158,14 @@ function MultiMetricLeaderboard({
                       const sourceEvaluatorName =
                         resolveEvaluatorName(row.source_metadata?.source_organization_name)
                         ?? resolveEvaluatorName(row.source_metadata?.source_name)
+                      const matrixSourceLogo = resolveEvalSourceLogoSrc(
+                        sourceEvaluatorName ?? row.source_metadata?.source_organization_name ?? sourceLabel,
+                        orgMeta,
+                        sourceLabel,
+                      )
                       return sourceLabel ? (
-                      <span className="inline-flex items-center justify-end gap-1">
+                      <span className="inline-flex items-center justify-end gap-1.5">
+                        <EvalSourceLogo src={matrixSourceLogo} size={13} />
                         <EvaluatorName
                           display={sourceLabel}
                           linkName={sourceEvaluatorName}
@@ -5018,24 +6285,105 @@ function MultiMetricLeaderboard({
   )
 }
 
+/**
+ * True when a benchmark card carries actual renderable card metadata (not null
+ * and not an all-empty / "Not specified" stub). Gates the masthead "Benchmark card"
+ * button so empty benchmarks never render a dead toggle button.
+ */
+export function hasRenderableBenchmarkCard(
+  card: BenchmarkCard | null | undefined,
+  opts: {
+    evaluationName?: string
+    isResearchView?: boolean
+    suppressDescriptionText?: string | null
+    knownIssuesCount?: number
+  } = {},
+): boolean {
+  if (!card) return false
+  const meaningful = (v: string | undefined | null) =>
+    Boolean(v && v.trim() && v.trim() !== "Not specified")
+  const looksLikeEvalTitle = (v: string | undefined | null) =>
+    Boolean(
+      v &&
+        opts.evaluationName &&
+        v.trim().toLowerCase() === opts.evaluationName.trim().toLowerCase(),
+    )
+  const usefulFallback = (v: string | undefined | null) =>
+    meaningful(v) && !looksLikeEvalTitle(v)
+
+  const purpose = card.purpose_and_intended_users
+  const methodology = card.methodology
+  const data = card.data
+  const ethical = card.ethical_and_legal_considerations
+  const tasks = toStringArray(purpose?.tasks)
+  const audience = toStringArray(purpose?.audience)
+  const domains = toStringArray(card.benchmark_details?.domains)
+  const languages = toStringArray(card.benchmark_details?.languages)
+  const resources = (card.benchmark_details?.resources ?? []).filter(Boolean)
+  const flaggedFieldsRaw = card.flagged_fields as unknown
+  const hasFlaggedFields =
+    typeof flaggedFieldsRaw === "string"
+      ? flaggedFieldsRaw.length > 2
+      : flaggedFieldsRaw != null &&
+        typeof flaggedFieldsRaw === "object" &&
+        Object.keys(flaggedFieldsRaw).length > 0
+  const hasMissingFields = (card.missing_fields ?? []).length > 0
+  const goalDuplicatesMasthead =
+    Boolean(opts.suppressDescriptionText) &&
+    meaningful(purpose?.goal) &&
+    normalizeDescriptionForDedup(purpose?.goal) ===
+      normalizeDescriptionForDedup(opts.suppressDescriptionText)
+
+  return Boolean(
+    (meaningful(purpose?.goal) && !goalDuplicatesMasthead) ||
+      meaningful(methodology?.interpretation) ||
+      meaningful(purpose?.limitations) ||
+      (methodology?.methods?.length ?? 0) > 0 ||
+      meaningful(methodology?.calculation) ||
+      meaningful(methodology?.validation) ||
+      (methodology?.metrics?.length ?? 0) > 0 ||
+      tasks.length > 0 ||
+      audience.length > 0 ||
+      domains.length > 0 ||
+      languages.length > 0 ||
+      resources.length > 0 ||
+      (card.possible_risks?.length ?? 0) > 0 ||
+      meaningful(ethical?.data_licensing) ||
+      meaningful(ethical?.compliance_with_regulations) ||
+      meaningful(ethical?.privacy_and_anonymity) ||
+      meaningful(data?.size) ||
+      meaningful(data?.format) ||
+      usefulFallback(data?.source) ||
+      Boolean(hasFlaggedFields) ||
+      hasMissingFields ||
+      (opts.knownIssuesCount ?? 0) > 0,
+  )
+}
+
 function BenchmarkCardCollapsible({
   card,
   sourcePath,
   isResearchView,
   defaultOpen = true,
+  open: controlledOpen,
+  onOpenChange: controlledOnOpenChange,
   defaultRisksOpen = false,
   evaluationName = "",
   sourceDataFallback = null,
   knownIssues = [],
+  suppressDescriptionText = null,
 }: {
   card: BenchmarkCard
   sourcePath?: string | null
   isResearchView: boolean
   defaultOpen?: boolean
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
   defaultRisksOpen?: boolean
   evaluationName?: string
   sourceDataFallback?: SourceData | null
   knownIssues?: KnownIssue[]
+  suppressDescriptionText?: string | null
 }) {
   // Decide whether the panel has any meaningful content. We hide the
   // whole collapsible — header and body — when it doesn't. Fallback
@@ -5070,8 +6418,14 @@ function BenchmarkCardCollapsible({
         Object.keys(flaggedFieldsRaw).length > 0
   const hasMissingFields = (card.missing_fields ?? []).length > 0
 
+  const goalDuplicatesMasthead =
+    Boolean(suppressDescriptionText) &&
+    meaningful(purpose.goal) &&
+    normalizeDescriptionForDedup(purpose.goal) ===
+      normalizeDescriptionForDedup(suppressDescriptionText)
+
   const hasCardContent =
-    meaningful(purpose.goal) ||
+    (meaningful(purpose.goal) && !goalDuplicatesMasthead) ||
     meaningful(methodology.interpretation) ||
     meaningful(purpose.limitations) ||
     (methodology.methods?.length ?? 0) > 0 ||
@@ -5099,7 +6453,12 @@ function BenchmarkCardCollapsible({
     sd?.samples_number != null ||
     meaningful(sd?.source_type)
 
-  const [open, setOpen] = useState(defaultOpen)
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(defaultOpen)
+  const open = controlledOpen ?? uncontrolledOpen
+  const setOpen = (next: boolean) => {
+    if (controlledOpen === undefined) setUncontrolledOpen(next)
+    controlledOnOpenChange?.(next)
+  }
   if (!hasContent) return null
 
   const sectionLinks: { label: string; id: string }[] = [
@@ -5194,6 +6553,7 @@ function BenchmarkCardCollapsible({
           defaultRisksOpen={defaultRisksOpen}
           sourceDataFallback={sourceDataFallback}
           knownIssues={knownIssues}
+          suppressDescriptionText={suppressDescriptionText}
         />
       </CollapsibleContent>
     </Collapsible>
@@ -5325,587 +6685,4 @@ function toStringArray(value: unknown): string[] {
 
   visit(value)
   return Array.from(result)
-}
-
-function BenchmarkCardPanel({
-  card,
-  isResearchView,
-  defaultRisksOpen = false,
-  sourceDataFallback = null,
-  knownIssues = [],
-}: {
-  card: BenchmarkCard
-  isResearchView: boolean
-  defaultRisksOpen?: boolean
-  sourceDataFallback?: SourceData | null
-  knownIssues?: KnownIssue[]
-}) {
-  const [risksOpen, setRisksOpen] = useState(defaultRisksOpen)
-  const details = card.benchmark_details
-  const purpose = card.purpose_and_intended_users
-  const methodology = card.methodology
-  const data = card.data
-  const ethical = card.ethical_and_legal_considerations
-  const risks = card.possible_risks ?? []
-  // The backend currently emits `flagged_fields` as a JSON string
-  // (DuckDB's `json_extract` typed as JSON, which crosses
-  // @duckdb/node-api as a string). When the value lands as a string
-  // here, `Object.entries(...)` would iterate it character by
-  // character and render one `<li>` per character — what the user
-  // saw on `/evals/vals-ai%2Fterminal-bench-2`. Parse first when
-  // needed, fall back to {} on malformed JSON.
-  const flaggedFieldsRaw = card.flagged_fields
-  const flaggedFieldsObj: Record<string, string> = (() => {
-    if (!flaggedFieldsRaw) return {}
-    if (typeof flaggedFieldsRaw === "string") {
-      try {
-        const parsed = JSON.parse(flaggedFieldsRaw)
-        return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-          ? (parsed as Record<string, string>)
-          : {}
-      } catch {
-        return {}
-      }
-    }
-    return flaggedFieldsRaw as Record<string, string>
-  })()
-  const flaggedFields = Object.entries(flaggedFieldsObj)
-  const missingFields = card.missing_fields ?? []
-
-  const domains = toStringArray(details.domains)
-  const languages = toStringArray(details.languages)
-  const resources = (details.resources ?? []).filter(Boolean)
-  const tasks = toStringArray(purpose.tasks)
-  const audience = toStringArray(purpose.audience)
-
-  const license = ethical.data_licensing ?? ""
-  const shortLicense = license && license !== "Not specified" ? license : null
-
-  // The outer collapsible trigger names the panel; the prominent top
-  // strip surfaces what readers most often want at a glance — domain
-  // and language tags, license, and any flagged/missing-field badge.
-  const hasChipStrip =
-    domains.length > 0 ||
-    languages.length > 0 ||
-    Boolean(shortLicense) ||
-    flaggedFields.length > 0 ||
-    missingFields.length > 0
-
-  return (
-    <div className="ec-card" style={{ padding: 0, overflow: "hidden" }}>
-      {hasChipStrip && (
-        <div
-          className="flex flex-wrap items-center gap-2"
-          style={{
-            padding: "10px 20px",
-            background: "var(--bg-warm)",
-            borderBottom: "1px solid var(--border-soft)",
-          }}
-        >
-          {domains.map((d) => (
-            <Link
-              key={`d-${d}`}
-              href={`/evals?q=${encodeURIComponent(d)}`}
-              className="ec-tag outline hover:bg-[color:var(--bg-surface)]"
-              title={`Browse evaluations tagged "${d}"`}
-            >
-              <Tag className="h-3 w-3 shrink-0" />
-              {d}
-            </Link>
-          ))}
-          {languages.map((l) => (
-            <Link
-              key={`l-${l}`}
-              href={`/evals?q=${encodeURIComponent(l)}`}
-              className="ec-tag outline hover:bg-[color:var(--bg-surface)]"
-              title={`Browse evaluations in ${l}`}
-            >
-              <Globe className="h-3 w-3 shrink-0" />
-              {l}
-            </Link>
-          ))}
-          {shortLicense && <span className="ec-tag outline">{shortLicense}</span>}
-          {(flaggedFields.length > 0 || missingFields.length > 0) && (
-            <span
-              className="font-mono inline-flex items-center gap-1"
-              style={{
-                fontSize: 10,
-                padding: "2px 8px",
-                letterSpacing: "0.06em",
-                background: "var(--bg)",
-                color: "var(--accent)",
-                border: "1px solid var(--accent)",
-                textTransform: "uppercase",
-              }}
-            >
-              <AlertTriangle className="h-3 w-3" />
-              {flaggedFields.length} flagged · {missingFields.length} missing
-            </span>
-          )}
-        </div>
-      )}
-
-      <div className="space-y-6 p-5 sm:p-6">
-        {knownIssues.length > 0 && <KnownIssuesPanel issues={knownIssues} variant="full" />}
-
-        {(() => {
-          const meaningful = (v: string | undefined | null) =>
-            Boolean(v && v.trim() && v.trim() !== "Not specified")
-          const showGoal = meaningful(purpose.goal)
-          const showInterp = meaningful(methodology.interpretation)
-          const showLimitations = meaningful(purpose.limitations)
-          if (!showGoal && !showInterp && !showLimitations) return null
-          return (
-            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-              {showGoal && (
-                <div
-                  style={{
-                    padding: 16,
-                    border: "1px solid var(--border-soft)",
-                    background: "var(--bg)",
-                  }}
-                >
-                  <div
-                    className="mb-2 flex items-center gap-2 font-mono uppercase"
-                    style={{ fontSize: 10, letterSpacing: "0.14em", color: "var(--fg-subtle)" }}
-                  >
-                    <Scale className="h-3 w-3" /> Goal
-                  </div>
-                  <p className="text-[13px] leading-[1.55]" style={{ color: "var(--fg)" }}>{purpose.goal}</p>
-                </div>
-              )}
-
-              {showInterp && (
-                <div
-                  style={{
-                    padding: 16,
-                    border: "1px solid var(--border-soft)",
-                    background: "var(--bg)",
-                  }}
-                >
-                  <div
-                    className="mb-2 flex items-center gap-2 font-mono uppercase"
-                    style={{ fontSize: 10, letterSpacing: "0.14em", color: "var(--fg-subtle)" }}
-                  >
-                    <BarChart3 className="h-3 w-3" /> Score interpretation
-                  </div>
-                  <p className="text-[13px] leading-[1.55]" style={{ color: "var(--fg)" }}>{methodology.interpretation}</p>
-                </div>
-              )}
-
-              {showLimitations && (
-                <div
-                  style={{
-                    padding: 16,
-                    border: "1px solid var(--accent)",
-                    background: "var(--bg-warm)",
-                  }}
-                >
-                  <div
-                    className="mb-2 flex items-center gap-2 font-mono uppercase"
-                    style={{ fontSize: 10, letterSpacing: "0.14em", color: "var(--accent)" }}
-                  >
-                    <AlertTriangle className="h-3 w-3" /> Limitations
-                  </div>
-                  <p className="text-[13px] leading-[1.55]" style={{ color: "var(--accent)" }}>{purpose.limitations}</p>
-                </div>
-              )}
-            </div>
-          )
-        })()}
-
-        {(methodology.methods?.length > 0 ||
-          (methodology.calculation && methodology.calculation !== "Not specified") ||
-          (methodology.validation && methodology.validation !== "Not specified")) && (
-          <div
-            style={{
-              padding: 16,
-              border: "1px solid var(--border-soft)",
-              background: "var(--bg)",
-            }}
-          >
-            <div
-              className="mb-3 font-mono uppercase"
-              style={{ fontSize: 10, letterSpacing: "0.14em", color: "var(--fg-subtle)" }}
-            >
-              How tasks were sourced and scored
-            </div>
-            <div className="grid gap-4 lg:grid-cols-2">
-              {methodology.methods?.length > 0 && (
-                <div>
-                  <div className="mb-1.5 text-xs font-semibold text-foreground/80">
-                    Task setup
-                  </div>
-                  <ol className="list-decimal space-y-1.5 pl-4 text-sm leading-5 text-muted-foreground">
-                    {methodology.methods.map((m, i) => (
-                      <li key={i}>{m}</li>
-                    ))}
-                  </ol>
-                </div>
-              )}
-              <div className="space-y-3">
-                {methodology.calculation && methodology.calculation !== "Not specified" && (
-                  <div>
-                    <div className="mb-1.5 text-xs font-semibold text-foreground/80">
-                      Score calculation
-                    </div>
-                    <p className="text-sm leading-5 text-muted-foreground">
-                      {methodology.calculation}
-                    </p>
-                  </div>
-                )}
-                {methodology.validation && methodology.validation !== "Not specified" && (
-                  <div>
-                    <div className="mb-1.5 text-xs font-semibold text-foreground/80">
-                      Validation
-                    </div>
-                    <p className="text-sm leading-5 text-muted-foreground">
-                      {methodology.validation}
-                    </p>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Research-only: methodology + dataset details. Each tile
-            falls back to whatever data is available — and hides
-            entirely when nothing is. The card payload often arrives
-            sparse for benchmarks that haven't been documented; the
-            previous version rendered "Size / Format / Source" labels
-            with empty values, which read as broken. */}
-        {isResearchView &&
-          (() => {
-            const meaningful = (v: string | undefined | null) =>
-              Boolean(v && v.trim() && v.trim() !== "Not specified")
-            // Dataset row fallbacks pull from summary.source_data when
-            // the card itself didn't fill those fields. The summary
-            // payload almost always carries hf_repo / dataset_name even
-            // for cards that are otherwise empty, so this turns a
-            // blank tile into something useful.
-            const sd = sourceDataFallback
-            const datasetSize = meaningful(data.size)
-              ? data.size
-              : sd?.samples_number != null
-                ? `${sd.samples_number.toLocaleString()} samples`
-                : null
-            const datasetFormat = meaningful(data.format)
-              ? data.format
-              : meaningful(sd?.source_type)
-                ? sd!.source_type!
-                : null
-            const datasetSource = meaningful(data.source)
-              ? data.source
-              : meaningful(sd?.hf_repo)
-                ? sd!.hf_repo!
-                : meaningful(sd?.dataset_name)
-                  ? sd!.dataset_name!
-                  : null
-            const showDataset = Boolean(datasetSize || datasetFormat || datasetSource)
-            const showMethodology =
-              methodology.metrics.length > 0 || tasks.length > 0 || audience.length > 0
-            if (!showDataset && !showMethodology) return null
-            return (
-              <div
-                className="grid gap-x-8 gap-y-5 sm:grid-cols-2 pt-4"
-                style={{ borderTop: "1px solid var(--border-soft)" }}
-              >
-                {showDataset && (
-                  <div id="bc-section-dataset" className="scroll-mt-24">
-                    <div
-                      className="mb-3 font-mono uppercase"
-                      style={{ fontSize: 10, letterSpacing: "0.14em", color: "var(--fg-subtle)" }}
-                    >
-                      Dataset
-                    </div>
-                    <dl className="space-y-2 text-[13px]">
-                      {datasetSize && (
-                        <div className="flex gap-2">
-                          <dt className="w-20 shrink-0" style={{ color: "var(--fg-muted)" }}>Size</dt>
-                          <dd className="font-medium">{datasetSize}</dd>
-                        </div>
-                      )}
-                      {datasetFormat && (
-                        <div className="flex gap-2">
-                          <dt className="w-20 shrink-0" style={{ color: "var(--fg-muted)" }}>Format</dt>
-                          <dd className="font-medium capitalize">{datasetFormat}</dd>
-                        </div>
-                      )}
-                      {datasetSource && (
-                        <div className="flex gap-2">
-                          <dt className="w-20 shrink-0" style={{ color: "var(--fg-muted)" }}>Source</dt>
-                          <dd className="font-medium break-all">{datasetSource}</dd>
-                        </div>
-                      )}
-                    </dl>
-                  </div>
-                )}
-
-                {showMethodology && (
-                  <div id="bc-section-methodology" className="scroll-mt-24">
-                    <div
-                      className="mb-3 font-mono uppercase"
-                      style={{ fontSize: 10, letterSpacing: "0.14em", color: "var(--fg-subtle)" }}
-                    >
-                      Methodology
-                    </div>
-                    <dl className="space-y-2 text-[13px]">
-                      {methodology.metrics.length > 0 && (
-                        <div className="flex gap-2">
-                          <dt className="w-20 shrink-0" style={{ color: "var(--fg-muted)" }}>Metrics</dt>
-                          <dd className="font-medium">{methodology.metrics.join(", ")}</dd>
-                        </div>
-                      )}
-                      {tasks.length > 0 && (
-                        <div className="flex gap-2">
-                          <dt className="w-20 shrink-0" style={{ color: "var(--fg-muted)" }}>Tasks</dt>
-                          <dd className="font-medium">{tasks.join(", ")}</dd>
-                        </div>
-                      )}
-                      {audience.length > 0 && (
-                        <div className="flex gap-2">
-                          <dt className="w-20 shrink-0" style={{ color: "var(--fg-muted)" }}>Audience</dt>
-                          <dd className="font-medium">{audience.join("; ")}</dd>
-                        </div>
-                      )}
-                    </dl>
-                  </div>
-                )}
-              </div>
-            )
-          })()}
-
-        {/* Generic IBM-style AI risks. These are boilerplate (per audit
-            feedback: "least useful feature for policy users"), so in policy
-            mode we hide them entirely — the curated known-issues panel above
-            carries the benchmark-specific concerns. Researchers still get the
-            full collapsible list. */}
-        {risks.length > 0 && isResearchView && (
-          <Collapsible open={risksOpen} onOpenChange={setRisksOpen}>
-            <CollapsibleTrigger asChild>
-              <button
-                type="button"
-                id="bc-section-risks"
-                className="flex w-full items-center justify-between text-left transition-colors hover:bg-[color:var(--bg-warm)] scroll-mt-24"
-                style={{
-                  padding: "12px 16px",
-                  border: "1px solid var(--border-soft)",
-                  background: "var(--bg)",
-                }}
-              >
-                <div className="flex items-center gap-2">
-                  <Shield className="h-4 w-4" style={{ color: "var(--fg-muted)" }} />
-                  <span
-                    className="font-mono uppercase"
-                    style={{ fontSize: 11, letterSpacing: "0.12em", color: "var(--fg)" }}
-                  >
-                    Risk considerations ({risks.length})
-                  </span>
-                </div>
-                {risksOpen ? (
-                  <ChevronUp className="h-4 w-4" style={{ color: "var(--fg-muted)" }} />
-                ) : (
-                  <ChevronDown className="h-4 w-4" style={{ color: "var(--fg-muted)" }} />
-                )}
-              </button>
-            </CollapsibleTrigger>
-            <CollapsibleContent>
-              <ul
-                className="mt-2 grid sm:grid-cols-2"
-                style={{
-                  borderTop: "1px solid var(--border-soft)",
-                  borderLeft: "1px solid var(--border-soft)",
-                }}
-              >
-                {risks.map((risk, i) => (
-                  <li
-                    key={i}
-                    style={{
-                      padding: 14,
-                      borderBottom: "1px solid var(--border-soft)",
-                      borderRight: "1px solid var(--border-soft)",
-                    }}
-                  >
-                    <div className="mb-1.5 flex items-start justify-between gap-2">
-                      <span className="text-[13px] font-semibold">{risk.category}</span>
-                      {risk.url && (
-                        <a
-                          href={risk.url}
-                          target="_blank"
-                          rel="noreferrer"
-                          onClick={(e) => e.stopPropagation()}
-                          className="shrink-0 hover:text-[color:var(--accent)]"
-                          style={{ color: "var(--fg-muted)" }}
-                        >
-                          <ExternalLink className="h-3.5 w-3.5" />
-                        </a>
-                      )}
-                    </div>
-                    {risk.description?.[0] && (
-                      <p
-                        className="text-[12px] leading-[1.55] line-clamp-3"
-                        style={{ color: "var(--fg-muted)" }}
-                      >
-                        {risk.description[0]}
-                      </p>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </CollapsibleContent>
-          </Collapsible>
-        )}
-
-        {/* Compliance / ethical notes (policy view emphasis). Hide the
-            entire panel when none of the three fields are populated —
-            otherwise the user sees an empty bordered box with just the
-            section header. */}
-        {!isResearchView &&
-          (() => {
-            const showCompliance =
-              ethical.compliance_with_regulations &&
-              ethical.compliance_with_regulations !== "Not specified"
-            const showPrivacy =
-              ethical.privacy_and_anonymity &&
-              ethical.privacy_and_anonymity !== "Not specified"
-            if (!shortLicense && !showCompliance && !showPrivacy) return null
-            return (
-              <div
-                style={{
-                  padding: 16,
-                  border: "1px solid var(--border-soft)",
-                  background: "var(--bg)",
-                }}
-              >
-                <div
-                  className="mb-3 font-mono uppercase"
-                  style={{ fontSize: 10, letterSpacing: "0.14em", color: "var(--fg-subtle)" }}
-                >
-                  Ethical &amp; legal
-                </div>
-                <dl className="grid gap-x-6 gap-y-2 text-[13px] sm:grid-cols-2">
-                  {shortLicense && (
-                    <div className="flex gap-2">
-                      <dt className="w-28 shrink-0" style={{ color: "var(--fg-muted)" }}>License</dt>
-                      <dd className="font-medium">{license}</dd>
-                    </div>
-                  )}
-                  {showCompliance && (
-                    <div className="flex gap-2">
-                      <dt className="w-28 shrink-0" style={{ color: "var(--fg-muted)" }}>Compliance</dt>
-                      <dd className="font-medium">{ethical.compliance_with_regulations}</dd>
-                    </div>
-                  )}
-                  {showPrivacy && (
-                    <div className="col-span-full flex gap-2">
-                      <dt className="w-28 shrink-0" style={{ color: "var(--fg-muted)" }}>Privacy</dt>
-                      <dd className="font-medium">{ethical.privacy_and_anonymity}</dd>
-                    </div>
-                  )}
-                </dl>
-              </div>
-            )
-          })()}
-
-        {/* Flagged / missing fields warning */}
-        {(flaggedFields.length > 0 || missingFields.length > 0) && isResearchView && (
-          <div
-            style={{
-              padding: 14,
-              border: "1px solid var(--accent)",
-              background: "var(--bg-warm)",
-            }}
-          >
-            <div
-              className="mb-2 font-mono uppercase"
-              style={{ fontSize: 10, letterSpacing: "0.14em", color: "var(--accent)" }}
-            >
-              Card quality notes
-            </div>
-            {flaggedFields.length > 0 && (
-              <ul
-                className="space-y-2"
-                style={{ color: "var(--fg)" }}
-              >
-                {flaggedFields.map(([field, note]) => {
-                  const { tag, body } = splitFlagNote(note)
-                  return (
-                    <li key={field} className="flex flex-col gap-0.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span
-                          className="font-mono uppercase"
-                          style={{
-                            fontSize: 10,
-                            letterSpacing: "0.12em",
-                            color: "var(--fg-muted)",
-                          }}
-                        >
-                          {humanizeCardFieldPath(field)}
-                        </span>
-                        {tag && (
-                          <span
-                            className="font-mono uppercase"
-                            style={{
-                              fontSize: 9,
-                              letterSpacing: "0.12em",
-                              padding: "1px 6px",
-                              border: "1px solid var(--accent)",
-                              color: "var(--accent)",
-                              background: "var(--bg)",
-                            }}
-                          >
-                            {tag}
-                          </span>
-                        )}
-                      </div>
-                      {body && (
-                        <span className="text-[12px]" style={{ color: "var(--fg)" }}>
-                          {body}
-                        </span>
-                      )}
-                    </li>
-                  )
-                })}
-              </ul>
-            )}
-            {missingFields.length > 0 && (
-              <p className="mt-1 text-[12px]" style={{ color: "var(--fg-muted)" }}>
-                Missing: {missingFields.join(", ")}
-              </p>
-            )}
-          </div>
-        )}
-
-        {/* External resources */}
-        {resources.length > 0 && (
-          <div id="bc-section-resources" className="scroll-mt-24">
-            <div
-              className="mb-2 font-mono uppercase"
-              style={{ fontSize: 10, letterSpacing: "0.14em", color: "var(--fg-subtle)" }}
-            >
-              Resources
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {resources.map((url) => (
-                <a
-                  key={url}
-                  href={url}
-                  target="_blank"
-                  rel="noreferrer"
-                  onClick={(e) => e.stopPropagation()}
-                  className="ec-tag outline inline-flex items-center gap-1.5"
-                  style={{ textDecoration: "none" }}
-                >
-                  <FileText className="h-3 w-3 shrink-0" />
-                  {url.replace(/^https?:\/\//, "").replace(/\/.+/, "")}
-                  <ExternalLink className="h-3 w-3 shrink-0" />
-                </a>
-              ))}
-            </div>
-          </div>
-        )}
-      </div>
-    </div>
-  )
 }

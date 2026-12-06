@@ -24,6 +24,7 @@ export function SignalTooltip({
             side="top"
             align="center"
             sideOffset={8}
+            collisionPadding={12}
             className={cn(
               "z-50 max-w-80 rounded-md border border-border/70 bg-popover px-3 py-2 text-xs leading-5 text-popover-foreground shadow-lg",
               contentClassName,

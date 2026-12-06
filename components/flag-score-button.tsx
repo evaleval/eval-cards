@@ -48,14 +48,15 @@ interface DatasetLinks {
 function deriveDatasetLinks(recordUrl: string | undefined, prefilledTitle: string): DatasetLinks | null {
   if (!recordUrl) return null
   const m = recordUrl.match(
-    /^https:\/\/huggingface\.co\/datasets\/([^/]+\/[^/]+)\/(?:resolve|raw|blob)\/[^/]+\/(.*)$/,
+    /^https:\/\/huggingface\.co\/datasets\/([^/]+\/[^/]+)\/(?:resolve|raw|blob)\/([^/]+)\/(.*)$/,
   )
   if (!m) return null
   const repoSlug = m[1]
-  const path = m[2]
+  const ref = m[2]
+  const path = m[3]
   const datasetBase = `https://huggingface.co/datasets/${repoSlug}`
-  const recordViewUrl = `${datasetBase}/blob/main/${path}`
-  const recordRawUrl = `${datasetBase}/resolve/main/${path}`
+  const recordViewUrl = `${datasetBase}/blob/${ref}/${path}`
+  const recordRawUrl = `${datasetBase}/resolve/${ref}/${path}`
   const discussionsUrl = `${datasetBase}/discussions`
   const newDiscussionUrl = `${datasetBase}/discussions/new?title=${encodeURIComponent(prefilledTitle)}`
   return { repoSlug, recordViewUrl, recordRawUrl, discussionsUrl, newDiscussionUrl }

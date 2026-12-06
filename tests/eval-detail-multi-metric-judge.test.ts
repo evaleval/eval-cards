@@ -196,12 +196,8 @@ describe("EvalDetail multi-metric matrix — primary metric and judge cells", ()
     expect(order.every((index) => index >= 0)).toBe(true)
     expect([...order].sort((a, b) => a - b)).toEqual(order)
 
-    // The distribution panel opens on the same metric rather than on
-    // whichever column plots first, so its heading and its direction hint
-    // describe the ranking under it.
-    expect(html).toContain('class="ec-pill on" title="HarmBench Refusal Score · score"')
-    expect(html).toContain('aria-label="HarmBench Refusal Score distribution: 4 models"')
-    expect(html).toContain("higher is better")
+    // (The leaderboard's own distribution panel is no longer on the page,
+    // so there is no chart heading to check here.)
   })
 
   it("ranks on no metric when the page declares no primary", () => {

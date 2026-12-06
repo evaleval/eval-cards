@@ -31,6 +31,14 @@ export function routeId(id: string): string {
   return encodeURIComponent(id.trim())
 }
 
+function decodeLoose(value: string): string {
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return value
+  }
+}
+
 export interface BuildResult {
   /** old encoded route id -> canonical (group) encoded route id. */
   redirects: Map<string, string>
@@ -43,16 +51,10 @@ export interface BuildResult {
 }
 
 /**
- * Build the redirect map from models_view rows. Pure and deterministic.
- *
- * A folded spelling is redirected to its owning group's `model_route_id` unless
- * (a) it already equals that route, or (b) it is itself an addressable page
- * (some row's own id) — we never hijack a working URL. A spelling that maps to
- * multiple distinct groups is recorded as ambiguous and excluded.
+ * Every route form that resolves to a real page (mirrors the
+ * getModelSummaryById lookup columns), so we never redirect a live URL.
  */
-export function buildRedirectsFromModelsView(rows: ModelsViewRow[]): BuildResult {
-  // Pass 1: every route form that resolves to a real page (mirrors the
-  // getModelSummaryById lookup columns), so we never redirect a live URL.
+function addressableRoutes(rows: ModelsViewRow[]): Set<string> {
   const addressable = new Set<string>()
   for (const r of rows) {
     if (r.model_route_id) addressable.add(r.model_route_id)
@@ -61,6 +63,20 @@ export function buildRedirectsFromModelsView(rows: ModelsViewRow[]): BuildResult
     if (r.model_group_id) addressable.add(routeId(r.model_group_id))
     if (r.model_key) addressable.add(routeId(r.model_key))
   }
+  return addressable
+}
+
+/**
+ * Build the redirect map from models_view rows. Pure and deterministic.
+ *
+ * A folded spelling is redirected to its owning group's `model_route_id` unless
+ * (a) it already equals that route, or (b) it is itself an addressable page
+ * (some row's own id) — we never hijack a working URL. A spelling that maps to
+ * multiple distinct groups is recorded as ambiguous and excluded.
+ */
+export function buildRedirectsFromModelsView(rows: ModelsViewRow[]): BuildResult {
+  // Pass 1: never redirect a live URL.
+  const addressable = addressableRoutes(rows)
 
   // Pass 2: map each folded raw spelling to its owning group route.
   const candidates = new Map<string, Set<string>>()
@@ -69,12 +85,16 @@ export function buildRedirectsFromModelsView(rows: ModelsViewRow[]): BuildResult
     if (!target) continue
     for (const raw of r.raw_model_ids ?? []) {
       if (!raw) continue
-      const old = routeId(raw)
-      if (old === target) continue // already the canonical route
-      if (addressable.has(old)) continue // has its own page; don't hijack it
-      const set = candidates.get(old) ?? new Set<string>()
-      set.add(target)
-      candidates.set(old, set)
+      // Next.js strips a trailing slash from the decoded path before the
+      // middleware runs, so `/models/my_model/` arrives as `my_model`.
+      const trimmed = raw.trim().replace(/\/+$/, "")
+      for (const old of new Set([routeId(raw), routeId(trimmed)])) {
+        if (!trimmed || old === target) continue // already the canonical route
+        if (addressable.has(old)) continue // has its own page; don't hijack it
+        const set = candidates.get(old) ?? new Set<string>()
+        set.add(target)
+        candidates.set(old, set)
+      }
     }
   }
 
@@ -85,6 +105,107 @@ export function buildRedirectsFromModelsView(rows: ModelsViewRow[]): BuildResult
     else ambiguous.set(old, targets)
   }
   return { redirects, ambiguous }
+}
+
+export interface CarryForwardResult {
+  /** the built map plus every previous key that still resolves. */
+  redirects: Map<string, string>
+  /** previous keys kept, with their (possibly re-pointed) target. */
+  carried: Map<string, string>
+  /** previous keys not kept, with the reason. */
+  dropped: Map<string, "live" | "ambiguous" | "dead-target">
+}
+
+/**
+ * Carry the previous map's keys into a freshly built one, so an inbound URL
+ * that 301'd before keeps working after the snapshot stops listing its
+ * spelling. Keys of the built map win. A previous key is dropped when it is
+ * now a live page or an ambiguous spelling, or when its target no longer
+ * reaches a live page or reaches more than one. A kept key points straight at
+ * the final page: its old target is followed through the built map, the page
+ * lookup's raw-id fallback, then the previous map, until it reaches an
+ * addressable route, so the result never chains or loops.
+ */
+export function carryForwardRedirects(
+  rows: ModelsViewRow[],
+  built: BuildResult,
+  previous: Map<string, string>,
+): CarryForwardResult {
+  const addressable = addressableRoutes(rows)
+  // getModelSummaryById also serves any case-insensitive raw_model_ids match of
+  // the decoded id, its `__` form, or the id as given.
+  const rawOwners = new Map<string, Set<string>>()
+  for (const r of rows) {
+    for (const raw of r.raw_model_ids ?? []) {
+      const k = raw.toLowerCase()
+      rawOwners.set(k, (rawOwners.get(k) ?? new Set()).add(r.model_route_id))
+    }
+  }
+  const servedBy = (id: string): Set<string> | undefined => {
+    const decoded = decodeLoose(id)
+    const owners = new Set<string>()
+    for (const c of [decoded, decoded.replace(/__/g, "/"), id, id.replace(/__/g, "/")]) {
+      for (const o of rawOwners.get(c.toLowerCase()) ?? []) owners.add(o)
+    }
+    return owners.size ? owners : undefined
+  }
+  const redirects = new Map(built.redirects)
+  const carried = new Map<string, string>()
+  const dropped: CarryForwardResult["dropped"] = new Map()
+
+  // null: the target reaches more than one page.
+  const resolve = (start: string): string | null | undefined => {
+    const seen = new Set<string>()
+    let t = start
+    while (!seen.has(t)) {
+      seen.add(t)
+      const next = built.redirects.get(t)
+      if (next) return next
+      if (addressable.has(t)) return t
+      const owners = servedBy(t)
+      if (owners) return owners.size === 1 ? [...owners][0] : null
+      const prev = previous.get(t)
+      if (!prev) return undefined
+      t = prev
+    }
+    return undefined
+  }
+
+  for (const [old, target] of previous) {
+    if (built.redirects.has(old)) continue
+    if (addressable.has(old)) {
+      dropped.set(old, "live")
+      continue
+    }
+    if (built.ambiguous.has(old)) {
+      dropped.set(old, "ambiguous")
+      continue
+    }
+    const final = resolve(target)
+    if (!final) {
+      dropped.set(old, final === null ? "ambiguous" : "dead-target")
+      continue
+    }
+    // A key the raw-id fallback already serves keeps its 301 only when the
+    // 301 lands on that same page.
+    const owners = servedBy(old)
+    if (owners && !(owners.size === 1 && owners.has(final))) {
+      dropped.set(old, "live")
+      continue
+    }
+    redirects.set(old, final)
+    carried.set(old, final)
+  }
+  return { redirects, carried, dropped }
+}
+
+/** Read the entries back out of a module written by serializeRedirectModule. */
+export function parseRedirectModule(src: string): Map<string, string> {
+  const entries = new Map<string, string>()
+  for (const m of src.matchAll(/^\s*\[("(?:[^"\\]|\\.)*"),\s*("(?:[^"\\]|\\.)*")\],$/gm)) {
+    entries.set(JSON.parse(m[1]), JSON.parse(m[2]))
+  }
+  return entries
 }
 
 /** Serialise a redirect map to the generated TS module source. */
@@ -99,8 +220,9 @@ export function serializeRedirectModule(
 // Derived from the warehouse models_view (${meta.source}). Each entry maps a
 // folded model spelling (a variant / dated snapshot / older-cased id the
 // producer collapses into a group) to that group's canonical route, so a link
-// to any folded spelling 301s to the real group page. Every target is an
-// addressable model_route_id by construction.
+// to any folded spelling 301s to the real group page. Spellings from earlier
+// versions of this map are kept while they still reach a live page. Every
+// target is an addressable model_route_id by construction.
 //
 // Entries: ${redirects.size}.
 //

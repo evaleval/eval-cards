@@ -1,69 +1,100 @@
-// Canonical-name helpers for model developers. Lives in a neutral module
+// Model developers as the snapshot publishes them. The `developer` value is the
+// registry organisation's display name; which spellings belong to an
+// organisation is the registry's fact (its org aliases), so nothing here
+// renames a developer or folds one into another. Lives in a neutral module
 // (no `server-only`) so client components can call `isOfficialDeveloper`.
 
-export const KNOWN_DEVELOPER_NAMES: Record<string, string> = {
-  openai: "OpenAI",
-  google: "Google",
-  anthropic: "Anthropic",
-  meta: "Meta",
-  microsoft: "Microsoft",
-  mistralai: "Mistral AI",
-  deepseek: "DeepSeek",
-  "deepseek-ai": "DeepSeek",
-  cohere: "Cohere",
-  nvidia: "NVIDIA",
-  alibaba: "Alibaba",
-  amazon: "Amazon",
-  apple: "Apple",
-  ibm: "IBM",
-  xai: "xAI",
-  "x-ai": "xAI",
-}
-
-// Canonical display names treated as "official" model-developer organisations.
-// MIRRORS the registry's `canonical_orgs.kind == 'lab'` set — the `developer`
-// string the backend emits is already the org's canonical display_name, so we
-// match on it directly. Keep in sync when curated labs are added to the registry
-// (eval-card-registry/seed/orgs.yaml). Durable follow-up: have the producer emit
-// an `is_official` flag on the developer list so this hand-maintained set can be
-// retired. (KNOWN_DEVELOPER_NAMES values are a subset, included via the spread.)
-export const OFFICIAL_DEVELOPER_NAMES: Set<string> = new Set([
-  ...Object.values(KNOWN_DEVELOPER_NAMES),
+// The labs /models, leaderboards and the home page show by default, by the
+// registry display name the snapshot publishes. A display choice: membership
+// says nothing about which developer a model belongs to.
+export const OFFICIAL_DEVELOPER_NAMES: ReadonlySet<string> = new Set([
   "01.AI",
   "AI21 Labs",
+  "Aleph Alpha",
+  "Alibaba",
   "Allen Institute for AI",
+  "Amazon",
+  "Ant Group",
+  "Anthropic",
+  "Apple",
+  "Arcee AI",
+  "BAAI",
+  "Baidu",
   "BigScience",
   "ByteDance",
+  "Cohere",
+  "Contextual AI",
   "Databricks",
+  "deepcogito",
+  "DeepSeek",
   "EleutherAI",
+  "Essential AI",
+  "Fireworks AI",
+  "Google",
   "Google DeepMind",
+  "Huawei Noah & USTC",
   "Hugging Face",
+  "HUMAIN",
+  "IBM",
   "Inception Labs",
+  "Inception42",
+  "Institute of Foundation Models",
+  "Intel",
+  "Kuaishou",
+  "LG AI Research",
+  "Liquid AI",
+  "LMSYS",
+  "MBZUAI",
+  "Meituan",
+  "Meta",
+  "Microsoft",
   "MiniMax",
+  "Mistral AI",
   "Moonshot AI",
   "Nous Research",
+  "NVIDIA",
+  "OpenAI",
+  "OpenBMB",
   "Perplexity AI",
+  "Poolside",
+  "Prime Intellect",
+  "Princeton NLP",
+  "QCRI",
+  "Reka AI",
+  "Salesforce",
   "Sarvam AI",
+  "ServiceNow",
+  "Shanghai AI Laboratory",
+  "Snowflake",
   "Stability AI",
   "Stanford CRFM",
   "Stanford University",
   "StepFun",
+  "Swiss AI Initiative",
   "Technology Innovation Institute",
+  "Tencent",
+  "Thinking Machines Lab",
+  "TIGER-Lab",
+  "Together AI",
   "Upstage",
+  "UTTER Project",
   "Writer",
+  "xAI",
+  "Xiaomi",
   "Z.AI",
+  "Zyphra",
 ])
 
-export function normalizeDeveloperName(name: string): string {
-  const key = name.trim().toLowerCase()
-  if (KNOWN_DEVELOPER_NAMES[key]) return KNOWN_DEVELOPER_NAMES[key]
-  // Title-case if the name is all-lowercase and not a compound like "01-ai"
-  if (name === name.toLowerCase() && /^[a-z]/.test(name)) {
-    return name.charAt(0).toUpperCase() + name.slice(1)
-  }
-  return name
+/** URL parameter that records the reader's choice to list every developer
+ *  (`?developers=all`) on views that show known labs by default. */
+export const ALL_DEVELOPERS_PARAM = "developers"
+
+export function allDevelopersFromUrl(): boolean {
+  if (typeof window === "undefined") return false
+  return new URLSearchParams(window.location.search).get(ALL_DEVELOPERS_PARAM) === "all"
 }
 
-export function isOfficialDeveloper(name: string): boolean {
-  return OFFICIAL_DEVELOPER_NAMES.has(normalizeDeveloperName(name))
+export function isOfficialDeveloper(name: string | null | undefined): boolean {
+  if (!name || typeof name !== "string") return false
+  return OFFICIAL_DEVELOPER_NAMES.has(name.trim())
 }

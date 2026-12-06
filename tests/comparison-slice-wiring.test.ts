@@ -44,7 +44,7 @@ vi.mock("@/lib/dashboard-data-client", () => ({
   fetchMergedBenchmarkSummary: async () => client.mergedSummary,
   fetchEvalHierarchy: async () => client.hierarchy,
   fetchBenchmarkMetadata: async () => ({}),
-  fetchModelCards: async () => [],
+  fetchModelCards: async () => ({ models: [], benchmark_names: [] }),
   fetchPeerRanks: async () => ({}),
   fetchComparisonIndexForModel,
   fetchComparisonIndexForEvals,
@@ -65,7 +65,6 @@ vi.mock("@/components/eval-detail", () => ({
   },
 }))
 vi.mock("@/components/navigation", () => ({ Navigation: () => null }))
-vi.mock("@/components/reader-mode-bar", () => ({ ReaderModeBar: () => null }))
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -104,6 +103,11 @@ beforeEach(() => {
 
 async function mount(page: ComponentType) {
   const { AudienceModeProvider } = await import("@/components/audience-mode-provider")
+  // The model pages load BenchmarkDetail and merged eval pages load
+  // MergedBenchmarkView through next/dynamic; load both first so the dynamic
+  // component resolves within the flushes below, whatever ran before.
+  await import("@/components/benchmark-detail")
+  await import("@/components/merged-benchmark-view")
   const container = document.createElement("div")
   document.body.appendChild(container)
   const root = createRoot(container)

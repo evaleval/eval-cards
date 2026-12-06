@@ -143,6 +143,33 @@ describe("mergedSummaryToEvalSummary — EvalDetail surface", () => {
     expect(adapted.collection).toBeUndefined()
   })
 
+  it("preserves eee_record_url, source_record_url, and detailed_evaluation_results_url on adapted model_results", () => {
+    const eeeUrl =
+      "https://huggingface.co/datasets/evaleval/EEE_datastore/resolve/0337090c95406ef3eaaf376c689887d38de2b9b0/data/hle/org/model-a/rec.json"
+    const srcUrl =
+      "https://huggingface.co/datasets/evaleval/card_backend/resolve/main/records/org__model-a/hle.json"
+    const instUrl =
+      "https://huggingface.co/datasets/evaleval/EEE_datastore/resolve/0337090c95406ef3eaaf376c689887d38de2b9b0/data/hle/org/model-a/rec_samples.jsonl"
+
+    const adapted = mergedSummaryToEvalSummary(
+      mergedPayload([
+        row({
+          eee_record_url: eeeUrl,
+          source_record_url: srcUrl,
+          detailed_evaluation_results_url: instUrl,
+        }),
+      ]),
+    )
+
+    expect(adapted.model_results[0]).toMatchObject({
+      eee_record_url: eeeUrl,
+      source_record_url: srcUrl,
+      result: {
+        detailed_evaluation_results_url: instUrl,
+      },
+    })
+  })
+
   it("never lets a study title into an evaluator field", () => {
     // The bug this pins: a composite's display name is the study's title
     // ("How Inference Compute Shapes Frontier LLM Evaluation"), and
@@ -488,6 +515,19 @@ describe("mergedSummaryToEvalSummary — EvalDetail surface", () => {
     )
     expect(adapted.metric_config.min_score).toBe(0)
     expect(adapted.metric_config.max_score).toBe(100)
+  })
+
+  it("shows the bounds the rows publish (a 1 to 5 rating is not read as 0 to 100)", () => {
+    const adapted = mergedSummaryToEvalSummary({
+      ...mergedPayload([
+        row({ score: 4.851, score_canonical: 4.851 }),
+        row({ score: 4.984, score_canonical: 4.984 }),
+      ]),
+      selected_min_score: 1,
+      selected_max_score: 5,
+    })
+    expect(adapted.metric_config.min_score).toBe(1)
+    expect(adapted.metric_config.max_score).toBe(5)
   })
 
   it("falls back to the data range for unbounded scales (e.g. Elo), rounded for display", () => {

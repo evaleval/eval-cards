@@ -50,7 +50,7 @@ This is where EEE and Community Evals fit together. When you send a result to bo
 
 The two destinations do different jobs toward the same goal. Hugging Face puts your result where people look at models, with a link back to the source. EEE keeps the full structured record that makes the result interpretable, and powers Evaluation Cards on top of it. Send your data to both and the same evaluation ends up visible and legible at once, which is the point of reporting one at all.
 
-That cross-compatibility runs the other way too. The same GPQA scores that surface on the model card also render in Evaluation Cards, which composes the EEE run data with benchmark and model metadata into one interpretable record — the same evaluation on a different surface. See the [GPQA leaderboard on Evaluation Cards](https://evalcards.evalevalai.com/embed/eval/leaderboard/openeval/gpqa).
+That cross-compatibility runs the other way too. The same GPQA scores that surface on the model card also render in Evaluation Cards, which composes the EEE run data with benchmark and model metadata into one interpretable record — the same evaluation on a different surface. See the [GPQA leaderboard on Evaluation Cards](/embed/eval/leaderboard/openeval/gpqa).
 
 ## How it works
 

@@ -25,6 +25,8 @@ export interface BenchmarkEvaluation {
   display_name?: string
   canonical_display_name?: string
   derived_tags?: EvalTag[]
+  /** The registry benchmark this evaluation measures. */
+  benchmark_id?: string
   family_id?: string
   /** The composite (leaderboard or study) this result was published
    *  under, e.g. "helm-classic". Distinct from `family_id`, which is the
@@ -47,6 +49,10 @@ export interface BenchmarkEvaluation {
 
   source_data: string[] | SourceData
   source_metadata: SourceMetadata
+  /** Deep-link to the processed record JSON in the card_backend HF dataset, when known. */
+  source_record_url?: string
+  /** Deep-link to the raw evaleval/EEE_datastore JSON record, when known. */
+  eee_record_url?: string
   eval_library?: EvalLibrary
   model_info: ModelInfo
   generation_config?: GenerationConfig
@@ -156,6 +162,7 @@ export interface MetricConfig {
   score_type: 'continuous' | 'discrete' | 'binary'
   min_score?: number
   max_score?: number
+  scale_kind?: 'bounded' | 'unbounded'
   unit?: string
 }
 
@@ -300,6 +307,9 @@ export interface ModelSummaryCore extends SignalSummaries {
   model_info: ModelInfo
   evaluations_by_tag: Record<string, BenchmarkEvaluation[]>
   total_evaluations: number
+  /** models_view.independent_verification_ratio: the share the /models
+   *  table shows as Verified. */
+  independent_verification_ratio?: number | null
   last_updated: string
   tags_covered: EvalTag[]
   // model-resolution-rework (additive, all nullable). Server-provided model

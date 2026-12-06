@@ -1,12 +1,10 @@
 "use client"
 
 import { startTransition, useCallback, useEffect, useMemo, useState } from "react"
+import dynamic from "next/dynamic"
 import { useParams, useRouter, useSearchParams } from "next/navigation"
-import { Button } from "@/components/ui/button"
 import { ArrowLeft } from "lucide-react"
 import { Navigation } from "@/components/navigation"
-import { ReaderModeBar } from "@/components/reader-mode-bar"
-import { BenchmarkDetail, comparisonRouteIdOf } from "@/components/benchmark-detail"
 import type { BenchmarkCard, ModelEvaluationSummary } from "@/lib/eval-processing"
 import {
   fetchBenchmarkMetadata,
@@ -16,8 +14,20 @@ import {
 } from "@/lib/dashboard-data-client"
 import type { BenchmarkEvaluationCardData } from "@/components/benchmark-evaluation-card"
 import type { EvalHierarchy } from "@/lib/backend-artifacts"
+import { comparisonRouteIdOf } from "@/lib/model-identity"
 import { useComparisonIndex } from "@/lib/use-comparison-index"
 import { routeIdFromSegments, routeIdToPath } from "@/lib/utils"
+
+const BenchmarkDetail = dynamic(
+  () => import("@/components/benchmark-detail").then((mod) => mod.BenchmarkDetail),
+  {
+    loading: () => (
+      <div className="flex items-center justify-center h-96">
+        <div className="kicker">Loading model record…</div>
+      </div>
+    ),
+  },
+)
 
 export default function ModelDetailPage() {
   const params = useParams()
@@ -107,6 +117,9 @@ export default function ModelDetailPage() {
 
     const loadCoreData = async () => {
       try {
+        // Warm the BenchmarkDetail chunk in parallel with the API requests so
+        // it is ready as soon as data arrives without delaying initial fetch.
+        void import("@/components/benchmark-detail")
         const [modelSummary, cards, hierarchy] = await Promise.all([
           fetchModelSummary(routeId),
           fetchBenchmarkMetadata(),
@@ -148,7 +161,7 @@ export default function ModelDetailPage() {
     let isCancelled = false
 
     const loadAuxiliaryData = async () => {
-      const allModelCards = await fetchModelCards().catch((err) => {
+      const allModelCards = await fetchModelCards().then((payload) => payload.models).catch((err) => {
         console.warn("Failed to load model cards:", err)
         return [] as BenchmarkEvaluationCardData[]
       })
@@ -247,7 +260,6 @@ export default function ModelDetailPage() {
     return (
       <div className="min-h-screen bg-background">
         <Navigation />
-        <ReaderModeBar />
         <main className="ec-page">
           <div className="flex items-center justify-center h-96">
             <div className="kicker">Loading model record…</div>
@@ -261,7 +273,6 @@ export default function ModelDetailPage() {
     return (
       <div className="min-h-screen bg-background">
         <Navigation />
-        <ReaderModeBar />
         <main className="ec-page">
           <div className="flex flex-col items-center justify-center h-96 space-y-4">
             <div className="kicker">{error || "Model not found"}</div>
@@ -281,7 +292,6 @@ export default function ModelDetailPage() {
   return (
     <div className="min-h-screen bg-background">
       <Navigation />
-      <ReaderModeBar />
       <main className="ec-page">
         <button
           type="button"

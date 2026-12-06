@@ -26,7 +26,6 @@ vi.mock("@/lib/dashboard-data-client", async (importOriginal) => ({
 const MODEL = "openai%2Fgpt-5.5"
 const HISTOGRAM_EVAL = "llm-stats%2Fterminal-bench-2"
 const ADD_MODEL = 'button[aria-label="Add a model to this histogram"]'
-const NO_PLOTS = "No benchmarks match the current search or category filters."
 
 let restore: () => void
 let full: ComparisonIndex
@@ -50,11 +49,15 @@ afterAll(() => restore?.())
 interface View {
   text: string
   addModelButtons: number
+  /** Each source line in the opened row drawers: label, provenance and evaluation link. */
+  sources: Array<{ name: string; provenance: string | null; href: string | null }>
 }
 
 /** Mount `element`, click each labelled control in turn (each must exist),
- *  and return what is on the page after mounting and after every click. */
-async function views(element: ReactElement, labels: string[] = []): Promise<View[]> {
+ *  and return what is on the page after mounting and after every click.
+ *  With `expandRows`, every benchmark row of the single list is opened
+ *  first, so each row's sources are on the page. */
+async function views(element: ReactElement, labels: string[] = [], expandRows = false): Promise<View[]> {
   const { AudienceModeProvider } = await import("@/components/audience-mode-provider")
   const container = document.createElement("div")
   document.body.appendChild(container)
@@ -64,14 +67,30 @@ async function views(element: ReactElement, labels: string[] = []): Promise<View
     seen.push({
       text: document.body.textContent ?? "",
       addModelButtons: document.querySelectorAll(ADD_MODEL).length,
+      sources: Array.from(document.querySelectorAll(".model-drawer-source-line")).map((line) => {
+        const link = line.querySelector<HTMLAnchorElement>("a.model-drawer-source-link")
+        return {
+          name: (link ?? line.querySelector(".model-drawer-source-name"))?.textContent?.trim() ?? "",
+          provenance: line.querySelector(".model-drawer-prov")?.textContent?.trim() ?? null,
+          href: link?.getAttribute("href")?.split("?")[0] ?? null,
+        }
+      }),
     })
   try {
     await act(async () => {
       root.render(createElement(AudienceModeProvider, null, element))
     })
+    if (expandRows) {
+      const rows = Array.from(document.querySelectorAll<HTMLElement>('[role="button"].grid[aria-expanded="false"]'))
+      expect(rows.length, "benchmark rows").toBeGreaterThan(0)
+      for (const row of rows) await act(async () => row.click())
+    }
     look()
     for (const label of labels) {
-      const button = document.querySelector<HTMLElement>(`button[aria-label="${label}"]`)
+      const button =
+        document.querySelector<HTMLElement>(`button[aria-label="${label}"]`) ??
+        Array.from(document.querySelectorAll("button")).find((b) => b.textContent?.trim() === label) ??
+        null
       expect(button, `control "${label}"`).not.toBeNull()
       await act(async () => button!.click())
       look()
@@ -87,36 +106,24 @@ async function views(element: ReactElement, labels: string[] = []): Promise<View
 describe("surfaces with no comparison data", () => {
   it("model page: every view renders, with no plots, ranks or grouped overlaps", async () => {
     const { BenchmarkDetail } = await import("@/components/benchmark-detail")
-    const labels = ["Scores", "Plots by source", "Plots by category", "Table view", "Plots view"]
+    // The model page is one list; its view toggle is List / Bar grid.
     const render = (index: ComparisonIndex | null) =>
-      views(createElement(BenchmarkDetail, { summary: model, evalHierarchy: hierarchy, comparisonIndex: index }), labels)
-    const [mount, scores, bySource, byCategory, tableView, plotsView] = await render(null)
+      views(createElement(BenchmarkDetail, { summary: model, evalHierarchy: hierarchy, comparisonIndex: index }), [
+        "Bar grid",
+      ])
+    const [mount, barGrid] = await render(null)
     const loaded = await render(full)
 
-    for (const view of [mount, scores]) {
-      expect(view.text).toContain("Overlaps only (0)")
-      // Row sub-labels show the decoded id, never the `%2F` route form.
-      expect(view.text).toContain("paperswithcode/terminal-bench-2")
-      expect(view.text).toContain("llm-stats/terminal-bench-2")
+    for (const view of [mount, barGrid]) {
+      expect(view.text).toContain("Terminal-Bench 2.0")
       expect(view.text).not.toContain("%2F")
-    }
-    expect(loaded[0].text).toContain("Overlaps only (1)")
-    expect(loaded[0].text).not.toContain("paperswithcode%2Fterminal-bench-2")
-
-    for (const view of [bySource, byCategory, plotsView]) {
-      expect(view.text).toContain(NO_PLOTS)
       expect(view.addModelButtons).toBe(0)
       expect(view.text).not.toMatch(/Rank \d+ of \d+/)
-      expect(view.text).not.toContain("View deep dive")
+      // Overlaps ungrouped: no row merges sources without peer scores.
+      expect(view.text).not.toMatch(/\(\d+ src\)/)
     }
-    for (const view of [loaded[2], loaded[3]]) {
-      expect(view.text).not.toContain(NO_PLOTS)
-      expect(view.addModelButtons).toBeGreaterThan(0)
-      expect(view.text).toMatch(/Rank \d+ of \d+/)
-    }
-
-    expect(tableView.text).not.toContain(NO_PLOTS)
-    expect(tableView.text).toBe(loaded[4].text)
+    expect(loaded[0].text).toMatch(/\(2 src\)/)
+    expect(loaded[0].text).not.toContain("%2F")
   })
 
   it("histogram embed: says there is no histogram for the pair", async () => {
@@ -150,16 +157,25 @@ describe("surfaces with no comparison data", () => {
           comparisonIndex: index,
           embedSurface: "reported-metrics",
         }),
+        [],
+        true,
       )
     const [empty] = await render(null)
     expect(empty.text).toContain("4 shown")
-    expect(empty.text).toContain("Overlaps only (0)")
-    expect(empty.text).toContain("paperswithcode/terminal-bench-2")
-    expect(empty.text).toContain("llm-stats/terminal-bench-2")
+    // Overlaps ungrouped: no row merges sources without peer scores.
+    expect(empty.text).not.toMatch(/\(\d+ src\)/)
+    // Every source reading stays, under its source's name, provenance and evaluation link.
+    expect(empty.sources).toEqual(
+      expect.arrayContaining([
+        { name: "Papers with Code", provenance: "Third-party", href: "/evals/paperswithcode/terminal-bench-2" },
+        { name: "LLM Stats", provenance: "Lab-reported", href: "/evals/llm-stats/terminal-bench-2" },
+      ]),
+    )
+    expect(empty.sources).toHaveLength(4)
     expect(empty.text).not.toContain("%2F")
     expect(empty.addModelButtons).toBe(0)
     const [loaded] = await render(full)
-    expect(loaded.text).toContain("Overlaps only (1)")
+    expect(loaded.text).toMatch(/\(2 src\)/)
   })
 
   it("signals strip: all four tiles, cross-source signals from the summary alone", async () => {

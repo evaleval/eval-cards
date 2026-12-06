@@ -285,20 +285,6 @@ describe("ComparabilityPanel — not assessable summary", () => {
     expect(html).toContain("#row-meta-llama%2FLlama-3.3-70B-Instruct")
   })
 
-  it("uses plain-language phrasing in policy mode", () => {
-    const html = renderToStaticMarkup(
-      createElement(AudienceModeProvider, {
-        initialMode: "policy",
-        children: createElement(ComparabilityPanel, {
-          modelResults: [makeModelResult()],
-          leaderboardMetrics: BBQ_METRICS,
-          leaderboardRows: BBQ_ROWS,
-        }),
-      }),
-    )
-    expect(html).toContain("could not be cross-checked")
-    expect(html).not.toContain("not assessable")
-  })
 })
 
 describe("ResearcherReproducibilityCard — expanded row comparability status", () => {

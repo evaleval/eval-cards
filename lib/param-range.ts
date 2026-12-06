@@ -2,11 +2,17 @@
  * Shared constants for the dual-handle parameter range picker used to filter
  * leaderboards by model size. The bucket list is fine-grained enough that
  * users can land on a meaningful midpoint, but the visible tick labels are a
- * smaller subset matching the design (1B / 8B / 12B / 32B / 128B / >500B).
+ * smaller subset (1B / 8B / 32B / 128B / 500B / 1T). Values are in billions
+ * of parameters; the last stop is the open end ("1T and up").
  */
 export const PARAM_RANGE_VALUES = [
-  1, 2, 3, 4, 6, 8, 10, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 500,
+  1, 2, 3, 4, 6, 8, 10, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 500, 750, 1000,
 ] as const
+
+/** A stop in billions, written the way people say it: 8B, 500B, 1T. */
+export function formatParamStop(billions: number): string {
+  return billions >= 1000 ? `${billions / 1000}T` : `${billions}B`
+}
 
 export const PARAM_RANGE_MAX_INDEX = PARAM_RANGE_VALUES.length - 1
 
@@ -15,17 +21,29 @@ export const PARAM_RANGE_MAX_INDEX = PARAM_RANGE_VALUES.length - 1
 export const PARAM_RANGE_MARKERS = [
   { label: "< 1B", step: 0 },
   { label: "8B", step: PARAM_RANGE_VALUES.indexOf(8) },
-  { label: "12B", step: PARAM_RANGE_VALUES.indexOf(12) },
   { label: "32B", step: PARAM_RANGE_VALUES.indexOf(32) },
   { label: "128B", step: PARAM_RANGE_VALUES.indexOf(128) },
-  { label: "> 500B", step: PARAM_RANGE_MAX_INDEX },
+  { label: "500B", step: PARAM_RANGE_VALUES.indexOf(500) },
+  { label: "> 1T", step: PARAM_RANGE_MAX_INDEX },
 ] as const
 
 export function formatParamBoundLabel(step: number, bound: "min" | "max"): string {
   if (bound === "min" && step <= 0) return "< 1B"
-  if (bound === "max" && step >= PARAM_RANGE_MAX_INDEX) return "> 500B"
+  if (bound === "max" && step >= PARAM_RANGE_MAX_INDEX) return "> 1T"
   const value = PARAM_RANGE_VALUES[step]
-  return value != null ? `${value}B` : "—"
+  return value != null ? formatParamStop(value) : "—"
+}
+
+/** The chosen range in one phrase, for the picker's readout. */
+export function formatParamRangeLabel(minStep: number, maxStep: number): string {
+  const openMin = minStep <= 0
+  const openMax = maxStep >= PARAM_RANGE_MAX_INDEX
+  if (openMin && openMax) return "All sizes"
+  const lo = formatParamStop(PARAM_RANGE_VALUES[minStep])
+  const hi = formatParamStop(PARAM_RANGE_VALUES[maxStep])
+  if (openMin) return `Up to ${hi}`
+  if (openMax) return `${lo} and up`
+  return minStep === maxStep ? lo : `${lo} – ${hi}`
 }
 
 /** Converts a slider step to a numeric param-billions filter, or null if the

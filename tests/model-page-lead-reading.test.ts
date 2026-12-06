@@ -101,7 +101,7 @@ describe("overlaps table row for a benchmark only one source reports", () => {
     expect(rows[0].appearances).toHaveLength(1)
     expect(rows[0].appearances[0].metricSummaryId).toBe("agentharm-copyright%3ACopyright_avg_refusals")
     expect(rows[0].appearances[0].displayScore).toBe("25.0%")
-    expect(rows[0].mean).toBe(0.25)
+    expect(rows[0].appearances[0].score).toBe(0.25)
   })
 
   it("tells the overlaps builder which reading each eval's row leads with, and its rank", () => {

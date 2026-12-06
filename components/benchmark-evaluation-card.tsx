@@ -28,6 +28,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 
 export type BenchmarkEvaluationCardData = {
   id: string
+  model_key?: string
   route_id: string
   model_name: string
   model_id: string
@@ -57,6 +58,7 @@ export type BenchmarkEvaluationCardData = {
   params_billions?: number | null
   open_weights?: boolean | null
   benchmark_names?: string[]
+  benchmark_ids?: number[]
   score_summary?: {
     count: number
     min: number
