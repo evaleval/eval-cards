@@ -2223,9 +2223,6 @@
     "linguistic_core",
     "knowledge"
   ],
-  "ParseBench": [
-    "linguistic_core"
-  ],
   "ExtractBench": [
     "linguistic_core"
   ],
