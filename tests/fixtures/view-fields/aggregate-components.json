@@ -19,7 +19,7 @@
     "source_organization_name": "ARC Prize Foundation",
     "evaluator_relationship": "third_party",
     "model_id": "anthropic/claude-haiku-4-5-20251001-thinking",
-    "model_display_name": "Claude Haiku 4 5 20251001 Thinking",
+    "model_display_name": "Claude Haiku 4.5 20251001 Thinking",
     "model_raw": "anthropic/claude-haiku-4-5-20251001-thinking-1k",
     "inference_platform": null
    },
@@ -35,7 +35,7 @@
     "source_organization_name": "ARC Prize",
     "evaluator_relationship": "third_party",
     "model_id": "anthropic/claude-haiku-4-5-20251001-thinking",
-    "model_display_name": "Claude Haiku 4 5 20251001 Thinking",
+    "model_display_name": "Claude Haiku 4.5 20251001 Thinking",
     "model_raw": "anthropic/claude-haiku-4-5-20251001-thinking-1k",
     "inference_platform": null
    },
@@ -51,7 +51,7 @@
     "source_organization_name": "ARC Prize Foundation",
     "evaluator_relationship": "third_party",
     "model_id": "anthropic/claude-haiku-4-5-20251001-thinking",
-    "model_display_name": "Claude Haiku 4 5 20251001 Thinking",
+    "model_display_name": "Claude Haiku 4.5 20251001 Thinking",
     "model_raw": "anthropic/claude-haiku-4-5-20251001-thinking-1k",
     "inference_platform": null
    }
@@ -77,7 +77,7 @@
     "source_organization_name": "ARC Prize Foundation",
     "evaluator_relationship": "third_party",
     "model_id": "anthropic/claude-haiku-4-5-20251001-thinking",
-    "model_display_name": "Claude Haiku 4 5 20251001 Thinking",
+    "model_display_name": "Claude Haiku 4.5 20251001 Thinking",
     "model_raw": "anthropic/claude-haiku-4-5-20251001-thinking-16k",
     "inference_platform": null
    },
@@ -93,7 +93,7 @@
     "source_organization_name": "ARC Prize",
     "evaluator_relationship": "third_party",
     "model_id": "anthropic/claude-haiku-4-5-20251001-thinking",
-    "model_display_name": "Claude Haiku 4 5 20251001 Thinking",
+    "model_display_name": "Claude Haiku 4.5 20251001 Thinking",
     "model_raw": "anthropic/claude-haiku-4-5-20251001-thinking-16k",
     "inference_platform": null
    },
@@ -109,7 +109,7 @@
     "source_organization_name": "ARC Prize Foundation",
     "evaluator_relationship": "third_party",
     "model_id": "anthropic/claude-haiku-4-5-20251001-thinking",
-    "model_display_name": "Claude Haiku 4 5 20251001 Thinking",
+    "model_display_name": "Claude Haiku 4.5 20251001 Thinking",
     "model_raw": "anthropic/claude-haiku-4-5-20251001-thinking-16k",
     "inference_platform": null
    }
@@ -318,8 +318,8 @@
     "source_type": "documentation",
     "source_organization_name": "ARC Prize Foundation",
     "evaluator_relationship": "third_party",
-    "model_id": "anthropic/claude-sonnet-4-20250514",
-    "model_display_name": "Claude Sonnet 4 (2025-05-14)",
+    "model_id": "anthropic/claude-sonnet-4-20250514-thinking",
+    "model_display_name": "Claude Sonnet 4 20250514 Thinking",
     "model_raw": "anthropic/claude-sonnet-4-20250514-thinking-16k-bedrock",
     "inference_platform": "amazon-bedrock"
    },
@@ -334,8 +334,8 @@
     "source_type": "documentation",
     "source_organization_name": "ARC Prize",
     "evaluator_relationship": "third_party",
-    "model_id": "anthropic/claude-sonnet-4-20250514",
-    "model_display_name": "Claude Sonnet 4 (2025-05-14)",
+    "model_id": "anthropic/claude-sonnet-4-20250514-thinking",
+    "model_display_name": "Claude Sonnet 4 20250514 Thinking",
     "model_raw": "anthropic/claude-sonnet-4-20250514-thinking-16k-bedrock",
     "inference_platform": "amazon-bedrock"
    }
@@ -360,8 +360,8 @@
     "source_type": "documentation",
     "source_organization_name": "ARC Prize",
     "evaluator_relationship": "third_party",
-    "model_id": "anthropic/claude-sonnet-4-20250514",
-    "model_display_name": "Claude Sonnet 4 (2025-05-14)",
+    "model_id": "anthropic/claude-sonnet-4-20250514-thinking",
+    "model_display_name": "Claude Sonnet 4 20250514 Thinking",
     "model_raw": "anthropic/claude-sonnet-4-20250514-thinking-8k-bedrock",
     "inference_platform": "amazon-bedrock"
    },
@@ -376,8 +376,8 @@
     "source_type": "documentation",
     "source_organization_name": "ARC Prize Foundation",
     "evaluator_relationship": "third_party",
-    "model_id": "anthropic/claude-sonnet-4-20250514",
-    "model_display_name": "Claude Sonnet 4 (2025-05-14)",
+    "model_id": "anthropic/claude-sonnet-4-20250514-thinking",
+    "model_display_name": "Claude Sonnet 4 20250514 Thinking",
     "model_raw": "anthropic/claude-sonnet-4-20250514-thinking-8k-bedrock",
     "inference_platform": "amazon-bedrock"
    }

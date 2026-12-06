@@ -18,23 +18,22 @@
   "Allen%20Institute%20for%20AI",
   "JayHyeon",
   "deepcogito",
+  "Inception42",
   "Xiaomi",
   "Technology%20Innovation%20Institute",
   "QCRI",
   "DreadPoor",
-  "Google%20DeepMind",
   "MiniMax",
   "prithivMLmods",
+  "Thinking%20Machines%20Lab",
   "cognitivecomputations",
-  "Amazon",
   "Tencent",
-  "princeton-nlp",
-  "thinkingmachines",
+  "Princeton%20NLP",
   "allknowingroger",
+  "Amazon",
   "bunnycore",
-  "inception42",
-  "inceptionai",
-  "swiss-ai-initiative",
+  "HUMAIN",
+  "Swiss%20AI%20Initiative",
   "zelk12",
   "01.AI",
   "Hugging%20Face",
@@ -46,99 +45,95 @@
   "Triangle104",
   "LeroyDyer",
   "sometimesanotion",
-  "arcee-ai",
-  "Liquid%20AI",
+  "Arcee%20AI",
+  "openai-community",
   "T145",
   "nbeerbower",
+  "Liquid%20AI",
   "netcat420",
   "AI21%20Labs",
   "EpistemeAI",
-  "openai-community",
   "Nexesenex",
   "MaziyarPanahi",
-  "ALLaM-AI",
   "Applied-Innovation-Center",
+  "Essential%20AI",
   "RikiyaT",
-  "alibaba-pai",
   "asas-ai",
-  "essentialai",
-  "facebook",
-  "humain-ai",
   "StepFun",
+  "Ant%20Group",
   "marcuscedricridia",
-  "inclusionAI",
-  "OpenBMB",
-  "decision",
   "Nous%20Research",
+  "Institute%20of%20Foundation%20Models",
+  "OpenBMB",
+  "Shanghai%20AI%20Laboratory",
+  "Google%20DeepMind",
   "ehristoforu",
   "AIDC-AI",
+  "decision",
   "hotmailuser",
   "CultriX",
   "Daemontatox",
   "ontocord",
-  "togethercomputer",
   "johnsutor",
+  "Together%20AI",
   "DoppelReflEx",
   "pankajmathur",
-  "poolside",
+  "Poolside",
   "FreedomIntelligence",
+  "Inception%20Labs",
   "FlofloB",
-  "Shanghai%20AI%20Laboratory",
   "bamec66557",
   "Upstage",
   "DavidAU",
   "godlikehhd",
   "Databricks",
   "grimjim",
-  "Inception%20Labs",
   "ant",
   "OpenBuddy",
   "sumink",
   "BigScience",
   "YOYO-AI",
-  "utter-project",
+  "UTTER%20Project",
   "BAAI",
   "SicariusSicariiStuff",
   "Youlln",
   "Baidu",
-  "lmsys",
   "Lunzima",
   "VAGOsolutions",
   "jeffmeloy",
   "jpacifico",
   "theprint",
+  "LMSYS",
   "Aleph%20Alpha",
   "braindao",
   "lemon07r",
   "mlabonne",
   "qingy2024",
   "ecmwf",
-  "ifm",
   "abacusai",
-  "thinking-machines",
-  "fireworks",
-  "ai21-labs",
+  "Fireworks%20AI",
   "EpistemeAI2",
   "djuna",
   "oruk",
   "tensopolis",
   "reflection",
+  "Writer",
   "rombodawg",
   "tinycompany",
   "LG%20AI%20Research",
-  "Writer",
+  "ai21-labs",
   "Stability%20AI",
   "vicgalle",
-  "unknown",
   "DeepAuto-AI",
   "SkyOrbis",
   "Xiaojian9992024",
   "anthracite-org",
   "meditsolutions",
   "suayptalha",
+  "unknown",
   "sensenova",
+  "Kuaishou",
   "huawei",
-  "Kwai-Keye",
   "lg",
   "Novaciano",
   "Saxo",
@@ -151,9 +146,7 @@
   "mergekit-community",
   "neopolita",
   "ymcki",
-  "OpenGVLab",
   "Sarvam%20AI",
-  "LLM360",
   "Goekdeniz-Guelmez",
   "Lawnakk",
   "LilRg",
@@ -162,13 +155,11 @@
   "dnhkng",
   "formulae",
   "GSAI-ML",
-  "mbzuai",
   "BEE-spoke-data",
   "DeepMount00",
-  "meituan",
+  "Meituan",
   "BlackBeenie",
   "Dans-DiscountModels",
-  "IFM",
   "PJMixers-Dev",
   "Pretergeek",
   "Replete-AI",
@@ -180,10 +171,10 @@
   "nlpguy",
   "sthenno",
   "win10",
+  "Nanbeige",
   "WeiboAI",
-  "fishaudio",
+  "fish-audio",
   "marin-community",
-  "nanbeige",
   "Skywork",
   "Etherll",
   "Jimmy19991222",
@@ -205,8 +196,8 @@
   "xukp20",
   "yfzp",
   "TIGER-Lab",
+  "Motif-Technologies",
   "Perplexity%20AI",
-  "motif-technologies",
   "Contextual%20AI",
   "Danielbrdz",
   "OpenMOSS-Team",
@@ -239,7 +230,8 @@
   "TinyLlama",
   "failspy",
   "robbyant",
-  "institute-of-foundation-models",
+  "teknium",
+  "MBZUAI",
   "meituan-longcat",
   "spacexai",
   "Azure99",
@@ -249,24 +241,22 @@
   "Enno-Ai",
   "OEvortex",
   "SaisExperiments",
-  "TencentARC",
   "brgx53",
   "flammenai",
   "recoilme",
   "sequelbox",
   "sethuiyer",
   "sonthenguyen",
-  "teknium",
   "v000000",
   "china-mobile",
-  "damo-nlp-sg",
   "Dream-org",
   "Ray2333",
+  "ServiceNow",
   "Zyphra",
-  "servicenow",
   "shunpeng",
   "Prime%20Intellect",
   "lightblue",
+  "WizardLM%20Team",
   "bigcode",
   "efficient-speech",
   "h2oai",
@@ -286,7 +276,6 @@
   "gmonsoon",
   "llnYou",
   "matouLeLoup",
-  "meta-models",
   "mrdayl",
   "nhyha",
   "paloalma",
@@ -294,14 +283,14 @@
   "xinchen9",
   "MCG-NJU",
   "korea-telecom",
-  "mplug",
+  "mPLUG",
   "Edge0",
   "Hcompany",
+  "Stanford%20University",
   "dots-studio",
   "Intel",
   "Snowflake",
   "RLHFlow",
-  "Stanford%20University",
   "3rd-Degree-Burn",
   "AALF",
   "Aashraf995",
@@ -372,6 +361,7 @@
   "hustvl",
   "lmms-lab-encoder",
   "longcat",
+  "trillionlabs",
   "AGI-0",
   "Alepach",
   "Aryanne",
@@ -394,7 +384,6 @@
   "Spestly",
   "Stark2008",
   "TheDrunkenSnail",
-  "WizardLMTeam",
   "Yuma42",
   "aixonlab",
   "baebee",
@@ -424,12 +413,12 @@
   "sci-m-wang",
   "shenxq",
   "tanliboy",
-  "trillionlabs",
   "vhab10",
   "wanlige",
   "xlangai",
   "yam-peleg",
   "yuvraj17",
+  "AI-Sweden-Models",
   "GroundingPI",
   "Unbabel",
   "codefuse-ai",
@@ -439,7 +428,6 @@
   "GritLM",
   "PKU-Alignment",
   "abr-ai",
-  "arcee",
   "kwaikat",
   "langston",
   "qvac",
@@ -467,7 +455,6 @@
   "multiverse-computing",
   "nicolinho",
   "shanghai-ai-lab",
-  "wizardlm",
   "yandex",
   "yiqingx",
   "zgcagi",
@@ -477,7 +464,6 @@
   "bottlecapai",
   "firework8",
   "futo-org",
-  "inceptionlabs",
   "nex-agi",
   "taobao-mnn",
   "tohoku-nlp",
@@ -487,13 +473,13 @@
   "1024m",
   "AELLM",
   "AI-MO",
-  "AI-Sweden-Models",
   "AI4free",
   "Ahdoot",
   "Amu",
   "ArliAI",
   "BSC-LT",
   "BenevolenceMessiah",
+  "C10X",
   "Canyu",
   "CarrotAI",
   "Changgil",
@@ -557,7 +543,6 @@
   "ashercn97",
   "baconnier",
   "belztjti",
-  "c10x",
   "carsenk",
   "cat-searcher",
   "chujiezheng",
@@ -642,7 +627,6 @@
   "rednote-hilab",
   "timdettmers",
   "tue-mps",
-  "CohereLabs",
   "Datadog",
   "FINAL-Bench",
   "IDEA-CCNL",
@@ -689,7 +673,6 @@
   "armenjeddi",
   "bartduis",
   "community",
-  "deep-cogito",
   "ernie-research",
   "ginwind",
   "guidelabs",
@@ -700,7 +683,6 @@
   "nomic-ai",
   "rocketduan",
   "sk-telecom",
-  "together",
   "yuanty",
   "BUT-FIT",
   "BridgeWAM",
@@ -734,9 +716,7 @@
   "salesforce-sovereign-intelligence",
   "software-mansion",
   "soundai",
-  "tatsu-lab",
   "termanteus",
-  "trillion-labs",
   "152334H",
   "1TuanPham",
   "4season",
@@ -865,6 +845,7 @@
   "amd",
   "anakin87",
   "answerdotai",
+  "arcee",
   "argilla-warehouse",
   "arisin",
   "arshiaafshani",
@@ -1064,7 +1045,6 @@
   "Flyfish101",
   "HIT-TMG",
   "Haon-Chen",
-  "HuggingFaceM4",
   "Jiakui",
   "JiongzeYu",
   "ModernVBERT",
@@ -1086,7 +1066,6 @@
   "declare-lab",
   "dtc111",
   "egorchistov",
-  "inception-ai",
   "jialei02",
   "khazic",
   "luma-ai",
@@ -1109,10 +1088,10 @@
   "thuml",
   "trackcraft3r",
   "wxingxu",
-  "xai-org",
   "zhouyik",
   "zlab-princeton",
   "16lemoing",
+  "Alpha-VLLM",
   "ArchSpace-Collection",
   "CIR-AMS",
   "EliYuan00",
@@ -1150,9 +1129,7 @@
   "a-yakovenko",
   "adept",
   "ai-sage",
-  "alpha-vllm",
   "amphion",
-  "ant-group",
   "autotrust",
   "cckevinn",
   "chendelong",
@@ -1253,6 +1230,7 @@
   "health360",
   "hotchpotch",
   "ik28",
+  "inceptionlabs",
   "inflection",
   "initiacms",
   "izhx",
@@ -1282,7 +1260,6 @@
   "starhiking",
   "syscv-community",
   "thenlper",
-  "thinking-machines-lab",
   "timberrific",
   "twehrbein",
   "uygarkurt",
@@ -1310,6 +1287,7 @@
   "DeepPavlov",
   "Delcher",
   "Dragos-Datcu",
+  "Efficient-Large-Model",
   "FantasticGNU",
   "Florence123",
   "FoundationVision",
@@ -1344,7 +1322,6 @@
   "Saathimed",
   "SammyLim",
   "SebasJanampa",
-  "Seed-OSS-36B-Base%28w",
   "SherryX",
   "ShoufaChen",
   "SparkAudio",
@@ -1370,9 +1347,7 @@
   "Yolu",
   "YuankaiLuo",
   "acnagle",
-  "aliaba",
   "alibayram",
-  "allenai_uw",
   "aristotle",
   "austin-k-wang",
   "biohub",
@@ -1383,7 +1358,6 @@
   "deepgram",
   "diffbot",
   "dpaul06",
-  "efficient-large-model",
   "eloialonso",
   "eth-algopt",
   "extreme1228",
@@ -1420,7 +1394,6 @@
   "mixedbread-ai",
   "mldi-lab",
   "multiple",
-  "muse",
   "nkh",
   "nlpai-lab",
   "nyu-visionx",
@@ -1429,7 +1402,6 @@
   "pika",
   "pine-ai",
   "pixverse",
-  "princeton",
   "qitaoz",
   "rmaser",
   "siyrus",
@@ -1437,7 +1409,6 @@
   "smSquirrel",
   "srihar2k3",
   "third-intelligence",
-  "together_ai",
   "tomaarsen",
   "transfo-xl",
   "typhoon-ai",
@@ -1485,13 +1456,12 @@
   "Fanbin",
   "GD-ML",
   "Gameselo",
-  "Gemini-3-Flash%2812",
-  "Gemini-3-Pro%2811",
   "Gen-Verse",
   "HFXM",
   "Haoz0206",
   "HazelNam",
   "Hongyang-Du",
+  "Huawei%20Noah%20%26%20USTC",
   "IliaLarchenko",
   "InSight-doc",
   "ItsMaxNorm",
@@ -1508,7 +1478,6 @@
   "Kausp11",
   "Kingsoft-LLM",
   "KonstantinosKK",
-  "Kuaishou",
   "LIQIIIII",
   "LeWAM",
   "Lefei",
@@ -1540,6 +1509,7 @@
   "PharMolix",
   "PhoneBuddyAI",
   "Pixel-Linguist",
+  "RadixArk",
   "RealseeTechnology",
   "Schrieffer",
   "Scicom-intl",
@@ -1587,7 +1557,6 @@
   "amanim71",
   "ampixa",
   "annamodels",
-  "antgroup",
   "anthracite",
   "applied-compute",
   "ark",
@@ -1648,7 +1617,6 @@
   "hflonglong",
   "hhyhrhy",
   "hltcoe",
-  "huawei-noah-ustc",
   "iLearn-Lab",
   "iamjasonfeng",
   "infinity1096",
@@ -1715,7 +1683,6 @@
   "qcw2333",
   "quentinll",
   "radicalnumerics",
-  "radixark",
   "rasgaard",
   "recraft",
   "resia",
@@ -1767,10 +1734,13 @@
    "route_id": "Alibaba",
    "aliases": [
     "Alibaba Cloud",
-    "Alibaba-AIDC",
     "Alibaba-DAMO-Academy",
     "Alibaba-NLP",
+    "DAMO-NLP-SG",
     "Qwen",
+    "alibaba",
+    "alibaba-pai",
+    "damo-nlp-sg",
     "qwen"
    ]
   },
@@ -1785,16 +1755,18 @@
    "developer": "OpenAI",
    "route_id": "OpenAI",
    "aliases": [
-    "groq"
+    "openai"
    ]
   },
   {
    "developer": "Meta",
    "route_id": "Meta",
    "aliases": [
+    "facebook",
     "meta",
     "meta-ai",
-    "meta-llama"
+    "meta-llama",
+    "meta-models"
    ]
   },
   {
@@ -1827,7 +1799,8 @@
    "route_id": "xAI",
    "aliases": [
     "x-ai",
-    "xai"
+    "xai",
+    "xai-org"
    ]
   },
   {
@@ -1835,7 +1808,6 @@
    "route_id": "Microsoft",
    "aliases": [
     "Microsoft Research",
-    "azure",
     "microsoft",
     "microsoft-ai"
    ]
@@ -1862,7 +1834,6 @@
    "developer": "NVIDIA",
    "route_id": "NVIDIA",
    "aliases": [
-    "baseten",
     "nvidia"
    ]
   },
@@ -1880,6 +1851,7 @@
    "route_id": "Cohere",
    "aliases": [
     "CohereForAI",
+    "CohereLabs",
     "cohere",
     "cohereforai"
    ]
@@ -1902,16 +1874,18 @@
    "aliases": [
     "Ai2",
     "AllenAI",
+    "AllenAI/UW",
     "ai2",
     "allen-institute-for-ai",
     "allenai"
    ]
   },
   {
-   "developer": "deepcogito",
-   "route_id": "deepcogito",
+   "developer": "Inception42",
+   "route_id": "Inception42",
    "aliases": [
-    "Deep Cogito"
+    "inception42",
+    "inceptionai"
    ]
   },
   {
@@ -1932,14 +1906,6 @@
    ]
   },
   {
-   "developer": "Google DeepMind",
-   "route_id": "Google%20DeepMind",
-   "aliases": [
-    "deepmind",
-    "google-deepmind"
-   ]
-  },
-  {
    "developer": "MiniMax",
    "route_id": "MiniMax",
    "aliases": [
@@ -1950,10 +1916,27 @@
    ]
   },
   {
-   "developer": "cognitivecomputations",
-   "route_id": "cognitivecomputations",
+   "developer": "Thinking Machines Lab",
+   "route_id": "Thinking%20Machines%20Lab",
    "aliases": [
-    "dphn"
+    "thinking-machines",
+    "thinking-machines-lab",
+    "thinkingmachines"
+   ]
+  },
+  {
+   "developer": "Tencent",
+   "route_id": "Tencent",
+   "aliases": [
+    "TencentARC",
+    "tencent"
+   ]
+  },
+  {
+   "developer": "Princeton NLP",
+   "route_id": "Princeton%20NLP",
+   "aliases": [
+    "princeton-nlp"
    ]
   },
   {
@@ -1961,22 +1944,23 @@
    "route_id": "Amazon",
    "aliases": [
     "amazon",
-    "aws",
-    "aws-prototyping"
+    "aws"
    ]
   },
   {
-   "developer": "Tencent",
-   "route_id": "Tencent",
+   "developer": "HUMAIN",
+   "route_id": "HUMAIN",
    "aliases": [
-    "tencent"
+    "ALLaM-AI",
+    "humain-ai"
    ]
   },
   {
-   "developer": "swiss-ai-initiative",
-   "route_id": "swiss-ai-initiative",
+   "developer": "Swiss AI Initiative",
+   "route_id": "Swiss%20AI%20Initiative",
    "aliases": [
-    "swiss-ai"
+    "swiss-ai",
+    "swiss-ai-initiative"
    ]
   },
   {
@@ -1994,6 +1978,7 @@
    "aliases": [
     "HuggingFace",
     "HuggingFaceH4",
+    "HuggingFaceM4",
     "HuggingFaceTB",
     "huggingface"
    ]
@@ -2016,10 +2001,10 @@
    ]
   },
   {
-   "developer": "arcee-ai",
-   "route_id": "arcee-ai",
+   "developer": "Arcee AI",
+   "route_id": "Arcee%20AI",
    "aliases": [
-    "Arcee AI"
+    "arcee-ai"
    ]
   },
   {
@@ -2036,12 +2021,13 @@
    "developer": "AI21 Labs",
    "route_id": "AI21%20Labs",
    "aliases": [
+    "ai21",
     "ai21labs"
    ]
   },
   {
-   "developer": "essentialai",
-   "route_id": "essentialai",
+   "developer": "Essential AI",
+   "route_id": "Essential%20AI",
    "aliases": [
     "EssentialAI"
    ]
@@ -2054,17 +2040,13 @@
    ]
   },
   {
-   "developer": "inclusionAI",
-   "route_id": "inclusionAI",
+   "developer": "Ant Group",
+   "route_id": "Ant%20Group",
    "aliases": [
+    "ant-group",
+    "antgroup",
+    "inclusionAI",
     "inclusionai"
-   ]
-  },
-  {
-   "developer": "OpenBMB",
-   "route_id": "OpenBMB",
-   "aliases": [
-    "openbmb"
    ]
   },
   {
@@ -2077,11 +2059,60 @@
    ]
   },
   {
+   "developer": "Institute of Foundation Models",
+   "route_id": "Institute%20of%20Foundation%20Models",
+   "aliases": [
+    "IFM",
+    "ifm",
+    "institute-of-foundation-models"
+   ]
+  },
+  {
+   "developer": "OpenBMB",
+   "route_id": "OpenBMB",
+   "aliases": [
+    "openbmb"
+   ]
+  },
+  {
    "developer": "Shanghai AI Laboratory",
    "route_id": "Shanghai%20AI%20Laboratory",
    "aliases": [
     "InternLM",
+    "OpenGVLab",
     "internlm"
+   ]
+  },
+  {
+   "developer": "Google DeepMind",
+   "route_id": "Google%20DeepMind",
+   "aliases": [
+    "deepmind",
+    "google-deepmind"
+   ]
+  },
+  {
+   "developer": "Together AI",
+   "route_id": "Together%20AI",
+   "aliases": [
+    "together",
+    "together_ai",
+    "togethercomputer"
+   ]
+  },
+  {
+   "developer": "Poolside",
+   "route_id": "Poolside",
+   "aliases": [
+    "poolside"
+   ]
+  },
+  {
+   "developer": "Inception Labs",
+   "route_id": "Inception%20Labs",
+   "aliases": [
+    "inception",
+    "inception-ai"
    ]
   },
   {
@@ -2089,24 +2120,14 @@
    "route_id": "Upstage",
    "aliases": [
     "Upstage AI",
-    "upstage",
-    "upstage_ai"
+    "upstage"
    ]
   },
   {
    "developer": "Databricks",
    "route_id": "Databricks",
    "aliases": [
-    "Databricks-Mosaic-Research",
-    "MosaicML",
     "databricks"
-   ]
-  },
-  {
-   "developer": "Inception Labs",
-   "route_id": "Inception%20Labs",
-   "aliases": [
-    "inception"
    ]
   },
   {
@@ -2114,6 +2135,13 @@
    "route_id": "BigScience",
    "aliases": [
     "bigscience"
+   ]
+  },
+  {
+   "developer": "UTTER Project",
+   "route_id": "UTTER%20Project",
+   "aliases": [
+    "utter-project"
    ]
   },
   {
@@ -2131,11 +2159,10 @@
    ]
   },
   {
-   "developer": "lmsys",
-   "route_id": "lmsys",
+   "developer": "LMSYS",
+   "route_id": "LMSYS",
    "aliases": [
-    "LMSYS",
-    "large-model-systems-organization"
+    "lmsys"
    ]
   },
   {
@@ -2151,15 +2178,15 @@
    "developer": "abacusai",
    "route_id": "abacusai",
    "aliases": [
-    "AbacusAI",
-    "abacus-ai"
+    "AbacusAI"
    ]
   },
   {
-   "developer": "fireworks",
-   "route_id": "fireworks",
+   "developer": "Fireworks AI",
+   "route_id": "Fireworks%20AI",
    "aliases": [
-    "Fireworks"
+    "Fireworks",
+    "fireworks"
    ]
   },
   {
@@ -2167,6 +2194,13 @@
    "route_id": "reflection",
    "aliases": [
     "Reflection"
+   ]
+  },
+  {
+   "developer": "Writer",
+   "route_id": "Writer",
+   "aliases": [
+    "writer"
    ]
   },
   {
@@ -2178,13 +2212,6 @@
    ]
   },
   {
-   "developer": "Writer",
-   "route_id": "Writer",
-   "aliases": [
-    "writer"
-   ]
-  },
-  {
    "developer": "Stability AI",
    "route_id": "Stability%20AI",
    "aliases": [
@@ -2193,17 +2220,11 @@
    ]
   },
   {
-   "developer": "DeepAuto-AI",
-   "route_id": "DeepAuto-AI",
+   "developer": "Kuaishou",
+   "route_id": "Kuaishou",
    "aliases": [
-    "DeepAutoAI"
-   ]
-  },
-  {
-   "developer": "huawei",
-   "route_id": "huawei",
-   "aliases": [
-    "Huawei"
+    "Kwai-Keye",
+    "kuaishou"
    ]
   },
   {
@@ -2215,17 +2236,17 @@
    ]
   },
   {
-   "developer": "mbzuai",
-   "route_id": "mbzuai",
+   "developer": "Meituan",
+   "route_id": "Meituan",
    "aliases": [
-    "MBZUAI"
+    "meituan"
    ]
   },
   {
-   "developer": "nanbeige",
-   "route_id": "nanbeige",
+   "developer": "Nanbeige",
+   "route_id": "Nanbeige",
    "aliases": [
-    "Nanbeige"
+    "nanbeige"
    ]
   },
   {
@@ -2236,19 +2257,19 @@
    ]
   },
   {
+   "developer": "Motif-Technologies",
+   "route_id": "Motif-Technologies",
+   "aliases": [
+    "motif-technologies"
+   ]
+  },
+  {
    "developer": "Perplexity AI",
    "route_id": "Perplexity%20AI",
    "aliases": [
     "Perplexity",
     "perplexity",
     "perplexity-ai"
-   ]
-  },
-  {
-   "developer": "motif-technologies",
-   "route_id": "motif-technologies",
-   "aliases": [
-    "Motif-Technologies"
    ]
   },
   {
@@ -2274,10 +2295,10 @@
    ]
   },
   {
-   "developer": "envision",
-   "route_id": "envision",
+   "developer": "MBZUAI",
+   "route_id": "MBZUAI",
    "aliases": [
-    "Envision Group"
+    "mbzuai"
    ]
   },
   {
@@ -2288,17 +2309,10 @@
    ]
   },
   {
-   "developer": "damo-nlp-sg",
-   "route_id": "damo-nlp-sg",
+   "developer": "ServiceNow",
+   "route_id": "ServiceNow",
    "aliases": [
-    "DAMO-NLP-SG"
-   ]
-  },
-  {
-   "developer": "servicenow",
-   "route_id": "servicenow",
-   "aliases": [
-    "ServiceNow"
+    "servicenow"
    ]
   },
   {
@@ -2307,6 +2321,15 @@
    "aliases": [
     "PrimeIntellect",
     "prime-intellect"
+   ]
+  },
+  {
+   "developer": "WizardLM Team",
+   "route_id": "WizardLM%20Team",
+   "aliases": [
+    "WizardLM",
+    "WizardLMTeam",
+    "wizardlm"
    ]
   },
   {
@@ -2326,10 +2349,11 @@
    ]
   },
   {
-   "developer": "mplug",
-   "route_id": "mplug",
+   "developer": "Stanford University",
+   "route_id": "Stanford%20University",
    "aliases": [
-    "mPLUG"
+    "Stanford",
+    "stanford"
    ]
   },
   {
@@ -2337,14 +2361,6 @@
    "route_id": "Snowflake",
    "aliases": [
     "snowflake"
-   ]
-  },
-  {
-   "developer": "Stanford University",
-   "route_id": "Stanford%20University",
-   "aliases": [
-    "Stanford",
-    "stanford"
    ]
   },
   {
@@ -2400,13 +2416,6 @@
    ]
   },
   {
-   "developer": "arcee",
-   "route_id": "arcee",
-   "aliases": [
-    "Arcee"
-   ]
-  },
-  {
    "developer": "kwaikat",
    "route_id": "kwaikat",
    "aliases": [
@@ -2414,17 +2423,10 @@
    ]
   },
   {
-   "developer": "wizardlm",
-   "route_id": "wizardlm",
+   "developer": "C10X",
+   "route_id": "C10X",
    "aliases": [
-    "WizardLM"
-   ]
-  },
-  {
-   "developer": "cognition",
-   "route_id": "cognition",
-   "aliases": [
-    "Cognition"
+    "c10x"
    ]
   },
   {
@@ -2442,31 +2444,17 @@
    ]
   },
   {
-   "developer": "soundai",
-   "route_id": "soundai",
+   "developer": "Groq",
+   "route_id": "Groq",
    "aliases": [
-    "SoundAI"
+    "groq"
    ]
   },
   {
-   "developer": "Kentucky-Open-Science",
-   "route_id": "Kentucky-Open-Science",
+   "developer": "arcee",
+   "route_id": "arcee",
    "aliases": [
-    "IBI-CAAI"
-   ]
-  },
-  {
-   "developer": "openrouter",
-   "route_id": "openrouter",
-   "aliases": [
-    "OpenRouter"
-   ]
-  },
-  {
-   "developer": "tsinghua",
-   "route_id": "tsinghua",
-   "aliases": [
-    "Tsinghua"
+    "Arcee"
    ]
   },
   {
@@ -2477,59 +2465,10 @@
    ]
   },
   {
-   "developer": "alpha-vllm",
-   "route_id": "alpha-vllm",
-   "aliases": [
-    "Alpha-VLLM"
-   ]
-  },
-  {
-   "developer": "llava",
-   "route_id": "llava",
-   "aliases": [
-    "LLaVA"
-   ]
-  },
-  {
-   "developer": "pruna",
-   "route_id": "pruna",
-   "aliases": [
-    "Pruna"
-   ]
-  },
-  {
-   "developer": "uc_berkeley",
-   "route_id": "uc_berkeley",
-   "aliases": [
-    "UC Berkeley"
-   ]
-  },
-  {
-   "developer": "thinking-machines-lab",
-   "route_id": "thinking-machines-lab",
-   "aliases": [
-    "Thinking Machines Lab"
-   ]
-  },
-  {
    "developer": "ARC Prize",
    "route_id": "ARC%20Prize",
    "aliases": [
     "arcprize"
-   ]
-  },
-  {
-   "developer": "Kfkcome",
-   "route_id": "Kfkcome",
-   "aliases": [
-    "ToolMaster authors"
-   ]
-  },
-  {
-   "developer": "aliaba",
-   "route_id": "aliaba",
-   "aliases": [
-    "Aliaba"
    ]
   },
   {
@@ -2540,27 +2479,6 @@
    ]
   },
   {
-   "developer": "allenai_uw",
-   "route_id": "allenai_uw",
-   "aliases": [
-    "AllenAI/UW"
-   ]
-  },
-  {
-   "developer": "cognitive_computations",
-   "route_id": "cognitive_computations",
-   "aliases": [
-    "Cognitive Computations"
-   ]
-  },
-  {
-   "developer": "efficient-large-model",
-   "route_id": "efficient-large-model",
-   "aliases": [
-    "Efficient-Large-Model"
-   ]
-  },
-  {
    "developer": "multiple",
    "route_id": "multiple",
    "aliases": [
@@ -2568,45 +2486,10 @@
    ]
   },
   {
-   "developer": "muse",
-   "route_id": "muse",
+   "developer": "Huawei Noah & USTC",
+   "route_id": "Huawei%20Noah%20%26%20USTC",
    "aliases": [
-    "Muse"
-   ]
-  },
-  {
-   "developer": "pixverse",
-   "route_id": "pixverse",
-   "aliases": [
-    "Pixverse"
-   ]
-  },
-  {
-   "developer": "princeton",
-   "route_id": "princeton",
-   "aliases": [
-    "Princeton"
-   ]
-  },
-  {
-   "developer": "together_ai",
-   "route_id": "together_ai",
-   "aliases": [
-    "Together AI"
-   ]
-  },
-  {
-   "developer": "uw",
-   "route_id": "uw",
-   "aliases": [
-    "UW"
-   ]
-  },
-  {
-   "developer": "Kuaishou",
-   "route_id": "Kuaishou",
-   "aliases": [
-    "kuaishou"
+    "huawei-noah-ustc"
    ]
   },
   {
@@ -2614,27 +2497,6 @@
    "route_id": "Leonardo.Ai",
    "aliases": [
     "leonardo-ai"
-   ]
-  },
-  {
-   "developer": "PRIME-RL",
-   "route_id": "PRIME-RL",
-   "aliases": [
-    "tsinghua-university"
-   ]
-  },
-  {
-   "developer": "afterquery",
-   "route_id": "afterquery",
-   "aliases": [
-    "AfterQuery"
-   ]
-  },
-  {
-   "developer": "radixark",
-   "route_id": "radixark",
-   "aliases": [
-    "RadixArk"
    ]
   }
  ]
