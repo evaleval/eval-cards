@@ -85,6 +85,7 @@ function makeRow(
     extraMetrics: overrides.extraMetrics,
     isSlice: overrides.isSlice,
     parentBenchmarkId: overrides.parentBenchmarkId,
+    benchmarkId: overrides.benchmarkId,
     parts: overrides.parts,
     sources: overrides.sources,
     orderIndex: overrides.orderIndex ?? 10,
@@ -718,6 +719,34 @@ describe("groupModelRowsIntoSuites — Qwen3.5-27B regression fixes (#60)", () =
     const groups = groupModelRowsIntoSuites(rows)
     expect(groups).toHaveLength(2)
     expect(groups.map((g) => g.sources.map((s) => s.name))).toEqual([["Papers with Code"], ["LLM Stats"]])
+  })
+
+  it("shows one item for rows the benchmark index keys apart but the registry files under one benchmark", () => {
+    const rows: ModelMetricRowInput[] = [
+      makeRow("MMLU-Pro", 0.876, {
+        rowKey: "mmlu-pro",
+        canonicalKey: "mmlu-pro",
+        benchmarkId: "mmlu-pro",
+        raw: "llm-stats",
+        sourceKey: "llm-stats",
+        sourceName: "LLM Stats",
+        primary: makeReading({ label: "Accuracy", value: 0.876, sourceName: "LLM Stats" }),
+      }),
+      makeRow("MMLU-Pro", 0.873, {
+        rowKey: "mmlu pro",
+        canonicalKey: "mmlu pro",
+        benchmarkId: "mmlu-pro",
+        raw: "wild",
+        sourceKey: "wild",
+        sourceName: "WILD",
+        primary: makeReading({ label: "Accuracy", value: 0.873, sourceName: "WILD" }),
+      }),
+    ]
+
+    const groups = groupModelRowsIntoSuites(rows)
+    expect(groups).toHaveLength(1)
+    expect(groups[0].memberRaws).toHaveLength(2)
+    expect(groups[0].sources.map((s) => s.name).sort()).toEqual(["LLM Stats", "WILD"])
   })
 })
 

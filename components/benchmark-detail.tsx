@@ -6686,6 +6686,17 @@ export function BenchmarkDetail({
           const groupOf = (r: (typeof visibleOverlapsRows)[number]) =>
             infoOf(r)?.groupKey ?? lookupWithNorm(relatedGroupById, relatedGroupNorm, r) ?? null
           const nameOf = (r: (typeof visibleOverlapsRows)[number]) => infoOf(r)?.name ?? r.canonicalDisplayName
+          // The registry benchmark of a row whose evaluations all report on one; null for a row
+          // the benchmark index fills from several (its "gpqa" entry holds a GPQA Diamond run).
+          const oneBenchmarkOf = (r: (typeof visibleOverlapsRows)[number]) => {
+            const ids = new Set(
+              r.appearances.flatMap((a) => {
+                const id = a.evalSummaryId ? evaluationById.get(a.evalSummaryId)?.benchmark_id : undefined
+                return id ? [id] : []
+              }),
+            )
+            return ids.size === 1 ? [...ids][0] : null
+          }
           // A benchmark's standing (score, field, spread) describes one
           // reading: the model's best on the lead metric (`info.metric`,
           // `info.score`). Only a row whose shown number is that reading
@@ -6925,6 +6936,7 @@ export function BenchmarkDetail({
               area: areaOf(cat),
               isSlice: Boolean(evalObj?.is_slice),
               parentBenchmarkId: evalObj?.parent_benchmark_id ?? null,
+              benchmarkId: oneBenchmarkOf(row),
               parentBenchmarkName: evalObj?.parent_benchmark_display_name ?? null,
               readsLeadMetric: readsLeadMetric(row),
               holdsStanding: holdsStanding(row),

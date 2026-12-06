@@ -53,6 +53,8 @@ export interface ModelMetricRowInput<TRaw = unknown> {
   /** Explicit slice / parent links when provided by the warehouse. */
   isSlice?: boolean
   parentBenchmarkId?: string | null
+  /** The registry benchmark every evaluation of the row reports on (none when they differ). */
+  benchmarkId?: string | null
   /** Source / composite family key (e.g. "vals-ai", "artificial-analysis"). */
   sourceKey: string
   sourceName: string
@@ -716,7 +718,8 @@ function sourceSignature(
  *
  * Suites come only from the warehouse's links: a slice row names its parent
  * (`isSlice && parentBenchmarkId`) and the parent's own row carries the parent's id. Rows of
- * one benchmark (one `canonicalKey`) share one item. No row is dropped: every row stays
+ * one benchmark (one registry `benchmarkId`, else one `canonicalKey`) share one item: the
+ * benchmark index can file one benchmark under two keys ("mmlu pro", "mmlu-pro"). No row is dropped: every row stays
  * reachable as the item's lead, a member listed in its drawer, or a subtask line.
  */
 export function groupModelRowsIntoSuites<TRaw = unknown>(
@@ -741,12 +744,32 @@ export function groupModelRowsIntoSuites<TRaw = unknown>(
         ? row.evalSummaryId
         : parentIds.has(row.canonicalKey)
           ? row.canonicalKey
-          : null
+          : row.benchmarkId && parentIds.has(row.benchmarkId)
+            ? row.benchmarkId
+            : null
+
+  // Rows outside a suite that share an index key or a registry benchmark are one benchmark.
+  const root = new Map<string, string>()
+  const find = (k: string): string => {
+    let r = k
+    while (root.has(r) && root.get(r) !== r) r = root.get(r)!
+    root.set(k, r)
+    return r
+  }
+  const join = (a: string, b: string) => {
+    const ra = find(a), rb = find(b)
+    if (ra !== rb) root.set(rb, ra)
+  }
+  for (const row of rows) {
+    if (parentOf(row)) continue
+    find(`canon::${row.canonicalKey}`)
+    if (row.benchmarkId) join(`canon::${row.canonicalKey}`, `bench::${row.benchmarkId}`)
+  }
 
   const buckets = new Map<string, { parentId: string | null; rows: ModelMetricRowInput<TRaw>[] }>()
   for (const row of rows) {
     const parentId = parentOf(row)
-    const bucketKey = parentId ? `parent::${parentId}` : `canon::${row.canonicalKey}`
+    const bucketKey = parentId ? `parent::${parentId}` : find(`canon::${row.canonicalKey}`)
     const existing = buckets.get(bucketKey)
     if (existing) existing.rows.push(row)
     else buckets.set(bucketKey, { parentId, rows: [row] })
