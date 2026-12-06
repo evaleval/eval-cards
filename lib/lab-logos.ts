@@ -327,6 +327,7 @@ export const LOGO_FILES: Readonly<Record<string, string>> = {
   llm360: "org-llm360.svg",
   ifm: "org-llm360.svg",
   "institute-of-foundation-models": "org-llm360.svg",
+  "institute of foundation models": "org-llm360.svg",
 
   humain: "org-humain.svg",
   "humain-ai": "org-humain.svg",
