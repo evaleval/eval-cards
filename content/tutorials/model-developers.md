@@ -2,7 +2,7 @@
 
 *How your model appears in the corpus, how to read what's documented vs. missing, and how to make your evaluation reporting stronger.*
 
-> **Prerequisite:** the [Quickstart](quickstart.md) (~6 min) covers the four signals, the five-level hierarchy, and the snapshot model.
+> **Prerequisite:** the [Quickstart](quickstart.md) (~6 min) covers the five signals.
 
 ---
 
@@ -12,8 +12,8 @@ Whatever you publish about your model's evaluations, Evaluation Cards re-present
 
 A high benchmark number with weak signals reads as a weak claim. Most of those gaps are cheap to close, and this guide is a checklist for doing so.
 
-> 🖼️ **Screenshot — `01-home-overview.png`**
-> *What to capture:* The homepage with the corpus snapshot and the four signals.
+> 🖼️ **Screenshot — `home-signals.png`**
+> *What to capture:* The homepage with the five signals.
 
 ---
 
@@ -21,46 +21,37 @@ A high benchmark number with weak signals reads as a weak claim. Most of those g
 
 - **Models view** (`/models`): search for your model, filter by parameter range, and open its page.
 
-  > 🖼️ **Screenshot — `09-models-index.png`**
+  > 🖼️ **Screenshot — `models-index.png`**
   > *What to capture:* The Models index list.
 
 - **Developers view**: toggle **Models → Developers** on the same page to see your organization's footprint across all its models.
 
-  > 🖼️ **Screenshot — `22-developers-view.png`**
-  > *What to capture:* The `/models` page with the **Developers** toggle active.
+  > 🖼️ **Screenshot — `models-developers.png`**
+  > *What to capture:* The `/models` page with the **Developers** tab active.
 
 ---
 
 ## Step 2: Read your page honestly
 
-Open your model's page in **Summary View**, then switch to **Researcher View** to see the per-result detail others will scrutinize.
+Open your model's page, then expand the rows under **Reported metrics** to see the per-result detail others will scrutinize.
 
-> 🖼️ **Screenshot — `13-card-summary-full.png`**
-> *What to capture:* A full model page in Summary View.
+> 🖼️ **Screenshot — `model-header.png`**
+> *What to capture:* The top of a model page.
 
-> 🖼️ **Screenshot — `19-card-researcher-full.png`**
-> *What to capture:* The same page after clicking **Researcher View**.
+> 🖼️ **Screenshot — `model-reported-metrics.png`**
+> *What to capture:* The same page with a **Reported metrics** row expanded.
 
 Three things to look at first:
 
-1. **The `DOCUMENTED` badge** (e.g. "36%, 14 / 39 reported"). This is the headline read on your reporting hygiene: how much of your reported record is fully specified. Treat a low number as a backlog, not a verdict.
+1. **The `Documented` bar.** This is the headline read on your reporting hygiene: how much of your reported record is fully specified. Treat a low number as a backlog, not a verdict.
 
-   > 🖼️ **Screenshot — `14-card-summary-top.png`**
-   > *What to capture:* The page header with the DOCUMENTED badge.
+2. **The header.** Confirm the basics are right: model name, developer, release date, modalities, model ID. Errors here propagate everywhere.
 
-2. **§1 Identification.** Confirm the basics are right: model name, developer, release date, modalities, system ID. Errors here propagate everywhere.
-
-   > 🖼️ **Screenshot — `15-card-identification.png`**
-   > *What to capture:* The §1 Identification block.
-
-3. **§2 Benchmark coverage.** What categories are present, and where the **split spread** is. Gaps here are visible to everyone reading your page.
-
-   > 🖼️ **Screenshot — `16-card-coverage.png`**
-   > *What to capture:* The §2 Benchmark coverage section.
+3. **Capability profile and Reported metrics.** What categories are present. Gaps here are visible to everyone reading your page.
 
 ---
 
-## Step 3: Work the four signals as a reporting checklist
+## Step 3: Work the five signals as a reporting checklist
 
 Each signal maps to concrete, mostly low-cost actions.
 
@@ -72,33 +63,32 @@ Each result is checked against eight setup items: **decoding, reasoning budget, 
 - ✅ State the test set (split, subset or item count), and for agentic runs the number of attempts and how context was handled.
 - ✅ Link runnable code or a config, not just a number.
 
-### 📋 Completeness: *cover the categories that matter*
-Completeness is judged relative to expectations for your model class. A strong **capability** record that is silent on **safety**, **robustness**, or **fairness** reads as incomplete.
+### 📈 Saturation: *lead with benchmarks that still separate models*
+A benchmark is saturated when its top models score too close together to be told apart. A headline claim on a saturated benchmark carries little information.
 
-- ✅ Report beyond the flattering capability benchmarks.
-- ✅ If a category is intentionally out of scope, the absence will still show, so consider documenting why.
+- ✅ Check a benchmark's Saturation signal before you choose which results to lead with.
+
+### 📋 Completeness: *check the benchmark's documentation*
+Completeness describes how fully the benchmark's card is filled in. A result on a benchmark with a mostly empty card is hard to interpret.
+
+- ✅ Prefer well-documented benchmarks for headline claims.
+- ✅ If you wrote the benchmark, fill in its card.
 
 ### 👤 Provenance & Risk: *invite independent evaluation*
-Your page splits results into **first-party** (your own) vs **third-party** (independent), and maps results to **IBM Risk Atlas** risk domains. A category that is **entirely first-party** is a visible blind spot: impressive, but uncorroborated.
-
-> 🖼️ **Screenshot — `17-card-who-reports.png`**
-> *What to capture:* The §3 "Who reports what" first-party vs third-party breakdown.
+Your page splits results into **first-party** (your own) vs **third-party** (independent), and each benchmark's card lists **IBM Risk Atlas** risk considerations. A result that is **entirely first-party** is a visible blind spot: impressive, but uncorroborated.
 
 - ✅ Encourage / enable third-party evaluation, especially for safety-relevant claims.
 - ✅ Don't expect self-reported numbers alone to carry weight with careful readers.
 
 ### ⚖️ Comparability: *report so your scores can be compared*
-The site flags when two scores on the same benchmark used different splits, metric variants, or units, which invalidates direct comparison.
-
-> 🖼️ **Screenshot — `18-card-metrics.png`**
-> *What to capture:* The §4 Reported metrics section with benchmark charts.
+The site flags when sources reporting the same model on the same benchmark disagree, which often comes from different splits, metric variants, or units and invalidates direct comparison.
 
 - ✅ Use the standard splits and metric definitions for each benchmark.
 - ✅ State units explicitly; don't silently switch metric variants.
-- ✅ Use the **Evaluations** page to see how others report the same benchmark family.
+- ✅ Use the **Benchmarks** page to see how others report the same benchmark.
 
-  > 🖼️ **Screenshot — `08-evals-family-expanded.png`**
-  > *What to capture:* A benchmark family detail page (e.g. `/evals?family=artificial-analysis`).
+  > 🖼️ **Screenshot — `benchmark-leaderboard.png`**
+  > *What to capture:* A benchmark's leaderboard, with each source listed separately.
 
 ---
 
@@ -123,6 +113,6 @@ Before your next model announcement, check that each headline benchmark claim sh
 - [ ] At least one path to independent (third-party) evaluation for key claims
 - [ ] A stable, dated source document for every number
 
-Closing these is what moves your `DOCUMENTED` percentage, and turns marketing numbers into claims that hold up.
+Closing these is what moves your `Documented` percentage, and turns marketing numbers into claims that hold up.
 
 ➡️ Related: [Evaluation researchers](evaluation-researchers.md) (how researchers will scrutinize your page) · [Journalists](journalists.md) (how reporters will source your claims) · [Quickstart](quickstart.md).

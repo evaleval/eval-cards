@@ -11,10 +11,12 @@ import { cn } from "@/lib/utils"
 
 /**
  * Renders a pre-processed tutorial markdown string (see lib/tutorials.ts) with
- * the site's design tokens. Handles two source-specific concerns:
+ * the site's design tokens. Handles three source-specific concerns:
  *  - relative `*.md` / `../about` links are rewritten to in-app routes;
  *  - `placeholder:<file>` image sources render as styled "screenshot coming"
- *    callouts instead of broken images.
+ *    callouts instead of broken images;
+ *  - each `##` heading gets an id made from its text, so other pages can link
+ *    to a section (the signal tiles link to `#reproducibility` and so on).
  */
 export function TutorialMarkdown({ source }: { source: string }) {
   return (
@@ -28,6 +30,11 @@ export function TutorialMarkdown({ source }: { source: string }) {
           url.startsWith("placeholder:") ? url : defaultUrlTransform(url)
         }
         components={{
+          h2: ({ node, children }) => (
+            <h2 id={headingId(hastText(node))} className="scroll-mt-24">
+              {children}
+            </h2>
+          ),
           // An image on its own line is a paragraph in Markdown, and the
           // image renders as a <figure>, which may not sit inside a <p>.
           // Such a paragraph renders as a <div> instead.
@@ -55,11 +62,19 @@ export function TutorialMarkdown({ source }: { source: string }) {
             if (value.startsWith("placeholder:")) {
               return <ScreenshotPlaceholder file={value.slice("placeholder:".length)} note={alt} />
             }
+            const [path, size] = value.split("#")
+            const [width, height] = (size ?? "").split("x").map(Number)
             return (
               <figure className="tut-figure">
                 <span className="tut-figure-frame block">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={value} alt={alt ?? ""} loading="lazy" />
+                  <img
+                    src={path}
+                    alt={alt ?? ""}
+                    loading="lazy"
+                    width={width || undefined}
+                    height={height || undefined}
+                  />
                 </span>
                 {alt ? <figcaption>{alt}</figcaption> : null}
               </figure>
@@ -71,6 +86,21 @@ export function TutorialMarkdown({ source }: { source: string }) {
       </ReactMarkdown>
     </div>
   )
+}
+
+type HastNode = { type?: string; value?: string; children?: HastNode[] }
+
+function hastText(node: HastNode | undefined): string {
+  if (!node) return ""
+  if (node.type === "text") return node.value ?? ""
+  return (node.children ?? []).map(hastText).join("")
+}
+
+function headingId(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
 }
 
 function resolveHref(href: string): { href: string; external: boolean } {

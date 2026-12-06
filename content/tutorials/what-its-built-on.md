@@ -6,7 +6,7 @@
 
 ## Auto-BenchmarkCards
 
-A schema for benchmark-level metadata: what a benchmark measures, its splits, intended use, validity scope, and known limitations. Each benchmark family has an Auto-BenchmarkCard at the family root and a Policy Note compressed for plain-language reading.
+A schema for benchmark-level metadata: what a benchmark measures, its splits, intended use, validity scope, and known limitations. Each benchmark's Auto-BenchmarkCard is shown as the **Benchmark card** on its page.
 
 ## Every Eval Ever
 

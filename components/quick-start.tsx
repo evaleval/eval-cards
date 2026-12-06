@@ -8,7 +8,6 @@ import {
   BookOpen,
   Boxes,
   FlaskConical,
-  Layers,
   MessageSquare,
   ShieldQuestion,
 } from "lucide-react"
@@ -48,13 +47,7 @@ const SLIDES: Slide[] = [
     icon: BarChart3,
     kicker: "Signals · R · S · P · C · X",
     title: "Five signals we check",
-    body: "Every benchmark carries five color-coded signals — Reproducibility (R), Saturation (S), Provenance (P), Completeness (C), and Comparability (X) — showing whether a run can be reproduced, whether top models still separate, who reported it, how well it's documented, and whether sources agree.",
-  },
-  {
-    icon: Layers,
-    kicker: "Reader modes",
-    title: "Research & Policy views",
-    body: "Switch between Research and Policy modes in the reader banner on detail pages. Research surfaces full run configurations, protocol axes, and missing items; Policy highlights concise summaries and trustworthiness cues over the exact same data.",
+    body: "Every benchmark carries five color-coded signals: Reproducibility (R), Saturation (S), Provenance (P), Completeness (C), and Comparability (X). They show whether a run can be reproduced, whether top models still separate, who reported it, how well it's documented, and whether sources agree.",
   },
   {
     icon: Boxes,
@@ -78,8 +71,8 @@ const SLIDES: Slide[] = [
     icon: MessageSquare,
     kicker: "Beta",
     title: "Tell us what you think",
-    body: "Evaluation Cards is actively evolving. Found a bug, spotted a data issue, or want a new view? Reach the feedback form from any page via Feedback in the top bar.",
-    link: { href: "/feedback", label: "Send feedback" },
+    body: "Evaluation Cards is actively evolving. Found a bug, spotted a data issue, or want a new view? The feedback form and the public roadmap are on the About page.",
+    link: { href: "/about#feedback", label: "Send feedback" },
   },
 ]
 

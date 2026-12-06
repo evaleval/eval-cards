@@ -14,7 +14,7 @@ When companies build AI models, they run them through standardized tests called 
 
 Evaluation Cards collects these scores from across the industry and also shows you **what's missing**, so a polished number doesn't get mistaken for the full story.
 
-> 🖼️ **Screenshot — `01-home-overview.png`**
+> 🖼️ **Screenshot — `home-hero.png`**
 > *What to capture:* The homepage showing the totals (thousands of models and results).
 
 ---
@@ -32,17 +32,18 @@ These are exactly the questions Evaluation Cards helps you ask about AI models. 
 
 ---
 
-## The four things to check (the "signals")
+## The five things to check (the "signals")
 
-Every result is rated on four simple ideas. You don't need the math, just the gist.
+Every result is rated on five simple ideas. You don't need the math, just the gist.
 
-> 🖼️ **Screenshot — `03-home-signals.png`**
-> *What to capture:* The four signal cards on the homepage.
+> 🖼️ **Screenshot — `home-signals.png`**
+> *What to capture:* The five signal cards on the homepage.
 
 | Signal | In plain words |
 |---|---|
 | 🔁 **Reproducibility** | Could someone else repeat this test and get the same result? If the details are secret, the answer is "we can't tell." |
-| 📋 **Completeness** | Did they test the things that matter, not just the flattering stuff but also safety and fairness? |
+| 📈 **Saturation** | Is the test still hard enough to tell the best models apart? |
+| 📋 **Completeness** | Is the test itself described well enough to know what a score means? |
 | 👤 **Provenance** | Who ran the test: the **company that made the model**, or an **independent group**? |
 | ⚖️ **Comparability** | Can you fairly compare this model's score to another model's? (Sometimes it's apples vs. oranges.) |
 
@@ -56,23 +57,17 @@ Let's walk through one.
 
 **Step 1: Find a model.** Click **Models** in the menu and pick one you've heard of.
 
-> 🖼️ **Screenshot — `09-models-index.png`**
+> 🖼️ **Screenshot — `models-index.png`**
 > *What to capture:* The Models list page.
 
 **Step 2: Open its page.** Each model has its own page.
 
-> 🖼️ **Screenshot — `13-card-summary-full.png`**
-> *What to capture:* A full model page in **Summary View**.
+> 🖼️ **Screenshot — `model-header.png`**
+> *What to capture:* The top of a model page.
 
 **Step 3: Look for the "Documented" number.** Near the top you'll see something like **"36% documented."** Higher means more of the test details were shared. A low number isn't a scandal; it's just telling you *"take these scores with a grain of salt; a lot wasn't disclosed."*
 
-> 🖼️ **Screenshot — `14-card-summary-top.png`**
-> *What to capture:* The top of a model page with the DOCUMENTED percentage.
-
-**Step 4: See who did the testing.** Scroll to **"Who reports what."** A simple chart splits results into the **company's own** results vs **independent** ones.
-
-> 🖼️ **Screenshot — `17-card-who-reports.png`**
-> *What to capture:* The "Who reports what" chart (company vs. independent).
+**Step 4: See who did the testing.** Next to it, **"Who reported its results"** is a simple bar that splits results into the **company's own** results vs **independent** ones.
 
 That's it. You can stop there and already read these results more wisely than most headlines do.
 
@@ -80,13 +75,13 @@ That's it. You can stop there and already read these results more wisely than mo
 
 ## Looking up a test (benchmark)
 
-The **Evaluations** tab lists the tests (benchmarks) that models are scored on. Open one and the **At a glance** box explains, in plain terms, what the test checks, its main catch, and who it's for, so a name like "MMLU" stops being a mystery.
+The **Benchmarks** tab lists the tests (benchmarks) that models are scored on. Open one and the **Benchmark card** explains what the test checks, its limitations, and any known issues, so a name like "MMLU" stops being a mystery.
 
-> 🖼️ **Screenshot — `05-evals-index.png`**
-> *What to capture:* The Evaluations list of benchmark families.
+> 🖼️ **Screenshot — `benchmarks-index.png`**
+> *What to capture:* The Benchmarks list.
 
-> 🖼️ **Screenshot — `27-eval-detail-card.png`**
-> *What to capture:* A benchmark's "At a glance" box: what it measures and its main caveat.
+> 🖼️ **Screenshot — `benchmark-card.png`**
+> *What to capture:* A benchmark's card: what it measures and its main caveat.
 
 ---
 

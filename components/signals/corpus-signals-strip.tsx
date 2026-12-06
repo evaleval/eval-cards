@@ -233,7 +233,7 @@ function SignalTile({
 
   return (
     <Link
-      href={`/about#signal-${id}`}
+      href={`/help/how-signals-are-computed#${id === "completeness" ? "reporting-completeness" : id}`}
       className={`sig-tile sig-tile-${id} group`}
       title={`Read how ${name.toLowerCase()} is measured`}
     >

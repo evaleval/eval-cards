@@ -2,7 +2,7 @@
 
 *How to use Evaluation Cards as a working tool for studying, auditing, and comparing model evaluations.*
 
-> **Prerequisite:** skim the [Quickstart](quickstart.md) first for the four signals and the five-level hierarchy.
+> **Prerequisite:** skim the [Quickstart](quickstart.md) first for the five signals.
 
 ---
 
@@ -21,71 +21,46 @@ Some of our next steps are aimed squarely at research use, including making **al
 
 ---
 
-## The Researcher View
+## The per-result view
 
-The model page has two modes, toggled top-right. Use **Summary View** to get oriented, and **Researcher View** to do the actual work.
-
-> 🖼️ **Screenshot — `19-card-researcher-full.png`**
-> *What to capture:* A model page (e.g. `/models/anthropic/claude-opus-4.7`) after clicking **Researcher View**, showing the expanded per-result detail.
-
-> 🖼️ **Screenshot — `20-card-researcher-top.png`**
-> *What to capture:* The top of the Researcher View (the view toggle + the documentation summary line).
-
-Researcher View exposes the per-result granularity behind the summary aggregates: setup variants, splits, metric paths, source harnesses, and the document each number came from.
+On a model page, the per-result detail sits under **Reported metrics**. Expanding a row exposes the per-result granularity behind the summary numbers: setup variants, splits, source harnesses, and the source each number came from.
 
 ---
 
 ## Working through the page, section by section
 
-A model page is organized into four numbered sections.
+### Header
+Model name, developer, release date, modalities (e.g. *image, text → text*), and the model ID. The identifier (`<dev>/<model>`) is what you cite.
 
-### §1 Identification
-Model name, developer, release date, modalities (e.g. *image, text → text*), system ID, and last-updated. The stable identifier (`ec/models/<dev>/<model>`) is what you cite.
+> 🖼️ **Screenshot — `model-header.png`**
+> *What to capture:* The top of a model page.
 
-> 🖼️ **Screenshot — `15-card-identification.png`**
-> *What to capture:* The §1 Identification block of a model page.
-
-### §2 Benchmark coverage
-A benchmark-first view grouped by category, surfacing **setup spread** and **split-vs-setup** differences up front. Watch the "split spread" note (e.g. *"2 benchmarks include multiple splits or setups"*). These are exactly the cases where naïve aggregation hides variance.
-
-> 🖼️ **Screenshot — `16-card-coverage.png`**
-> *What to capture:* The §2 Benchmark coverage section.
-
-### §3 Who reports what
-A first-party / third-party split as a donut plus per-category bars. This is the provenance signal made concrete. In the captured example (*Claude Opus 4.7*, 39 results): **12 first-party (31%)** vs **27 third-party (69%)**, with per-category breakdowns (e.g. *Finance: 0 first-party · 3 third-party*; *Multimodal Input: 2 · 2*).
-
-> 🖼️ **Screenshot — `17-card-who-reports.png`**
-> *What to capture:* The §3 "Who reports what" section.
+### Who reported its results
+A first-party / third-party split as a bar at the top of the page. This is the provenance signal made concrete. In the captured example (*Claude Opus 5.5*, 323 results): **34 first-party** vs **277 third-party**, with 12 other.
 
 For research: a category that is **entirely first-party** is a known blind spot: there is no independent corroboration of those numbers.
 
-### §4 Reported metrics
-This is where you read off the actual numbers. In Researcher View the section has a grouping toggle for **Overlaps**, **Category**, and **Source**, plus a family selector, a search box, and a grid/list switch. Each grouping answers a different question.
+### Capability profile
+A benchmark-first view grouped by capability area. Each dot is a benchmark, placed by where the model stands among the models reported on it. Only benchmarks with at least five reported models appear here, so use Reported metrics for the full list.
 
-**Overlaps** gives one row per benchmark, with the **mean and 95% CI** across this model's appearances and the **range** of reported scores (plus a Δ for how far the numbers move). Expand any row to see each source's score, its generation settings, and the per-result **flags** for the signals that result trips. The **All / Overlaps only** filter narrows the list to benchmarks reported by more than one source, where divergence is easiest to spot.
+### Reported metrics
+This is where you read off the actual numbers. The section has a metric bar, a search box, and category chips. There is one row per benchmark, with the model's score, its rank among peers, and the **range** of reported scores when sources differ. Expand any row to see each source's score, its generation settings, and the per-result **flags** for the signals that result trips. Rows reported by more than one source are where divergence is easiest to spot.
 
-> 🖼️ **Screenshot — `24-research-overlaps.png`**
-> *What to capture:* §4 in **Overlaps** grouping with a row expanded, showing each source's score, settings, and per-result flags.
+> 🖼️ **Screenshot — `model-reported-metrics.png`**
+> *What to capture:* Reported metrics with a row expanded, showing each source's score, settings, and per-result flags.
 
-**Category** regroups every reported result under curated category tags, so similar benchmarks cluster across families. Read the model's profile by capability area (math, safety, agentic, …) rather than by benchmark name.
-
-> 🖼️ **Screenshot — `25-research-category.png`**
-> *What to capture:* §4 in **Category** grouping.
-
-**Source** is the warehouse's natural shape: family-rooted plots and accordions with no cross-family collapse. This is the full result set; drill into any plot for the per-result setup context. (The section opens in Overlaps when a model has any; switch here for everything.)
-
-> 🖼️ **Screenshot — `26-research-source.png`**
-> *What to capture:* §4 in **Source** grouping.
+The category chips narrow the list to one category (math, safety, agentic, …).
 
 ---
 
-## Reading the four signals rigorously
+## Reading the five signals rigorously
 
 | Signal | What to inspect | Research caution |
 |---|---|---|
 | **Reproducibility** | Disclosure of the eight setup items: decoding, reasoning budget, output length, harness, harness version, context handling, test set, and attempts, each where it applies. | "Reproducible in principle" ≠ "reproduced." A result with no reproducibility gap discloses its setup; nobody has necessarily re-run it. |
-| **Completeness** | Coverage across capability / robustness / safety / fairness for the model class. | A complete *capability* record can still be silent on safety. Completeness is relative to expectations, not absolute. |
-| **Provenance & Risk** | First- vs third-party; mapping to **IBM Risk Atlas** risk domains. | First-party numbers are not wrong, but they are not independent. Check §3 before ranking. |
+| **Saturation** | An index over the top five models on the benchmark; higher means they are harder to tell apart. | A lead on a saturated benchmark says little about which model is stronger. |
+| **Completeness** | How much of the benchmark's card is filled in. | It describes the benchmark's documentation, not any single result. |
+| **Provenance & Risk** | First- vs third-party; mapping to **IBM Risk Atlas** risk domains. | First-party numbers are not wrong, but they are not independent. Check who reported a result before ranking. |
 | **Comparability** | Split, metric variant, and unit differences within the same benchmark. | Two "MMLU" numbers may use different splits or metrics, flagged here. Do not rank across incomparable setups. |
 
 ---
@@ -94,16 +69,16 @@ This is where you read off the actual numbers. In Researcher View the section ha
 
 - **Models index** (`/models`): filter by parameter range (`< 1B` … `> 1T`, labelled stops at 8B/32B/128B/500B, plus an *Unknown size* option), and toggle **Models ↔ Developers**.
 
-  > 🖼️ **Screenshot — `10-models-controls.png`**
+  > 🖼️ **Screenshot — `models-index.png`**
   > *What to capture:* The Models index controls (parameter slider, Models/Developers toggle, "selected to compare" counter).
 
 - **Side-by-side compare:** select up to four models via the **Add to compare** buttons.
   > ⚠️ *As of this writing the populated compare view is intermittently unavailable on the beta backend (cold-start errors). If it fails, retry after a few seconds.*
 
-- **Evaluations index** (`/evals`): families filterable by **interaction style** (agent / non-agent) and category. Drill into a family at `/evals?family=<slug>` to see its benchmarks → splits → metrics.
+- **Benchmarks index** (`/evals`): filterable by **interaction style** (agent / non-agent) and category.
 
-  > 🖼️ **Screenshot — `08-evals-family-expanded.png`**
-  > *What to capture:* A benchmark family detail page (e.g. `/evals?family=artificial-analysis`) showing its benchmarks and splits.
+  > 🖼️ **Screenshot — `benchmarks-index.png`**
+  > *What to capture:* The Benchmarks index.
 
 ---
 
@@ -112,6 +87,6 @@ This is where you read off the actual numbers. In Researcher View the section ha
 1. **Comparability is bounded by setup.** The site flags when two scores under the same benchmark are not directly comparable, so respect those flags in any ranking or meta-analysis.
 2. **Coverage ≠ quality.** Many results with weak documentation can look like "good coverage." Weight by the signals.
 3. **The corpus reflects what was reported, not all that exists.** Undisclosed evaluations are absent by definition.
-4. **Pin a snapshot.** Cite `ec/models/...` identifiers plus the snapshot date so your analysis is reproducible.
+4. **Pin a date.** Cite `<dev>/<model>` identifiers plus the date so your analysis is reproducible.
 
 ➡️ Related: [Policymakers](policymakers.md) (governance framing) · [Quickstart](quickstart.md).

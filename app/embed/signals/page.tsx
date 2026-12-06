@@ -163,7 +163,7 @@ function EmbedCorpusSignalsInner() {
         name: "Completeness",
         value: pctStr(comp?.completeness_avg),
         detail: `Mean card completeness across ${(comp?.total_triples ?? 0).toLocaleString()} triples`,
-        anchor: "completeness",
+        anchor: "reporting-completeness",
       },
       {
         glyph: "X",
@@ -238,7 +238,7 @@ function EmbedCorpusSignalsInner() {
             {cards.map((card) => (
               <a
                 key={card.glyph}
-                href={`https://eval.cards/about#signal-${card.anchor}`}
+                href={`https://eval.cards/help/how-signals-are-computed#${card.anchor}`}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="block rounded-sm border p-2.5 transition-colors hover:border-[var(--fg)]"

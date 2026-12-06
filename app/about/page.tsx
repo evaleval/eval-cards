@@ -30,7 +30,7 @@ const PRINCIPLES: Array<[string, string]> = [
   ],
   [
     "Every number cites its source.",
-    "Each reported score resolves to a specific document — paper, model card, blog post — with a line reference.",
+    "Each reported score resolves to a specific document (paper, model card, blog post) with a line reference.",
   ],
   [
     "Evaluator identity matters.",
@@ -61,7 +61,7 @@ export default function AboutPage() {
           description={
             <>
               <strong>Evaluation Cards</strong> is a structured collection of how AI models are
-              evaluated — and, just as importantly, of what is left undocumented. Built by the{" "}
+              evaluated and, just as importantly, of what is left undocumented. Built by the{" "}
               <a
                 href="https://evalevalai.com/"
                 target="_blank"
@@ -82,11 +82,6 @@ export default function AboutPage() {
               </a>
             </>
           }
-          metaItems={[
-            { value: TUTORIALS.length, label: "guides" },
-            { value: DOCS.length, label: "technical docs" },
-            { value: PRINCIPLES.length, label: "principles", className: "hidden sm:inline-flex" },
-          ]}
         />
 
         {/* LEAD CONTEXT & QUICKSTART ------------------------------------- */}
@@ -96,7 +91,7 @@ export default function AboutPage() {
               <div>
                 <div className="ee-card-kicker">Why this exists</div>
                 <h2 className="m-0 mb-2.5 text-[18px] font-bold tracking-[-0.02em] text-[color:var(--fg)]">
-                  Every published evaluation is a claim — and every absent field is a claim not made
+                  Every published evaluation is a claim, and every absent field is a claim not made
                 </h2>
                 <p className="m-0 max-w-[62ch] text-[14.5px] leading-[1.68] text-[color:var(--fg-muted)]">
                   Benchmark scores are routinely reported without the context required to interpret
@@ -161,7 +156,6 @@ export default function AboutPage() {
         <section className="ee-section">
           <div className="section-head">
             <h2>Tutorials by stakeholder</h2>
-            <span className="ee-section-tag">{stakeholderGuides.length} guides</span>
           </div>
           <p className="ins-note">
             Each guide reads the same record through a different lens. Pick the one closest to how
@@ -261,7 +255,6 @@ export default function AboutPage() {
         <section id="principles" className="ee-section scroll-mt-24">
           <div className="section-head">
             <h2>Principles</h2>
-            <span className="ee-section-tag">{PRINCIPLES.length} commitments</span>
           </div>
           <ol className="m-0 grid list-none gap-4 p-0 md:grid-cols-2">
             {PRINCIPLES.map(([heading, body], i) => (

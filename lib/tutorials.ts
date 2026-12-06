@@ -30,7 +30,7 @@ export const TUTORIALS: TutorialMeta[] = [
     category: "guide",
     audience: "Stakeholder-agnostic · ~6 min",
     blurb:
-      "The four signals, the five-level hierarchy, and your first five minutes on the site.",
+      "The five signals and your first five minutes on the site.",
   },
   {
     slug: "evaluation-researchers",
@@ -38,7 +38,7 @@ export const TUTORIALS: TutorialMeta[] = [
     category: "guide",
     audience: "Researchers auditing or comparing evaluations",
     blurb:
-      "Researcher View, a per-section card walkthrough, rigorous signal reading, and comparability caveats.",
+      "A per-section card walkthrough, rigorous signal reading, and comparability caveats.",
   },
   {
     slug: "policymakers",
@@ -87,11 +87,11 @@ export const DOCS: TutorialMeta[] = [
   },
   {
     slug: "how-signals-are-computed",
-    title: "How the four signals are computed",
+    title: "How the five signals are computed",
     category: "doc",
     audience: "Signal definitions",
     blurb:
-      "The exact computation behind reproducibility, completeness, provenance, and comparability: fields, formulas, and corpus aggregation.",
+      "The exact computation behind reproducibility, saturation, completeness, provenance, and comparability: fields, formulas, and corpus aggregation.",
   },
   {
     slug: "cross-post-to-hugging-face",
@@ -107,7 +107,7 @@ export const DOCS: TutorialMeta[] = [
     category: "doc",
     audience: "Verification",
     blurb:
-      "Submit your data through your organization's Hugging Face account to have your results show up verified — our call for apples-to-apples comparison.",
+      "Submit your data through your organization's Hugging Face account to have your results show up verified: our call for apples-to-apples comparison.",
   },
 ]
 
@@ -130,9 +130,33 @@ function listExistingScreenshots(): Set<string> {
 }
 
 /**
+ * Pixel size of a PNG or GIF, read from its header. The renderer puts it on
+ * the <img> so the page keeps the image's space while it loads; without it a
+ * link to a section further down lands above where the section ends up.
+ */
+function imageSize(file: string): { width: number; height: number } | null {
+  try {
+    const fd = fs.openSync(path.join(SCREENSHOTS_DIR, file), "r")
+    const head = Buffer.alloc(24)
+    fs.readSync(fd, head, 0, 24, 0)
+    fs.closeSync(fd)
+    if (head.toString("latin1", 1, 4) === "PNG") {
+      return { width: head.readUInt32BE(16), height: head.readUInt32BE(20) }
+    }
+    if (head.toString("latin1", 0, 3) === "GIF") {
+      return { width: head.readUInt16LE(6), height: head.readUInt16LE(8) }
+    }
+  } catch {
+    // Unreadable file: render without a reserved size.
+  }
+  return null
+}
+
+/**
  * Reads a tutorial markdown file and returns it ready for rendering:
  * screenshot placeholder blocks are converted into image references. Where a
- * matching PNG exists in public/tutorials/screenshots it becomes a real image;
+ * matching PNG exists in public/tutorials/screenshots it becomes a real image,
+ * with its pixel size as a `#<width>x<height>` suffix for the renderer;
  * otherwise it becomes a `placeholder:<file>` reference the renderer styles as
  * a "screenshot coming" callout. Returns null if the slug has no file.
  */
@@ -185,7 +209,10 @@ function transformScreenshotBlocks(raw: string, existing: Set<string>): string {
       .replace(/[[\]()]/g, "") // keep markdown image alt syntax intact
       .trim()
     const alt = caption || `Screenshot: ${file}`
-    const src = existing.has(file) ? `/tutorials/screenshots/${file}` : `placeholder:${file}`
+    const size = existing.has(file) ? imageSize(file) : null
+    const src = existing.has(file)
+      ? `/tutorials/screenshots/${file}${size ? `#${size.width}x${size.height}` : ""}`
+      : `placeholder:${file}`
 
     out.push("", `![${alt}](${src})`, "")
   }
