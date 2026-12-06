@@ -16,16 +16,6 @@ import {
 import { areaColor, areaOf } from "@/lib/benchmark-areas"
 import { categoryLabel } from "@/lib/benchmark-tags"
 
-const BASIS_WORD: Record<string, string> = {
-  name: "name",
-  metric: "metric",
-  card: "declared domains and tasks",
-  dataset: "dataset",
-  description: "description",
-  source: "source",
-  group: "related benchmarks",
-}
-
 const SOURCES_INLINE = 2
 const MEMBERS_INLINE = 2
 const GLYPHS = ["R", "S", "P", "C", "X"]
@@ -357,7 +347,7 @@ function BenchmarkRowView({
       <td className="hidden md:table-cell min-w-0">
         <div className="flex items-center gap-1 flex-nowrap min-w-0 max-w-full">
           <span
-            className={`bench-cat-pill${primaryTag === "general" ? " general" : ""}${entry.tagsInferred ? " inferred" : ""}${primaryTagOn ? " on" : ""}`}
+            className={`bench-cat-pill${primaryTag === "general" ? " general" : ""}${primaryTagOn ? " on" : ""}`}
             style={
               primaryTag !== "general"
                 ? ({ "--pill-area": areaColor(primaryTagArea) } as CSSProperties)
@@ -366,9 +356,7 @@ function BenchmarkRowView({
             title={
               primaryTag === "general"
                 ? "Not yet categorised"
-                : entry.tagsInferred
-                  ? `Inferred from the benchmark's ${BASIS_WORD[entry.tagsBasis ?? "name"]}; not yet curated`
-                  : categoryLabel(primaryTag)
+                : categoryLabel(primaryTag)
             }
           >
             {primaryTag !== "general" && (

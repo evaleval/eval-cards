@@ -16,7 +16,6 @@ import {
   type GroupMembership,
 } from "@/lib/benchmark-names"
 import { getCuratedTags } from "@/lib/benchmark-tags"
-import { inferCategoriesWithBasis, type CategoryBasis } from "@/lib/category-inference"
 import { computeSaturationMetrics, type SaturationCategory } from "@/lib/saturation"
 
 // ---------------------------------------------------------------------------
@@ -96,12 +95,6 @@ export interface BenchmarkIndexEntry {
   description: string | null
   /** Category tags, most specific first; never empty. */
   tags: string[]
-  /** True when `tags` were inferred here from the benchmark's name or
-   *  source because the curated taxonomy has not reached it yet
-   *  (lib/category-inference.ts). */
-  tagsInferred: boolean
-  /** What the inference rested on, when `tagsInferred`. */
-  tagsBasis?: CategoryBasis | "group"
   /** The tag this benchmark is filed under in the grouped view. */
   category: string
   agentic: boolean
@@ -235,10 +228,6 @@ export function primaryCategory(tags: readonly string[]): string {
   if (subject) return subject
   if (tags.includes(AGENTIC_TAG)) return AGENTIC_TAG
   return GENERAL_TAG
-}
-
-function isUncategorised(entry: Pick<BenchmarkIndexEntry, "tags">): boolean {
-  return entry.tags.length === 1 && entry.tags[0] === GENERAL_TAG
 }
 
 function share(numerator: number, denominator: number): number | null {
@@ -388,27 +377,10 @@ export function buildBenchmarkIndex(input: {
     }
     // Subject tags first, then the interaction style, then the catch-all,
     // which is dropped whenever anything more specific is known.
-    let tags = [...tagSet].filter((t) => t !== GENERAL_TAG && t !== AGENTIC_TAG)
+    const tags = [...tagSet].filter((t) => t !== GENERAL_TAG && t !== AGENTIC_TAG)
     if (tagSet.has(AGENTIC_TAG)) tags.push(AGENTIC_TAG)
-    let tagsInferred = false
-    let tagsBasis: CategoryBasis | undefined
-    if (tags.length === 0) {
-      const { tags: inferred, basis } = inferCategoriesWithBasis({
-        names: [id, merged?.display_name, lead.canonical_display_name, lead.evaluation_name],
-        sourceSlugs: bySize.map((row) => row.composite_slug),
-        metric: merged?.metric_name || lead.metric_name,
-        domains: bySize.flatMap((row) => row.domains),
-        datasets: bySize.map((row) => row.dataset_name),
-        prose: bySize.flatMap((row) => [row.overview, row.goal]),
-      })
-      tagsInferred = inferred.length > 0
-      tagsBasis = basis ?? undefined
-      tags =
-        inferred.length > 0
-          ? [...inferred.filter((t) => t !== AGENTIC_TAG), ...inferred.filter((t) => t === AGENTIC_TAG)]
-          : [GENERAL_TAG]
-    }
-    const agentic = tagSet.has(AGENTIC_TAG) || tags.includes(AGENTIC_TAG)
+    if (tags.length === 0) tags.push(GENERAL_TAG)
+    const agentic = tagSet.has(AGENTIC_TAG)
 
     const sum = (pick: (row: BenchmarkIndexEvalRow) => number) =>
       rows.reduce((total, row) => total + (pick(row) || 0), 0)
@@ -473,8 +445,6 @@ export function buildBenchmarkIndex(input: {
         200,
       ),
       tags,
-      tagsInferred,
-      tagsBasis,
       category: primaryCategory(tags),
       agentic,
       sources,
@@ -521,91 +491,6 @@ export function buildBenchmarkIndex(input: {
     const membership = groups_.get(entry.id)
     if (membership) entry.group = membership
     entry.name = displayName(entry.name, lexicon)
-  }
-
-  // A benchmark still uncategorised may inherit from its group ("Terminal
-  // Bench 2 Autosaddler Test" is filed where Terminal-Bench is), guarded
-  // against minority poisoning: a lone niche subtask (e.g. 1 multimodal or
-  // law split out of 25) must not paint an otherwise uncategorised group.
-  // Inheritance triggers when the group's base/overall anchor is categorised,
-  // OR when categorised members cover at least 25% of the group (and >= 2
-  // members, or >= 50% of a 2-3 member group).
-  const groupMembers = new Map<string, BenchmarkIndexEntry[]>()
-  for (const entry of entries) {
-    if (!entry.group) continue
-    const list = groupMembers.get(entry.group.key) ?? []
-    list.push(entry)
-    groupMembers.set(entry.group.key, list)
-  }
-  const isGroupAnchor = (entry: BenchmarkIndexEntry): boolean =>
-    Boolean(
-      entry.group &&
-        (entry.group.memberLabel === entry.name || /^overall$/i.test(entry.group.memberLabel.trim())),
-    )
-
-  for (const [groupKey, members] of groupMembers) {
-    const categorised = members.filter((m) => !isUncategorised(m))
-    if (categorised.length === 0) continue
-    const anchor = categorised.find(isGroupAnchor)
-    const quorum =
-      Boolean(anchor) ||
-      (categorised.length >= 2 && categorised.length * 4 >= members.length) ||
-      categorised.length * 2 >= members.length
-
-    if (quorum) {
-      let inheritedTags: string[]
-      if (anchor) {
-        inheritedTags = anchor.tags
-      } else {
-        const votes = new Map<string, number>()
-        for (const m of categorised) {
-          for (const tag of m.tags) votes.set(tag, (votes.get(tag) ?? 0) + 1)
-        }
-        const top = Math.max(...votes.values())
-        inheritedTags = [...votes.entries()]
-          .filter(([, n]) => n === top)
-          .map(([tag]) => tag)
-          .slice(0, 3)
-      }
-      for (const entry of members) {
-        if (!isUncategorised(entry)) continue
-        entry.tags = inheritedTags
-        entry.tagsInferred = true
-        entry.tagsBasis = "group"
-        entry.category = primaryCategory(inheritedTags)
-        entry.agentic = entry.agentic || inheritedTags.includes(AGENTIC_TAG)
-      }
-    }
-
-    // A group is filed under one category, so "group by category" never
-    // splits it across sections: prefer the categorised base/overall anchor,
-    // else the category carried by the plurality of categorised members
-    // (ties broken by highest model count). Each member keeps its own tags.
-    const postCategorised = members.filter((m) => !isUncategorised(m))
-    if (postCategorised.length === 0) continue
-    const postAnchor = postCategorised.find(isGroupAnchor)
-    let groupCategory: string
-    if (postAnchor) {
-      groupCategory = postAnchor.category
-    } else {
-      const catCounts = new Map<string, { count: number; maxModels: number }>()
-      for (const m of postCategorised) {
-        const cur = catCounts.get(m.category) ?? { count: 0, maxModels: -1 }
-        cur.count += 1
-        if (m.modelsCount > cur.maxModels) cur.maxModels = m.modelsCount
-        catCounts.set(m.category, cur)
-      }
-      groupCategory = [...catCounts.entries()].sort(
-        (a, b) => b[1].count - a[1].count || b[1].maxModels - a[1].maxModels || a[0].localeCompare(b[0]),
-      )[0][0]
-    }
-    // Only unify category across the group when quorum holds (or all members
-    // are categorised); otherwise leave uncategorised members general.
-    if (quorum || postCategorised.length === members.length) {
-      for (const entry of members) {
-        if (entry.group?.key === groupKey) entry.category = groupCategory
-      }
-    }
   }
 
   entries.sort((a, b) => b.relevance - a.relevance || a.name.localeCompare(b.name))

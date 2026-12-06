@@ -3085,8 +3085,8 @@ export async function getEvaluatorBenchmarkIndex(evaluator: string): Promise<Ben
     entries: own.entries.map((entry) => {
       const benchmark = byId.get(entry.id)
       if (!benchmark) return entry
-      const { name, group, href, description, tags, tagsInferred, tagsBasis, category, agentic } = benchmark
-      return { ...entry, name, group, href, description, tags, tagsInferred, tagsBasis, category, agentic }
+      const { name, group, href, description, tags, category, agentic } = benchmark
+      return { ...entry, name, group, href, description, tags, category, agentic }
     }),
   }
 }

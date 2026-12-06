@@ -52,7 +52,6 @@ function entry(id: string, name: string, extra: Partial<BenchmarkIndexEntry> = {
     merged: true,
     description: null,
     tags: ["knowledge"],
-    tagsInferred: false,
     category: "knowledge",
     agentic: false,
     sources: [{ slug: "helm-lite", name: "HELM Lite", models: 10, evaluationId: `helm-lite%2F${id}` }],

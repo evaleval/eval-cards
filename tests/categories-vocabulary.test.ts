@@ -53,10 +53,12 @@ describe("inferTagsFromBenchmark fallback stems", () => {
     expect(inferTagsFromBenchmark("corrupted_weather_records")).toEqual(["robustness"])
   })
 
-  it("handles snake_case slugs and routes winogrande/logiqa to the right reasoning tags", () => {
-    expect(inferTagsFromBenchmark("mmlu_clinical_knowledge_am")).toEqual(["knowledge"])
-    expect(inferTagsFromBenchmark("winogrande_af")).toEqual(["commonsense_reasoning"])
-    expect(inferTagsFromBenchmark("mlogiqa")).toEqual(["logical_reasoning"])
+  it("files names exactly as the producer's _FALLBACK_RULES do", () => {
+    expect(inferTagsFromBenchmark("winogrande")).toEqual(["applied_reasoning"])
+    expect(inferTagsFromBenchmark("logiqa")).toEqual(["applied_reasoning"])
+    // The producer's \b does not split on "_", so these stay general there too.
+    expect(inferTagsFromBenchmark("mmlu_clinical_knowledge_am")).toEqual(["general"])
+    expect(inferTagsFromBenchmark("winogrande_af")).toEqual(["general"])
   })
 
   it("takes the first matching rule, like the producer", () => {

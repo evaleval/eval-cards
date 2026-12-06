@@ -8,7 +8,6 @@ import {
   type BenchmarkIndexEntry,
   type BenchmarkIndexEvalRow,
 } from "@/lib/benchmark-index"
-import { compoundTags, inferCategoriesWithBasis } from "@/lib/category-inference"
 import { combineScores, effectiveCombine } from "@/lib/source-combine"
 import { testSetSizeFromCard } from "@/lib/test-set-size"
 
@@ -188,64 +187,6 @@ describe("assignGroups", () => {
   })
 })
 
-describe("inferCategoriesWithBasis", () => {
-  it("takes the strongest evidence that yields anything", () => {
-    expect(inferCategoriesWithBasis({ names: ["webarena"], sourceSlugs: [] })).toEqual({
-      tags: ["agentic"],
-      basis: "name",
-    })
-    expect(
-      inferCategoriesWithBasis({ names: ["dnd srgb"], sourceSlugs: [], metric: "PSNR" }).basis,
-    ).toBe("metric")
-    expect(
-      inferCategoriesWithBasis({ names: ["foo"], sourceSlugs: [], domains: ["mathematics"] }),
-    ).toEqual({ tags: ["mathematics"], basis: "card" })
-  })
-
-  it("needs a description word to recur before it counts", () => {
-    expect(
-      inferCategoriesWithBasis({ names: ["foo"], sourceSlugs: [], prose: ["unlike code benchmarks"] }).tags,
-    ).toEqual([])
-  })
-
-  it("leaves a benchmark uncategorised rather than guessing", () => {
-    expect(inferCategoriesWithBasis({ names: ["lfw"], sourceSlugs: ["paperswithcode"] })).toEqual({
-      tags: [],
-      basis: null,
-    })
-  })
-
-  it("does not misclassify Pass@1 / Recall metrics as software_engineering or knowledge", () => {
-    expect(
-      inferCategoriesWithBasis({ names: ["riemann-bench"], sourceSlugs: [], metric: "Pass@1" }).tags,
-    ).toEqual(["mathematics"])
-    expect(
-      inferCategoriesWithBasis({ names: ["foldbench antibody antigen"], sourceSlugs: [], metric: "DockQ Pass Rate" }).tags,
-    ).toEqual(["natural_sciences"])
-    expect(
-      inferCategoriesWithBasis({ names: ["toolathlon verified"], sourceSlugs: [], metric: "Pass@1" }).tags,
-    ).toEqual(["agentic"])
-    expect(
-      inferCategoriesWithBasis({ names: ["pathvqa"], sourceSlugs: [], metric: "Token-level recall" }).tags,
-    ).toEqual(["multimodal"])
-    expect(
-      inferCategoriesWithBasis({ names: ["unknown-xyz"], sourceSlugs: [], metric: "Pass@1" }).tags,
-    ).toEqual([])
-    // Ambiguous 3-letter acronyms like "emb" or "rsi" must not false-match unrelated benchmarks.
-    expect(inferCategoriesWithBasis({ names: ["Text-Emb-v1"], sourceSlugs: [] }).tags).toEqual([])
-    expect(inferCategoriesWithBasis({ names: ["RSI-Indicator-Eval"], sourceSlugs: [] }).tags).toEqual([])
-  })
-
-  it("uses single-subject source tags for ASR and cybersecurity suites", () => {
-    expect(
-      inferCategoriesWithBasis({ names: ["TED-LIUM 3 test"], sourceSlugs: ["oruk-asr-evaluations"] }),
-    ).toEqual({ tags: ["multimodal"], basis: "source" })
-    expect(
-      inferCategoriesWithBasis({ names: ["Athenabench"], sourceSlugs: ["aixamine-cybersecurity-knowledge"] }),
-    ).toEqual({ tags: ["safety"], basis: "source" })
-  })
-})
-
 describe("combineScores", () => {
   it("reports the mean, or the best in the metric's direction", () => {
     expect(combineScores([0.4, 0.6], "mean", false)?.score).toBeCloseTo(0.5)
@@ -291,29 +232,7 @@ describe("index ordering and folding", () => {
   })
 })
 
-describe("compoundTags", () => {
-  it("reads run-together names that split into known words", () => {
-    expect(compoundTags("secureswe")).toEqual(expect.arrayContaining(["safety", "software_engineering"]))
-    expect(compoundTags("posttrainbench")).toEqual(["software_engineering"])
-    expect(compoundTags("lifeval")).toEqual(["natural_sciences"])
-    expect(compoundTags("healthbench")).toEqual(["natural_sciences"])
-    expect(compoundTags("frontierswe")).toEqual(["software_engineering"])
-    expect(compoundTags("gigaspeechbench")).toEqual(["multimodal"])
-    expect(compoundTags("longcodebench")).toEqual(["software_engineering"])
-    expect(compoundTags("superchem")).toEqual(["natural_sciences"])
-  })
-
-  it("does not file a word under a fragment it merely contains", () => {
-    expect(compoundTags("reagents")).toEqual([])
-    expect(compoundTags("barcode")).toEqual([])
-    expect(compoundTags("decode")).toEqual([])
-    expect(compoundTags("interval")).toEqual([])
-    // Long non-matching string must return fast without backtracking explosion.
-    expect(compoundTags("supermultilongautoprominimaxbenchtest")).toEqual([])
-  })
-})
-
-describe("buildBenchmarkIndex classification and group quorum", () => {
+describe("buildBenchmarkIndex classification", () => {
   const row = (id: string, name: string, derived_tags: string[], models_count = 10): BenchmarkIndexEvalRow => ({
     evaluation_id: `src%2F${id}`,
     composite_slug: "src",
@@ -365,26 +284,23 @@ describe("buildBenchmarkIndex classification and group quorum", () => {
     expect(byId.get("openai-mrcr")?.category).toBe("linguistic_core")
   })
 
-  it("prevents a single niche subtask from poisoning an otherwise uncategorised group", () => {
+  it("files each benchmark by its own published tags, whatever its name group carries", () => {
     const idx = buildBenchmarkIndex({
       asOf: "2026-12-04",
       evals: [
+        row("zorb-v1", "Zorb v1", ["law"]),
         row("zorb-v1-a", "Zorb v1 Alpha", ["general"]),
-        row("zorb-v1-b", "Zorb v1 Beta", ["general"]),
-        row("zorb-v1-c", "Zorb v1 Gamma", ["general"]),
-        row("zorb-v1-d", "Zorb v1 Delta", ["general"]),
-        row("zorb-v1-e", "Zorb v1 Epsilon", ["general"]),
-        row("zorb-v1-f", "Zorb v1 Zeta", ["general"]),
-        row("zorb-v1-g", "Zorb v1 Eta", ["general"]),
-        row("zorb-v1-law", "Zorb v1 Law", ["law"]),
+        row("zorb-v1-b", "Zorb v1 Beta", ["finance"]),
+        row("zorb-v1-c", "Zorb v1 Gamma", ["law"]),
       ],
       merged: [],
       results: [],
       saturation: [],
     })
     const byId = new Map(idx.entries.map((e) => [e.id, e]))
-    // 1 of 8 (< 25% and not the anchor) must not reclassify the other 7 as law.
+    expect(byId.get("zorb-v1-a")?.tags).toEqual(["general"])
     expect(byId.get("zorb-v1-a")?.category).toBe("general")
-    expect(byId.get("zorb-v1-law")?.category).toBe("law")
+    expect(byId.get("zorb-v1-b")?.category).toBe("finance")
+    expect(byId.get("zorb-v1")?.category).toBe("law")
   })
 })

@@ -21,7 +21,6 @@ import type {
   HierarchySlice,
 } from "@/lib/backend-artifacts"
 import { inferTagsFromBenchmark } from "@/lib/benchmark-schema"
-import { inferCategories } from "@/lib/category-inference"
 
 const REF: Record<string, string[]> = categoriesJson as Record<string, string[]>
 
@@ -101,10 +100,10 @@ export function getCuratedTags(
  *   1. loose match (case-insensitive, whitespace-collapsed)
  *   2. tight match (alphanumeric-only)
  *   3. strip trailing "(suffix)" segments and retry loose/tight match
- * If nothing matches, inherits `parentTags` (when non-empty and more
- * specific than ["general"]) so a child benchmark of a curated family
- * does not get a noisy regex fallback. Final fallback tries token-based
- * category inference and then `inferTagsFromBenchmark`.
+ * If nothing matches, inherits `parentTags` (when non-empty) so a
+ * child benchmark of a curated family does not get a noisy regex
+ * fallback. Final fallback is the producer's name rules
+ * (`inferTagsFromBenchmark`).
  */
 export function getBenchmarkTags(
   parentTags: string[] | null | undefined,
@@ -113,19 +112,8 @@ export function getBenchmarkTags(
   const names = candidates.filter((n): n is string => typeof n === "string" && n.trim().length > 0)
   const curated = getCuratedTags(names, { allowGeneral: true })
   if (curated) return curated
-  // No own match. Prefer inheriting from a curated parent (when more
-  // specific than bare "general") over heuristic inference.
-  const specificParent = parentTags?.filter((t) => t && t !== "general") ?? []
-  if (specificParent.length > 0) return parentTags!
-  // Next: whole-token / compound category inference across all candidates.
-  const inferred = inferCategories({ names, sourceSlugs: [] })
-  if (inferred.length > 0) return inferred
-  // Final fallback: regex-based tag inference (17-tag vocabulary).
-  for (const name of names) {
-    const hit = inferTagsFromBenchmark(name)
-    if (hit.length > 0 && !(hit.length === 1 && hit[0] === "general")) return hit
-  }
-  return parentTags && parentTags.length > 0 ? parentTags : ["general"]
+  if (parentTags && parentTags.length > 0) return parentTags
+  return inferTagsFromBenchmark(names[0] ?? "")
 }
 
 /**
