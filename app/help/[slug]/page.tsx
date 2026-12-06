@@ -21,7 +21,7 @@ export async function generateMetadata({
   const { slug } = await params
   const meta = getTutorialMeta(slug)
   if (!meta) return {}
-  return { title: `${meta.title} · Help`, description: meta.blurb }
+  return { title: `${meta.title} · About & help`, description: meta.blurb }
 }
 
 export default async function TutorialPage({
@@ -42,7 +42,7 @@ export default async function TutorialPage({
 
       <main className="mx-auto w-full max-w-[52rem] px-4 pb-24 pt-12 sm:px-8">
         <Link
-          href="/help"
+          href="/about#guides"
           className="inline-flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-[0.12em] text-[color:var(--fg-muted)] transition-colors hover:text-[color:var(--fg)]"
         >
           <ArrowLeft className="h-3.5 w-3.5" aria-hidden />
@@ -56,9 +56,9 @@ export default async function TutorialPage({
         </article>
 
         <section className="mt-14 flex flex-wrap gap-3 border-t border-[color:var(--border-soft)] pt-10">
-          <Link href="/help" className="btn-ec outline">
+          <Link href="/about#guides" className="btn-ec outline">
             <ArrowLeft className="h-3.5 w-3.5" aria-hidden />
-            Back to Help
+            Back to About & help
           </Link>
           <ReplayIntroButton />
         </section>

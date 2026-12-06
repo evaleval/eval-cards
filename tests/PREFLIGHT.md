@@ -30,7 +30,8 @@ Both need `SNAPSHOT_URL`. `test:e2e` starts `pnpm dev` against it automatically
 **`test:integrity` (vitest, server-free)** — against the warehouse snapshot:
 - redirect map has 0 self-redirects, 0 chains/loops, every target is an addressable route;
 - direction is folded→group (no addressable id is a redirect KEY — catches an inverted map);
-- every redirect key is a known folded `raw_model_id`;
+- every key of an earlier map (`tests/fixtures/model-url-redirect-keys-main-7fb016b.txt`) still reaches
+  a page: it is live, served by the `raw_model_ids` fallback, or 301s to a live target;
 - no `raw_model_id` belongs to >1 group (the resolver's `LIMIT 1` fallback is unambiguous);
 - no `models_view` row has NULL `raw_model_ids`.
 
@@ -67,10 +68,10 @@ The chart checks depend on the inert `data-model-bar` / `data-bar-current` attri
 - Eval/benchmark detail pages get liveness-only checking — their leaderboard content isn't
   asserted against the index the way model charts are.
 - Error-marker strings are hardcoded UI copy; update them here if the copy changes.
-- **Redirect preservation** (old/pre-rework URLs that used to redirect): not gated here. The
-  warehouse-derived map only covers ids the producer folds into `raw_model_ids`; old base→variant
-  spellings that aren't folded will 404. That's a stale-bookmark concern with an upstream
-  (registry alias) fix, not a frontend gate.
+- **Redirect preservation**: the generator carries every key of the previous map forward while its
+  target still reaches a live page, and `test:integrity` checks the keys of the map at main 7fb016b.
+  A spelling whose target page is gone is dropped and will 404; that needs an upstream (registry
+  alias) fix.
 
 ## Enforcement
 

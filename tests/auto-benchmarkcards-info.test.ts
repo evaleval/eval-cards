@@ -70,6 +70,9 @@ afterEach(async () => {
 })
 
 async function render(element: ReactElement) {
+  // EvalDetail loads the card panel through next/dynamic; load it first so
+  // the dynamic component resolves within the act below.
+  await import("@/components/benchmark-card-panel")
   await act(async () => root.render(createElement(AudienceModeProvider, null, element)))
 }
 
@@ -178,31 +181,42 @@ describe("Auto-BenchmarkCards feedback", () => {
     expect(container.querySelector(TRIGGER)).not.toBeNull()
   })
 
+  // The card is collapsed by default and opened from the masthead
+  // "Benchmark card" toggle; the metadata trigger lives in the open card.
+  async function openCard() {
+    const toggle = container.querySelector<HTMLButtonElement>("button[data-benchmark-card-trigger]")!
+    expect(toggle.getAttribute("aria-expanded")).toBe("false")
+    expect(container.querySelector(TRIGGER)).toBeNull()
+    await click(toggle)
+    expect(toggle.getAttribute("aria-expanded")).toBe("true")
+    return toggle
+  }
+
   it("opens beside the benchmark section without toggling it or nesting buttons", async () => {
     await render(createElement(EvalDetail, { summary: summary(card, "cards/aa-lcr.json") }))
+    const sectionToggle = await openCard()
     const trigger = container.querySelector<HTMLButtonElement>(TRIGGER)!
     expect(trigger.parentElement?.closest("button, a")).toBeNull()
-    const sectionToggle = [...container.querySelectorAll<HTMLButtonElement>("button")]
-      .find((button) => button.textContent?.includes("Benchmark card"))!
-    expect(sectionToggle.getAttribute("aria-expanded")).toBe("true")
     await click(trigger)
     expect(sectionToggle.getAttribute("aria-expanded")).toBe("true")
     expect(document.querySelector<HTMLAnchorElement>(`${POPOVER} a`)?.href)
       .toBe(`${DATASET_URL}/blob/main/cards/aa-lcr.json`)
     await escape()
+    expect(sectionToggle.getAttribute("aria-expanded")).toBe("true")
     await click(sectionToggle)
     expect(sectionToggle.getAttribute("aria-expanded")).toBe("false")
-    await click(trigger)
-    expect(document.querySelector(POPOVER)).not.toBeNull()
-    expect(sectionToggle.getAttribute("aria-expanded")).toBe("false")
+    expect(container.querySelector(TRIGGER)).toBeNull()
   })
 
   it("names every toggle on the benchmark card bar, even with no section links", async () => {
-    const goalOnly = {
+    // A goal alone repeats the masthead description, so the card would add
+    // nothing and is not offered; a limitation is content of its own.
+    const limitationOnly = {
       ...emptyCard,
-      purpose_and_intended_users: { ...emptyCard.purpose_and_intended_users, goal: "Measure reasoning." },
+      purpose_and_intended_users: { ...emptyCard.purpose_and_intended_users, limitations: "English only." },
     }
-    await render(createElement(EvalDetail, { summary: summary(goalOnly, "cards/aa-lcr.json") }))
+    await render(createElement(EvalDetail, { summary: summary(limitationOnly, "cards/aa-lcr.json") }))
+    await openCard()
     const bar = container.querySelector<HTMLButtonElement>(TRIGGER)!.closest(".ec-card")!
     const buttons = [...bar.querySelectorAll<HTMLButtonElement>("button")]
     expect(buttons.filter((button) => button.hasAttribute("aria-expanded"))).toHaveLength(3)

@@ -16,8 +16,10 @@ import type {
   MergedBenchmarkSummary,
   ModelEvaluationSummary,
 } from "@/lib/eval-processing"
+import type { EvaluatorGroup } from "@/lib/evaluators"
 import { isMergedBenchmarkSummary, mergedSummaryToEvalSummary } from "@/lib/merged-adapter"
 import { parseJsonWithBounds } from "@/lib/json-bounds"
+import type { BenchmarkIndexPayload } from "@/lib/benchmark-index"
 
 export interface EvalListResponse {
   evals: BenchmarkEvalListItem[]
@@ -49,6 +51,80 @@ export interface DeveloperSummaryResponse {
   models: BenchmarkEvaluationCardData[]
 }
 
+export interface ModelCardsLitePayload {
+  models: BenchmarkEvaluationCardData[]
+  // Shared table for each model's `benchmark_ids`.
+  benchmark_names: string[]
+}
+
+// In-memory client-side promise/TTL cache so SPA navigations across /models,
+// /evals, and detail pages reuse already-parsed index and detail payloads
+// without re-fetching or re-running `parseJsonWithBounds` on the main thread.
+const INDEX_CACHE_TTL_MS = 5 * 60_000
+const DETAIL_CACHE_TTL_MS = 2 * 60_000
+const MAX_DETAIL_CACHE_ENTRIES = 32
+
+type ClientCacheEntry<T = unknown> = {
+  at: number
+  ttlMs: number
+  promise: Promise<T>
+  resolved?: boolean
+}
+
+const indexCache = new Map<string, ClientCacheEntry>()
+const detailCache = new Map<string, ClientCacheEntry>()
+
+function getCachedOrFetch<T>(
+  store: Map<string, ClientCacheEntry>,
+  key: string,
+  ttlMs: number,
+  loader: () => Promise<T>,
+  maxEntries?: number,
+): Promise<T> {
+  const now = Date.now()
+  const hit = store.get(key)
+  if (hit && now - hit.at < hit.ttlMs) {
+    if (maxEntries != null) {
+      store.delete(key)
+      store.set(key, hit)
+    }
+    return hit.promise as Promise<T>
+  }
+
+  const entry: ClientCacheEntry<T> = {
+    at: now,
+    ttlMs,
+    promise: loader(),
+  }
+  store.delete(key)
+  store.set(key, entry)
+
+  if (maxEntries != null) {
+    while (store.size > maxEntries) {
+      const oldest = store.keys().next().value
+      if (oldest === undefined) break
+      store.delete(oldest)
+    }
+  }
+
+  entry.promise.then(
+    () => {
+      entry.resolved = true
+    },
+    () => {
+      if (store.get(key) === entry) store.delete(key)
+    },
+  )
+
+  return entry.promise
+}
+
+/** Clear all client-side in-memory API caches (useful in tests or hard reloads). */
+export function clearClientDataCache(): void {
+  indexCache.clear()
+  detailCache.clear()
+}
+
 async function fetchJson<T>(input: string, init?: RequestInit): Promise<T> {
   const response = await fetch(input, init)
 
@@ -62,17 +138,87 @@ async function fetchJson<T>(input: string, init?: RequestInit): Promise<T> {
 }
 
 export function fetchModelCards() {
-  return fetchJson<BenchmarkEvaluationCardData[]>("/api/model-cards-lite")
+  return getCachedOrFetch(indexCache, "model-cards-lite-v2", INDEX_CACHE_TTL_MS, () =>
+    fetchJson<ModelCardsLitePayload>("/api/model-cards-lite/v2"),
+  )
+}
+
+export function fetchBenchmarkIndex() {
+  return getCachedOrFetch(indexCache, "benchmark-index", INDEX_CACHE_TTL_MS, () =>
+    fetchJson<BenchmarkIndexPayload>("/api/benchmark-index"),
+  )
+}
+
+export function fetchEvaluatorBenchmarkIndex(slug: string) {
+  return getCachedOrFetch(indexCache, `benchmark-index:evaluator:${slug}`, INDEX_CACHE_TTL_MS, () =>
+    fetchJson<BenchmarkIndexPayload>(`/api/benchmark-index?evaluator=${encodeURIComponent(slug)}`),
+  )
 }
 
 export function fetchEvalList() {
-  return fetchJson<EvalListResponse>("/api/eval-list-lite")
+  return getCachedOrFetch(indexCache, "eval-list-lite", INDEX_CACHE_TTL_MS, () =>
+    fetchJson<EvalListResponse>("/api/eval-list-lite"),
+  )
 }
 
-export function fetchModelSummary(modelId: string) {
-  return fetchJson<ModelEvaluationSummary>(
-    `/api/model-summary?id=${encodeURIComponent(modelId)}`
+export function fetchEvaluators(opts?: { verifiedOnly?: boolean }) {
+  const verifiedOnly = Boolean(opts?.verifiedOnly)
+  const key = verifiedOnly ? "evaluators:verified" : "evaluators:all"
+  const url = verifiedOnly ? "/api/evaluators?verifiedOnly=1" : "/api/evaluators"
+  return getCachedOrFetch(indexCache, key, INDEX_CACHE_TTL_MS, () =>
+    fetchJson<EvaluatorGroup[]>(url),
   )
+}
+
+export function fetchModelSummary(
+  modelId: string,
+  options?: { signal?: AbortSignal },
+) {
+  const cacheKey = `model-summary:${modelId}`
+  const url = `/api/model-summary?id=${encodeURIComponent(modelId)}`
+  const signal = options?.signal
+
+  // If we already have a resolved, unexpired cached entry and the caller
+  // hasn't aborted, return it immediately without starting a network call.
+  const now = Date.now()
+  const hit = detailCache.get(cacheKey)
+  if (hit && hit.resolved && now - hit.at < hit.ttlMs && !signal?.aborted) {
+    detailCache.delete(cacheKey)
+    detailCache.set(cacheKey, hit)
+    return hit.promise as Promise<ModelEvaluationSummary>
+  }
+
+  if (!signal) {
+    return getCachedOrFetch(
+      detailCache,
+      cacheKey,
+      DETAIL_CACHE_TTL_MS,
+      () => fetchJson<ModelEvaluationSummary>(url),
+      MAX_DETAIL_CACHE_ENTRIES,
+    )
+  }
+
+  // With an AbortSignal, run unshared so cancelling one modal/navigation never
+  // aborts another caller, and populate the cache once resolved.
+  const promise = fetchJson<ModelEvaluationSummary>(url, { signal })
+  promise.then(
+    () => {
+      detailCache.delete(cacheKey)
+      detailCache.set(cacheKey, {
+        at: Date.now(),
+        ttlMs: DETAIL_CACHE_TTL_MS,
+        promise,
+        resolved: true,
+      })
+      while (detailCache.size > MAX_DETAIL_CACHE_ENTRIES) {
+        const oldest = detailCache.keys().next().value
+        if (oldest === undefined) break
+        detailCache.delete(oldest)
+      }
+    },
+    () => {},
+  )
+  return promise
 }
 
 export function fetchEvalSummary(evalId: string) {
@@ -80,10 +226,17 @@ export function fetchEvalSummary(evalId: string) {
   // `{ merged: true, ... }` payload; adapt it to the BenchmarkEvalSummary
   // shape so legacy consumers (embeds especially) render without their
   // own wiring. Two-segment ids pass through byte-identical.
-  return fetchJson<BenchmarkEvalSummary | MergedBenchmarkSummary>(
-    `/api/eval-summary?id=${encodeURIComponent(evalId)}`
-  ).then((payload) =>
-    isMergedBenchmarkSummary(payload) ? mergedSummaryToEvalSummary(payload) : payload,
+  return getCachedOrFetch(
+    detailCache,
+    `eval-summary:${evalId}`,
+    DETAIL_CACHE_TTL_MS,
+    () =>
+      fetchJson<BenchmarkEvalSummary | MergedBenchmarkSummary>(
+        `/api/eval-summary?id=${encodeURIComponent(evalId)}`,
+      ).then((payload) =>
+        isMergedBenchmarkSummary(payload) ? mergedSummaryToEvalSummary(payload) : payload,
+      ),
+    MAX_DETAIL_CACHE_ENTRIES,
   )
 }
 
@@ -106,10 +259,53 @@ export function fetchMergedBenchmarkSummary(
   const params = new URLSearchParams({ id: benchmarkId })
   if (query.metricId) params.set("metric", query.metricId)
   if (query.sliceId) params.set("slice", query.sliceId)
-  return fetchJson<MergedBenchmarkSummary | BenchmarkEvalSummary | { error: string }>(
-    `/api/eval-summary?${params.toString()}`,
-    query.signal ? { signal: query.signal } : undefined,
+  const url = `/api/eval-summary?${params.toString()}`
+  const cacheKey = `merged-eval-summary:${params.toString()}`
+
+  // If we already have a resolved cached entry and the caller hasn't aborted,
+  // return it immediately without starting another network transfer.
+  const now = Date.now()
+  const hit = detailCache.get(cacheKey)
+  if (hit && hit.resolved && now - hit.at < hit.ttlMs && !query.signal?.aborted) {
+    detailCache.delete(cacheKey)
+    detailCache.set(cacheKey, hit)
+    return hit.promise as Promise<MergedBenchmarkSummary | BenchmarkEvalSummary | { error: string }>
+  }
+
+  if (!query.signal) {
+    return getCachedOrFetch(
+      detailCache,
+      cacheKey,
+      DETAIL_CACHE_TTL_MS,
+      () => fetchJson<MergedBenchmarkSummary | BenchmarkEvalSummary | { error: string }>(url),
+      MAX_DETAIL_CACHE_ENTRIES,
+    )
+  }
+
+  // With an AbortSignal, run unshared so cancelling one navigation never
+  // aborts another caller, and populate the cache once resolved.
+  const promise = fetchJson<MergedBenchmarkSummary | BenchmarkEvalSummary | { error: string }>(
+    url,
+    { signal: query.signal },
   )
+  promise.then(
+    () => {
+      detailCache.delete(cacheKey)
+      detailCache.set(cacheKey, {
+        at: Date.now(),
+        ttlMs: DETAIL_CACHE_TTL_MS,
+        promise,
+        resolved: true,
+      })
+      while (detailCache.size > MAX_DETAIL_CACHE_ENTRIES) {
+        const oldest = detailCache.keys().next().value
+        if (oldest === undefined) break
+        detailCache.delete(oldest)
+      }
+    },
+    () => {},
+  )
+  return promise
 }
 
 /**
@@ -118,29 +314,51 @@ export function fetchMergedBenchmarkSummary(
  * without the Trajectories section, exactly as before.
  */
 export function fetchEvalTrajectories(evalId: string) {
-  return fetchJson<import("@/lib/collection-trajectories").EvalTrajectoriesPayload>(
-    `/api/eval-trajectories?id=${encodeURIComponent(evalId)}`
-  ).catch(() => null)
+  return getCachedOrFetch(
+    detailCache,
+    `eval-trajectories:${evalId}`,
+    DETAIL_CACHE_TTL_MS,
+    () =>
+      fetchJson<import("@/lib/collection-trajectories").EvalTrajectoriesPayload>(
+        `/api/eval-trajectories?id=${encodeURIComponent(evalId)}`,
+      ).catch(() => null),
+    MAX_DETAIL_CACHE_ENTRIES,
+  )
 }
 
 export function fetchEvalDetail(evalId: string) {
-  return fetchJson<HFEvalDetail>(
-    `/api/eval-detail?id=${encodeURIComponent(evalId)}`
+  return getCachedOrFetch(
+    detailCache,
+    `eval-detail:${evalId}`,
+    DETAIL_CACHE_TTL_MS,
+    () => fetchJson<HFEvalDetail>(`/api/eval-detail?id=${encodeURIComponent(evalId)}`),
+    MAX_DETAIL_CACHE_ENTRIES,
   )
 }
 
 export function fetchDevelopers() {
-  return fetchJson<DeveloperListItem[]>("/api/developers")
+  return getCachedOrFetch(indexCache, "developers", INDEX_CACHE_TTL_MS, () =>
+    fetchJson<DeveloperListItem[]>("/api/developers"),
+  )
 }
 
 export function fetchDeveloperSummary(developerId: string) {
-  return fetchJson<DeveloperSummaryResponse>(
-    `/api/developer-summary?id=${encodeURIComponent(developerId)}`
+  return getCachedOrFetch(
+    detailCache,
+    `developer-summary:${developerId}`,
+    DETAIL_CACHE_TTL_MS,
+    () =>
+      fetchJson<DeveloperSummaryResponse>(
+        `/api/developer-summary?id=${encodeURIComponent(developerId)}`,
+      ),
+    MAX_DETAIL_CACHE_ENTRIES,
   )
 }
 
 export function fetchBenchmarkMetadata() {
-  return fetchJson<Record<string, BenchmarkCard>>("/api/benchmark-metadata")
+  return getCachedOrFetch(indexCache, "benchmark-metadata", INDEX_CACHE_TTL_MS, () =>
+    fetchJson<Record<string, BenchmarkCard>>("/api/benchmark-metadata"),
+  )
 }
 
 export function fetchBackendManifest() {
@@ -148,28 +366,48 @@ export function fetchBackendManifest() {
 }
 
 export function fetchEvalHierarchy() {
-  return fetchJson<EvalHierarchy>("/api/eval-hierarchy").then(decorateHierarchyDerivedTags)
+  return getCachedOrFetch(indexCache, "eval-hierarchy", INDEX_CACHE_TTL_MS, () =>
+    fetchJson<EvalHierarchy>("/api/eval-hierarchy").then(decorateHierarchyDerivedTags),
+  )
 }
 
 /** The comparison index sliced to what one model page reads. */
 export function fetchComparisonIndexForModel(modelRouteId: string) {
-  return fetchJson<ComparisonIndex>(`/api/comparison-index?model=${encodeURIComponent(modelRouteId)}`)
+  return getCachedOrFetch(
+    detailCache,
+    `comparison-index:model:${modelRouteId}`,
+    DETAIL_CACHE_TTL_MS,
+    () => fetchJson<ComparisonIndex>(`/api/comparison-index?model=${encodeURIComponent(modelRouteId)}`),
+    MAX_DETAIL_CACHE_ENTRIES,
+  )
 }
 
 /** Full leaderboards for exactly these evals. */
 export function fetchComparisonIndexForEvals(evaluationIds: string[]) {
   const ids = [...new Set(evaluationIds)].sort()
-  return fetchJson<ComparisonIndex>(`/api/comparison-index?evals=${ids.map(encodeURIComponent).join(",")}`)
+  return getCachedOrFetch(
+    detailCache,
+    `comparison-index:evals:${ids.join(",")}`,
+    DETAIL_CACHE_TTL_MS,
+    () => fetchJson<ComparisonIndex>(`/api/comparison-index?evals=${ids.map(encodeURIComponent).join(",")}`),
+    MAX_DETAIL_CACHE_ENTRIES,
+  )
 }
 
 export function fetchCorpusAggregates() {
-  return fetchJson<CorpusAggregates>("/api/corpus-aggregates")
+  return getCachedOrFetch(indexCache, "corpus-aggregates", INDEX_CACHE_TTL_MS, () =>
+    fetchJson<CorpusAggregates>("/api/corpus-aggregates"),
+  )
 }
 
 export function fetchPeerRanks() {
-  return fetchJson<PeerRanksMap>("/api/peer-ranks")
+  return getCachedOrFetch(indexCache, "peer-ranks", INDEX_CACHE_TTL_MS, () =>
+    fetchJson<PeerRanksMap>("/api/peer-ranks"),
+  )
 }
 
 export function fetchOrganizations() {
-  return fetchJson<Record<string, OrgMetadata>>("/api/org-metadata")
+  return getCachedOrFetch(indexCache, "org-metadata", INDEX_CACHE_TTL_MS, () =>
+    fetchJson<Record<string, OrgMetadata>>("/api/org-metadata"),
+  )
 }

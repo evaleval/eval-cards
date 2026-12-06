@@ -53,10 +53,10 @@ export function CorpusDashboard({
   const categoryKeys = useMemo(
     () => {
       const available = new Set([
-        ...Object.keys(aggregates.reproducibility.by_category),
-        ...Object.keys(aggregates.completeness.by_category),
-        ...Object.keys(aggregates.provenance.by_category),
-        ...Object.keys(aggregates.comparability.by_category),
+        ...Object.keys(aggregates.reproducibility.by_tag),
+        ...Object.keys(aggregates.completeness.by_tag),
+        ...Object.keys(aggregates.provenance.by_tag),
+        ...Object.keys(aggregates.comparability.by_tag),
       ])
 
       return [
@@ -150,10 +150,10 @@ export function CorpusDashboard({
             <CategoryPanel
               key={category}
               category={category}
-              reproducibility={aggregates.reproducibility.by_category[category]}
-              completeness={aggregates.completeness.by_category[category]}
-              provenance={aggregates.provenance.by_category[category]}
-              comparability={aggregates.comparability.by_category[category]}
+              reproducibility={aggregates.reproducibility.by_tag[category]}
+              completeness={aggregates.completeness.by_tag[category]}
+              provenance={aggregates.provenance.by_tag[category]}
+              comparability={aggregates.comparability.by_tag[category]}
             />
           ))}
         </div>

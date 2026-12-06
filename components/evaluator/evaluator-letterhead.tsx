@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils"
  *
  *   eyebrow ("Evaluator")
  *   [ logo plate ]  Org Name  ✓        ← vertically-centred hero row
- *                   reporting organization · N evaluations · N families · N verified
+ *                   reporting organization · N evaluations · N benchmarks · N verified
  *
  * The logo is rendered through <OrgLogo/>, which auto-squares and auto-sizes
  * any aspect ratio onto a consistent light plate and falls back to a monogram
@@ -36,7 +36,7 @@ export interface EvaluatorLetterheadProps {
   isVerified: boolean
   recognized: boolean
   evalCount: number
-  familyCount: number
+  benchmarkCount: number
   verifiedCount: number
 }
 
@@ -47,7 +47,7 @@ export default function EvaluatorLetterhead({
   isVerified,
   recognized,
   evalCount,
-  familyCount,
+  benchmarkCount,
   verifiedCount,
 }: EvaluatorLetterheadProps) {
   return (
@@ -101,9 +101,9 @@ export default function EvaluatorLetterhead({
           <Dot />
           <span>
             <span className="font-semibold tabular-nums text-[color:var(--fg)]">
-              {familyCount.toLocaleString()}
+              {benchmarkCount.toLocaleString()}
             </span>{" "}
-            {familyCount === 1 ? "family" : "families"}
+            {benchmarkCount === 1 ? "benchmark" : "benchmarks"}
           </span>
           <Dot />
           <span>

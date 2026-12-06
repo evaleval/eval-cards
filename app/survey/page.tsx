@@ -349,6 +349,7 @@ export default function SurveyPage() {
     <div className="min-h-screen bg-background">
       <Navigation />
       <PageHeader
+        standalone
         eyebrow="Survey"
         title={SURVEY_CONFIG.title}
         description="Tell us what is confusing, missing, or hard to compare. This page collects concrete feedback you can write into the form below."

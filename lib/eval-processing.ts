@@ -5,6 +5,8 @@
  * were removed once the producer pipeline took over aggregation.
  */
 
+import { humanizeEvaluationId } from "@/lib/utils"
+
 import type {
   BenchmarkCard,
   BenchmarkEvaluation,
@@ -379,6 +381,9 @@ export interface ModelResultForBenchmark {
   /** Merged-page rows only (set by lib/merged-adapter): the observation's
    *  source composite slug, used for the ?source= row pre-highlight. */
   merged_source_slug?: string
+  /** Merged-page rows only: the backend's conversion of this reading onto
+   *  the metric's registry scale (`no_bounds` = the source's raw number). */
+  scale_conversion?: MergedScaleConversion | null
   /** Merged-page rows only: how `score` was rescaled to sit on the page's
    *  scale (see MergedObservationRow.scale_harmonized). */
   scale_harmonized?: "mul100" | "div100" | "of_total"
@@ -430,7 +435,122 @@ export interface ModelResultForBenchmark {
     source_type?: SourceMetadata["source_type"]
     source_organization_name?: string | null
     evaluator_relationship?: SourceMetadata["evaluator_relationship"]
+    /** The registry leaf the reading's record resolved to; null when it
+     *  did not resolve and on a suite part computed from its children.
+     *  The four model fields are absent on snapshots that predate them. */
+    model_id?: string | null
+    /** The registry's display name for `model_id`. */
+    model_display_name?: string | null
+    /** The model name the record states. */
+    model_raw?: string | null
+    inference_platform?: string | null
   }>
+}
+
+export type AggregateComponent = NonNullable<ModelResultForBenchmark["aggregate_components"]>[number]
+
+/** The model a pooled reading measured, as the snapshot states it: the
+ *  registry leaf, or the record's own model name when it did not resolve. */
+export function aggregateComponentModel(component: AggregateComponent): string | null {
+  return component.model_id ?? component.model_raw ?? null
+}
+
+/** Name each reading's model only where that tells the reader something:
+ *  a reading measured another model than the row's, or states where it
+ *  was served. */
+export function namesAggregateComponentModels(
+  components: readonly AggregateComponent[],
+  rowModelId: string | undefined,
+): boolean {
+  return components.some((component) => {
+    const model = aggregateComponentModel(component)
+    return Boolean(component.inference_platform) || (model != null && model !== rowModelId)
+  })
+}
+
+/** What tells apart readings of one model pooled into one row, from
+ *  published fields only: the run's stated time when every reading has a
+ *  different one, else its evaluation id when the row holds more than one,
+ *  else the stated time if any. Empty when nothing published tells them
+ *  apart. */
+export function aggregateComponentRunLabel(
+  component: AggregateComponent,
+  components: readonly AggregateComponent[],
+): string {
+  const timeOf = (c: AggregateComponent) => c.evaluation_timestamp?.trim() ?? ""
+  const idOf = (c: AggregateComponent) => c.evaluation_id?.trim() ?? ""
+  const times = components.map(timeOf)
+  if (times.every(Boolean) && new Set(times).size === times.length) return timeOf(component)
+  const id = idOf(component)
+  if (id && new Set(components.map(idOf)).size > 1) {
+    try {
+      return decodeURIComponent(id)
+    } catch {
+      return id
+    }
+  }
+  return timeOf(component)
+}
+
+/** The source column of one reading of a pooled row. */
+export function aggregateComponentSourceLabel(component: AggregateComponent): string {
+  return (
+    component.source_name?.trim() ||
+    component.source_organization_name?.trim() ||
+    component.composite_display_name?.trim() ||
+    component.composite_benchmark_name?.trim() ||
+    ""
+  )
+}
+
+/** The label on one reading of a pooled row. A reading of the row's own
+ *  model names the collection it was published in (its composite name) when
+ *  that is neither the page's own collection (`pageComposite`) nor the
+ *  source column, e.g. an earlier LiveBench release pooled on the current
+ *  release's page; then the run label follows. */
+export function aggregateComponentLabel(
+  component: AggregateComponent,
+  valueAggregation: string | null | undefined,
+  namesModel: boolean,
+  components: readonly AggregateComponent[],
+  pageComposite?: string | null,
+): string {
+  const evalId = component.evaluation_id?.trim() ?? ""
+  const isSuiteParts = valueAggregation === "mean" || valueAggregation === "weighted_mean"
+  if (isSuiteParts && evalId) {
+    const tail = evalId.includes("%2F")
+      ? decodeURIComponent(evalId.split("%2F").slice(1).join("%2F"))
+      : evalId.includes("/")
+        ? evalId.split("/").slice(1).join("/")
+        : evalId
+    if (tail) return humanizeEvaluationId(tail)
+  }
+  if ("model_id" in component || "model_raw" in component) {
+    const name = component.model_display_name?.trim() || component.model_raw?.trim()
+    if (namesModel && aggregateComponentModel(component) != null && name) return name
+    const composite = component.composite_display_name?.trim() ?? ""
+    const ownCollection =
+      composite && composite !== (pageComposite?.trim() ?? "") && composite !== aggregateComponentSourceLabel(component)
+        ? composite
+        : ""
+    return [ownCollection, aggregateComponentRunLabel(component, components)].filter(Boolean).join(" · ")
+  }
+  if (evalId && evalId.includes("/")) {
+    // A snapshot that predates the components' model fields. Fact-level
+    // median components carry `suite/model_variant_id/timestamp`; surface
+    // the model variant segment so readers can see which runs pooled.
+    const parts = evalId.split("/").filter(Boolean)
+    if (parts.length >= 2) {
+      const candidate = parts.length >= 3 ? parts[1] : parts[parts.length - 1]
+      if (candidate) return candidate.replace(/^[^_]+_/, "")
+    }
+  }
+  return (
+    component.composite_display_name?.trim() ||
+    component.composite_benchmark_name?.trim() ||
+    evalId ||
+    "Report"
+  )
 }
 
 export interface BenchmarkEvalSummary extends SignalSummaries {
@@ -637,7 +757,7 @@ export type BenchmarkEvalListItem = Omit<BenchmarkEvalSummary, "model_results">
 /** 'flagged' rows have no canonical-scale score (never guessed); 'no_bounds'
  *  rows pass the raw score through unconverted; 'curated' rows were
  *  multiplied by a registry-declared factor (e.g. raw 1-10 onto 0-1). */
-export type MergedScaleConversion = "none" | "div100" | "mul100" | "curated" | "flagged" | "no_bounds"
+export type MergedScaleConversion = "none" | "div100" | "mul100" | "curated" | "mixed" | "flagged" | "no_bounds"
 
 export interface MergedAggregateSource {
   /** Per-source eval page id; null for slice-only sources (no top-level page target). */
@@ -686,6 +806,9 @@ export interface MergedObservationRow {
   composite_slug: string
   composite_display_name?: string
   score: number
+  /** The test-set size this source recorded for the score, when it did.
+   *  Carried so the saturation signal can be computed on a merged page. */
+  sample_size?: number
   /** Score on the metric's registry canonical scale; null for flagged rows. */
   score_canonical: number | null
   scale_conversion: MergedScaleConversion | null
@@ -694,6 +817,12 @@ export interface MergedObservationRow {
   /** The row's own upstream dataset provenance (repo, url, version,
    *  sample count). Absent when the fact row carries none. */
   source_data?: SourceData
+  /** Deep-link to the processed record JSON in the card_backend HF dataset, when known. */
+  source_record_url?: string
+  /** Deep-link to the raw evaleval/EEE_datastore JSON record, when known. */
+  eee_record_url?: string
+  /** Direct URL to the instance-level evaluation samples file, when known. */
+  detailed_evaluation_results_url?: string
   generation_config?: GenerationConfig
   /** The row's setup-item states (see `ReproducibilityGap.item_states`);
    *  the adapter expands them where source pages carry the reading, under

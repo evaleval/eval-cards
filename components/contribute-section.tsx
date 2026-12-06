@@ -13,14 +13,14 @@ const ROADMAP = "https://changemap.co/evaleval/evalcards/"
 export function ContributeSection() {
   return (
     <>
-      <p className="mb-5 max-w-[720px] text-[15px] leading-[1.7] text-[color:var(--fg-muted)]">
+      <p className="ins-note">
         Evaluation Cards is a living, community artifact — its coverage and usefulness grow as
-        people report, upload, use, and cite it. Here's what helps most, depending on who you are.
+        people report, upload, use, and cite it. Here&apos;s what helps most, depending on who you are.
       </p>
-      <div className="grid gap-5 sm:grid-cols-2">
+      <div className="grid gap-4 sm:grid-cols-2">
         {/* MODEL DEVELOPERS */}
-        <div className="border border-[color:var(--border-soft)] bg-[color:var(--bg-warm)] p-[22px]">
-          <div className="kicker mb-2">Model developers</div>
+        <div className="ee-card">
+          <div className="ee-card-kicker">Model developers</div>
           <ul className="m-0 list-disc space-y-2 pl-4 text-[13.5px] leading-[1.6] text-[color:var(--fg-muted)] marker:text-[color:var(--fg-subtle)]">
             <li>
               Report your model's results to{" "}
@@ -51,8 +51,8 @@ export function ContributeSection() {
         </div>
 
         {/* EVALUATION DEVELOPERS */}
-        <div className="border border-[color:var(--border-soft)] bg-[color:var(--bg-warm)] p-[22px]">
-          <div className="kicker mb-2">Evaluation developers</div>
+        <div className="ee-card">
+          <div className="ee-card-kicker">Evaluation developers</div>
           <ul className="m-0 list-disc space-y-2 pl-4 text-[13.5px] leading-[1.6] text-[color:var(--fg-muted)] marker:text-[color:var(--fg-subtle)]">
             <li>
               Upload your benchmark's results to{" "}
@@ -80,8 +80,8 @@ export function ContributeSection() {
         </div>
 
         {/* RESEARCHERS */}
-        <div className="border border-[color:var(--border-soft)] bg-[color:var(--bg-warm)] p-[22px]">
-          <div className="kicker mb-2">Researchers</div>
+        <div className="ee-card">
+          <div className="ee-card-kicker">Researchers</div>
           <ul className="m-0 list-disc space-y-2 pl-4 text-[13.5px] leading-[1.6] text-[color:var(--fg-muted)] marker:text-[color:var(--fg-subtle)]">
             <li>
               Use Evaluation Cards in your model-, evaluation-, or field-level analysis — and{" "}
@@ -113,8 +113,8 @@ export function ContributeSection() {
         </div>
 
         {/* POLICYMAKERS */}
-        <div className="border border-[color:var(--border-soft)] bg-[color:var(--bg-warm)] p-[22px]">
-          <div className="kicker mb-2">Policymakers</div>
+        <div className="ee-card">
+          <div className="ee-card-kicker">Policymakers</div>
           <ul className="m-0 list-disc space-y-2 pl-4 text-[13.5px] leading-[1.6] text-[color:var(--fg-muted)] marker:text-[color:var(--fg-subtle)]">
             <li>
               Consult Evaluation Cards as an evidence base — what's documented, who reported it, and
@@ -132,7 +132,7 @@ export function ContributeSection() {
                 public roadmap
               </a>{" "}
               or via the{" "}
-              <Link href="/feedback" className={linkCls}>
+              <Link href="/about#feedback" className={linkCls}>
                 feedback form
               </Link>
               .
@@ -145,7 +145,7 @@ export function ContributeSection() {
       <p className="mt-5 text-[14px] leading-[1.7] text-[color:var(--fg-muted)]">
         <strong className="font-semibold text-[color:var(--fg)]">Spotted an error?</strong> A wrong
         or missing number anywhere in the corpus can be flagged through the{" "}
-        <Link href="/feedback" className={linkCls}>
+        <Link href="/about#feedback" className={linkCls}>
           feedback form
         </Link>{" "}
         with a source — corrections are versioned, and coverage improves as developers and third
@@ -158,7 +158,7 @@ export function ContributeSection() {
           public roadmap
         </a>
         , the{" "}
-        <Link href="/feedback" className={linkCls}>
+        <Link href="/about#feedback" className={linkCls}>
           feedback form
         </Link>
         , the{" "}

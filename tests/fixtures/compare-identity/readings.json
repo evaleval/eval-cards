@@ -1,0 +1,776 @@
+{
+ "$comment": "Model-summary readings for three models on MBPP, MBPP+ and two LongBench subsets, as getModelSummaryById returns them, with fields the compare table does not read dropped. `published` is eval_results_view for the same models and benchmarks.",
+ "snapshot_generated_at": "2026-12-05T00:00:00Z",
+ "readings": {
+  "meta-llama%2FLlama-3.3-70B-Instruct": [
+   {
+    "schema_version": "1.0",
+    "eval_summary_id": "swissai-apertus-evals%2Fmbpp",
+    "evaluation_id": "swissai-apertus-evals%2Fmbpp",
+    "retrieved_timestamp": "2026-07-17 01:01:26.244515",
+    "benchmark": "MBPP",
+    "display_name": "MBPP",
+    "canonical_display_name": "MBPP",
+    "derived_tags": [
+     "software_engineering"
+    ],
+    "benchmark_id": "mbpp",
+    "family_id": "mbpp",
+    "composite_slug": "swissai-apertus-evals",
+    "benchmark_family_name": "MBPP",
+    "benchmark_parent_name": "Apertus 1.5 evaluation suite",
+    "benchmark_leaf_name": "MBPP",
+    "primary_metric_id": "pass-at-1",
+    "is_slice": false,
+    "is_summary_score": false,
+    "source_data": {
+     "dataset_name": "MBPP",
+     "source_type": "parquet (HuggingFace hosting format)",
+     "hf_repo": "google-research-datasets/mbpp",
+     "hf_split": null,
+     "samples_number": null,
+     "url": [
+      "https://github.com/google-research/google-research/tree/master/mbpp",
+      "https://arxiv.org/abs/2108.07732",
+      "https://huggingface.co/datasets/google-research-datasets/mbpp",
+      "https://llm-stats.com/benchmarks/mbpp"
+     ],
+     "dataset_url": null,
+     "dataset_version": null
+    },
+    "source_metadata": {
+     "source_name": "Swiss AI Initiative",
+     "source_type": "evaluation_run",
+     "source_organization_name": "Swiss AI Initiative",
+     "source_organization_url": "https://www.swiss-ai.org/",
+     "evaluator_relationship": "third_party",
+     "source_url": null,
+     "publication_date": null
+    },
+    "eee_record_url": "https://huggingface.co/datasets/evaleval/EEE_datastore/resolve/0337090c95406ef3eaaf376c689887d38de2b9b0/data/swissai_apertus_evals/meta-llama/Llama-3.3-70B-Instruct/3d0d89d2-5892-4dbc-a793-7269a25e0861.json",
+    "collection_id": "swiss-ai-initiative/swissai-lm-evaluation-harness-run",
+    "evaluation_results": [
+     {
+      "evaluation_name": "Pass@1",
+      "display_name": "Pass@1",
+      "canonical_display_name": "Pass@1",
+      "metric_summary_id": "mbpp%3Apass-at-1",
+      "metric_key": "pass-at-1",
+      "evaluation_timestamp": "2026-07-17 01:01:26.244515",
+      "metric_config": {
+       "evaluation_description": "Pass@1",
+       "lower_is_better": false,
+       "score_type": "continuous",
+       "min_score": 0,
+       "max_score": 1,
+       "unit": "proportion",
+       "scale_kind": "bounded"
+      },
+      "score_details": {
+       "score": 0.754
+      },
+      "is_verified_evaluator": false,
+      "is_lead_metric": true,
+      "position": 2,
+      "total": 16,
+      "split": "test",
+      "score_canonical": 0.754,
+      "scale_conversion": "none"
+     }
+    ]
+   },
+   {
+    "schema_version": "1.0",
+    "eval_summary_id": "llm-stats%2Fmbpp-plus",
+    "evaluation_id": "llm-stats%2Fmbpp-plus",
+    "retrieved_timestamp": "",
+    "benchmark": "MBPP+",
+    "display_name": "MBPP+",
+    "canonical_display_name": "MBPP+",
+    "derived_tags": [
+     "software_engineering"
+    ],
+    "benchmark_id": "mbpp-plus",
+    "family_id": "evalplus",
+    "composite_slug": "llm-stats",
+    "benchmark_family_name": "EvalPlus family",
+    "benchmark_parent_name": "LLM Stats",
+    "benchmark_leaf_name": "MBPP+",
+    "primary_metric_id": "accuracy",
+    "is_slice": false,
+    "is_summary_score": false,
+    "source_data": {
+     "dataset_name": "MBPP+",
+     "source_type": null,
+     "hf_repo": "evalplus/evalplus",
+     "hf_split": null,
+     "samples_number": null,
+     "url": null,
+     "dataset_url": null,
+     "dataset_version": null
+    },
+    "source_metadata": {
+     "source_name": "LLM Stats",
+     "source_type": "documentation",
+     "source_organization_name": "LLM Stats",
+     "source_organization_url": "https://llm-stats.com/",
+     "evaluator_relationship": "first_party",
+     "source_url": null,
+     "publication_date": null
+    },
+    "eee_record_url": "https://huggingface.co/datasets/evaleval/EEE_datastore/resolve/0337090c95406ef3eaaf376c689887d38de2b9b0/data/llm-stats/meta/llama-3.3-70b-instruct/06c19cb3-3abb-4fe4-9507-4a485d6955c7.json",
+    "collection_id": "llm-stats/llm-stats-api-first-party-scores",
+    "evaluation_results": [
+     {
+      "evaluation_name": "Accuracy",
+      "display_name": "Accuracy",
+      "canonical_display_name": "Accuracy",
+      "metric_summary_id": "mbpp-plus%3Aaccuracy",
+      "metric_key": "accuracy",
+      "evaluation_timestamp": "",
+      "metric_config": {
+       "evaluation_description": "Accuracy",
+       "lower_is_better": false,
+       "score_type": "continuous",
+       "min_score": 0,
+       "max_score": 1,
+       "unit": "proportion",
+       "scale_kind": "bounded"
+      },
+      "score_details": {
+       "score": 0.876
+      },
+      "is_verified_evaluator": false,
+      "is_lead_metric": true,
+      "position": 2,
+      "total": 8,
+      "score_canonical": 0.876,
+      "scale_conversion": "none"
+     }
+    ]
+   },
+   {
+    "schema_version": "1.0",
+    "eval_summary_id": "mbpp%2Fmbpp",
+    "evaluation_id": "mbpp%2Fmbpp",
+    "retrieved_timestamp": "2025-03-22 12:15:20",
+    "benchmark": "MBPP",
+    "display_name": "MBPP",
+    "canonical_display_name": "MBPP",
+    "derived_tags": [
+     "software_engineering"
+    ],
+    "benchmark_id": "mbpp",
+    "family_id": "mbpp",
+    "composite_slug": "mbpp",
+    "benchmark_family_name": "MBPP",
+    "benchmark_parent_name": "mbpp",
+    "benchmark_leaf_name": "MBPP",
+    "primary_metric_id": "accuracy",
+    "is_slice": false,
+    "is_summary_score": false,
+    "source_data": {
+     "dataset_name": "MBPP",
+     "source_type": "parquet (HuggingFace hosting format)",
+     "hf_repo": "google-research-datasets/mbpp",
+     "hf_split": null,
+     "samples_number": null,
+     "url": [
+      "https://github.com/google-research/google-research/tree/master/mbpp",
+      "https://arxiv.org/abs/2108.07732",
+      "https://huggingface.co/datasets/google-research-datasets/mbpp",
+      "https://llm-stats.com/benchmarks/mbpp"
+     ],
+     "dataset_url": null,
+     "dataset_version": null
+    },
+    "source_metadata": {
+     "source_name": "Arcadia Impact",
+     "source_type": "evaluation_run",
+     "source_organization_name": "Arcadia Impact",
+     "source_organization_url": null,
+     "evaluator_relationship": "third_party",
+     "source_url": null,
+     "publication_date": null
+    },
+    "collection_id": "arcadia-impact/mbpp",
+    "evaluation_results": [
+     {
+      "evaluation_name": "Accuracy",
+      "display_name": "Accuracy",
+      "canonical_display_name": "Accuracy",
+      "metric_summary_id": "mbpp%3Aaccuracy",
+      "metric_key": "accuracy",
+      "evaluation_timestamp": "2025-03-22 12:15:20",
+      "metric_config": {
+       "evaluation_description": "Accuracy",
+       "lower_is_better": false,
+       "score_type": "continuous",
+       "min_score": 0,
+       "max_score": 1,
+       "unit": "proportion",
+       "scale_kind": "bounded"
+      },
+      "score_details": {
+       "score": 0.8587548638132296
+      },
+      "is_verified_evaluator": true,
+      "is_lead_metric": true,
+      "position": 7,
+      "total": 12,
+      "score_canonical": 0.8587548638132296,
+      "scale_conversion": "none"
+     }
+    ]
+   }
+  ],
+  "meta-llama%2FLlama-3.1-8B-Instruct": [
+   {
+    "schema_version": "1.0",
+    "eval_summary_id": "longmab-multihop%2FLongBench%20%2F%202WikiMQA%20%2F%20Vanilla%20LLM%20%2F%20Substring%20exact%20match",
+    "evaluation_id": "longmab-multihop%2FLongBench%20%2F%202WikiMQA%20%2F%20Vanilla%20LLM%20%2F%20Substring%20exact%20match",
+    "retrieved_timestamp": "",
+    "benchmark": "LongBench / 2WikiMQA / Vanilla LLM / Substring exact match",
+    "display_name": "LongBench / 2WikiMQA / Vanilla LLM / Substring exact match",
+    "canonical_display_name": "LongBench / 2WikiMQA / Vanilla LLM / Substring exact match",
+    "derived_tags": [
+     "general"
+    ],
+    "benchmark_id": "LongBench / 2WikiMQA / Vanilla LLM / Substring exact match",
+    "composite_slug": "longmab-multihop",
+    "benchmark_parent_name": "ACL Anthology",
+    "benchmark_leaf_name": "LongBench / 2WikiMQA / Vanilla LLM / Substring exact match",
+    "primary_metric_id": "score",
+    "is_slice": false,
+    "is_summary_score": false,
+    "source_data": {
+     "dataset_name": "LongBench / 2WikiMQA / Vanilla LLM / Substring exact match",
+     "source_type": null,
+     "hf_repo": null,
+     "hf_split": null,
+     "samples_number": null,
+     "url": null,
+     "dataset_url": null,
+     "dataset_version": null
+    },
+    "source_metadata": {
+     "source_name": "Association for Computational Linguistics",
+     "source_type": "documentation",
+     "source_organization_name": "Association for Computational Linguistics",
+     "source_organization_url": "https://aclanthology.org/",
+     "evaluator_relationship": "third_party",
+     "source_url": null,
+     "publication_date": null
+    },
+    "eee_record_url": "https://huggingface.co/datasets/evaleval/EEE_datastore/resolve/0337090c95406ef3eaaf376c689887d38de2b9b0/data/longmab-multihop/meta-llama/Llama-3.1-8B-Instruct/3e6c9d4e-af0f-4068-bf3b-d17d1ab8894b.json",
+    "collection_id": "association-for-computational-linguistics/acl-anthology",
+    "evaluation_results": [
+     {
+      "evaluation_name": "Score",
+      "display_name": "Score",
+      "canonical_display_name": "Score",
+      "metric_summary_id": "LongBench%20%2F%202WikiMQA%20%2F%20Vanilla%20LLM%20%2F%20Substring%20exact%20match%3Ascore",
+      "metric_key": "score",
+      "evaluation_timestamp": "",
+      "metric_config": {
+       "evaluation_description": "Score",
+       "lower_is_better": false,
+       "score_type": "continuous",
+       "unit": "points"
+      },
+      "score_details": {
+       "score": 69.5
+      },
+      "is_verified_evaluator": false,
+      "is_lead_metric": true,
+      "position": 1,
+      "total": 2,
+      "score_canonical": 69.5,
+      "scale_conversion": "no_bounds"
+     }
+    ]
+   },
+   {
+    "schema_version": "1.0",
+    "eval_summary_id": "longmab-multihop%2FLongBench%20%2F%20MuSiQue%20%2F%20Vanilla%20LLM%20%2F%20Substring%20exact%20match",
+    "evaluation_id": "longmab-multihop%2FLongBench%20%2F%20MuSiQue%20%2F%20Vanilla%20LLM%20%2F%20Substring%20exact%20match",
+    "retrieved_timestamp": "",
+    "benchmark": "LongBench / MuSiQue / Vanilla LLM / Substring exact match",
+    "display_name": "LongBench / MuSiQue / Vanilla LLM / Substring exact match",
+    "canonical_display_name": "LongBench / MuSiQue / Vanilla LLM / Substring exact match",
+    "derived_tags": [
+     "general"
+    ],
+    "benchmark_id": "LongBench / MuSiQue / Vanilla LLM / Substring exact match",
+    "composite_slug": "longmab-multihop",
+    "benchmark_parent_name": "ACL Anthology",
+    "benchmark_leaf_name": "LongBench / MuSiQue / Vanilla LLM / Substring exact match",
+    "primary_metric_id": "score",
+    "is_slice": false,
+    "is_summary_score": false,
+    "source_data": {
+     "dataset_name": "LongBench / MuSiQue / Vanilla LLM / Substring exact match",
+     "source_type": null,
+     "hf_repo": null,
+     "hf_split": null,
+     "samples_number": null,
+     "url": null,
+     "dataset_url": null,
+     "dataset_version": null
+    },
+    "source_metadata": {
+     "source_name": "Association for Computational Linguistics",
+     "source_type": "documentation",
+     "source_organization_name": "Association for Computational Linguistics",
+     "source_organization_url": "https://aclanthology.org/",
+     "evaluator_relationship": "third_party",
+     "source_url": null,
+     "publication_date": null
+    },
+    "eee_record_url": "https://huggingface.co/datasets/evaleval/EEE_datastore/resolve/0337090c95406ef3eaaf376c689887d38de2b9b0/data/longmab-multihop/meta-llama/Llama-3.1-8B-Instruct/3e6c9d4e-af0f-4068-bf3b-d17d1ab8894b.json",
+    "collection_id": "association-for-computational-linguistics/acl-anthology",
+    "evaluation_results": [
+     {
+      "evaluation_name": "Score",
+      "display_name": "Score",
+      "canonical_display_name": "Score",
+      "metric_summary_id": "LongBench%20%2F%20MuSiQue%20%2F%20Vanilla%20LLM%20%2F%20Substring%20exact%20match%3Ascore",
+      "metric_key": "score",
+      "evaluation_timestamp": "",
+      "metric_config": {
+       "evaluation_description": "Score",
+       "lower_is_better": false,
+       "score_type": "continuous",
+       "unit": "points"
+      },
+      "score_details": {
+       "score": 33.5
+      },
+      "is_verified_evaluator": false,
+      "is_lead_metric": true,
+      "position": 2,
+      "total": 2,
+      "score_canonical": 33.5,
+      "scale_conversion": "no_bounds"
+     }
+    ]
+   },
+   {
+    "schema_version": "1.0",
+    "eval_summary_id": "paperswithcode%2Fmbpp",
+    "evaluation_id": "paperswithcode%2Fmbpp",
+    "retrieved_timestamp": "2026-05-30 00:00:00",
+    "benchmark": "MBPP",
+    "display_name": "MBPP",
+    "canonical_display_name": "MBPP",
+    "derived_tags": [
+     "software_engineering"
+    ],
+    "benchmark_id": "mbpp",
+    "family_id": "mbpp",
+    "composite_slug": "paperswithcode",
+    "benchmark_family_name": "MBPP",
+    "benchmark_parent_name": "Papers with Code",
+    "benchmark_leaf_name": "MBPP",
+    "primary_metric_id": "pass-at-1",
+    "is_slice": false,
+    "is_summary_score": false,
+    "source_data": {
+     "dataset_name": "MBPP",
+     "source_type": "parquet (HuggingFace hosting format)",
+     "hf_repo": "google-research-datasets/mbpp",
+     "hf_split": null,
+     "samples_number": null,
+     "url": [
+      "https://github.com/google-research/google-research/tree/master/mbpp",
+      "https://arxiv.org/abs/2108.07732",
+      "https://huggingface.co/datasets/google-research-datasets/mbpp",
+      "https://llm-stats.com/benchmarks/mbpp"
+     ],
+     "dataset_url": null,
+     "dataset_version": null
+    },
+    "source_metadata": {
+     "source_name": "Papers with Code",
+     "source_type": "documentation",
+     "source_organization_name": "Papers with Code",
+     "source_organization_url": "https://paperswithcode.com",
+     "evaluator_relationship": "third_party",
+     "source_url": null,
+     "publication_date": null
+    },
+    "collection_id": "papers-with-code/papers-with-code",
+    "evaluation_results": [
+     {
+      "evaluation_name": "Pass@1",
+      "display_name": "Pass@1",
+      "canonical_display_name": "Pass@1",
+      "metric_summary_id": "mbpp%3Apass-at-1",
+      "metric_key": "pass-at-1",
+      "evaluation_timestamp": "2026-05-30 00:00:00",
+      "metric_config": {
+       "evaluation_description": "Pass@1",
+       "lower_is_better": false,
+       "score_type": "continuous",
+       "min_score": 0,
+       "max_score": 1,
+       "unit": "proportion",
+       "scale_kind": "bounded"
+      },
+      "score_details": {
+       "score": 0.728
+      },
+      "is_verified_evaluator": false,
+      "is_lead_metric": true,
+      "position": 29,
+      "total": 66,
+      "score_canonical": 0.728,
+      "scale_conversion": "none"
+     }
+    ]
+   },
+   {
+    "schema_version": "1.0",
+    "eval_summary_id": "swissai-apertus-evals%2Fmbpp",
+    "evaluation_id": "swissai-apertus-evals%2Fmbpp",
+    "retrieved_timestamp": "2026-07-16 22:45:47.05399",
+    "benchmark": "MBPP",
+    "display_name": "MBPP",
+    "canonical_display_name": "MBPP",
+    "derived_tags": [
+     "software_engineering"
+    ],
+    "benchmark_id": "mbpp",
+    "family_id": "mbpp",
+    "composite_slug": "swissai-apertus-evals",
+    "benchmark_family_name": "MBPP",
+    "benchmark_parent_name": "Apertus 1.5 evaluation suite",
+    "benchmark_leaf_name": "MBPP",
+    "primary_metric_id": "pass-at-1",
+    "is_slice": false,
+    "is_summary_score": false,
+    "source_data": {
+     "dataset_name": "MBPP",
+     "source_type": "parquet (HuggingFace hosting format)",
+     "hf_repo": "google-research-datasets/mbpp",
+     "hf_split": null,
+     "samples_number": null,
+     "url": [
+      "https://github.com/google-research/google-research/tree/master/mbpp",
+      "https://arxiv.org/abs/2108.07732",
+      "https://huggingface.co/datasets/google-research-datasets/mbpp",
+      "https://llm-stats.com/benchmarks/mbpp"
+     ],
+     "dataset_url": null,
+     "dataset_version": null
+    },
+    "source_metadata": {
+     "source_name": "Swiss AI Initiative",
+     "source_type": "evaluation_run",
+     "source_organization_name": "Swiss AI Initiative",
+     "source_organization_url": "https://www.swiss-ai.org/",
+     "evaluator_relationship": "third_party",
+     "source_url": null,
+     "publication_date": null
+    },
+    "eee_record_url": "https://huggingface.co/datasets/evaleval/EEE_datastore/resolve/0337090c95406ef3eaaf376c689887d38de2b9b0/data/swissai_apertus_evals/meta-llama/Llama-3.1-8B-Instruct/6c928203-6933-4cb8-83d9-89ce58bd1661.json",
+    "collection_id": "swiss-ai-initiative/swissai-lm-evaluation-harness-run",
+    "evaluation_results": [
+     {
+      "evaluation_name": "Pass@1",
+      "display_name": "Pass@1",
+      "canonical_display_name": "Pass@1",
+      "metric_summary_id": "mbpp%3Apass-at-1",
+      "metric_key": "pass-at-1",
+      "evaluation_timestamp": "2026-07-16 22:45:47.05399",
+      "metric_config": {
+       "evaluation_description": "Pass@1",
+       "lower_is_better": false,
+       "score_type": "continuous",
+       "min_score": 0,
+       "max_score": 1,
+       "unit": "proportion",
+       "scale_kind": "bounded"
+      },
+      "score_details": {
+       "score": 0.602
+      },
+      "is_verified_evaluator": false,
+      "is_lead_metric": true,
+      "position": 9,
+      "total": 16,
+      "split": "test",
+      "score_canonical": 0.602,
+      "scale_conversion": "none"
+     }
+    ]
+   }
+  ],
+  "Qwen%2FQwen2.5-7B-Instruct": [
+   {
+    "schema_version": "1.0",
+    "eval_summary_id": "longmab-multihop%2FLongBench%20%2F%20MuSiQue%20%2F%20Vanilla%20LLM%20%2F%20Substring%20exact%20match",
+    "evaluation_id": "longmab-multihop%2FLongBench%20%2F%20MuSiQue%20%2F%20Vanilla%20LLM%20%2F%20Substring%20exact%20match",
+    "retrieved_timestamp": "",
+    "benchmark": "LongBench / MuSiQue / Vanilla LLM / Substring exact match",
+    "display_name": "LongBench / MuSiQue / Vanilla LLM / Substring exact match",
+    "canonical_display_name": "LongBench / MuSiQue / Vanilla LLM / Substring exact match",
+    "derived_tags": [
+     "general"
+    ],
+    "benchmark_id": "LongBench / MuSiQue / Vanilla LLM / Substring exact match",
+    "composite_slug": "longmab-multihop",
+    "benchmark_parent_name": "ACL Anthology",
+    "benchmark_leaf_name": "LongBench / MuSiQue / Vanilla LLM / Substring exact match",
+    "primary_metric_id": "score",
+    "is_slice": false,
+    "is_summary_score": false,
+    "source_data": {
+     "dataset_name": "LongBench / MuSiQue / Vanilla LLM / Substring exact match",
+     "source_type": null,
+     "hf_repo": null,
+     "hf_split": null,
+     "samples_number": null,
+     "url": null,
+     "dataset_url": null,
+     "dataset_version": null
+    },
+    "source_metadata": {
+     "source_name": "Association for Computational Linguistics",
+     "source_type": "documentation",
+     "source_organization_name": "Association for Computational Linguistics",
+     "source_organization_url": "https://aclanthology.org/",
+     "evaluator_relationship": "third_party",
+     "source_url": null,
+     "publication_date": null
+    },
+    "eee_record_url": "https://huggingface.co/datasets/evaleval/EEE_datastore/resolve/0337090c95406ef3eaaf376c689887d38de2b9b0/data/longmab-multihop/Qwen/Qwen2.5-7B-Instruct/f691ac01-6aef-4210-9b13-e9c440d8c1b6.json",
+    "collection_id": "association-for-computational-linguistics/acl-anthology",
+    "evaluation_results": [
+     {
+      "evaluation_name": "Score",
+      "display_name": "Score",
+      "canonical_display_name": "Score",
+      "metric_summary_id": "LongBench%20%2F%20MuSiQue%20%2F%20Vanilla%20LLM%20%2F%20Substring%20exact%20match%3Ascore",
+      "metric_key": "score",
+      "evaluation_timestamp": "",
+      "metric_config": {
+       "evaluation_description": "Score",
+       "lower_is_better": false,
+       "score_type": "continuous",
+       "unit": "points"
+      },
+      "score_details": {
+       "score": 33.5
+      },
+      "is_verified_evaluator": false,
+      "is_lead_metric": true,
+      "position": 1,
+      "total": 2,
+      "score_canonical": 33.5,
+      "scale_conversion": "no_bounds"
+     }
+    ]
+   },
+   {
+    "schema_version": "1.0",
+    "eval_summary_id": "longmab-multihop%2FLongBench%20%2F%202WikiMQA%20%2F%20Vanilla%20LLM%20%2F%20Substring%20exact%20match",
+    "evaluation_id": "longmab-multihop%2FLongBench%20%2F%202WikiMQA%20%2F%20Vanilla%20LLM%20%2F%20Substring%20exact%20match",
+    "retrieved_timestamp": "",
+    "benchmark": "LongBench / 2WikiMQA / Vanilla LLM / Substring exact match",
+    "display_name": "LongBench / 2WikiMQA / Vanilla LLM / Substring exact match",
+    "canonical_display_name": "LongBench / 2WikiMQA / Vanilla LLM / Substring exact match",
+    "derived_tags": [
+     "general"
+    ],
+    "benchmark_id": "LongBench / 2WikiMQA / Vanilla LLM / Substring exact match",
+    "composite_slug": "longmab-multihop",
+    "benchmark_parent_name": "ACL Anthology",
+    "benchmark_leaf_name": "LongBench / 2WikiMQA / Vanilla LLM / Substring exact match",
+    "primary_metric_id": "score",
+    "is_slice": false,
+    "is_summary_score": false,
+    "source_data": {
+     "dataset_name": "LongBench / 2WikiMQA / Vanilla LLM / Substring exact match",
+     "source_type": null,
+     "hf_repo": null,
+     "hf_split": null,
+     "samples_number": null,
+     "url": null,
+     "dataset_url": null,
+     "dataset_version": null
+    },
+    "source_metadata": {
+     "source_name": "Association for Computational Linguistics",
+     "source_type": "documentation",
+     "source_organization_name": "Association for Computational Linguistics",
+     "source_organization_url": "https://aclanthology.org/",
+     "evaluator_relationship": "third_party",
+     "source_url": null,
+     "publication_date": null
+    },
+    "eee_record_url": "https://huggingface.co/datasets/evaleval/EEE_datastore/resolve/0337090c95406ef3eaaf376c689887d38de2b9b0/data/longmab-multihop/Qwen/Qwen2.5-7B-Instruct/f691ac01-6aef-4210-9b13-e9c440d8c1b6.json",
+    "collection_id": "association-for-computational-linguistics/acl-anthology",
+    "evaluation_results": [
+     {
+      "evaluation_name": "Score",
+      "display_name": "Score",
+      "canonical_display_name": "Score",
+      "metric_summary_id": "LongBench%20%2F%202WikiMQA%20%2F%20Vanilla%20LLM%20%2F%20Substring%20exact%20match%3Ascore",
+      "metric_key": "score",
+      "evaluation_timestamp": "",
+      "metric_config": {
+       "evaluation_description": "Score",
+       "lower_is_better": false,
+       "score_type": "continuous",
+       "unit": "points"
+      },
+      "score_details": {
+       "score": 58
+      },
+      "is_verified_evaluator": false,
+      "is_lead_metric": true,
+      "position": 2,
+      "total": 2,
+      "score_canonical": 58,
+      "scale_conversion": "no_bounds"
+     }
+    ]
+   },
+   {
+    "schema_version": "1.0",
+    "eval_summary_id": "llm-stats%2Fmbpp",
+    "evaluation_id": "llm-stats%2Fmbpp",
+    "retrieved_timestamp": "",
+    "benchmark": "MBPP",
+    "display_name": "MBPP",
+    "canonical_display_name": "MBPP",
+    "derived_tags": [
+     "software_engineering"
+    ],
+    "benchmark_id": "mbpp",
+    "family_id": "mbpp",
+    "composite_slug": "llm-stats",
+    "benchmark_family_name": "MBPP",
+    "benchmark_parent_name": "LLM Stats",
+    "benchmark_leaf_name": "MBPP",
+    "primary_metric_id": "score",
+    "is_slice": false,
+    "is_summary_score": false,
+    "source_data": {
+     "dataset_name": "MBPP",
+     "source_type": "parquet (HuggingFace hosting format)",
+     "hf_repo": "google-research-datasets/mbpp",
+     "hf_split": null,
+     "samples_number": null,
+     "url": [
+      "https://github.com/google-research/google-research/tree/master/mbpp",
+      "https://arxiv.org/abs/2108.07732",
+      "https://huggingface.co/datasets/google-research-datasets/mbpp",
+      "https://llm-stats.com/benchmarks/mbpp"
+     ],
+     "dataset_url": null,
+     "dataset_version": null
+    },
+    "source_metadata": {
+     "source_name": "LLM Stats",
+     "source_type": "documentation",
+     "source_organization_name": "LLM Stats",
+     "source_organization_url": "https://llm-stats.com/",
+     "evaluator_relationship": "first_party",
+     "source_url": null,
+     "publication_date": null
+    },
+    "eee_record_url": "https://huggingface.co/datasets/evaleval/EEE_datastore/resolve/0337090c95406ef3eaaf376c689887d38de2b9b0/data/llm-stats/qwen/qwen-2.5-7b-instruct/9463a499-de6c-4f05-9a67-c381521e7a4f.json",
+    "collection_id": "llm-stats/llm-stats-api-first-party-scores",
+    "evaluation_results": [
+     {
+      "evaluation_name": "Score",
+      "display_name": "Score",
+      "canonical_display_name": "Score",
+      "metric_summary_id": "mbpp%3Ascore",
+      "metric_key": "score",
+      "evaluation_timestamp": "",
+      "metric_config": {
+       "evaluation_description": "Score",
+       "lower_is_better": false,
+       "score_type": "continuous",
+       "unit": "points"
+      },
+      "score_details": {
+       "score": 0.792
+      },
+      "is_verified_evaluator": false,
+      "is_lead_metric": true,
+      "position": 14,
+      "total": 20,
+      "score_canonical": 0.792,
+      "scale_conversion": "no_bounds"
+     }
+    ]
+   }
+  ]
+ },
+ "published": [
+  {
+   "model_route_id": "Qwen%2FQwen2.5-7B-Instruct",
+   "benchmark_id": "LongBench / 2WikiMQA / Vanilla LLM / Substring exact match",
+   "metric_id": "score",
+   "score": 58
+  },
+  {
+   "model_route_id": "Qwen%2FQwen2.5-7B-Instruct",
+   "benchmark_id": "LongBench / MuSiQue / Vanilla LLM / Substring exact match",
+   "metric_id": "score",
+   "score": 33.5
+  },
+  {
+   "model_route_id": "Qwen%2FQwen2.5-7B-Instruct",
+   "benchmark_id": "mbpp",
+   "metric_id": "score",
+   "score": 0.792
+  },
+  {
+   "model_route_id": "meta-llama%2FLlama-3.1-8B-Instruct",
+   "benchmark_id": "LongBench / 2WikiMQA / Vanilla LLM / Substring exact match",
+   "metric_id": "score",
+   "score": 69.5
+  },
+  {
+   "model_route_id": "meta-llama%2FLlama-3.1-8B-Instruct",
+   "benchmark_id": "LongBench / MuSiQue / Vanilla LLM / Substring exact match",
+   "metric_id": "score",
+   "score": 33.5
+  },
+  {
+   "model_route_id": "meta-llama%2FLlama-3.1-8B-Instruct",
+   "benchmark_id": "mbpp",
+   "metric_id": "pass-at-1",
+   "score": 0.602
+  },
+  {
+   "model_route_id": "meta-llama%2FLlama-3.1-8B-Instruct",
+   "benchmark_id": "mbpp",
+   "metric_id": "pass-at-1",
+   "score": 0.728
+  },
+  {
+   "model_route_id": "meta-llama%2FLlama-3.3-70B-Instruct",
+   "benchmark_id": "mbpp",
+   "metric_id": "accuracy",
+   "score": 0.8587548638132296
+  },
+  {
+   "model_route_id": "meta-llama%2FLlama-3.3-70B-Instruct",
+   "benchmark_id": "mbpp",
+   "metric_id": "pass-at-1",
+   "score": 0.754
+  },
+  {
+   "model_route_id": "meta-llama%2FLlama-3.3-70B-Instruct",
+   "benchmark_id": "mbpp-plus",
+   "metric_id": "accuracy",
+   "score": 0.876
+  }
+ ]
+}

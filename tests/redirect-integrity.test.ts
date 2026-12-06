@@ -19,6 +19,12 @@ import { beforeAll, describe, expect, it } from "vitest"
 const SNAPSHOT = (process.env.SNAPSHOT_URL || "").replace(/\/+$/, "")
 const shouldRun = !!SNAPSHOT
 const MAP_PATH = fileURLToPath(new URL("../lib/model-url-redirects.ts", import.meta.url))
+// Keys of the map at main 7fb016b, less five whose page was already gone there
+// (alibaba/qwen3.5-397b, baidu/ernie-5.1, bytedance/doubao-seed-2.1-pro,
+// mistral/mistral-medium-3.5-128b, open-thoughts/openthinker2-32b).
+const PREVIOUS_KEYS_PATH = fileURLToPath(
+  new URL("./fixtures/model-url-redirect-keys-main-7fb016b.txt", import.meta.url),
+)
 
 const dec = (s: string) => { try { return decodeURIComponent(s) } catch { return s } }
 const listItems = (v: unknown): string[] =>
@@ -32,6 +38,7 @@ describe.skipIf(!shouldRun)("redirect-map + fallback integrity (vs SNAPSHOT_URL)
   let keys: Set<string>
   const addressable = new Set<string>() // decoded route forms that resolve to a page
   const rawOwners = new Map<string, Set<string>>() // raw spelling -> owning group(s)
+  const rawLower = new Set<string>() // the page's case-insensitive raw_model_ids fallback
   let nullRaw = 0
   let rowCount = 0
 
@@ -53,6 +60,7 @@ describe.skipIf(!shouldRun)("redirect-map + fallback integrity (vs SNAPSHOT_URL)
       for (const raw of listItems(r.raw_model_ids)) {
         const set = rawOwners.get(String(raw)) ?? rawOwners.set(String(raw), new Set()).get(String(raw))!
         set.add(String(r.model_id))
+        rawLower.add(String(raw).toLowerCase())
       }
     }
   }, 120_000)
@@ -77,9 +85,14 @@ describe.skipIf(!shouldRun)("redirect-map + fallback integrity (vs SNAPSHOT_URL)
     expect(inverted, `addressable ids used as redirect keys: ${inverted.slice(0, 8)}`).toEqual([])
   })
 
-  it("every redirect key is a known folded raw_model_id", () => {
-    const orphan = map.filter(([k]) => !addressable.has(dec(k)) && !rawOwners.has(dec(k))).map(([k]) => k)
-    expect(orphan, `orphan keys (neither addressable nor a raw id): ${orphan.slice(0, 8)}`).toEqual([])
+  it("every key of an earlier map still reaches a page (live, raw-id fallback, or 301 to a live target)", () => {
+    const target = new Map(map)
+    const lost = readFileSync(PREVIOUS_KEYS_PATH, "utf8").split("\n").filter(Boolean).filter((k) => {
+      const t = target.get(k)
+      if (t) return !addressable.has(dec(t))
+      return !addressable.has(dec(k)) && !rawLower.has(dec(k).toLowerCase())
+    })
+    expect(lost, `earlier redirect keys that no longer resolve: ${lost.slice(0, 8)}`).toEqual([])
   })
 
   it("no raw_model_id belongs to >1 group (LIMIT 1 fallback is unambiguous)", () => {

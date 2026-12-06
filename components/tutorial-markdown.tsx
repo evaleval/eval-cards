@@ -28,6 +28,17 @@ export function TutorialMarkdown({ source }: { source: string }) {
           url.startsWith("placeholder:") ? url : defaultUrlTransform(url)
         }
         components={{
+          // An image on its own line is a paragraph in Markdown, and the
+          // image renders as a <figure>, which may not sit inside a <p>.
+          // Such a paragraph renders as a <div> instead.
+          p: ({ node, children }) => {
+            const only = node?.children?.filter(
+              (c) => !(c.type === "text" && !String((c as { value?: string }).value ?? "").trim()),
+            )
+            const isFigure =
+              only?.length === 1 && only[0].type === "element" && (only[0] as { tagName?: string }).tagName === "img"
+            return isFigure ? <div>{children}</div> : <p>{children}</p>
+          },
           a: ({ href, children }) => {
             const target = resolveHref(String(href ?? ""))
             if (target.external) {

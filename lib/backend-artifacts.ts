@@ -213,7 +213,7 @@ export interface SignalSummaries {
 export interface CorpusAggregates {
   generated_at: string
   signal_version: string
-  stratification_dimensions: ["category"]
+  stratification_dimensions: ["tag"]
   reproducibility: Stratified<ReproducibilityCorpusBlock>
   /** In item order. */
   setup_items?: SetupItemFields[]
@@ -243,11 +243,15 @@ export interface DeveloperListEntry {
   benchmark_count: number
   evaluation_count: number
   popular_evals: Array<{ benchmark: string; model_count: number }>
+  /** Old developer values that now read as this developer. An address
+   *  `/developers/<x>` that matches no `route_id` names the entry whose
+   *  alias encodes to `x`. Absent on snapshots that predate the field. */
+  aliases?: string[]
 }
 
 export interface Stratified<T> {
   overall: T
-  by_category: Record<string, T>
+  by_tag: Record<string, T>
 }
 
 export interface ReproducibilityCorpusBlock {
@@ -467,6 +471,7 @@ export type MetricGroup =
   | "efficiency"
   | "cost"
   | "latency"
+  | "speed"
   | "rank"
   | "other"
 
@@ -521,6 +526,9 @@ export interface ComparisonScoreEntry {
    *  `val`, `dev`, or an uncontrolled token like `gpt`). Null when the source
    *  stated none; absent on snapshots predating comparison_index_version 2. */
   split?: string | null
+  /** On a merged board's cell: the source whose reading the cell is (the
+   *  model's best canonical score across sources). Absent on per-source cells. */
+  source_composite_slug?: string | null
 }
 
 export interface ComparisonMetricEntry {

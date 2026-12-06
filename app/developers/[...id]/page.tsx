@@ -6,6 +6,7 @@ import { ArrowLeft, Search } from "lucide-react"
 
 import { type BenchmarkEvaluationCardData } from "@/components/benchmark-evaluation-card"
 import { InfiniteScrollSentinel } from "@/components/infinite-scroll"
+import { LabLogo } from "@/components/lab-logo"
 import { ModelTable, type ModelTableSortCol } from "@/components/model-table"
 import { Navigation } from "@/components/navigation"
 import type { BenchmarkCard } from "@/lib/benchmark-schema"
@@ -200,7 +201,10 @@ export default function DeveloperDetailPage() {
 
         {/* HEADER --------------------------------------------------- */}
         <div className="kicker">Developer</div>
-        <h1 className="ec-page-h1">{developer}</h1>
+        <h1 className="ec-page-h1 inline-flex items-center gap-3">
+          <LabLogo developer={developer} size={32} />
+          <span>{developer}</span>
+        </h1>
         <p className="ec-page-lede">
           Evaluation coverage across{" "}
           <span className="font-mono text-[13px]">{models.length}</span>{" "}

@@ -19,15 +19,14 @@ import type {
   ScaleConversion,
 } from "@/lib/backend-artifacts"
 import type { BenchmarkEvaluation, EvalTag, EvaluationResult } from "@/lib/benchmark-schema"
-import { averageable, averageReadings, type AverageableReading } from "@/lib/headline-readings"
+import { averageable, onOneScale, type AverageableReading } from "@/lib/headline-readings"
 import { buildOverlapRows, type OverlapLeadReading } from "@/lib/overlaps"
 
 vi.mock("next/navigation", () => import("./next-navigation-stub"))
 
-// Every number on a model page is a reported result, or a labelled average
-// of results that are one measurement. These pin the one rule that says
-// which readings are one measurement, and each place a model page combines
-// readings.
+// Every number on a model page is a reported result. These pin the one rule
+// that says which readings are one measurement, and each place a model page
+// lists readings together.
 
 const MODEL_ID = "CIR-AMS/BTRM_Qwen2_7b_0613"
 const MODEL_ROUTE = encodeURIComponent(MODEL_ID)
@@ -39,9 +38,10 @@ function reading(overrides: Partial<AverageableReading> = {}): AverageableReadin
 describe("averageable", () => {
   it("accepts readings of one metric, direction and unit", () => {
     expect(averageable([reading({ score: 0.4 }), reading({ score: 0.6 })])).toBe(true)
-    expect(averageReadings([reading({ score: 0.4 }), reading({ score: 0.6 })])).toEqual({
-      mean: 0.5,
+    expect(onOneScale([reading({ score: 0.4 }), reading({ score: 0.6 })])).toEqual({
+      values: [0.4, 0.6],
       unit: "proportion",
+      canonical: false,
     })
   })
 
@@ -52,7 +52,7 @@ describe("averageable", () => {
       reading({ metricKey: "score", score: 0.5737 }),
     ]
     expect(averageable(parts)).toBe(false)
-    expect(averageReadings(parts)).toBeNull()
+    expect(onOneScale(parts)).toBeNull()
   })
 
   it("refuses a refusal score beside an attack success rate", () => {
@@ -86,9 +86,10 @@ describe("averageable", () => {
       reading({ unit: "percent", score: 60, scaleConversion: "no_bounds" as ScaleConversion }),
     ]
     expect(averageable(pair)).toBe(true)
-    const average = averageReadings(pair)!
-    expect(average.unit).toBe("percent")
-    expect(average.mean).toBeCloseTo(70, 10)
+    const scaled = onOneScale(pair)!
+    expect(scaled.unit).toBe("percent")
+    expect(scaled.values[0]).toBeCloseTo(80, 10)
+    expect(scaled.values[1]).toBeCloseTo(60, 10)
   })
 
   it("accepts a percent and a proportion of one metric the producer puts on one scale, and converts them", () => {
@@ -97,9 +98,10 @@ describe("averageable", () => {
       reading({ unit: "percent", score: 60, scoreCanonical: 0.6, scaleConversion: "div100" as ScaleConversion }),
     ]
     expect(averageable(pair)).toBe(true)
-    const average = averageReadings(pair)!
-    expect(average.unit).toBe("percent")
-    expect(average.mean).toBeCloseTo(70, 10)
+    const scaled = onOneScale(pair)!
+    expect(scaled.unit).toBe("percent")
+    expect(scaled.values[0]).toBeCloseTo(80, 10)
+    expect(scaled.values[1]).toBeCloseTo(60, 10)
   })
 
   it("refuses a metric with no id", () => {
@@ -210,7 +212,6 @@ describe("a benchmark shown only through parts on different metrics (RewardBench
     expect(group.key).toBe("reward-bench%2Frewardbench-2")
     expect(group.avgDisplayScore).toBe("5 parts")
     expect(group.avgRawScore).toBeNaN()
-    expect(group.scoreNote).toBeNull()
     expect(getGroupPeerRank(group)).toBeNull()
     expect(group.bestRankPosition).toBeNull()
   })
@@ -237,7 +238,7 @@ describe("a benchmark shown only through parts on different metrics (RewardBench
       summaryJoinRows: inputs.joinRows,
     })
     expect(rows).toHaveLength(1)
-    expect(rows[0].mean).toBeNaN()
+    expect(rows[0].appearances[0].score).toBeNaN()
     const listed = rows[0].appearances[0].parts?.map((p) => [p.name, p.metricName, p.displayScore, p.rank])
     expect(listed?.sort((a, b) => String(a[0]).localeCompare(String(b[0])))).toEqual([
       ["RewardBench 2 Factuality", "Accuracy", "53.5%", { position: 200, total: 243 }],
@@ -313,11 +314,11 @@ describe("a benchmark_index appearance made of parts", () => {
     )
     expect(rows).toHaveLength(1)
     expect(rows[0].canonicalDisplayName).toBe("RewardBench 2")
-    expect(rows[0].mean).toBeNaN()
+    expect(rows[0].appearances[0].score).toBeNaN()
     expect(rows[0].appearances[0].parts).toHaveLength(5)
   })
 
-  it("is the parts' mean when they are one measurement (open-medical-llm MMLU)", () => {
+  it("has no number when the parts are one measurement, and lists each (open-medical-llm MMLU)", () => {
     const subjects: Array<[string, number]> = [
       ["anatomy", 0.6],
       ["college-biology", 0.8],
@@ -342,7 +343,8 @@ describe("a benchmark_index appearance made of parts", () => {
       evals,
     )
     expect(rows).toHaveLength(1)
-    expect(rows[0].mean).toBeCloseTo(0.7, 12)
+    expect(rows[0].appearances[0].score).toBeNaN()
+    expect(rows[0].appearances[0].displayScore).toBe("")
     expect(rows[0].appearances[0].parts?.map((p) => p.displayScore)).toEqual(["60.0%", "80.0%"])
   })
 
@@ -370,7 +372,7 @@ describe("a benchmark_index appearance made of parts", () => {
     )
     expect(rows).toHaveLength(1)
     expect(rows[0].appearances[0].parts).toBeUndefined()
-    expect(rows[0].mean).toBe(0.7)
+    expect(rows[0].appearances[0].score).toBe(0.7)
   })
 })
 
@@ -404,7 +406,6 @@ describe("a benchmark shown with its own eval and its parts (RewardBench)", () =
     const [group] = groups
     expect(group.avgRawScore).toBe(0.7029)
     expect(group.avgDisplayScore).toBe("0.703 Proportion")
-    expect(group.scoreNote).toBeNull()
     expect(getGroupPeerRank(group)).toEqual({ position: 110, total: 317 })
   })
 
@@ -421,7 +422,7 @@ describe("a benchmark shown with its own eval and its parts (RewardBench)", () =
       summaryJoinRows: inputs.joinRows,
     })
     expect(rows).toHaveLength(1)
-    expect(rows[0].mean).toBe(0.7029)
+    expect(rows[0].appearances[0].score).toBe(0.7029)
     expect(rows[0].appearances[0].parts).toBeUndefined()
     expect(
       rows[0].appearances[0].ownEvalParts?.map((p) => [p.name, p.displayScore, p.rank]).sort((a, b) =>
@@ -453,19 +454,21 @@ describe("a benchmark shown only through parts of one measurement", () => {
       undefined,
     )[0]
 
-  it("is their mean labelled `avg of N parts`, with no rank", () => {
+  it("has no number and no rank: it says how many parts, and lists each with its own reading", () => {
     const group = parts([0.6, 0.8])
-    expect(group.avgRawScore).toBeCloseTo(0.7, 12)
-    expect(group.scoreNote).toBe("avg of 2 parts")
+    expect(group.avgRawScore).toBeNaN()
+    expect(group.avgDisplayScore).toBe("2 parts")
     expect(getGroupPeerRank(group)).toBeNull()
-    const { header } = deepDiveText(group)
-    expect(header).toMatch(/Avg of 2 parts 0\.7 Proportion$/)
+    const { header, rows } = deepDiveText(group)
+    expect(header).toMatch(/2 parts$/)
+    expect(header).not.toMatch(/Avg|0\.7/)
+    expect(rows).toHaveLength(2)
   })
 
-  it("shows a single part's score labelled `1 part`", () => {
+  it("shows no number for a single part either, labelled `1 part`", () => {
     const group = parts([0.6])
-    expect(group.avgRawScore).toBe(0.6)
-    expect(group.scoreNote).toBe("1 part")
+    expect(group.avgRawScore).toBeNaN()
+    expect(group.avgDisplayScore).toBe("1 part")
     expect(getGroupPeerRank(group)).toBeNull()
   })
 
@@ -537,9 +540,9 @@ describe("the Scores table for one benchmark several sources report (HarmBench)"
     ),
   })
 
-  it("combines only the sources on one metric, and names the metric on each of the benchmark's rows", () => {
-    expect(rows.map((row) => [row.canonicalDisplayName, row.appearances.map((a) => a.familyKey).sort(), row.mean])).toEqual([
-      ["HarmBench · HarmBench Refusal Score", ["helm", "openeval"], expect.closeTo(0.616125, 10)],
+  it("lists together only the sources on one metric, and names the metric on each of the benchmark's rows", () => {
+    expect(rows.map((row) => [row.canonicalDisplayName, row.appearances.map((a) => a.familyKey), row.appearances[0].score])).toEqual([
+      ["HarmBench · HarmBench Refusal Score", ["openeval", "helm"], 0.61625],
       ["HarmBench · Attack Success Rate", ["swissai-apertus-evals"], 0.37604166666666666],
     ])
     expect(new Set(rows.map((row) => row.rowKey)).size).toBe(2)
@@ -621,19 +624,15 @@ describe("a deep-dive row", () => {
 describe("a Researcher-list family header", () => {
   const own = (evalId: string, metric: Metric) => buildBenchmarkGroups([entry(metric, { evalId, name: evalId })], undefined)[0]
 
-  it("is the mean of its groups' own readings when they are one measurement, labelled", () => {
+  it("is its one group's number", () => {
+    expect(familyScore([own("a%2Fone", { id: "accuracy", name: "Accuracy", score: 0.4 })])).toBe("0.4 Proportion")
+  })
+
+  it("has no number over several groups, even of one measurement, and counts the benchmarks instead", () => {
     const score = familyScore([
       own("a%2Fone", { id: "accuracy", name: "Accuracy", score: 0.4 }),
       own("a%2Ftwo", { id: "accuracy", name: "Accuracy", score: 0.6 }),
     ])
-    expect(score).toEqual({ text: "0.5 Proportion", note: "avg of 2" })
-  })
-
-  it("has no number when they are not, and counts the benchmarks instead", () => {
-    const score = familyScore([
-      own("a%2Fone", { id: "accuracy", name: "Accuracy", score: 0.4 }),
-      own("a%2Ftwo", { id: "f1", name: "F1", score: 0.6 }),
-    ])
-    expect(score).toEqual({ text: "2 benchmarks", note: null })
+    expect(score).toBe("2 benchmarks")
   })
 })

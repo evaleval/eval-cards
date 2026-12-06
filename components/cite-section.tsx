@@ -25,50 +25,54 @@ export const EEE_BIBTEX = `@misc{evaleval2026everyevalever,
 export function CiteSection() {
   return (
     <>
-      <p className="mb-5 max-w-[700px] text-[15px] leading-[1.7] text-[color:var(--fg-muted)]">
+      <p className="ins-note">
         If you find this effort useful, please consider citing our paper and sharing our work on
         socials.
       </p>
-      <div className="mb-5 border border-[color:var(--border-soft)] p-[22px]">
-        <div className="kicker mb-2.5">Reference</div>
-        <p className="m-0 text-[13.5px] leading-[1.7] text-[color:var(--fg)]">
+      <div className="ee-card mb-5">
+        <div className="ee-card-kicker">Reference</div>
+        <p className="m-0 max-w-[76ch] text-[14px] leading-[1.68] text-[color:var(--fg)]">
           Ghosh, A., Reuel, A., Chim, J., Kennedy, W. M., et al. (2026). Evaluation Cards: An
           Interpretive Layer for AI Evaluation Reporting.{" "}
           <a
             href={PAPER_URL}
             target="_blank"
             rel="noreferrer"
-            className="underline underline-offset-2"
+            className="underline underline-offset-2 hover:text-[color:var(--accent)]"
           >
             arXiv:2606.09809
           </a>
           .
         </p>
       </div>
-      <CiteBlock bibtex={PAPER_BIBTEX} label="BibTeX · Evaluation Cards" />
-
-      <p className="mt-6 mb-3 max-w-[700px] text-[14px] leading-[1.7] text-[color:var(--fg-muted)]">
-        <a
-          href="https://evalevalai.com/every_eval_ever/"
-          target="_blank"
-          rel="noreferrer"
-          className="text-[color:var(--fg)] underline underline-offset-2"
-        >
-          Every Eval Ever
-        </a>{" "}
-        (EEE) is a sister{" "}
-        <a
-          href="https://evalevalai.com/"
-          target="_blank"
-          rel="noreferrer"
-          className="text-[color:var(--fg)] underline underline-offset-2"
-        >
-          EvalEval
-        </a>{" "}
-        project and one of the data sources that powers Evaluation Cards — please show it some
-        love and cite it too. 💜
-      </p>
-      <CiteBlock bibtex={EEE_BIBTEX} label="BibTeX · Every Eval Ever" />
+      <div className="grid gap-5 lg:grid-cols-2">
+        <div className="min-w-0">
+          <CiteBlock bibtex={PAPER_BIBTEX} label="BibTeX · Evaluation Cards" />
+        </div>
+        <div className="min-w-0">
+          <CiteBlock bibtex={EEE_BIBTEX} label="BibTeX · Every Eval Ever" />
+          <p className="mt-3 text-[13px] leading-[1.6] text-[color:var(--fg-muted)]">
+            <a
+              href="https://evalevalai.com/every_eval_ever/"
+              target="_blank"
+              rel="noreferrer"
+              className="text-[color:var(--fg)] underline underline-offset-2 hover:text-[color:var(--accent)]"
+            >
+              Every Eval Ever
+            </a>{" "}
+            (EEE) is a sister{" "}
+            <a
+              href="https://evalevalai.com/"
+              target="_blank"
+              rel="noreferrer"
+              className="text-[color:var(--fg)] underline underline-offset-2 hover:text-[color:var(--accent)]"
+            >
+              EvalEval
+            </a>{" "}
+            project and one of the data sources that powers Evaluation Cards.
+          </p>
+        </div>
+      </div>
     </>
   )
 }

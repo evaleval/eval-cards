@@ -1,18 +1,22 @@
 "use client"
 
-import { Suspense, useCallback, useEffect, useMemo, useState } from "react"
+import { Suspense, useCallback, useDeferredValue, useEffect, useMemo, useState } from "react"
 import { useParams, useRouter } from "next/navigation"
 import { ArrowLeft, Search } from "lucide-react"
 
 import EvaluatorLetterhead from "@/components/evaluator/evaluator-letterhead"
 import { useOrgMetadata } from "@/components/org-metadata-provider"
-import { FamilyTable, type FamilySortCol } from "@/components/family-table"
+import { BenchmarkTable } from "@/components/benchmark-table"
 import { Navigation } from "@/components/navigation"
-import type { EvalHierarchy } from "@/lib/backend-artifacts"
-import type { BenchmarkCard } from "@/lib/benchmark-schema"
-import { fetchBenchmarkMetadata, fetchEvalHierarchy, fetchEvalList } from "@/lib/dashboard-data-client"
+import {
+  collapseRelated,
+  compareBenchmarks,
+  matchesBenchmarkQuery,
+  type BenchmarkIndexEntry,
+} from "@/lib/benchmark-index"
+import { fetchEvalList, fetchEvaluatorBenchmarkIndex } from "@/lib/dashboard-data-client"
 import type { BenchmarkEvalListItem } from "@/lib/eval-processing"
-import { normalizeOrgKey } from "@/lib/evaluator-logo"
+import { normalizeOrgKey, resolveOrgLogoSrc } from "@/lib/evaluator-logo"
 import { getEvalsForEvaluator, isRecognizedEvaluator } from "@/lib/evaluators"
 
 /**
@@ -33,16 +37,14 @@ function EvaluatorDetailInner() {
   }, [params.id])
 
   const [allEvals, setAllEvals] = useState<BenchmarkEvalListItem[]>([])
-  const [hierarchy, setHierarchy] = useState<EvalHierarchy | null>(null)
-  const [benchmarkCards, setBenchmarkCards] = useState<Record<string, BenchmarkCard>>({})
+  const [benchmarks, setBenchmarks] = useState<BenchmarkIndexEntry[]>([])
   // Org metadata (homepage url, logo, stable id) comes from the app-wide
   // provider (server-fetched in the root layout) — no per-page fetch, no flash.
   const orgMeta = useOrgMetadata()
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [searchQuery, setSearchQuery] = useState("")
-  const [sortCol, setSortCol] = useState<FamilySortCol>("name")
-  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc")
+  const deferredQuery = useDeferredValue(searchQuery)
 
   useEffect(() => {
     const evalListRequest = fetchEvalList()
@@ -51,25 +53,13 @@ function EvaluatorDetailInner() {
         console.error(err)
         setError("Failed to load evaluations")
       })
-    const hierarchyRequest = fetchEvalHierarchy()
-      .then((h) => setHierarchy(h))
+    const indexRequest = fetchEvaluatorBenchmarkIndex(slug)
+      .then((payload) => setBenchmarks(payload.entries))
       .catch(console.error)
-    const metadataRequest = fetchBenchmarkMetadata()
-      .then((metadata) => setBenchmarkCards(metadata))
-      .catch(console.error)
-    Promise.allSettled([evalListRequest, hierarchyRequest, metadataRequest]).finally(() =>
+    Promise.allSettled([evalListRequest, indexRequest]).finally(() =>
       setLoading(false),
     )
-  }, [])
-
-  const handleSort = useCallback((col: FamilySortCol) => {
-    if (sortCol === col) {
-      setSortDir((d) => (d === "asc" ? "desc" : "asc"))
-    } else {
-      setSortCol(col)
-      setSortDir("asc")
-    }
-  }, [sortCol])
+  }, [slug])
 
   // The evaluator page always shows the org's full profile — the verified
   // filter is a list-browsing concept that we deliberately do not persist into
@@ -80,47 +70,46 @@ function EvaluatorDetailInner() {
     [allEvals, slug, orgMeta],
   )
 
-  // Eval-id universe owned by this evaluator — restricts the family tree to
-  // this org's evaluations (slices already excluded by getEvalsForEvaluator).
+  // Eval-id universe owned by this evaluator — restricts the benchmark list
+  // to this org's evaluations (slices already excluded by getEvalsForEvaluator).
   const restrictEvalIds = useMemo(() => {
     const set = new Set<string>()
     for (const ev of evals) set.add(ev.evaluation_id)
     return set
   }, [evals])
 
-  const evalItems = useMemo(() => {
-    const map = new Map<string, BenchmarkEvalListItem>()
-    for (const ev of allEvals) map.set(ev.evaluation_id, ev)
-    return map
-  }, [allEvals])
+  // The benchmarks this org reports: every index entry that lists one of
+  // its evaluations as a source.
+  const ownBenchmarks = useMemo(
+    () =>
+      benchmarks
+        .filter((entry) =>
+          entry.sources.some((s) => s.evaluationId != null && restrictEvalIds.has(s.evaluationId)),
+        )
+        .sort(compareBenchmarks("models")),
+    [benchmarks, restrictEvalIds],
+  )
+  const visibleBenchmarks = useMemo(
+    () => ownBenchmarks.filter((entry) => matchesBenchmarkQuery(entry, deferredQuery)),
+    [ownBenchmarks, deferredQuery],
+  )
 
-  const families = hierarchy?.families ?? []
-
-  // Quantified facts for the header. familyCount counts the top-level families
-  // the table actually renders for this org (those whose constituent evals
-  // intersect this evaluator's set), so the header agrees with the accordion
-  // below it rather than the finer family_display_name grouping.
-  const { familyCount, verifiedCount } = useMemo(() => {
-    // "Verified" spans both trust tiers: blue (org verified for this eval) and
-    // grey (a recognized source — the tier applies to all of the org's evals).
-    // So a recognized-only org like Hugging Face reports its full eval count
-    // rather than 0. Mirrors getEvalsForEvaluator's verified-only filter.
+  // "Verified" spans both trust tiers: blue (org verified for this eval) and
+  // grey (a recognized source — the tier applies to all of the org's evals).
+  // So a recognized-only org like Hugging Face reports its full eval count
+  // rather than 0. Mirrors getEvalsForEvaluator's verified-only filter.
+  const verifiedCount = useMemo(() => {
     const recognized = isRecognizedEvaluator(name)
     let verified = 0
     for (const ev of evals) {
       if (name && (recognized || (ev.verified_evaluator_names ?? []).includes(name))) verified += 1
     }
-    let familyCount = 0
-    for (const fam of families) {
-      if ((fam.constituent_evaluation_ids ?? []).some((id) => restrictEvalIds.has(id))) {
-        familyCount += 1
-      }
-    }
-    return { familyCount, verifiedCount: verified }
-  }, [evals, name, families, restrictEvalIds])
+    return verified
+  }, [evals, name])
+  const benchmarkCount = ownBenchmarks.length
 
   const handleBack = useCallback(() => {
-    router.push("/evals?groupBy=evaluator")
+    router.push("/evals?tab=evaluators")
   }, [router])
 
   if (loading) {
@@ -173,19 +162,19 @@ function EvaluatorDetailInner() {
         {/* HEADER — editorial letterhead masthead -------------------- */}
         <EvaluatorLetterhead
           name={name}
-          logoSrc={orgMeta[normalizeOrgKey(name)]?.logo ?? null}
+          logoSrc={resolveOrgLogoSrc(name, orgMeta)}
           homepageUrl={orgMeta[normalizeOrgKey(name)]?.url}
           isVerified={isVerified}
           recognized={isRecognizedEvaluator(name)}
           evalCount={evals.length}
-          familyCount={familyCount}
+          benchmarkCount={benchmarkCount}
           verifiedCount={verifiedCount}
         />
         <p className="ec-page-lede">
           Reported <strong>{evals.length.toLocaleString()}</strong>{" "}
           {evals.length === 1 ? "evaluation" : "evaluations"} across{" "}
-          <strong>{familyCount.toLocaleString()}</strong>{" "}
-          {familyCount === 1 ? "benchmark family" : "benchmark families"}
+          <strong>{benchmarkCount.toLocaleString()}</strong>{" "}
+          {benchmarkCount === 1 ? "benchmark" : "benchmarks"}
           {verifiedCount > 0 && (
             <>
               , <strong>{verifiedCount.toLocaleString()}</strong> verified
@@ -204,8 +193,8 @@ function EvaluatorDetailInner() {
             <span className="ec-page-meta-item-v">{verifiedCount.toLocaleString()}</span>
           </div>
           <div className="ec-page-meta-item">
-            <span className="ec-page-meta-item-l">Families</span>
-            <span className="ec-page-meta-item-v">{familyCount.toLocaleString()}</span>
+            <span className="ec-page-meta-item-l">Benchmarks</span>
+            <span className="ec-page-meta-item-v">{benchmarkCount.toLocaleString()}</span>
           </div>
         </div>
 
@@ -233,24 +222,21 @@ function EvaluatorDetailInner() {
           </div>
         </div>
 
-        {/* FAMILY TABLE — scoped to this evaluator's evaluations ---- */}
-        {restrictEvalIds.size === 0 ? (
+        {/* BENCHMARKS this evaluator reports ------------------------ */}
+        {visibleBenchmarks.length === 0 ? (
           <div className="border border-dashed border-[color:var(--border-soft)] bg-[color:var(--bg-warm)] py-12 text-center font-mono text-[11px] uppercase tracking-[0.2em] text-[color:var(--fg-subtle)]">
-            No evaluations match the current filters
+            No benchmarks match the current filters
           </div>
         ) : (
-          /* restrictEvalIds scopes the tree to this evaluator's evals; the
-             page never filters by verified status, so no verifiedEvalIds. */
-          <FamilyTable
-            families={families}
-            evalItems={evalItems}
-            benchmarkCards={benchmarkCards}
-            searchQuery={searchQuery}
-            verifiedEvalIds={null}
-            restrictEvalIds={restrictEvalIds}
-            sortCol={sortCol}
-            sortDir={sortDir}
-            onSort={handleSort}
+          <BenchmarkTable
+            expandVariants={deferredQuery.trim().length > 0}
+            sections={[
+              {
+                key: null,
+                total: visibleBenchmarks.length,
+                rows: collapseRelated(visibleBenchmarks),
+              },
+            ]}
           />
         )}
       </main>

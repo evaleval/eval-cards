@@ -1,9 +1,15 @@
 "use client"
 
 import Link from "next/link"
-import { ArrowUpRight, ChevronDown, ChevronUp, ChevronsUpDown } from "lucide-react"
+import { useRouter } from "next/navigation"
+import { ChevronDown, ChevronUp, ChevronsUpDown } from "lucide-react"
 
+import { LabLogo } from "@/components/lab-logo"
 import type { BenchmarkEvaluationCardData } from "@/components/benchmark-evaluation-card"
+import { AREAS, areaColor, areaOf, type AreaId } from "@/lib/benchmark-areas"
+import { normalizeDeveloperName } from "@/lib/known-developers"
+import { modelOpenness } from "@/lib/model-openness"
+import { stripDeveloperPrefix } from "@/lib/model-variant-parser"
 import { cn, routeIdToPath } from "@/lib/utils"
 
 export type ModelTableSortCol =
@@ -13,14 +19,22 @@ export type ModelTableSortCol =
   | "params"
   | "results"
 
-interface ModelTableProps {
+export type ModelTableExtendedSortCol =
+  | ModelTableSortCol
+  | "coverage"
+  | "verified"
+  | "repro"
+
+interface ModelTableProps<TSort extends ModelTableExtendedSortCol = ModelTableSortCol> {
   rows: BenchmarkEvaluationCardData[]
   selectedIds: string[]
   onToggleSelect: (id: string) => void
   maxCompare: number
-  sortCol: ModelTableSortCol
+  sortCol: TSort
   sortDir: "asc" | "desc"
-  onSort: (col: ModelTableSortCol) => void
+  onSort: (col: TSort) => void
+  /** Enable sorting on the extended Coverage / Verified / Repro columns. */
+  sortableExtras?: boolean
 }
 
 function formatDateShort(value: string | undefined) {
@@ -36,6 +50,7 @@ function formatDateShort(value: string | undefined) {
 
 function formatParams(row: BenchmarkEvaluationCardData) {
   if (row.params_billions != null && Number.isFinite(row.params_billions)) {
+    if (row.params_billions >= 1000) return `${(row.params_billions / 1000).toFixed(1)}T`
     if (row.params_billions >= 100) return `${Math.round(row.params_billions)}B`
     if (row.params_billions >= 10) return `${row.params_billions.toFixed(0)}B`
     if (row.params_billions >= 1) return `${row.params_billions.toFixed(1)}B`
@@ -45,14 +60,35 @@ function formatParams(row: BenchmarkEvaluationCardData) {
   return "—"
 }
 
-function clampPct(value: number) {
-  if (!Number.isFinite(value)) return 0
-  if (value < 0) return 0
-  if (value > 100) return 100
-  return value
+interface AreaSlice {
+  id: AreaId
+  label: string
+  count: number
 }
 
-export function ModelTable({
+function areaBreakdown(tagStats: Record<string, number> | undefined): AreaSlice[] {
+  if (!tagStats) return []
+  const counts = new Map<AreaId, number>()
+  for (const [tag, rawCount] of Object.entries(tagStats)) {
+    if (typeof rawCount !== "number" || rawCount <= 0) continue
+    const area = areaOf(tag)
+    if (area === "other") continue
+    counts.set(area, (counts.get(area) ?? 0) + rawCount)
+  }
+  const slices: AreaSlice[] = []
+  for (const area of AREAS) {
+    const count = counts.get(area.id) ?? 0
+    if (count > 0) slices.push({ id: area.id, label: area.label, count })
+  }
+  return slices
+}
+
+function clamp01(value: number | null | undefined): number | null {
+  if (value == null || !Number.isFinite(value)) return null
+  return Math.max(0, Math.min(1, value))
+}
+
+export function ModelTable<TSort extends ModelTableExtendedSortCol = ModelTableSortCol>({
   rows,
   selectedIds,
   onToggleSelect,
@@ -60,9 +96,12 @@ export function ModelTable({
   sortCol,
   sortDir,
   onSort,
-}: ModelTableProps) {
-  function SortIcon({ col }: { col: ModelTableSortCol }) {
-    if (sortCol !== col) return <ChevronsUpDown className="h-3 w-3 opacity-30" aria-hidden />
+  sortableExtras = false,
+}: ModelTableProps<TSort>) {
+  const router = useRouter()
+
+  function SortIcon({ col }: { col: ModelTableExtendedSortCol }) {
+    if (sortCol !== col) return <ChevronsUpDown className="h-3 w-3 opacity-35" aria-hidden />
     return sortDir === "asc"
       ? <ChevronUp className="h-3 w-3" aria-hidden />
       : <ChevronDown className="h-3 w-3" aria-hidden />
@@ -74,12 +113,14 @@ export function ModelTable({
     className,
     style,
     title,
+    disabled = false,
   }: {
-    col: ModelTableSortCol
+    col: ModelTableExtendedSortCol
     children: React.ReactNode
     className?: string
     style?: React.CSSProperties
     title?: string
+    disabled?: boolean
   }) {
     const active = sortCol === col
     return (
@@ -87,112 +128,266 @@ export function ModelTable({
         className={className}
         style={{
           ...style,
-          cursor: "pointer",
-          userSelect: "none",
+          cursor: disabled ? undefined : "pointer",
+          userSelect: disabled ? undefined : "none",
           color: active ? "var(--fg)" : undefined,
         }}
-        onClick={() => onSort(col)}
+        onClick={disabled ? undefined : () => onSort(col as TSort)}
         title={title}
       >
         <span className={cn("inline-flex items-center gap-1", className?.includes("num") && "justify-end")}>
           {children}
-          <SortIcon col={col} />
+          {!disabled && <SortIcon col={col} />}
         </span>
       </th>
     )
   }
 
   return (
-    <div className="overflow-x-auto">
-      <table className="ec-htable">
+    <div className="ec-table-wrap">
+      <table className="ec-htable ec-htable-tight model-table">
+        <colgroup>
+          <col className="model-col-name" />
+          <col className="model-col-developer" />
+          <col className="model-col-released" />
+          <col className="model-col-params" />
+          <col className="model-col-coverage hidden md:table-column" />
+          <col className="model-col-verified hidden lg:table-column" />
+          <col className="model-col-repro hidden xl:table-column" />
+          <col className="model-col-results" />
+        </colgroup>
         <thead>
           <tr>
-            <SortTh col="name" style={{ width: "30%" }}>Model</SortTh>
+            <SortTh col="name">Model</SortTh>
             <SortTh col="developer">Developer</SortTh>
             <SortTh col="released">Released</SortTh>
-            <SortTh col="params">Params</SortTh>
+            <SortTh col="params" className="num">Params</SortTh>
+            <SortTh
+              col="coverage"
+              className="num hidden md:table-cell"
+              title="Distinct benchmarks covered across the 7 evaluation areas"
+              disabled={!sortableExtras}
+            >
+              Coverage
+            </SortTh>
+            <SortTh
+              col="verified"
+              className="num hidden lg:table-cell"
+              title="Share of evaluations reported by independent third parties (blue) vs labs (slate)"
+              disabled={!sortableExtras}
+            >
+              Verified
+            </SortTh>
+            <SortTh
+              col="repro"
+              className="num hidden xl:table-cell"
+              title="Average share of the setup items that apply that are disclosed"
+              disabled={!sortableExtras}
+            >
+              Repro
+            </SortTh>
             <SortTh col="results" className="num">Results</SortTh>
-            <th style={{ width: 90 }} />
           </tr>
         </thead>
         <tbody>
-          {rows.map((row) => {
-            const isSelected = selectedIds.includes(row.id)
-            const cantSelect = !isSelected && selectedIds.length >= maxCompare
+          {(() => {
+            const renderDataCells = (row: BenchmarkEvaluationCardData) => {
+              const areas = areaBreakdown(row.tag_stats)
+              const benchmarksCount = row.benchmarks_count ?? 0
+              const evaluationsCount = row.evaluations_count ?? 0
+              const developerName = normalizeDeveloperName(row.developer) || row.developer?.trim() || "Unknown"
+              const coverageTitle =
+                areas.length > 0
+                  ? `${benchmarksCount.toLocaleString()} benchmarks · ${areas.map((a) => `${a.label}: ${a.count}`).join(", ")}`
+                  : `${benchmarksCount.toLocaleString()} benchmarks`
 
-            return (
-              <tr key={row.id}>
-                <td>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      role="checkbox"
-                      aria-checked={isSelected}
-                      onClick={() => {
-                        if (cantSelect) return
-                        onToggleSelect(row.id)
-                      }}
-                      disabled={cantSelect}
-                      title={
-                        cantSelect
-                          ? `Compare list full (max ${maxCompare}).`
-                          : isSelected
-                          ? "Remove from compare"
-                          : "Add to compare"
-                      }
-                      className={cn(
-                        "shrink-0 h-3.5 w-3.5 border transition-colors",
-                        isSelected
-                          ? "bg-[color:var(--accent)] border-[color:var(--accent)]"
-                          : cantSelect
-                          ? "border-[color:var(--border-soft)] cursor-not-allowed opacity-40"
-                          : "border-[color:var(--border-strong)] hover:border-[color:var(--fg)]"
-                      )}
-                    >
-                      <span className="sr-only">
-                        {isSelected ? "Selected for compare" : "Add to compare"}
-                      </span>
-                    </button>
-                    <Link
-                      href={`/models/${routeIdToPath(row.route_id)}`}
-                      className="block min-w-0 group"
-                    >
-                      <div className="font-semibold text-[14px] text-[color:var(--fg)] group-hover:text-[color:var(--accent)] transition-colors">
-                        {row.model_name}
-                      </div>
-                      {row.canonical_model_name &&
-                        row.canonical_model_name !== row.model_name && (
-                          <div className="font-mono text-[10px] tracking-[0.06em] text-[color:var(--fg-subtle)] mt-0.5 truncate">
-                            {row.canonical_model_name}
-                          </div>
+              const verifiedRatio = clamp01(row.independent_verification_ratio)
+              const verifiedPct = verifiedRatio != null ? Math.round(verifiedRatio * 100) : null
+              const crossDivergent = row.comparability_summary?.cross_party_divergent_count ?? 0
+              const verifiedTitle =
+                verifiedPct != null
+                  ? `${verifiedPct}% third-party verified · ${100 - verifiedPct}% lab/other` +
+                    (crossDivergent > 0
+                      ? ` · ${crossDivergent} cross-party divergent`
+                      : "")
+                  : "No provenance ratio recorded"
+
+              const reproRatio = clamp01(row.reproducibility_summary?.populated_ratio_avg)
+              const reproPct = reproRatio != null ? Math.round(reproRatio * 100) : null
+
+              return (
+                <>
+                  <td className="text-[12.5px] text-[color:var(--fg-muted)]">
+                    <span className="flex items-center gap-1.5 min-w-0 max-w-full" title={developerName}>
+                      <LabLogo developer={row.developer} className="shrink-0" />
+                      <span className="truncate">{developerName}</span>
+                    </span>
+                  </td>
+
+                  <td className="font-mono text-[11.5px] tabular-nums text-[color:var(--fg-muted)] whitespace-nowrap">
+                    {formatDateShort(row.release_date)}
+                  </td>
+
+                  <td className="num font-mono text-[11.5px] text-[color:var(--fg-muted)] whitespace-nowrap">
+                    {formatParams(row)}
+                  </td>
+
+                  <td className="num hidden md:table-cell" title={coverageTitle}>
+                    <div className="inline-flex items-center justify-end gap-2.5 max-w-full">
+                      <span className="model-cov-bar" aria-hidden>
+                        {areas.length > 0 ? (
+                          areas.map((slice) => (
+                            <span
+                              key={slice.id}
+                              style={{
+                                flexGrow: slice.count,
+                                background: areaColor(slice.id),
+                              }}
+                            />
+                          ))
+                        ) : (
+                          <span style={{ flexGrow: 1, background: "var(--border-soft)" }} />
                         )}
-                    </Link>
-                  </div>
-                </td>
-                <td className="text-[13px] text-[color:var(--fg-muted)]">
-                  {row.developer}
-                </td>
-                <td className="font-mono text-[12px] text-[color:var(--fg-muted)] num">
-                  {formatDateShort(row.release_date)}
-                </td>
-                <td className="font-mono text-[12px] text-[color:var(--fg-muted)]">
-                  {formatParams(row)}
-                </td>
-                <td className="num font-mono text-[13px]">
-                  {row.evaluations_count.toLocaleString()}
-                </td>
-                <td>
-                  <Link
-                    href={`/models/${routeIdToPath(row.route_id)}`}
-                    className="font-mono text-[10px] tracking-[0.12em] uppercase text-[color:var(--accent)] hover:text-[color:var(--accent-hover)] inline-flex items-center gap-1"
-                  >
-                    Open
-                    <ArrowUpRight className="h-3 w-3" aria-hidden />
-                  </Link>
-                </td>
-              </tr>
-            )
-          })}
+                      </span>
+                      <span className="font-mono text-[11.5px] tabular-nums text-[color:var(--fg)] min-w-[2.25rem] text-right shrink-0">
+                        {benchmarksCount.toLocaleString()}
+                      </span>
+                    </div>
+                  </td>
+
+                  <td className="num hidden lg:table-cell" title={verifiedTitle}>
+                    {verifiedPct != null ? (
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        {crossDivergent > 0 && (
+                          <span
+                            className="model-div-dot"
+                            aria-label={`${crossDivergent} cross-party divergent`}
+                          />
+                        )}
+                        <span
+                          className="font-mono text-[11.5px] tabular-nums text-right"
+                          style={{
+                            color:
+                              verifiedPct >= 75
+                                ? "var(--accent-hover)"
+                                : verifiedPct >= 30
+                                  ? "var(--fg)"
+                                  : "var(--fg-muted)",
+                            fontWeight: verifiedPct >= 75 ? 500 : 400,
+                          }}
+                        >
+                          {verifiedPct}%
+                        </span>
+                      </div>
+                    ) : (
+                      <span className="font-mono text-[11px] text-[color:var(--fg-subtle)]">—</span>
+                    )}
+                  </td>
+
+                  <td className="num hidden xl:table-cell">
+                    {reproPct != null ? (
+                      <span
+                        className="font-mono text-[11.5px] tabular-nums text-[color:var(--fg-muted)]"
+                        title={`On average ${reproPct}% of the setup items that apply are disclosed`}
+                      >
+                        {reproPct}%
+                      </span>
+                    ) : (
+                      <span className="font-mono text-[11px] text-[color:var(--fg-subtle)]">—</span>
+                    )}
+                  </td>
+
+                  <td className="num">
+                    <span className="font-mono text-[12.5px] font-semibold tabular-nums text-[color:var(--fg)]">
+                      {evaluationsCount.toLocaleString()}
+                    </span>
+                  </td>
+                </>
+              )
+            }
+
+            const renderCheckbox = (row: BenchmarkEvaluationCardData) => {
+              const isSelected = selectedIds.includes(row.id)
+              const cantSelect = !isSelected && selectedIds.length >= maxCompare
+              return (
+                <button
+                  type="button"
+                  role="checkbox"
+                  aria-checked={isSelected}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    if (cantSelect) return
+                    onToggleSelect(row.id)
+                  }}
+                  disabled={cantSelect}
+                  title={
+                    cantSelect
+                      ? `Compare list full (max ${maxCompare}).`
+                      : isSelected
+                        ? "Remove from compare"
+                        : "Add to compare"
+                  }
+                  className={cn(
+                    "shrink-0 h-3.5 w-3.5 border transition-colors",
+                    isSelected
+                      ? "bg-[color:var(--accent)] border-[color:var(--accent)]"
+                      : cantSelect
+                        ? "border-[color:var(--border-soft)] cursor-not-allowed opacity-40"
+                        : "border-[color:var(--border-strong)] hover:border-[color:var(--fg)]",
+                  )}
+                >
+                  <span className="sr-only">
+                    {isSelected ? "Selected for compare" : "Add to compare"}
+                  </span>
+                </button>
+              )
+            }
+
+            return rows.map((row) => {
+              const isSelected = selectedIds.includes(row.id)
+              const href = `/models/${routeIdToPath(row.route_id)}`
+              const openness = modelOpenness(row.open_weights)
+              return (
+                <tr
+                  key={row.id}
+                  className={isSelected ? "selected-row" : undefined}
+                  onClick={(event) => {
+                    if ((event.target as HTMLElement).closest("a, button, [role='checkbox']")) return
+                    router.push(href)
+                  }}
+                >
+                  <td>
+                    <div className="flex items-center gap-2 min-w-0">
+                      {renderCheckbox(row)}
+                      <Link
+                        href={href}
+                        prefetch={false}
+                        className="min-w-0 truncate font-semibold text-[13.5px] text-[color:var(--fg)] hover:text-[color:var(--accent-hover)] transition-colors"
+                        title={
+                          row.canonical_model_name && row.canonical_model_name !== row.model_name
+                            ? `${row.model_name} (${row.canonical_model_name})`
+                            : row.model_name
+                        }
+                      >
+                        {stripDeveloperPrefix(row.model_name, row.developer)}
+                      </Link>
+                      {openness === "open" && (
+                        <span className="model-weights-badge open" title="Open weights">
+                          Open
+                        </span>
+                      )}
+                      {openness === "closed" && (
+                        <span className="model-weights-badge closed" title="Closed weights">
+                          Closed
+                        </span>
+                      )}
+                    </div>
+                  </td>
+                  {renderDataCells(row)}
+                </tr>
+              )
+            })
+          })()}
         </tbody>
       </table>
     </div>

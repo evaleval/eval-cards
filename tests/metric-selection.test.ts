@@ -440,7 +440,7 @@ describe("lib/metric-selection — pure filtering, deduplication, and bad-input 
     })
     expect(popARows).toHaveLength(1)
     expect(popARows[0].statedUnitless).toBe(true)
-    expect(popARows[0].mean).toBeCloseTo(0.097)
+    expect(popARows[0].appearances[0].score).toBeCloseTo(0.097)
     expect(popARows[0].appearances[0].displayScore).toBe("0.097")
     expect(popARows[0].appearances[0].displayScore).not.toContain("%")
   })
@@ -793,7 +793,7 @@ describe("Model View (BenchmarkDetail) — Option 2A post-Hero Quick-Chips bar s
         expect(document.querySelectorAll("[data-metric-filter-bar]")).toHaveLength(1)
 
         // Default: Main metric shows both SQuAD v2 (72.0%) and MATH-500 (64.0%)
-        expect(document.body.textContent).toContain("2 shown · 2 reported")
+        expect(document.body.textContent).toContain("2 shown")
         expect(document.body.textContent).toContain("SQuAD v2")
         expect(document.body.textContent).toContain("MATH-500")
         expect(document.body.textContent).toContain("72.0%")
@@ -810,29 +810,17 @@ describe("Model View (BenchmarkDetail) — Option 2A post-Hero Quick-Chips bar s
 
         // Whole-card scope (Option 2A): Lede + §2 + §3 + §4 all scope to the 1 benchmark reporting Lenient Accuracy!
         expect(document.body.textContent).toContain("1 of 2 benchmarks report Lenient Accuracy")
-        expect(document.body.textContent).toContain("1 of 2 benchmarks · Lenient Accuracy")
         expect(document.body.textContent).toContain("1 shown")
         expect(document.body.textContent).toContain("88.0%")
-        // MATH-500 does not report Lenient Accuracy, so it disappears from BOTH §2 rank tags and §4!
+        // MATH-500 does not report Lenient Accuracy, so it disappears from the list
         expect(document.body.textContent).not.toContain("MATH-500")
 
         const overlapRowButtons = Array.from(
-          document.querySelectorAll("button.grid[aria-expanded]"),
+          document.querySelectorAll('[role="button"].grid[aria-expanded]'),
         )
         expect(overlapRowButtons).toHaveLength(1)
         expect(overlapRowButtons[0].textContent).toContain("SQuAD v2")
         expect(overlapRowButtons[0].textContent).toContain("88.0%")
-
-        // Switch to Plots by source: only SQuAD v2 renders, on 0.88, with 0 extra metric tabs!
-        const plotsBySourceBtn = document.querySelector<HTMLButtonElement>(
-          'button[aria-label="Plots by source"]',
-        )!
-        await act(async () => {
-          plotsBySourceBtn.click()
-        })
-        expect(document.body.textContent).toContain("1 chart")
-        expect(document.body.textContent).toContain("0.88")
-        expect(document.body.textContent).not.toContain("0.72")
 
         // Search for a non-matching string while metric filter is active -> Reset button works!
         const searchInput = document.querySelector<HTMLInputElement>(
@@ -854,7 +842,8 @@ describe("Model View (BenchmarkDetail) — Option 2A post-Hero Quick-Chips bar s
           resetBtn.click()
         })
         // After resetting to Main metric, "math" search now matches MATH-500!
-        expect(document.body.textContent).toContain("0.64")
+        expect(document.body.textContent).toContain("MATH-500")
+        expect(document.body.textContent).toContain("64.0%")
       },
     )
   })
@@ -868,7 +857,7 @@ describe("Model View (BenchmarkDetail) — Option 2A post-Hero Quick-Chips bar s
         initialMetricKey: "does-not-exist",
       }),
       async () => {
-        const overlapRowButtons = document.querySelectorAll("button.grid[aria-expanded]")
+        const overlapRowButtons = document.querySelectorAll('[role="button"].grid[aria-expanded]')
         expect(overlapRowButtons).toHaveLength(2)
         expect(document.querySelector("[data-metric-filter-clear]")).toBeNull()
       },
@@ -935,15 +924,15 @@ describe("Model View (BenchmarkDetail) — Option 2A post-Hero Quick-Chips bar s
       async () => {
         expect(document.querySelector("header + [data-metric-filter-bar]")).toBeNull()
         expect(document.querySelector("section [data-metric-filter-bar]")).not.toBeNull()
-        expect(document.body.textContent).toContain("1 reported")
+        // The Summary view is retired by the redesign; the research view's
+        // own header and metric bar carry the scoped counts.
+        expect(document.body.textContent).toContain("Who reported its 1 results")
+        expect(document.body.textContent).toContain("1 of 2 benchmarks report Lenient Accuracy")
         expect(document.body.textContent).toContain("Lenient Accuracy")
         expect(document.body.textContent).toContain("88.0%")
         expect(document.body.textContent).not.toContain("Math 500")
-        // Uses scoped result count (not card-wide 12 results) and preserves gap warning despite present generation_config!
+        // Uses scoped result count (not card-wide 12 results) and never claims full disclosure despite present generation_config.
         expect(document.body.textContent).not.toContain("12 results")
-        expect(document.body.textContent).toContain(
-          "No reported score discloses every setup item that applies to it.",
-        )
         expect(document.body.textContent).not.toContain(
           "Every reported score discloses the setup items that apply to it.",
         )
@@ -1266,17 +1255,19 @@ describe("Per-Source Benchmark View (EvalDetail) — Option 2A post-Hero Quick-C
     )
   })
 
-  it("updates PolicyOverview model count and direction in Summary mode when ?metric= is selected", async () => {
+  it("states the selected metric's direction and model count when ?metric= is selected", async () => {
+    // The Summary view (PolicyOverview) is retired by the redesign; the page's
+    // own direction line and leaderboard header carry the same facts.
     await withMounted(
       createElement(EvalDetail, {
         summary: makeHarmBenchSummary(),
         selectedMetricId: "attack-success-rate",
       }),
       async () => {
-        expect(document.body.textContent).toContain("Attack Success Rate: Lower scores are better.")
-        expect(document.body.textContent).toContain("Compared across 5 models.")
+        expect(document.body.textContent).toContain("Attack Success Rate: Lower is better ↓")
+        expect(document.body.textContent).toContain("5 models · Attack Success Rate")
+        expect(document.body.textContent).not.toContain("HarmBench Refusal Score: Higher is better")
       },
-      "policy",
     )
   })
 
@@ -1309,6 +1300,9 @@ describe("Per-Source Benchmark View (EvalDetail) — Option 2A post-Hero Quick-C
 
   it("never plots another metric's distribution when the selected metric has <3 reporting models, and never leaks primary bounds into secondary Saturation breakdown", async () => {
     const sparseSummary = makeHarmBenchSummary({
+      // Saturation needs a test-set size: one model result alone does not
+      // settle it, so the card states it.
+      benchmark_card: { data: { size: "200 examples" } } as never,
       leaderboard_metrics: [
         ...HARMBENCH_METRICS,
         {
@@ -1445,6 +1439,158 @@ describe("Per-Source Benchmark View (EvalDetail) — Option 2A post-Hero Quick-C
       expect(document.body.textContent).toContain("qwen3-235b-a22b-fp8-tput")
       expect(document.body.textContent).toContain("Stanford CRFM")
     })
+  })
+
+  // The pooled readings of one cell, as a snapshot that names each
+  // reading's model lists them (aggregate_components model_id,
+  // model_display_name, model_raw, inference_platform).
+  function pooledSummary(
+    rowModelId: string,
+    components: Array<{
+      evaluation_id: string
+      score: number
+      model_id: string | null
+      model_display_name: string | null
+      model_raw: string | null
+      inference_platform: string | null
+    }>,
+  ) {
+    return makeHarmBenchSummary({
+      leaderboard_metrics: [HARMBENCH_METRICS[1]],
+      leaderboard_rows: [],
+      model_results: [
+        {
+          model_info: { id: rowModelId, name: "Row Model", developer: "Org" },
+          model_route_id: encodeURIComponent(rowModelId),
+          score: 0.7,
+          score_details: { score: 0.7 },
+          value_aggregation: "median",
+          aggregate_components: components.map((c) => ({
+            ...c,
+            composite_slug: "aixamine",
+            composite_display_name: "aiXamine",
+            source_name: "aiXamine",
+          })),
+          evaluation_timestamp: "2026-05-01T00:00:00Z",
+          source_metadata: {
+            source_name: "aiXamine",
+            source_type: "documentation",
+            evaluator_relationship: "third_party",
+          },
+          source_data: { dataset_name: "HarmBench" },
+          result: {
+            evaluation_name: "HarmBench",
+            evaluation_timestamp: "2026-05-01T00:00:00Z",
+            metric_config: { lower_is_better: false, score_type: "continuous" },
+            score_details: { score: 0.7 },
+          },
+        },
+      ] as any,
+    })
+  }
+
+  async function expandedText(summary: BenchmarkEvalSummary): Promise<string> {
+    let text = ""
+    await withMounted(createElement(EvalDetail, { summary }), async () => {
+      await act(async () => {
+        document.querySelector<HTMLButtonElement>('button[aria-label="Expand details"]')!.click()
+      })
+      text = document.body.textContent ?? ""
+    })
+    return text
+  }
+
+  it("names the model each pooled reading measured when the readings are not all the row's model", async () => {
+    const text = await expandedText(
+      pooledSummary("Qwen/Qwen3-30B-A3B", [
+        {
+          evaluation_id: "aixamine/Qwen_Qwen3-30B-A3B-Instruct-2507/a1",
+          score: 0.8,
+          model_id: "Qwen/Qwen3-30B-A3B-Instruct-2507",
+          model_display_name: "Qwen3 30B A3B Instruct 2507",
+          model_raw: "Qwen/Qwen3-30B-A3B-Instruct-2507",
+          inference_platform: null,
+        },
+        {
+          evaluation_id: "aixamine/Qwen_Qwen3-30B-A3B-Thinking-2507/a2",
+          score: 0.6,
+          model_id: "Qwen/Qwen3-30B-A3B-Thinking-2507",
+          model_display_name: "Qwen3 30B A3B Thinking 2507",
+          model_raw: "Qwen/Qwen3-30B-A3B-Thinking-2507",
+          inference_platform: null,
+        },
+        {
+          evaluation_id: "aixamine/qwen3-30b-preview/a3",
+          score: 0.7,
+          model_id: null,
+          model_display_name: null,
+          model_raw: "qwen3-30b-preview",
+          inference_platform: "fireworks-ai",
+        },
+      ]),
+    )
+    expect(text).toContain("Median across 3 reports")
+    expect(text).toContain("Qwen3 30B A3B Instruct 2507")
+    expect(text).toContain("Qwen3 30B A3B Thinking 2507")
+    // No registry leaf: the record's own model name, and where it was served.
+    expect(text).toContain("qwen3-30b-preview")
+    expect(text).toContain("Served by fireworks-ai")
+    // The label is read from the snapshot, never cut from the evaluation id.
+    expect(text).not.toContain("Qwen3-30B-A3B-Instruct-2507")
+  })
+
+  it("adds no model label when every pooled reading is the row's own model, and tells the readings apart by evaluation id", async () => {
+    const text = await expandedText(
+      pooledSummary("openai/gpt-4.1-nano", [
+        {
+          evaluation_id: "artificial-analysis-llms/openai/gpt-4-1-nano/1775918921",
+          score: 0.8,
+          model_id: "openai/gpt-4.1-nano",
+          model_display_name: "GPT-4.1 nano",
+          model_raw: "openai/gpt-4-1-nano",
+          inference_platform: null,
+        },
+        {
+          evaluation_id: "artificial-analysis-llms/openai/gpt-4-1-nano/1793789349",
+          score: 0.6,
+          model_id: "openai/gpt-4.1-nano",
+          model_display_name: "GPT-4.1 nano",
+          model_raw: "openai/gpt-4-1-nano",
+          inference_platform: null,
+        },
+      ]),
+    )
+    expect(text).toContain("Median across 2 reports")
+    expect(text).not.toContain("GPT-4.1 nano")
+    expect(text).not.toContain("Served by")
+    // No run time is published, so each reading shows its whole evaluation id.
+    // Cutting the id gave the namespace (`openai`) as the label.
+    const ids = [
+      "artificial-analysis-llms/openai/gpt-4-1-nano/1775918921",
+      "artificial-analysis-llms/openai/gpt-4-1-nano/1793789349",
+    ]
+    for (const id of ids) expect(text).toContain(id)
+    const rest = ids.reduce((t, id) => t.split(id).join(""), text)
+    expect(rest).not.toContain("gpt-4-1-nano")
+    expect(rest).not.toContain("openai")
+  })
+
+  it("names the readings when one of them states where it was served", async () => {
+    const reading = {
+      score: 0.8,
+      model_id: "anthropic/claude-sonnet-4",
+      model_display_name: "Claude Sonnet 4",
+      model_raw: "anthropic/claude-sonnet-4",
+    }
+    const text = await expandedText(
+      pooledSummary("anthropic/claude-sonnet-4", [
+        { ...reading, evaluation_id: "src/a/1", inference_platform: "amazon-bedrock" },
+        { ...reading, evaluation_id: "src/b/2", score: 0.6, inference_platform: null },
+      ]),
+    )
+    expect(text.match(/Claude Sonnet 4/g)).toHaveLength(2)
+    expect(text.match(/Served by/g)).toHaveLength(1)
+    expect(text).toContain("Served by amazon-bedrock")
   })
 
   it("shows 'Direction not reported' on single-source evals with null lower_is_better (never 'Sources disagree')", async () => {
@@ -1608,7 +1754,7 @@ describe("Per-Source Benchmark View (EvalDetail) — Option 2A post-Hero Quick-C
           await act(async () => {
             btn.click()
           })
-          const textarea = btn.parentElement?.querySelector("textarea")
+          const textarea = document.querySelector<HTMLTextAreaElement>('[role="dialog"] textarea')
           if (textarea) snippets.push(textarea.value)
           await act(async () => {
             btn.click()

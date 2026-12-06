@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useMemo, useState, type ReactNode } from "react"
-import { AlertTriangle, ExternalLink, FlaskConical } from "lucide-react"
+import { AlertTriangle, Check, ExternalLink, FlaskConical, HelpCircle, Minus } from "lucide-react"
 import { Term } from "@/components/term"
 import { SignalTooltip } from "@/components/signals/signal-tooltip"
 import {
@@ -163,8 +163,13 @@ function formatEvidenceValue(value: string | null): string | null {
 
 /** "protocol.reasoning_effort" -> "reasoning effort". The namespace is
  *  plumbing; the reader wants the field. */
-function fieldNameOf(path: string): string {
+export function fieldNameOf(path: string): string {
   return path.slice(path.lastIndexOf(".") + 1).replace(/_/g, " ")
+}
+
+/** Deduplicate human-readable accepted schema field names while preserving order. */
+export function dedupeFieldNames(paths: readonly string[]): string[] {
+  return Array.from(new Set(paths.map(fieldNameOf).filter(Boolean)))
 }
 
 function ParamRow({
@@ -182,14 +187,14 @@ function ParamRow({
 }) {
   const isMissing = value === null || value === undefined
   return (
-    <div className="flex items-baseline justify-between gap-3 border-b border-dashed border-border/50 py-1.5 text-sm last:border-0">
-      <span className="text-muted-foreground">
+    <div className="flex items-baseline justify-between gap-3 border-b border-[color:var(--border-soft)] py-1.5 text-[13px] last:border-0">
+      <span style={{ color: "var(--fg-muted)" }}>
         {termKey ? <Term term={termKey}>{label}</Term> : label}
       </span>
       {isMissing && notApplicable ? (
         <SignalTooltip content="This run has no such control, so it is not counted against the source.">
-          <span className="text-xs font-medium cursor-help" style={{ color: "var(--fg-subtle)" }}>
-            n/a
+          <span className="cursor-help text-xs font-medium" style={{ color: "var(--fg-subtle)" }}>
+            —
           </span>
         </SignalTooltip>
       ) : isMissing ? (
@@ -199,12 +204,14 @@ function ParamRow({
             "This parameter wasn't reported by the source. Without it, the result may not be exactly reproducible."
           }
         >
-          <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-700 dark:text-amber-300 cursor-help">
+          <span className="inline-flex cursor-help items-center gap-1 text-xs font-medium text-amber-700 dark:text-amber-300">
             <AlertTriangle className="h-3 w-3" /> Not disclosed
           </span>
         </SignalTooltip>
       ) : (
-        <span className="font-medium tabular-nums">{value}</span>
+        <span className="font-mono text-[12.5px] font-medium tabular-nums" style={{ color: "var(--fg)" }}>
+          {value}
+        </span>
       )}
     </div>
   )
@@ -215,8 +222,6 @@ interface FieldSpec {
   value: string | null
   termKey?: string
   hint?: string
-  /** The setup item this field belongs to does not apply to this run, so its
-   *  absence is not a disclosure failure. */
   notApplicable?: boolean
 }
 
@@ -226,11 +231,9 @@ interface FieldGroup {
 }
 
 /**
- * Detailed reproducibility surface for researcher mode. Shown inside a
- * leaderboard row's expanded panel. Adaptive: when most fields aren't disclosed
- * (the common case today), it collapses to a compact "Limited disclosure"
- * summary showing only fields that *are* present, with a button to reveal the
- * full audit grid.
+ * Compact, scannable reproducibility drawer for researcher mode.
+ * Replaces the duplicated pill strip + full-width list with a single
+ * breathable 4×2 hairline-bordered tile grid and deduplicated tooltips.
  */
 export function ResearcherReproducibilityCard({
   modelResult,
@@ -245,9 +248,6 @@ export function ResearcherReproducibilityCard({
   const [evidence, setEvidence] = useState<EvalRowReproducibility | null>(null)
   const [evidenceLoading, setEvidenceLoading] = useState(false)
 
-  // Lazily top up generation_config / score_details from the model's full
-  // record. The eval-detail leaderboard endpoint omits these fields; we only
-  // pay the fetch cost when a researcher actually expands a row.
   useEffect(() => {
     const inlineGen = modelResult.result.generation_config
     const inlineScoreOk =
@@ -259,7 +259,7 @@ export function ResearcherReproducibilityCard({
       typeof inlineGen === "object" &&
       "generation_args" in inlineGen &&
       Object.keys((inlineGen as { generation_args?: Record<string, unknown> }).generation_args ?? {}).length > 0
-    if (hasInlineArgs && inlineScoreOk) return // nothing to fetch
+    if (hasInlineArgs && inlineScoreOk) return
 
     const modelId = modelResult.model_info.id
     if (!modelId) return
@@ -286,10 +286,6 @@ export function ResearcherReproducibilityCard({
     }
   }, [modelResult, benchmarkKey, evalName])
 
-  // The field and value behind each disclosed item, and the fields each item
-  // accepts. Page payloads carry only the item states, so this row's
-  // evidence is fetched when the card mounts, which is when the row is
-  // expanded.
   useEffect(() => {
     const resultRow = modelResult.result_row
     setEvidence(null)
@@ -330,7 +326,7 @@ export function ResearcherReproducibilityCard({
   const extraDecodingKeys = argsKeys.filter(
     (k) =>
       !KNOWN_DECODING_KEYS.includes(k as (typeof KNOWN_DECODING_KEYS)[number]) &&
-      !KNOWN_AGENT_KEYS.includes(k as (typeof KNOWN_AGENT_KEYS)[number])
+      !KNOWN_AGENT_KEYS.includes(k as (typeof KNOWN_AGENT_KEYS)[number]),
   )
   const agentKeysPresent = KNOWN_AGENT_KEYS.filter((k) => args[k] != null)
   const hasAgentSetup = agentKeysPresent.length > 0
@@ -342,7 +338,6 @@ export function ResearcherReproducibilityCard({
   const scoringMethod = pickFromAdditional(additional, ["scoring", "scoring_method", "judge", "evaluator"])
   const evalLibrary = pickFromAdditional(additional, ["eval_library", "harness", "framework"])
   const evalLibraryVersion = pickFromAdditional(additional, ["eval_library_version", "harness_version"])
-  const promptTemplate = gen?.prompt_template?.trim() || null
 
   const groups: FieldGroup[] = [
     {
@@ -430,10 +425,6 @@ export function ResearcherReproducibilityCard({
         { label: "standard error", value: formatValue(scoreDetails.standard_error) },
         {
           label: "confidence interval",
-          // The producer sometimes ships the wrapping object with all
-          // three inner fields null (e.g. when only standard_error was
-          // reported). Stringifying those produces "null–null (null%)";
-          // collapse to "Not disclosed" instead.
           value: (() => {
             const ci = scoreDetails.confidence_interval
             if (!ci) return null
@@ -441,9 +432,7 @@ export function ResearcherReproducibilityCard({
             const upper = formatValue(ci.upper)
             if (lower === null || upper === null) return null
             const level = formatValue(ci.confidence_level)
-            return level !== null
-              ? `${lower}–${upper} (${level}%)`
-              : `${lower}–${upper}`
+            return level !== null ? `${lower}–${upper} (${level}%)` : `${lower}–${upper}`
           })(),
         },
         { label: "eval library", value: formatValue(evalLibrary) },
@@ -457,23 +446,23 @@ export function ResearcherReproducibilityCard({
     () =>
       SETUP_ITEMS.map((spec) => {
         const found = evidence?.evidence.find((entry) => entry.item === spec.id)
+        const acceptedNames = dedupeFieldNames(evidence?.accepted_fields[spec.id] ?? [])
         return {
           ...spec,
           state: setupItemState(gap, spec.id),
           field: found?.field ?? null,
           value: found?.value ?? null,
-          accepted: evidence?.accepted_fields[spec.id] ?? [],
+          acceptedNames,
         }
       }),
-    [gap, evidence]
+    [gap, evidence],
   )
 
   const disclosedFields = items.filter((item) => item.state === "disclosed").length
   const totalFields = disclosedFields + items.filter((item) => item.state === "missing").length
+  const allDisclosed = totalFields > 0 && disclosedFields === totalFields
+  const hasGaps = totalFields > 0 && disclosedFields < totalFields
 
-  // Fields the source reported that no setup item accepts: standard error,
-  // test instances, judge, and so on. Worth showing; never worth flagging as
-  // missing, so only populated ones appear.
   const otherReportedFields = useMemo(() => {
     if (!evidence) return []
     const scoredLabels = new Set(
@@ -511,142 +500,196 @@ export function ResearcherReproducibilityCard({
 
   const hasNotAssessableMetric = comparabilityEntries.some((entry) => entry.naKind !== null)
 
+  const badgeStyle =
+    loading || evidenceLoading || totalFields === 0
+      ? {
+          borderColor: "var(--border-soft)",
+          background: "var(--bg-warm)",
+          color: "var(--fg-muted)",
+        }
+      : allDisclosed
+        ? {
+            borderColor: "color-mix(in srgb, var(--sig-reproducibility) 38%, transparent)",
+            background: "color-mix(in srgb, var(--sig-reproducibility) 11%, transparent)",
+            color: "var(--sig-reproducibility)",
+          }
+        : {
+            borderColor: "color-mix(in srgb, var(--accent-ochre, #d97706) 40%, transparent)",
+            background: "color-mix(in srgb, var(--accent-ochre, #d97706) 11%, transparent)",
+            color: "var(--fg)",
+          }
+
   return (
     <section
+      className="rounded-md"
       style={{
-        padding: 16,
+        padding: "16px 18px",
         border: "1px solid var(--border-soft)",
-        background: "var(--bg)",
+        background: "var(--card, var(--bg))",
       }}
     >
-      <header className="mb-3 flex items-start justify-between gap-3">
-        <div className="flex items-start gap-2 min-w-0">
-          <FlaskConical className="mt-0.5 h-4 w-4 shrink-0" style={{ color: "var(--fg-muted)" }} />
+      {/* Compact Header Strip */}
+      <header className="mb-3.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <FlaskConical className="h-4 w-4 shrink-0" style={{ color: "var(--sig-reproducibility)" }} />
           <div className="min-w-0">
-            <div
-              className="font-mono uppercase mb-1"
-              style={{ fontSize: 10, letterSpacing: "0.14em", color: "var(--fg-subtle)" }}
-            >
-              Reproducibility
-            </div>
-            <div className="text-[12px]" style={{ color: "var(--fg-muted)" }}>
-              {disclosedFields === 0
-                ? "How this score was produced wasn't disclosed by the source."
-                : "What the source reported for each setup item a re-run needs. Items that do not apply to this run are marked n/a and left out of the score."}
+            <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+              <h4 className="m-0 text-[13.5px] font-semibold tracking-tight" style={{ color: "var(--fg)" }}>
+                Reproducibility
+              </h4>
+              <span className="text-[12.5px]" style={{ color: "var(--fg-muted)" }}>
+                {disclosedFields === 0 && totalFields > 0
+                  ? "No applicable setup items were disclosed by the source."
+                  : "Setup items a re-run needs; non-applicable items are excluded from the count."}
+              </span>
             </div>
           </div>
         </div>
-        <span
-          className="shrink-0 font-mono tabular-nums"
-          style={{
-            fontSize: 10,
-            padding: "3px 8px",
-            letterSpacing: "0.06em",
-            border: "1px solid var(--border-soft)",
-            background: "var(--bg-warm)",
-            color: "var(--fg-muted)",
-            textTransform: "uppercase",
-          }}
-        >
-          {loading || evidenceLoading
-            ? "loading…"
-            : totalFields > 0
-              ? `${disclosedFields}/${totalFields} applicable`
-              : "nothing scorable"}
-        </span>
+
+        <div className="flex shrink-0 items-center gap-2.5">
+          {modelResult.source_metadata.source_url && (
+            <a
+              href={modelResult.source_metadata.source_url}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 text-[12px] font-medium underline-offset-4 hover:underline"
+              style={{ color: "var(--accent)" }}
+            >
+              Original source <ExternalLink className="h-3 w-3" />
+            </a>
+          )}
+          <span
+            className="inline-flex items-center rounded border px-2.5 py-0.5 font-mono text-[11px] font-medium tabular-nums"
+            style={badgeStyle}
+          >
+            {loading || evidenceLoading
+              ? "Loading…"
+              : totalFields > 0
+                ? `${disclosedFields}/${totalFields} disclosed`
+                : "Not scorable"}
+          </span>
+        </div>
       </header>
 
-      {/* The setup items, and why each one counts or doesn't. A bare
-          percentage with a moving denominator is unreadable; showing the
-          items is what makes "3 of 4" mean something. */}
-      <div className="mb-4 flex flex-wrap gap-1.5">
+      {/* Comfortable 4×2 hairline-bordered setup grid (no redundant pill row) */}
+      <div
+        className="grid grid-cols-1 overflow-hidden rounded border sm:grid-cols-2 lg:grid-cols-4"
+        style={{
+          borderColor: "var(--border-soft)",
+          background: "var(--border-soft)",
+          gap: "1px",
+        }}
+      >
         {items.map((item) => {
-          const style =
+          const checkedFieldsNote =
+            item.acceptedNames.length > 0
+              ? `Checked fields: ${item.acceptedNames.join(", ")}.`
+              : null
+
+          const tooltipBody =
             item.state === "disclosed"
-              ? { color: "var(--fg)", border: "1px solid var(--fg-muted)" }
+              ? [
+                  item.field ? `Disclosed via ${fieldNameOf(item.field)}.` : "Disclosed by source.",
+                  item.hint,
+                ].join(" ")
               : item.state === "missing"
-                ? { color: "var(--fg-muted)", border: "1px dashed var(--fg-muted)" }
-                : { color: "var(--fg-subtle)", border: "1px solid var(--border-soft)" }
-          const mark =
+                ? ["Applies to this run; the source did not disclose it.", item.hint, checkedFieldsNote].filter(Boolean).join(" ")
+                : [notCountedReason(item) ?? "Not counted for this run.", checkedFieldsNote]
+                    .filter(Boolean)
+                    .join(" ")
+
+          const valueDisplay =
             item.state === "disclosed"
-              ? "✓"
-              : item.state === "missing"
-                ? "—"
-                : item.state === "not_applicable"
-                  ? "n/a"
-                  : "?"
+              ? formatEvidenceValue(item.value) ?? "Reported"
+              : null
+
           return (
-            <span
+            <div
               key={item.id}
-              className="inline-flex items-center gap-1.5 font-mono uppercase"
-              style={{ fontSize: 9.5, letterSpacing: "0.08em", padding: "2px 6px", ...style }}
-              title={
-                item.state === "disclosed"
-                  ? item.field
-                    ? `${item.label}: disclosed via ${item.field}`
-                    : `${item.label}: disclosed`
-                  : item.state === "missing"
-                    ? `${item.label}: applies to this run but the source did not disclose it. ${item.hint}`
-                    : `${item.label}: not counted. ${notCountedReason(item) ?? ""}`
-              }
+              className="flex min-w-0 flex-col justify-between gap-2 px-3.5 py-3"
+              style={{
+                background:
+                  item.state === "missing"
+                    ? "color-mix(in srgb, var(--accent-ochre, #d97706) 4%, var(--card, var(--bg)))"
+                    : "var(--card, var(--bg))",
+              }}
+              title={tooltipBody}
             >
-              <span aria-hidden="true">{mark}</span>
-              {item.label}
-            </span>
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex min-w-0 items-center gap-1.5">
+                  {item.state === "disclosed" ? (
+                    <Check
+                      className="h-3.5 w-3.5 shrink-0"
+                      style={{ color: "var(--sig-reproducibility)" }}
+                      aria-hidden
+                    />
+                  ) : item.state === "missing" ? (
+                    <AlertTriangle
+                      className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400"
+                      aria-hidden
+                    />
+                  ) : (
+                    <Minus
+                      className="h-3.5 w-3.5 shrink-0"
+                      style={{ color: "var(--fg-subtle)" }}
+                      aria-hidden
+                    />
+                  )}
+                  <span
+                    className="truncate text-[12px] font-medium"
+                    style={{
+                      color:
+                        item.state === "disclosed" || item.state === "missing"
+                          ? "var(--fg-muted)"
+                          : "var(--fg-subtle)",
+                    }}
+                  >
+                    {item.label}
+                  </span>
+                </span>
+
+                <SignalTooltip content={tooltipBody}>
+                  <span
+                    className="inline-flex shrink-0 cursor-help items-center"
+                    style={{ color: "var(--fg-subtle)" }}
+                    aria-label={`Details for ${item.label}`}
+                  >
+                    <HelpCircle className="h-3 w-3 opacity-65 hover:opacity-100" />
+                  </span>
+                </SignalTooltip>
+              </div>
+
+              <div className="min-w-0">
+                {item.state === "disclosed" ? (
+                  <div className="truncate text-[13.5px] font-semibold tabular-nums" style={{ color: "var(--fg)" }}>
+                    {valueDisplay}
+                  </div>
+                ) : item.state === "missing" ? (
+                  <div className="text-[12.5px] font-medium text-amber-700 dark:text-amber-300">
+                    Not disclosed
+                  </div>
+                ) : (
+                  <div
+                    className="text-[13px] font-medium"
+                    style={{ color: "var(--fg-subtle)" }}
+                    aria-label={
+                      item.state === "not_applicable"
+                        ? "Not applicable"
+                        : "Applicability not reported"
+                    }
+                  >
+                    —
+                  </div>
+                )}
+              </div>
+            </div>
           )
         })}
       </div>
 
-      {/* What the source reported for each setup item. */}
-      <div>
-        {items.map((item) => (
-          <div
-            key={item.id}
-            className="flex items-baseline justify-between gap-3 border-b border-dashed border-border/50 py-1.5 text-sm last:border-0"
-          >
-            <span className="min-w-0">
-              <span style={{ color: "var(--fg)" }}>{item.label}</span>
-              {item.state === "disclosed" && item.field && (
-                <span className="ml-2 font-mono" style={{ fontSize: 11, color: "var(--fg-subtle)" }}>
-                  {fieldNameOf(item.field)}
-                </span>
-              )}
-              {item.state === "missing" && item.accepted.length > 0 && (
-                <span className="ml-2" style={{ fontSize: 11, color: "var(--fg-subtle)" }}>
-                  looked for {item.accepted.map(fieldNameOf).join(", ")}
-                </span>
-              )}
-            </span>
-            {item.state === "disclosed" ? (
-              <span className="font-medium tabular-nums shrink-0">
-                {formatEvidenceValue(item.value) ?? "reported"}
-              </span>
-            ) : item.state === "missing" ? (
-              <SignalTooltip content={item.hint}>
-                <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-700 dark:text-amber-300 cursor-help shrink-0">
-                  <AlertTriangle className="h-3 w-3" /> Not disclosed
-                </span>
-              </SignalTooltip>
-            ) : (
-              <SignalTooltip content={notCountedReason(item) ?? "Not counted for this run."}>
-                <span
-                  className="text-xs font-medium cursor-help shrink-0"
-                  style={{ color: "var(--fg-subtle)" }}
-                >
-                  {item.state === "not_applicable" ? "n/a" : "unknown"}
-                </span>
-              </SignalTooltip>
-            )}
-          </div>
-        ))}
-      </div>
-
       {otherReportedFields.length > 0 && (
-        <div className="mt-4">
-          <div
-            className="mb-2 font-mono uppercase"
-            style={{ fontSize: 10, letterSpacing: "0.14em", color: "var(--fg-subtle)" }}
-          >
+        <div className="mt-4 border-t border-[color:var(--border-soft)] pt-3">
+          <div className="mb-1.5 text-[12px] font-semibold" style={{ color: "var(--fg-muted)" }}>
             Also reported
           </div>
           <div className="grid gap-x-6 sm:grid-cols-2 lg:grid-cols-3">
@@ -658,31 +701,28 @@ export function ResearcherReproducibilityCard({
       )}
 
       {hasNotAssessableMetric && (
-        <div className="mt-4">
-          <div
-            className="mb-2 font-mono uppercase"
-            style={{ fontSize: 10, letterSpacing: "0.14em", color: "var(--fg-subtle)" }}
-          >
+        <div className="mt-4 border-t border-[color:var(--border-soft)] pt-3">
+          <div className="mb-1.5 text-[12px] font-semibold" style={{ color: "var(--fg-muted)" }}>
             Comparability
           </div>
           <div>
             {comparabilityEntries.map((entry, idx) => (
               <div
                 key={`${entry.label}-${idx}`}
-                className="flex items-baseline justify-between gap-3 border-b border-dashed border-border/50 py-1.5 text-sm last:border-0"
+                className="flex items-baseline justify-between gap-3 border-b border-[color:var(--border-soft)] py-1.5 text-[13px] last:border-0"
               >
                 <span style={{ color: "var(--fg)" }}>{entry.label}</span>
                 {entry.naKind ? (
                   <SignalTooltip content={formatNotAssessableTooltip(entry.naKind, "research")}>
                     <span
-                      className="font-mono text-xs cursor-help shrink-0"
+                      className="shrink-0 cursor-help font-mono text-xs"
                       style={{ color: "var(--fg-subtle)" }}
                     >
                       Not assessable ({formatNotAssessableReason(entry.naKind)})
                     </span>
                   </SignalTooltip>
                 ) : entry.hasVariant || entry.hasCrossParty ? (
-                  <span className="text-xs font-medium text-rose-700 dark:text-rose-300 shrink-0">
+                  <span className="shrink-0 text-xs font-medium text-rose-700 dark:text-rose-300">
                     {[
                       entry.hasVariant ? "Variant divergence" : null,
                       entry.hasCrossParty ? "Cross-party divergence" : null,
@@ -691,7 +731,7 @@ export function ResearcherReproducibilityCard({
                       .join(" · ")}
                   </span>
                 ) : (
-                  <span className="text-xs shrink-0" style={{ color: "var(--fg-muted)" }}>
+                  <span className="shrink-0 text-xs" style={{ color: "var(--fg-muted)" }}>
                     Assessed · no divergence
                   </span>
                 )}
@@ -701,18 +741,11 @@ export function ResearcherReproducibilityCard({
         </div>
       )}
 
-      {modelResult.source_metadata.source_url && (
-        <div className="mt-3">
-          <a
-            href={modelResult.source_metadata.source_url}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1 font-mono uppercase underline-offset-4 hover:underline"
-            style={{ fontSize: 10, letterSpacing: "0.12em", color: "var(--accent)" }}
-          >
-            View original source <ExternalLink className="h-3 w-3" />
-          </a>
-        </div>
+      {/* Subtle status note only when gaps exist & no other footer content */}
+      {hasGaps && !hasNotAssessableMetric && otherReportedFields.length === 0 && (
+        <p className="mt-2.5 mb-0 text-[11.5px]" style={{ color: "var(--fg-subtle)" }}>
+          Hover any item&apos;s <span className="font-mono">?</span> icon to see which schema fields were checked.
+        </p>
       )}
     </section>
   )

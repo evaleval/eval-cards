@@ -1,8 +1,6 @@
 "use client"
 
-import { createContext, useContext, useEffect, useMemo, useState } from "react"
-
-import { safeStorage } from "@/lib/safe-storage"
+import { createContext, useContext, useMemo } from "react"
 
 type AudienceMode = "research" | "policy"
 
@@ -13,52 +11,20 @@ interface AudienceModeContextValue {
 
 const AudienceModeContext = createContext<AudienceModeContextValue | null>(null)
 
-const STORAGE_KEY = "eval-cards-audience-mode"
-
-export function AudienceModeProvider({
-  children,
-  initialMode = "research",
-}: {
-  children: React.ReactNode
-  initialMode?: AudienceMode
-}) {
-  const [mode, setModeState] = useState<AudienceMode>(initialMode)
-
-  useEffect(() => {
-    // A `?mode=` query param (used by external embeds / deep-links) takes
-    // precedence over the stored preference, so a link can open a card in a
-    // specific reader mode. Accepts friendly aliases; `summary` == `policy`.
-    const requested = new URLSearchParams(window.location.search)
-      .get("mode")
-      ?.toLowerCase()
-    const fromQuery: AudienceMode | null =
-      requested === "policy" || requested === "summary"
-        ? "policy"
-        : requested === "research" || requested === "researcher"
-          ? "research"
-          : null
-    if (fromQuery) {
-      setModeState(fromQuery)
-      return
-    }
-    const storedMode = safeStorage().getItem(STORAGE_KEY)
-    if (storedMode === "research" || storedMode === "policy") {
-      setModeState(storedMode)
-    }
-  }, [])
-
-  const setMode = (nextMode: AudienceMode) => {
-    setModeState(nextMode)
-    safeStorage().setItem(STORAGE_KEY, nextMode)
-  }
-
-  const value = useMemo(() => ({ mode, setMode }), [mode])
-
-  return (
-    <AudienceModeContext.Provider value={value}>
-      {children}
-    </AudienceModeContext.Provider>
-  )
+/**
+ * The app has ONE reading view. It used to offer a Summary / Researcher
+ * switch; that was retired in favour of a single page that leads with an
+ * at-a-glance summary and keeps the full detail beneath it.
+ *
+ * The provider and hook remain because many components still read `mode`
+ * to choose between two renderings. Pinning it here makes every one of
+ * them render the detailed branch, with no stored preference or `?mode=`
+ * parameter able to bring the other back. The unused branches can be
+ * deleted component by component.
+ */
+export function AudienceModeProvider({ children }: { children: React.ReactNode; initialMode?: AudienceMode }) {
+  const value = useMemo<AudienceModeContextValue>(() => ({ mode: "research", setMode: () => {} }), [])
+  return <AudienceModeContext.Provider value={value}>{children}</AudienceModeContext.Provider>
 }
 
 export function useAudienceMode() {

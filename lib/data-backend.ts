@@ -39,6 +39,11 @@ export async function getModelCards() {
   return applyModelCoverage(cards)
 }
 
+export async function getModelCardsIndexRows() {
+  const cards = await (await viewBackend()).getModelCardsIndexRows()
+  return applyModelCoverage(cards)
+}
+
 export async function getModelCardsLite() {
   const cards = await (await viewBackend()).getModelCardsLite()
   return applyModelCoverage(cards)
@@ -88,6 +93,42 @@ export async function getMergedBenchmarkSummary(
   return (await viewBackend()).getMergedBenchmarkSummary(benchmarkId, metricId, sliceId)
 }
 
+export async function getBenchmarkBrief(benchmarkId: string) {
+  return (await viewBackend()).getBenchmarkBrief(benchmarkId)
+}
+
+export async function getBenchmarkFields() {
+  return (await viewBackend()).getBenchmarkFields()
+}
+
+export async function getBenchmarkMetricField(benchmarkId: string, metricId: string) {
+  return (await viewBackend()).getBenchmarkMetricField(benchmarkId, metricId)
+}
+
+export async function getBenchmarkSpreads() {
+  return (await viewBackend()).getBenchmarkSpreads()
+}
+
+export async function getModelStandings() {
+  return (await viewBackend()).getModelStandings()
+}
+
+export async function getInsights() {
+  return (await viewBackend()).getInsights()
+}
+
+export async function getResultsByReleasePeriod() {
+  return (await viewBackend()).getResultsByReleasePeriod()
+}
+
+export async function getBenchmarkIndex() {
+  return (await viewBackend()).getBenchmarkIndex()
+}
+
+export async function getEvaluatorBenchmarkIndex(evaluator: string) {
+  return (await viewBackend()).getEvaluatorBenchmarkIndex(evaluator)
+}
+
 export async function getEvalTrajectories(evalId: string) {
   return (await viewBackend()).getEvalTrajectories(evalId)
 }
@@ -122,8 +163,15 @@ export const getEvaluatorSummaryBySlug = cache(async (slug: string) => {
     if (recognized || (ev.verified_evaluator_names ?? []).includes(name)) verifiedCount += 1
   }
 
-  return { name, isVerified, evalCount: evals.length, verifiedCount }
+  const evalIds = evals.map((ev) => ev.evaluation_id).filter(Boolean)
+  return { name, isVerified, evalCount: evals.length, verifiedCount, evalIds }
 })
+
+/** Distinct models across an evaluator's own evaluations, for the OG card,
+ *  which is the only surface that shows it. Null when the query fails. */
+export async function getEvaluatorModelCount(evalIds: readonly string[]): Promise<number | null> {
+  return (await viewBackend()).getDistinctModelCountForEvaluations(evalIds).catch(() => null)
+}
 
 export async function getBackendManifestData() {
   return (await sidecars()).fetchManifest()

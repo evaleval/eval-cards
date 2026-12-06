@@ -1,5 +1,7 @@
 import type React from "react"
 
+import { EmbedLinksOpenOutside } from "@/components/embed-links-open-outside"
+
 /**
  * Minimal layout for embed routes — no Navigation, no AudienceModeProvider
  * audience bar. Designed for iframe embedding on third-party sites.
@@ -27,7 +29,7 @@ export default function EmbedLayout({
       }}
     >
       <a
-        href="https://evalcards.evalevalai.com/"
+        href="https://eval.cards/"
         target="_blank"
         rel="noopener noreferrer"
         className="font-mono"
@@ -41,16 +43,27 @@ export default function EmbedLayout({
           fontSize: 12,
           lineHeight: 1,
         }}
-        title="Open Evaluation Cards"
+        title="Open Eval Cards"
+        aria-label="Open Eval Cards"
       >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
-          src="https://evalevalai.com/assets/img/logo-square.png"
-          alt=""
-          width={20}
-          height={20}
-          style={{ display: "block", borderRadius: 3 }}
+          src="/branding/evalcards-logo-light.png"
+          alt="Eval Cards"
+          width={864}
+          height={355}
+          className="block dark:hidden"
+          style={{ height: 22, width: "auto" }}
         />
-        <span style={{ fontWeight: 600 }}>Evaluation Cards</span>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src="/branding/evalcards-logo-dark.png"
+          alt="Eval Cards"
+          width={864}
+          height={355}
+          className="hidden dark:block"
+          style={{ height: 22, width: "auto" }}
+        />
         <span
           className="uppercase"
           style={{
@@ -62,6 +75,7 @@ export default function EmbedLayout({
           · EvalEval
         </span>
       </a>
+      <EmbedLinksOpenOutside />
       {children}
     </div>
   )

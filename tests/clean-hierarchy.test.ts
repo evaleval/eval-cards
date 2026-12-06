@@ -639,6 +639,49 @@ describe("cleanHierarchy", () => {
     expect(grp?.benchmarks?.map((b) => b.key)).toEqual(["solo-grp-leaderboard"])
   })
 
+  it("keeps vals-ai rows the snapshot gives no parent as flat benchmarks", () => {
+    const raw: EvalHierarchy = {
+      families: [
+        family("vals-ai", "Vals.ai", {
+          constituent_evaluation_ids: [
+            "vals-ai%2Ffabv2-1%20overall",
+            "vals-ai%2Ffabv2-1%20adjustments",
+            "vals-ai%2Ffabv2-1%20financial%20modeling",
+            "vals-ai%2Flcb",
+          ],
+          standalone_benchmarks: [
+            {
+              ...bench("fabv2-1 overall", "Fabv2-1 Overall"),
+              constituent_evaluation_ids: ["vals-ai%2Ffabv2-1%20overall"],
+            },
+            {
+              ...bench("fabv2-1 adjustments", "Fabv2-1 Adjustments"),
+              constituent_evaluation_ids: ["vals-ai%2Ffabv2-1%20adjustments"],
+            },
+            {
+              ...bench("fabv2-1 financial modeling", "Fabv2-1 Financial Modeling"),
+              constituent_evaluation_ids: ["vals-ai%2Ffabv2-1%20financial%20modeling"],
+            },
+            {
+              ...bench("lcb", "LCB"),
+              constituent_evaluation_ids: ["vals-ai%2Flcb"],
+            },
+          ],
+        }),
+      ],
+    }
+
+    const cleaned = cleanHierarchy(raw)
+    const vals = cleaned.families.find((f) => f.key === "vals-ai")!
+    expect(vals.standalone_benchmarks?.map((b) => b.key)).toEqual([
+      "fabv2-1 overall",
+      "fabv2-1 adjustments",
+      "fabv2-1 financial modeling",
+      "lcb",
+    ])
+    expect(vals.standalone_benchmarks?.every((b) => (b.slices ?? []).length === 0)).toBe(true)
+  })
+
   it("is idempotent: re-applying produces identical output", () => {
     const raw: EvalHierarchy = {
       families: [family("aime", "AIME")],

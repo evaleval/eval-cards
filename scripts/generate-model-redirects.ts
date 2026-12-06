@@ -7,11 +7,16 @@
 // a link to any folded spelling lands on the real group page. Targets are always
 // addressable by construction, so the map can never 301 to a dead URL.
 //
+// Keys of the previous map (the file about to be overwritten, or --previous)
+// are carried forward while their target still reaches a live page, so a
+// spelling that drops out of the snapshot keeps its 301.
+//
 // Usage:
 //   DATA_BACKEND=v2 SNAPSHOT_URL=<warehouse-url-or-file> tsx scripts/generate-model-redirects.ts
-//   tsx scripts/generate-model-redirects.ts --snapshot <warehouse-url> --out lib/model-url-redirects.ts
+//   tsx scripts/generate-model-redirects.ts --snapshot <warehouse-url> --out lib/model-url-redirects.ts \
+//     [--previous <earlier lib/model-url-redirects.ts>]
 
-import { writeFileSync } from "node:fs"
+import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -19,6 +24,8 @@ import { DuckDBConnection } from "@duckdb/node-api"
 
 import {
   buildRedirectsFromModelsView,
+  carryForwardRedirects,
+  parseRedirectModule,
   serializeRedirectModule,
   type ModelsViewRow,
 } from "../lib/model-url-redirects-build"
@@ -50,6 +57,10 @@ async function main() {
     throw new Error("need --snapshot <warehouse-url> or SNAPSHOT_URL set")
   }
   const outPath = resolve(parseArg("--out") ?? DEFAULT_OUT)
+  const previousPath = resolve(parseArg("--previous") ?? outPath)
+  const previous = existsSync(previousPath)
+    ? parseRedirectModule(readFileSync(previousPath, "utf8"))
+    : new Map<string, string>()
 
   const con = await DuckDBConnection.create()
   await con.run("INSTALL httpfs; LOAD httpfs;")
@@ -67,13 +78,19 @@ async function main() {
     raw_model_ids: listItems(r.raw_model_ids),
   }))
 
-  const { redirects, ambiguous } = buildRedirectsFromModelsView(rows)
+  const built = buildRedirectsFromModelsView(rows)
+  const { ambiguous } = built
+  const { redirects, carried, dropped } = carryForwardRedirects(rows, built, previous)
   writeFileSync(outPath, serializeRedirectModule(redirects, { source: snapshot }))
 
+  const droppedBy = new Map<string, number>()
+  for (const reason of dropped.values()) droppedBy.set(reason, (droppedBy.get(reason) ?? 0) + 1)
   // eslint-disable-next-line no-console
   console.log(
     `wrote ${outPath}: ${redirects.size} redirects from ${rows.length} models_view rows` +
-      (ambiguous.size ? `; ${ambiguous.size} ambiguous spellings excluded` : ""),
+      (ambiguous.size ? `; ${ambiguous.size} ambiguous spellings excluded` : "") +
+      `; ${previous.size} previous keys from ${previousPath}: ${carried.size} carried forward, ` +
+      `dropped ${[...droppedBy].map(([r, n]) => `${n} ${r}`).join(", ") || "none"}`,
   )
   if (ambiguous.size > 0) {
     // eslint-disable-next-line no-console

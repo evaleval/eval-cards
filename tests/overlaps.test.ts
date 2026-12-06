@@ -11,6 +11,7 @@ import type {
 import {
   buildOverlapRows,
   countMultiSourceRows,
+  leadScore,
   type BuildOverlapRowsInput,
   type OverlapLeadReading,
   type OverlapSummaryCandidate,
@@ -141,6 +142,7 @@ function candidate(overrides: Partial<OverlapSummaryCandidate> = {}): OverlapSum
     maxTokens: null,
     annotations: null,
     ...overrides,
+    evalSummaryId: overrides.evalSummaryId ?? (overrides.parts ? undefined : (overrides.evalSummaryIds ?? ["acme%2Fbench-x"])[0]),
   }
 }
 
@@ -185,7 +187,80 @@ function mmluEvals(scoresA: ComparisonScoreEntry[], scoresB: ComparisonScoreEntr
 }
 
 describe("buildOverlapRows: multi-source rows", () => {
-  it("aggregates a two-family benchmark with Student's-t CI (scores[] lookup, no by_model)", () => {
+  it("leads with the best reading in the metric's direction: the lowest when lower is better", () => {
+    const lower = (scores: ComparisonScoreEntry[]) => [metricEntry({ lower_is_better: true, scores })]
+    const rows = build({
+      benchmarkIndex: [MMLU_INDEX],
+      comparisonIndex: comparisonIndexOf({
+        "fam-a%2Fmmlu": evalEntry("fam-a%2Fmmlu", lower([ownRow(0.3)])),
+        "fam-b%2Fmmlu": evalEntry("fam-b%2Fmmlu", lower([ownRow(0.2)])),
+      }),
+    })
+    expect(rows).toHaveLength(1)
+    expect(rows[0].appearances.map((a) => [a.familyKey, a.score])).toEqual([
+      ["fam-b", 0.2],
+      ["fam-a", 0.3],
+    ])
+  })
+
+  it("orders by the producer's canonical score when every reading has one", () => {
+    // 60 percent (0.6) beside 0.8 proportion (0.8): the 0.8 reading leads.
+    const rows = build({
+      benchmarkIndex: [MMLU_INDEX],
+      comparisonIndex: comparisonIndexOf({
+        "fam-a%2Fmmlu": evalEntry("fam-a%2Fmmlu", [
+          metricEntry({ unit: "percent", scores: [ownRow(60, { score_canonical: 0.6, scale_conversion: "div100" })] }),
+        ]),
+        "fam-b%2Fmmlu": evalEntry("fam-b%2Fmmlu", [
+          metricEntry({ unit: "proportion", scores: [ownRow(0.8, { score_canonical: 0.8, scale_conversion: "none" })] }),
+        ]),
+      }),
+    })
+    expect(rows[0].appearances.map((a) => a.familyKey)).toEqual(["fam-b", "fam-a"])
+  })
+
+  it("breaks a tie on eval_summary_id, whatever order the sources come in", () => {
+    const tied = (order: Array<{ family: string; evalIds: string[] }>) =>
+      build({
+        benchmarkIndex: [indexEntry("mmlu", "MMLU", order)],
+        comparisonIndex: comparisonIndexOf(mmluEvals([ownRow(0.5)], [ownRow(0.5)])),
+      })[0].appearances.map((a) => a.evalSummaryId)
+    const a = { family: "fam-a", evalIds: ["fam-a%2Fmmlu"] }
+    const b = { family: "fam-b", evalIds: ["fam-b%2Fmmlu"] }
+    expect(tied([a, b])).toEqual(["fam-a%2Fmmlu", "fam-b%2Fmmlu"])
+    expect(tied([b, a])).toEqual(["fam-a%2Fmmlu", "fam-b%2Fmmlu"])
+  })
+
+  it("keeps both evaluations a source lists for one benchmark under two composites (WildGuard)", () => {
+    // ALLaM-AI/ALLaM-7B-Instruct-preview as published: benchmark_index entry wild-guard lists
+    // two aiXamine appearances, one per composite.
+    const overRefusal = "aixamine-over-refusal%2Fwild-guard"
+    const safety = "aixamine-safety-alignment%2Fwild-guard"
+    const wildGuard = (id: string, score: number) => ({
+      ...evalEntry(id, [metricEntry({ metric_summary_id: "wild-guard%3Ascore", metric_name: "Score", scores: [ownRow(score)] })]),
+      benchmark_id: "wild-guard",
+    })
+    const rows = build({
+      benchmarkIndex: [
+        indexEntry("wild-guard", "WildGuard", [
+          { family: "aixamine", evalIds: [overRefusal] },
+          { family: "aixamine", evalIds: [safety] },
+        ]),
+      ],
+      comparisonIndex: comparisonIndexOf({
+        [overRefusal]: wildGuard(overRefusal, 92.79093717816684),
+        [safety]: wildGuard(safety, 89.38992042440319),
+      }),
+    })
+    expect(rows.flatMap((r) => r.appearances.map((a) => [a.evalSummaryId, a.score]))).toEqual(
+      expect.arrayContaining([
+        [overRefusal, 92.79093717816684],
+        [safety, 89.38992042440319],
+      ]),
+    )
+  })
+
+  it("lists a two-family benchmark's readings, the best first, with their range and no mean (scores[] lookup, no by_model)", () => {
     const rows = build({
       benchmarkIndex: [MMLU_INDEX],
       comparisonIndex: comparisonIndexOf(
@@ -199,14 +274,11 @@ describe("buildOverlapRows: multi-source rows", () => {
     expect(row.appearances.map((a) => a.familyName)).toEqual(["Family A", "Family B"])
     expect(row.appearances.every((a) => a.sourceKind === "comparison-index")).toBe(true)
     expect(row.appearances[0].displayScore).toBe("80.0%")
-    expect(row.mean).toBeCloseTo(75, 10)
-    expect(row.stddev).toBeCloseTo(Math.sqrt(50), 10)
+    expect(leadScore(row)).toBe(80)
     expect(row.min).toBe(70)
     expect(row.max).toBe(80)
     expect(row.isPercentScale).toBe(true)
-    // n=2, df=1 → t=12.706; half-width = 12.706 * sqrt(50)/sqrt(2) = 63.53
-    expect(row.ci95?.low).toBeCloseTo(75 - 63.53, 6)
-    expect(row.ci95?.high).toBeCloseTo(75 + 63.53, 6)
+    for (const computed of ["mean", "stddev", "ci95"]) expect(row).not.toHaveProperty(computed)
   })
 
   it("resolves scores through by_model when present", () => {
@@ -225,7 +297,6 @@ describe("buildOverlapRows: multi-source rows", () => {
     })
     expect(rows).toHaveLength(1)
     expect(rows[0].appearances.map((a) => a.score)).toEqual([80, 70])
-    expect(rows[0].mean).toBeCloseTo(75, 10)
   })
 
   it("never rescales a value by its magnitude: one unit's values stay as reported", () => {
@@ -255,7 +326,6 @@ describe("buildOverlapRows: multi-source rows", () => {
       ["fam-b", 80, "80.0%"],
       ["fam-a", 0.5, "0.5%"],
     ])
-    expect(rows[0].mean).toBeCloseTo(40.25, 10)
   })
 
   it("keeps an aggregator score that matches an independent one on another split", () => {
@@ -283,7 +353,7 @@ describe("buildOverlapRows: multi-source rows", () => {
     ])
   })
 
-  it("drops the aggregator copy of an independent score, keeps independent ties", () => {
+  it("keeps the aggregator's copy of an independent score as its own source reading", () => {
     const entry = indexEntry("mmlu", "MMLU", [
       { family: "fam-a", evalIds: ["fam-a%2Fmmlu"] },
       { family: "fam-b", evalIds: ["fam-b%2Fmmlu"] },
@@ -297,7 +367,7 @@ describe("buildOverlapRows: multi-source rows", () => {
       }),
     })
     expect(rows).toHaveLength(1)
-    expect(rows[0].appearances.map((a) => a.familyKey).sort()).toEqual(["fam-a", "fam-b"])
+    expect(rows[0].appearances.map((a) => a.familyKey).sort()).toEqual(["fam-a", "fam-b", "llm-stats"])
   })
 })
 
@@ -328,7 +398,7 @@ describe("buildOverlapRows: which metric a source's score is read on", () => {
     expect(rows[0].appearances[0].metricSummaryId).toBe(REFUSALS)
     expect(rows[0].appearances[0].metricName).toBe("Copyright_avg_refusals")
     expect(rows[0].appearances[0].displayScore).toBe("25.0%")
-    expect(rows[0].mean).toBe(0.25)
+    expect(leadScore(rows[0])).toBe(0.25)
     expect(rows[0].min).toBe(0.25)
     expect(rows[0].max).toBe(0.25)
   })
@@ -407,7 +477,6 @@ describe("buildOverlapRows: producer canonical scale (spec F5)", () => {
     })
     expect(rows[0].appearances.map((a) => a.score)).toEqual([99.583, 35.5])
     expect(rows[0].isPercentScale).toBe(true)
-    expect(rows[0].mean).toBeCloseTo((99.583 + 35.5) / 2, 10)
   })
 
   it("handles a percent-registry metric (mul100) without double-scaling", () => {
@@ -642,7 +711,7 @@ describe("buildOverlapRows: producer canonical scale (spec F5)", () => {
 })
 
 describe("buildOverlapRows: single-source rows", () => {
-  it("keeps benchmarks where the model has only one deduped appearance, with degenerate stats", () => {
+  it("keeps benchmarks where the model has only one deduped appearance, led by it", () => {
     const rows = build({
       benchmarkIndex: [MMLU_INDEX],
       comparisonIndex: comparisonIndexOf(mmluEvals([ownRow(80)], [])),
@@ -650,11 +719,9 @@ describe("buildOverlapRows: single-source rows", () => {
     expect(rows).toHaveLength(1)
     const row = rows[0]
     expect(row.appearances).toHaveLength(1)
-    expect(row.mean).toBe(80)
-    expect(row.stddev).toBe(0)
+    expect(leadScore(row)).toBe(80)
     expect(row.min).toBe(80)
     expect(row.max).toBe(80)
-    expect(row.ci95).toBeNull()
     expect(row.isPercentScale).toBe(true)
   })
 
@@ -717,17 +784,14 @@ describe("buildOverlapRows: single-source rows", () => {
     expect(summaryRow?.appearances[0].sourceKind).toBe("summary")
     expect(summaryRow?.appearances[0].familyName).toBe("Acme Org")
     expect(summaryRow?.appearances[0].displayScore).toBe("42.0%")
-    expect(summaryRow?.mean).toBe(0.42)
-    expect(summaryRow?.stddev).toBe(0)
-    expect(summaryRow?.ci95).toBeNull()
+    expect(leadScore(summaryRow!)).toBe(0.42)
     expect(summaryRow?.isPercentScale).toBe(false)
   })
 
-  it("does not resurrect a deduped aggregator copy as its own summary row", () => {
+  it("keeps an aggregator's republished score in the benchmark's rows, once", () => {
     // Live case (google/gemini-4-carbon): llm-stats republishes
-    // paperswithcode's AutomationBench 0.539, so the aggregator dedup drops
-    // it from the benchmark row; its summary group must not come back as a
-    // second "1 source" row keyed on the llm-stats eval id.
+    // paperswithcode's AutomationBench 0.539. Both are published readings:
+    // both stay under AutomationBench, and neither comes back as a summary row.
     const pwc = "paperswithcode%2Fautomationbench"
     const llm = "llm-stats%2Fautomationbench"
     const cell = (score: number) => ({ score, rank: 1, total: 2, submission_count: 1, submission_axis: "default" as const })
@@ -757,8 +821,8 @@ describe("buildOverlapRows: single-source rows", () => {
         candidate({ groupKey: pwc, displayName: "AutomationBench", evalSummaryIds: [pwc], familyKey: "automationbench", score: 0.539 }),
       ],
     })
-    expect(rows.map((r) => r.canonicalKey)).toEqual(["automationbench"])
-    expect(rows[0].appearances.map((a) => a.evalSummaryId)).toEqual([pwc])
+    expect(new Set(rows.map((r) => r.canonicalKey))).toEqual(new Set(["automationbench"]))
+    expect(rows.flatMap((r) => r.appearances.map((a) => a.evalSummaryId)).sort()).toEqual([llm, pwc])
   })
 
   it("builds summary rows even when the comparison index is unavailable", () => {
@@ -870,9 +934,9 @@ describe("buildOverlapRows: plain-quantity units", () => {
     const usd = rows.find((row) => row.appearances[0].familyKey === "fam-a")!
     expect(usd.plainUnit).toBe("usd")
     expect(usd.isPercentScale).toBe(false)
-    expect(usd.mean).toBe(16484)
+    expect(leadScore(usd)).toBe(16484)
     expect(usd.appearances.map((a) => a.displayScore)).toEqual(["16484 usd"])
-    expect(rows.find((row) => row.appearances[0].familyKey === "fam-b")!.mean).toBe(16484.21)
+    expect(leadScore(rows.find((row) => row.appearances[0].familyKey === "fam-b")!)).toBe(16484.21)
   })
 
   it("gives sources that state different units a row each, in its own unit", () => {
@@ -894,7 +958,7 @@ describe("buildOverlapRows: plain-quantity units", () => {
 })
 
 describe("buildOverlapRows: row dedup scoping", () => {
-  it("collapses alias index entries with identical (family, score) signatures onto the shorter key", () => {
+  it("keeps index entries whose evals differ, even when every score matches", () => {
     const aime = indexEntry("aime", "AIME", [
       { family: "fam-a", evalIds: ["fam-a%2Faime"] },
       { family: "fam-b", evalIds: ["fam-b%2Faime"] },
@@ -912,8 +976,22 @@ describe("buildOverlapRows: row dedup scoping", () => {
         "fam-b%2Faime-2025": evalEntry("fam-b%2Faime-2025", [metricEntry({ scores: [ownRow(11.7)] })]),
       }),
     })
-    expect(rows).toHaveLength(1)
-    expect(rows[0].canonicalKey).toBe("aime")
+    expect(rows.map((r) => r.canonicalKey).sort()).toEqual(["aime", "aime-2025"])
+  })
+
+  it("collapses index entries that resolve to the very same readings onto the shorter key", () => {
+    const listing = [
+      { family: "fam-a", evalIds: ["fam-a%2Faime"] },
+      { family: "fam-b", evalIds: ["fam-b%2Faime"] },
+    ]
+    const rows = build({
+      benchmarkIndex: [indexEntry("aime-2025", "AIME 2025", listing), indexEntry("aime", "AIME", listing)],
+      comparisonIndex: comparisonIndexOf({
+        "fam-a%2Faime": evalEntry("fam-a%2Faime", [metricEntry({ scores: [ownRow(12.9)] })]),
+        "fam-b%2Faime": evalEntry("fam-b%2Faime", [metricEntry({ scores: [ownRow(11.7)] })]),
+      }),
+    })
+    expect(rows.map((r) => r.canonicalKey)).toEqual(["aime"])
   })
 
   it("does not collapse unrelated single-source rows with coincidentally equal scores", () => {

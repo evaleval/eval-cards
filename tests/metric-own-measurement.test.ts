@@ -17,6 +17,7 @@ import type {
 } from "@/lib/backend-artifacts"
 import { buildDistributionSeries, buildDistributionSliceAxis } from "@/lib/distribution-series"
 import { formatReading } from "@/lib/headline-readings"
+import type { ModelEvaluationSummary } from "@/lib/benchmark-schema"
 import type { BenchmarkEvalSummary, BenchmarkLeaderboardRow } from "@/lib/eval-processing"
 
 vi.mock("next/navigation", () => import("./next-navigation-stub"))
@@ -111,19 +112,29 @@ describe("eval page labels", () => {
   const render = (summary: BenchmarkEvalSummary) =>
     renderToStaticMarkup(createElement(AudienceModeProvider, null, createElement(EvalDetail, { summary })))
 
-  it("names the primary metric on the page-level direction and scale, and invents no bounds", () => {
+  it("names the primary metric on the page-level direction and scale, and states the scale the bars use", () => {
     const html = render(page())
     // The hero states the primary metric's direction as that metric's.
     expect(html).toContain("<span>Refusal-score: Higher is better ↑</span>")
     expect(html).not.toContain("<span>Higher is better ↑</span>")
-    // metric_config reports no bounds: shown as unknown, not as 0 – 1.
-    expect(html).toContain("<dt>Score scale</dt><dd>Refusal-score: not reported</dd>")
-    expect(html).not.toContain("0 – 1")
+    // No bounds are declared, so the scale is the one the unit fixes (percent:
+    // 0 - 100), the same scale the bars are drawn on; never a 0 - 1 default.
+    expect(html).toContain("<dt>Score scale</dt><dd>Refusal-score: 0 – 100</dd>")
+    expect(html).not.toContain("0 – 1<")
   })
 
-  it("shows a metric with no reported direction as such in its distribution", () => {
-    const html = render(page({ primary_metric_id: "tokens" }))
-    expect(html).toContain("direction not reported")
+  it("shows a metric with no reported direction as such", () => {
+    // The leaderboard distribution panel that used to carry this is off by
+    // the redesign (SHOW_LEADERBOARD_DISTRIBUTION); the page-level direction
+    // line says it instead, and never borrows another metric's direction.
+    const html = render(
+      page({
+        primary_metric_id: "tokens",
+        metric_config: { evaluation_description: "Tokens", lower_is_better: null, unit: null, min_score: null, max_score: null },
+      } as never),
+    )
+    expect(html).toContain("Direction not reported")
+    expect(html).not.toContain("Tokens: Higher is better")
   })
 })
 
@@ -315,23 +326,51 @@ describe("one reading as text", () => {
 })
 
 describe("model compare dialog", () => {
-  it("keeps two models' top scores on different metrics of one benchmark apart, and marks no best", async () => {
-    const model = (id: string, metric: string, score: number) =>
-      ({
-        id,
-        model_name: id,
-        model_family_name: id,
-        developer: "Dev",
-        top_scores: [{ benchmark: "ACEBench", metric, score }],
-        benchmark_names: ["ACEBench"],
-      }) as unknown as BenchmarkEvaluationCardData
+  // A /models card carries no readings; the dialog reads each model's
+  // summary. One reading per model, on the benchmark and metric given.
+  const card = (id: string) =>
+    ({ id, route_id: id, model_name: id, model_family_name: id, developer: "Dev", top_scores: [] }) as unknown as BenchmarkEvaluationCardData
+  const summary = (id: string, benchmark: string, metricKey: string, metric: string, score: number, unit: string) =>
+    ({
+      model_info: { name: id, id },
+      evaluations_by_tag: {
+        general: [
+          {
+            evaluation_id: `src%2F${benchmark}`,
+            benchmark_id: benchmark.toLowerCase(),
+            benchmark,
+            canonical_display_name: benchmark,
+            primary_metric_id: metricKey,
+            derived_tags: ["general"],
+            source_metadata: { source_organization_name: "Src", evaluator_relationship: "third_party" },
+            evaluation_results: [
+              {
+                evaluation_name: metric,
+                display_name: metric,
+                metric_key: metricKey,
+                metric_summary_id: `${benchmark.toLowerCase()}%3A${metricKey}`,
+                is_lead_metric: true,
+                metric_config: { evaluation_description: metric, lower_is_better: false, score_type: "continuous", unit },
+                score_details: { score },
+              },
+            ],
+          },
+        ],
+      },
+    }) as unknown as ModelEvaluationSummary
+
+  it("keeps two models' readings on different metrics of one benchmark apart", async () => {
     const container = document.createElement("div")
     document.body.appendChild(container)
     const root = createRoot(container)
     await act(async () => {
       root.render(
         createElement(ModelCompareDialog, {
-          models: [model("m1", "Accuracy", 0.7), model("m2", "Score", 0.9)],
+          models: [card("m1"), card("m2")],
+          initialSummaries: {
+            m1: summary("m1", "ACEBench", "accuracy", "Accuracy", 0.7, "proportion"),
+            m2: summary("m2", "ACEBench", "score", "Score", 0.9, "proportion"),
+          },
           open: true,
           onOpenChange: () => {},
         }),
@@ -346,9 +385,9 @@ describe("model compare dialog", () => {
       expect.stringContaining("Score"),
     ])
     // Each row holds one model's number; the other model's cell is empty.
-    expect(rows[0].textContent).toContain("0.7")
-    expect(rows[0].textContent).not.toContain("0.9")
-    // No cell is marked best: top_scores carries no direction.
+    expect(rows[0].textContent).toContain("70.0%")
+    expect(rows[0].textContent).not.toContain("90.0%")
+    // A row with one model marks no best.
     for (const tr of rows) {
       for (const td of tr.querySelectorAll("td")) {
         expect(td.getAttribute("style") ?? "").not.toContain("background")
@@ -359,22 +398,18 @@ describe("model compare dialog", () => {
   })
 
   it("puts one metric's proportion and percent readings on one scale, and labels other units", async () => {
-    const model = (id: string, score: number, unit: string) =>
-      ({
-        id,
-        model_name: id,
-        model_family_name: id,
-        developer: "Dev",
-        top_scores: [{ benchmark: "B", metric: "Accuracy", score, unit }],
-        benchmark_names: ["B"],
-      }) as unknown as BenchmarkEvaluationCardData
     const container = document.createElement("div")
     document.body.appendChild(container)
     const root = createRoot(container)
     await act(async () => {
       root.render(
         createElement(ModelCompareDialog, {
-          models: [model("m1", 0.8, "proportion"), model("m2", 80, "percent"), model("m3", 7, "points")],
+          models: [card("m1"), card("m2"), card("m3")],
+          initialSummaries: {
+            m1: summary("m1", "B", "accuracy", "Accuracy", 0.8, "proportion"),
+            m2: summary("m2", "B", "accuracy", "Accuracy", 80, "percent"),
+            m3: summary("m3", "B", "accuracy", "Accuracy", 7, "points"),
+          },
           open: true,
           onOpenChange: () => {},
         }),
@@ -382,7 +417,7 @@ describe("model compare dialog", () => {
     })
     const row = [...document.body.querySelectorAll("tr")].find((tr) => tr.querySelectorAll("td").length > 1 && tr.textContent?.includes("Accuracy"))!
     const cells = [...row.querySelectorAll("td")].slice(1).map((td) => td.textContent)
-    expect(cells).toEqual(["80%", "80%", "7 points"])
+    expect(cells).toEqual(["80.0%", "80.0%", "7.00 points"])
     await act(async () => root.unmount())
   })
 })

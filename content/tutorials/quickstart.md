@@ -11,7 +11,7 @@
 
 ## What Evaluation Cards is
 
-**Evaluation Cards** is a reporting layer over AI model evaluations, built by the [EvalEval Coalition](https://evalcards.evalevalai.com/about). It collects how AI models are evaluated across many benchmarks and reporting organizations, and also shows **what was left undocumented**.
+**Evaluation Cards** is a reporting layer over AI model evaluations, built by the [EvalEval Coalition](/about). It collects how AI models are evaluated across many benchmarks and reporting organizations, and also shows **what was left undocumented**.
 
 A benchmark score on its own ("Model X scores 87% on MMLU") tells you very little. Evaluation Cards puts each score in context: *who* ran the evaluation, *how* it was set up, *whether* it can be reproduced, and *whether* it can be fairly compared to another score. The project treats every published evaluation as a **claim**, and every undisclosed detail as **a claim deliberately not made**. Neither is treated as an error.
 

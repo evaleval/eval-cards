@@ -7,15 +7,15 @@
 //   (b) the model's own summary benchmark groups for benchmarks that have no
 //       benchmark_index entry (single family globally), merged in as
 //       one-appearance rows when not already represented.
-// A benchmark gets one row per measurement: sources are combined only when
-// their readings are averageable (lib/headline-readings), and a source whose
-// reading is not gets a row of its own. A source that reports a benchmark
-// only through its parts stands in one row of its own, with the parts'
-// mean when they are averageable and no number otherwise.
-// Rows aggregate per canonical with mean, SD, and 95% CI from Student's-t
-// (df=N-1). N=2 widths are very wide on purpose: with two samples we
-// genuinely don't know the spread, and surfacing that beats fake precision.
-// Single-appearance rows carry degenerate stats (stddev 0, no CI).
+// A benchmark gets one row per measurement: sources are listed together only
+// when their readings are one measurement (`averageable` in
+// lib/headline-readings), and a source whose reading is not gets a row of
+// its own. A source that reports a benchmark only through its parts stands
+// in one row of its own, with no number.
+// A row computes no number of its own. It leads with one published reading
+// (`appearances[0]`) and lists the others: the model's cell on the
+// benchmark's merged board when the row holds that reading, else the one the
+// same rule picks among the row's readings (`compareLeadOrder`).
 
 import type {
   BenchmarkIndexEntry,
@@ -25,10 +25,15 @@ import type {
   RowAnnotations,
   ScaleConversion,
 } from "./backend-artifacts"
+import {
+  formatBoundedScaleScore,
+  resolveMetricScale,
+  type MetricScaleDisplayStyle,
+  type MetricScaleKind,
+} from "./metric-scales"
 import { isPercentUnit, isPhysicalQuantityUnit, isPlainQuantityUnit } from "./score-scale"
 import {
   averageable,
-  averageReadings,
   formatReading,
   onOneScale,
   type AverageableReading,
@@ -61,13 +66,16 @@ export interface OverlapAppearance {
   metricKey: string | null
   lowerIsBetter: boolean
   split: string | null
-  /** NaN when the appearance is made of parts that are not averageable. */
+  /** NaN on an appearance made of parts. */
   score: number
   displayScore: string
   unit: string | null
   statedUnitless?: boolean
-  /** Set when the source reports the benchmark only through its parts:
-   *  `score` is their mean when they are averageable. */
+  /** The model's rank on this reading's own metric; null when the pipeline
+   *  did not rank it or the appearance is made of parts. */
+  rank?: { position: number; total: number } | null
+  /** Set when the source reports the benchmark only through its parts,
+   *  each listed with its own reading; the appearance has no number. */
   parts?: OverlapPart[]
   /** The benchmark's parts the source also reports beside its own eval:
    *  listed under the appearance, never in its number. */
@@ -94,6 +102,10 @@ export interface OverlapAppearance {
    *  `scoreCanonical` sits on); undefined pre-stamp / summary-sourced. */
   canonicalMinScore?: number | null
   canonicalMaxScore?: number | null
+  /** The reading's source and benchmark, off its comparison-index eval;
+   *  undefined on summary-sourced appearances and on parts. */
+  compositeSlug?: string | null
+  benchmarkId?: string | null
 }
 
 export interface OverlapRow {
@@ -101,12 +113,15 @@ export interface OverlapRow {
   rowKey: string
   canonicalKey: string
   canonicalDisplayName: string
+  /** The lead reading first: the row's number, metric, source and rank are
+   *  that reading's. */
   appearances: OverlapAppearance[]
-  mean: number
-  stddev: number
+  /** True when the lead is the model's cell on the benchmark's merged board
+   *  in the comparison index (the backend's one reading for the model). */
+  leadIsMergedCell?: boolean
+  /** The lowest and highest of the row's readings, on the row's scale. */
   min: number
   max: number
-  ci95: { low: number; high: number } | null
   /** Tagged 0-1 (proportion) vs 0-100 (percent) — drives display. */
   isPercentScale: boolean
   /** Set when every appearance shares a plain-quantity unit (Elo points,
@@ -116,6 +131,12 @@ export interface OverlapRow {
   /** True when every appearance is a stated-unitless secondary metric (e.g.
    *  signed bias score, word count): display raw numbers, never %. */
   statedUnitless?: boolean
+  /** Authoritative resolved scale metadata when known (e.g. 0–100 AA Index,
+   *  1–10 MT-Bench, -100–100 AA Omniscience, or explicitly unbounded Elo). */
+  scaleMin?: number | null
+  scaleMax?: number | null
+  scaleKind?: MetricScaleKind
+  scaleDisplayStyle?: MetricScaleDisplayStyle
 }
 
 /** One of the current model's own result rows, keyed by eval_summary_id.
@@ -138,10 +159,15 @@ export interface OverlapSummaryJoinRow {
 export interface OverlapSummaryCandidate {
   groupKey: string
   displayName: string
+  /** Every eval of the group, to tell which are already shown. */
   evalSummaryIds: string[]
+  /** The eval whose reading `score` is; absent on parts. */
+  evalSummaryId?: string
+  /** Row key when the candidate is one of several rows of its group. */
+  rowKey?: string
   familyKey: string
   familyName: string
-  /** NaN for parts that are not averageable. */
+  /** NaN for parts. */
   score: number
   unit: string | null
   statedUnitless?: boolean
@@ -150,7 +176,9 @@ export interface OverlapSummaryCandidate {
   metricKey: string | null
   lowerIsBetter: boolean
   split: string | null
-  /** Set when the group has no eval of its own; `score` is their mean. */
+  /** The own eval's lead reading's rank; absent on parts. */
+  rank?: { position: number; total: number } | null
+  /** Set when the group has no eval of its own; it has no number. */
   parts?: Array<Omit<OverlapPart, "displayScore">>
   /** The group's parts beside its own eval, listed under its reading. */
   ownEvalParts?: Array<Omit<OverlapPart, "displayScore">>
@@ -182,20 +210,6 @@ export interface OverlapLeadReading {
   split: string | null
   rank: { position: number; total: number } | null
   statedUnitless?: boolean
-}
-
-const tCrit95: Record<number, number> = {
-  1: 12.706, 2: 4.303, 3: 3.182, 4: 2.776, 5: 2.571,
-  6: 2.447, 7: 2.365, 8: 2.306, 9: 2.262, 10: 2.228,
-  15: 2.131, 20: 2.086, 29: 2.045,
-}
-
-function tFor(df: number): number {
-  if (df <= 0) return 12.706
-  if (df >= 30) return 2.0
-  const known = [29, 20, 15, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1]
-  for (const k of known) if (df >= k) return tCrit95[k]
-  return 12.706
 }
 
 export function formatPlainUnitScore(score: number, unit: string): string {
@@ -255,10 +269,129 @@ function partsMetricName(parts: Array<{ metricName: string }>): string {
   return Array.from(new Set(parts.map((part) => part.metricName).filter(Boolean))).join(", ")
 }
 
+export type LeadOrderReading = Pick<
+  OverlapAppearance,
+  | "score"
+  | "scoreCanonical"
+  | "scaleConversion"
+  | "lowerIsBetter"
+  | "compositeSlug"
+  | "protocolCondition"
+  | "evalSummaryId"
+  | "parts"
+  | "metricSummaryId"
+>
+
 /**
- * One row from appearances that are one measurement: mean, SD, 95% CI and
- * range on one scale. A lone appearance made of parts carries its own
- * number (their mean, or NaN when they have none).
+ * The order of a row's readings, lead first. It is the rule the backend uses
+ * to pick a model's one reading on a merged benchmark board
+ * (`comparison_scores.source_composite_slug`): flagged readings last, then
+ * readings it could not put on the metric's scale (`no_bounds`), then the best
+ * canonical score in the metric's direction (`lower_is_better`), ties by
+ * composite slug and protocol condition. A row's readings are one metric with
+ * one direction, so the order applies within a row; when not every reading
+ * has a canonical score it compares them on the row's one scale. A reading
+ * with no number (parts) comes last; remaining ties go by evaluation id.
+ * The compare dialog orders a cell's readings with it too.
+ */
+export function compareLeadOrder<T extends LeadOrderReading>(readings: T[]) {
+  const canonical = readings.every((a) => a.scoreCanonical != null && Number.isFinite(a.scoreCanonical))
+  const valueOf = (a: T) => (canonical ? (a.scoreCanonical as number) : a.score)
+  const tierOf = (a: T) =>
+    a.scaleConversion === "flagged" ? 2 : a.scaleConversion === "no_bounds" ? 1 : 0
+  const idOf = (a: T) => a.evalSummaryId || (a.parts ?? []).map((p) => p.evalSummaryId).join(",")
+  const byText = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0)
+  return (a: T, b: T) => {
+    const va = valueOf(a)
+    const vb = valueOf(b)
+    if (Number.isFinite(va) !== Number.isFinite(vb)) return Number.isFinite(va) ? -1 : 1
+    if (tierOf(a) !== tierOf(b)) return tierOf(a) - tierOf(b)
+    if (Number.isFinite(va) && va !== vb) return a.lowerIsBetter ? va - vb : vb - va
+    return (
+      byText(a.compositeSlug ?? "", b.compositeSlug ?? "") ||
+      byText(a.protocolCondition ?? "", b.protocolCondition ?? "") ||
+      byText(idOf(a), idOf(b)) ||
+      byText(a.metricSummaryId, b.metricSummaryId)
+    )
+  }
+}
+
+/** The model's cells on merged boards, by benchmark id: the backend's one
+ *  reading for the model on that benchmark and metric, and its source. */
+export interface MergedCell {
+  metricSummaryId: string
+  score: number
+  sourceCompositeSlug: string
+}
+
+export function mergedCellsOf(
+  comparisonIndex: ComparisonIndex,
+  identityKeys: Set<string>,
+): Map<string, MergedCell> {
+  const cells = new Map<string, MergedCell>()
+  for (const entry of Object.values(comparisonIndex.evals)) {
+    if (!entry.is_merged || !entry.benchmark_id) continue
+    for (const metric of entry.metrics) {
+      const own = metric.scores.find(
+        (row) => identityKeys.has(row.model_route_id) && Number.isFinite(row.score) && row.source_composite_slug,
+      )
+      if (own) {
+        cells.set(entry.benchmark_id, {
+          metricSummaryId: metric.metric_summary_id,
+          score: own.score,
+          sourceCompositeSlug: own.source_composite_slug as string,
+        })
+      }
+    }
+  }
+  return cells
+}
+
+/** Whether a reading is the given merged-board cell: same metric and source,
+ *  and the cell's score is the reading's canonical score. */
+export function isMergedCellReading(
+  reading: Pick<OverlapAppearance, "metricSummaryId" | "compositeSlug" | "scoreCanonical">,
+  cell: MergedCell | undefined,
+): boolean {
+  return (
+    cell != null &&
+    reading.metricSummaryId === cell.metricSummaryId &&
+    reading.compositeSlug === cell.sourceCompositeSlug &&
+    reading.scoreCanonical != null &&
+    Math.abs(reading.scoreCanonical - cell.score) <= 1e-9 * Math.max(1, Math.abs(cell.score))
+  )
+}
+
+/** The row's reading that is the model's cell on the row's merged board: same
+ *  benchmark, metric and source, and the cell's score is its canonical score.
+ *  The row's board is its own benchmark's (`canonicalKey`). A row can also
+ *  list readings of a related benchmark, each the cell of that benchmark's
+ *  board (GPQA beside GPQA Diamond); such a cell leads only when the row's
+ *  readings hold cells of that one board and none of the row's own. Among
+ *  several readings of one cell, the first in `compareLeadOrder`. */
+function mergedCellReading(row: OverlapRow, cells: Map<string, MergedCell>): OverlapAppearance | undefined {
+  const held = row.appearances.filter((a) => isMergedCellReading(a, a.benchmarkId ? cells.get(a.benchmarkId) : undefined))
+  const own = held.find((a) => a.benchmarkId === row.canonicalKey)
+  if (own) return own
+  return new Set(held.map((a) => a.benchmarkId)).size === 1 ? held[0] : undefined
+}
+
+/** The row led by `lead`, one of its readings; the others keep their order. */
+function withLeadReading(row: OverlapRow, lead: OverlapAppearance): OverlapRow {
+  if (row.appearances[0] === lead || !row.appearances.includes(lead)) return row
+  return { ...row, appearances: [lead, ...row.appearances.filter((a) => a !== lead)] }
+}
+
+/** The row's number: its lead reading's, on the row's scale. NaN when the
+ *  lead is made of parts. */
+export function leadScore(row: OverlapRow): number {
+  return row.appearances[0]?.score ?? Number.NaN
+}
+
+/**
+ * One row from appearances that are one measurement, on one scale, lead
+ * first (`compareLeadOrder`), with the range of their readings. A lone
+ * appearance made of parts has no number.
  */
 function overlapRowFrom(
   rowKey: string,
@@ -266,8 +399,7 @@ function overlapRowFrom(
   canonicalDisplayName: string,
   collected: OverlapAppearance[],
 ): OverlapRow {
-  // One scale for the row's values, the same conversion every model-page
-  // average uses (`onOneScale`): the producer's canonical scale, else the
+  // One scale for the row's values (`onOneScale`): the producer's canonical scale, else the
   // shared unit as reported, else percent scaled from each unit. No value
   // is rescaled by its magnitude. Null for an appearance of parts with no
   // number, which keeps its NaN.
@@ -279,6 +411,24 @@ function overlapRowFrom(
   let useHigh: boolean
   let plainUnit: string | null = null
   let statedUnitless = false
+  const finiteInputScores = collected.map((c) => c.score).filter(Number.isFinite)
+  const resolvedScale = resolveMetricScale({
+    benchmarkId: canonicalKey,
+    evaluationId: collected[0]?.evalSummaryId,
+    metricId: collected[0]?.metricKey,
+    metricName: collected[0]?.metricName,
+    unit: collected[0]?.unit,
+    declaredMin: collected[0]?.canonicalMinScore,
+    declaredMax: collected[0]?.canonicalMaxScore,
+    observedMin: finiteInputScores.length > 0 ? Math.min(...finiteInputScores) : undefined,
+    observedMax: finiteInputScores.length > 0 ? Math.max(...finiteInputScores) : undefined,
+  })
+  const isBoundedNonPercent =
+    resolvedScale?.kind === "bounded" &&
+    (resolvedScale.displayStyle === "index" ||
+      (resolvedScale.displayStyle === "points" &&
+        !(resolvedScale.min === 0 && resolvedScale.max === 1)))
+
   if (allStatedUnitless) {
     // Stated-unitless secondary metrics (signed bias scores, word counts, RTFx)
     // must keep their raw reported numbers even when the producer stamped
@@ -288,6 +438,17 @@ function overlapRowFrom(
     scaled = collected.map((c) => ({
       ...c,
       displayScore: Number.isFinite(c.score) ? formatReading(c.score, null) : "",
+    }))
+  } else if (isBoundedNonPercent && resolvedScale) {
+    // Bounded composite indices (e.g. Artificial Analysis Intelligence Index 0–100,
+    // AA Omniscience -100–100) and bounded rubric scores (MT-Bench 1–10, MoralBench 0–5):
+    // display cleanly on their native scale and allow normalized 0–1 score bars.
+    useHigh = resolvedScale.min === 0 && resolvedScale.max === 100
+    scaled = collected.map((c) => ({
+      ...c,
+      displayScore: Number.isFinite(c.score)
+        ? formatBoundedScaleScore(c.score, resolvedScale)
+        : "",
     }))
   } else if (scale && (scale.canonical || !sameUnit)) {
     useHigh = scale.unit === "percent"
@@ -315,67 +476,42 @@ function overlapRowFrom(
     }
   }
   const scores = scaled.map((s) => s.score)
-  const mean = scores.reduce((a, b) => a + b, 0) / scores.length
-  const variance = scores.length > 1
-    ? scores.reduce((a, b) => a + (b - mean) ** 2, 0) / (scores.length - 1)
-    : 0
-  const stddev = Math.sqrt(variance)
-  const ci95 = scores.length >= 2
-    ? {
-        low: mean - tFor(scores.length - 1) * (stddev / Math.sqrt(scores.length)),
-        high: mean + tFor(scores.length - 1) * (stddev / Math.sqrt(scores.length)),
-      }
-    : null
   return {
     rowKey,
     canonicalKey,
     canonicalDisplayName,
-    appearances: scaled.sort((a, b) => b.score - a.score),
-    mean,
-    stddev,
+    appearances: scaled.sort(compareLeadOrder(scaled)),
     min: Math.min(...scores),
     max: Math.max(...scores),
-    ci95,
     isPercentScale: useHigh,
     plainUnit,
     ...(statedUnitless ? { statedUnitless: true } : {}),
+    ...(resolvedScale
+      ? {
+          scaleMin: resolvedScale.min,
+          scaleMax: resolvedScale.max,
+          scaleKind: resolvedScale.kind,
+          ...(resolvedScale.displayStyle ? { scaleDisplayStyle: resolvedScale.displayStyle } : {}),
+        }
+      : {}),
   }
 }
 
-/** The fields an appearance made of parts takes from them. */
+/** The fields an appearance made of parts takes from them: their metric
+ *  names and the parts themselves. It has no number of its own. */
 function partsAppearanceFields(
   parts: Array<Omit<OverlapPart, "displayScore">>,
-  readings: AverageableReading[],
 ): Pick<
   OverlapAppearance,
-  "metricKey" | "lowerIsBetter" | "split" | "score" | "unit" | "statedUnitless" | "displayScore" | "parts" | "metricName"
+  "metricKey" | "lowerIsBetter" | "split" | "score" | "unit" | "displayScore" | "parts" | "metricName"
 > {
-  const allPartsStatedUnitless =
-    parts.length > 0 && parts.every((p) => Boolean(p.statedUnitless) && !p.unit)
-  const effectiveReadings = allPartsStatedUnitless
-    ? readings.map((r) => ({
-        ...r,
-        unit: null,
-        scoreCanonical: undefined,
-        scaleConversion: undefined,
-      }))
-    : readings
-  const average = averageReadings(effectiveReadings)
-  const score = average?.mean ?? Number.NaN
-  const statedUnitless = Boolean(average) && allPartsStatedUnitless
-  const unit = statedUnitless ? null : (average?.unit ?? null)
   return {
-    metricKey: average ? (readings[0].metricKey ?? null) : null,
-    lowerIsBetter: average ? Boolean(readings[0].lowerIsBetter) : false,
+    metricKey: null,
+    lowerIsBetter: false,
     split: null,
-    score,
-    unit,
-    ...(statedUnitless ? { statedUnitless: true } : {}),
-    displayScore: average
-      ? statedUnitless
-        ? formatReading(score, null)
-        : formatHeuristicPercent(score, unit)
-      : "",
+    score: Number.NaN,
+    unit: null,
+    displayScore: "",
     metricName: partsMetricName(parts),
     parts: withDisplay(parts),
   }
@@ -419,10 +555,6 @@ export function buildOverlapRows(input: BuildOverlapRowsInput): OverlapRow[] {
   }
 
   const out: OverlapRow[] = []
-  // Eval ids whose llm-stats copy the aggregator dedup dropped: the copy is
-  // accounted for by the row that dropped it, so the summary merge below
-  // must not bring it back as a row of its own.
-  const droppedAggregatorEvalIds = new Set<string>()
 
   if (benchmarkIndex && comparisonIndex) {
     // `by_model` is an optional acceleration: lookups must keep working off
@@ -467,10 +599,9 @@ export function buildOverlapRows(input: BuildOverlapRowsInput): OverlapRow[] {
     }
 
     for (const entry of benchmarkIndex) {
-      const bestPerFamily = new Map<string, OverlapAppearance>()
+      const sourceReadings: OverlapAppearance[] = []
       for (const appearance of entry.appearances ?? []) {
         const familyKey = appearance.family_key
-        if (bestPerFamily.has(familyKey)) continue
         const familyName = familyDisplayByKey.get(familyKey) ?? familyKey
         // The model's lead reading on each of the appearance's evals.
         const found: Array<{ evalId: string; appearance: OverlapAppearance; benchmarkId: string | null; parentId: string | null; displayName: string; rank: OverlapLeadReading["rank"] }> = []
@@ -521,6 +652,7 @@ export function buildOverlapRows(input: BuildOverlapRowsInput): OverlapRow[] {
               lowerIsBetter: Boolean(targetMetric.lower_is_better),
               split: lead.split,
               score,
+              rank: lead.rank,
               displayScore: statedUnitless ? formatReading(score, null) : formatHeuristicPercent(score, unit),
               unit,
               ...(statedUnitless ? { statedUnitless: true } : {}),
@@ -535,6 +667,8 @@ export function buildOverlapRows(input: BuildOverlapRowsInput): OverlapRow[] {
               scaleConversion: cellInfo.scaleConversion,
               canonicalMinScore: targetMetric.canonical_min_score,
               canonicalMaxScore: targetMetric.canonical_max_score,
+              compositeSlug: evalEntry.composite_slug,
+              benchmarkId: evalEntry.benchmark_id,
             },
           })
         }
@@ -552,76 +686,49 @@ export function buildOverlapRows(input: BuildOverlapRowsInput): OverlapRow[] {
           ...(m.appearance.statedUnitless ? { statedUnitless: true } : {}),
           rank: m.rank,
         })
+        // Another eval of the benchmark itself is a source reading of its own; an eval of
+        // another benchmark has its row there.
+        const members = own ? [] : parts.length > 0 ? parts : found.length > 1 ? found : []
         if (own) {
-          bestPerFamily.set(
-            familyKey,
+          sourceReadings.push(
             parts.length > 0 ? { ...own.appearance, ownEvalParts: withDisplay(parts.map(partOf)) } : own.appearance,
           )
-        } else if (parts.length === 0 && found.length === 1) {
-          bestPerFamily.set(familyKey, found[0].appearance)
+        } else if (members.length === 0) {
+          sourceReadings.push(found[0].appearance)
         } else {
-          const members = parts.length > 0 ? parts : found
           const first = members[0].appearance
           const shared = <K extends "temperature" | "maxTokens">(key: K) =>
             members.every((m) => m.appearance[key] === first[key]) ? first[key] : null
-          bestPerFamily.set(familyKey, {
+          sourceReadings.push({
             ...first,
             temperature: shared("temperature"),
             maxTokens: shared("maxTokens"),
             annotations: null,
             evalSummaryId: "",
             metricSummaryId: "",
+            rank: null,
             scoreCanonical: undefined,
             scaleConversion: undefined,
             canonicalMinScore: undefined,
             canonicalMaxScore: undefined,
-            ...partsAppearanceFields(
-              members.map(partOf),
-              members.map((m) => readingOf(m.appearance)),
-            ),
+            compositeSlug: undefined,
+            benchmarkId: undefined,
+            ...partsAppearanceFields(members.map(partOf)),
           })
         }
+        for (const f of found) {
+          if (f !== own && f.benchmarkId === entry.key && !members.includes(f)) sourceReadings.push(f.appearance)
+        }
       }
-      // Two-stage dedup:
-      //   1. Drop duplicate constituent_evaluation_ids — benchmark_index can list
-      //      the same eval under multiple family_keys (e.g.
-      //      `artificial-analysis-llms/mmlu-pro` is listed under both
-      //      `artificial-analysis` and `mmlu`), but that's the same
-      //      observation, not two independent reports.
-      //   2. Aggregator-only score dedup — llm-stats republishes
-      //      canonical sources' numbers, so when its score byte-equals
-      //      an independent evaluator's on the same metric, split and
-      //      unit we drop the llm-stats copy. Two independent evaluators that happen to
-      //      arrive at the same number are KEPT — confirming signal, not
-      //      duplicate data.
-      const allRaw = Array.from(bestPerFamily.values())
-      const isAggregator = (familyKey: string) => familyKey === "llm-stats"
+      // benchmark_index can list the same eval under several family_keys (e.g.
+      // `artificial-analysis-llms/mmlu-pro` under both `artificial-analysis` and
+      // `mmlu`): that is one observation, kept once.
       const seenEvalIds = new Set<string>()
-      const distinctByEvalId: OverlapAppearance[] = []
-      for (const c of allRaw) {
+      const collected: OverlapAppearance[] = []
+      for (const c of sourceReadings) {
         const id = c.parts ? `parts:${c.parts.map((p) => p.evalSummaryId).join(",")}` : c.evalSummaryId
         if (seenEvalIds.has(id)) continue
         seenEvalIds.add(id)
-        distinctByEvalId.push(c)
-      }
-      // Process non-aggregators first so their scores populate the
-      // seen-set before any llm-stats appearance gets a chance to claim
-      // the score.
-      distinctByEvalId.sort((a, b) => {
-        const aAgg = isAggregator(a.familyKey) ? 1 : 0
-        const bAgg = isAggregator(b.familyKey) ? 1 : 0
-        return aAgg - bAgg
-      })
-      const seenScores = new Set<string>()
-      const collected: OverlapAppearance[] = []
-      for (const c of distinctByEvalId) {
-        // The same measurement: one metric, split, unit and value.
-        const scoreKey = JSON.stringify([c.metricKey, c.split, (c.unit ?? "").trim().toLowerCase(), c.score])
-        if (!c.parts && isAggregator(c.familyKey) && seenScores.has(scoreKey)) {
-          droppedAggregatorEvalIds.add(c.evalSummaryId)
-          continue
-        }
-        if (!c.parts) seenScores.add(scoreKey)
         collected.push(c)
       }
       if (collected.length < 1) continue
@@ -638,11 +745,15 @@ export function buildOverlapRows(input: BuildOverlapRowsInput): OverlapRow[] {
         if (home) home.push(c)
         else measurements.push([c])
       }
+      const rowKeys = new Set<string>()
       for (const m of measurements) {
         const named = measurements.length > 1
+        let rowKey = named ? `${entry.key}::${m[0].familyKey}` : entry.key
+        if (rowKeys.has(rowKey)) rowKey = `${rowKey}::${m[0].evalSummaryId || m[0].parts?.[0]?.evalSummaryId}`
+        rowKeys.add(rowKey)
         out.push(
           overlapRowFrom(
-            named ? `${entry.key}::${m[0].familyKey}` : entry.key,
+            rowKey,
             entry.key,
             named ? `${entry.display_name} · ${m[0].metricName}` : entry.display_name,
             m,
@@ -652,11 +763,11 @@ export function buildOverlapRows(input: BuildOverlapRowsInput): OverlapRow[] {
     }
   }
 
-  // Merge population (b): benchmark groups with no benchmark_index entry.
-  // Dedup key is eval_summary_id — a candidate is skipped when ANY of its
-  // variant ids is already represented (group keys can be synthesized parent
-  // ids for slice-folded groups, so they aren't reliable here).
-  const representedEvalIds = new Set<string>(droppedAggregatorEvalIds)
+  // Merge population (b): source readings no benchmark_index row carries. The
+  // key is eval_summary_id: a candidate is skipped when the reading it shows
+  // (its eval, or any of its parts) is already represented. Group keys can be
+  // synthesized parent ids for slice-folded groups, so they aren't reliable here.
+  const representedEvalIds = new Set<string>()
   for (const row of out) {
     for (const a of row.appearances) {
       if (a.evalSummaryId) representedEvalIds.add(a.evalSummaryId)
@@ -665,18 +776,18 @@ export function buildOverlapRows(input: BuildOverlapRowsInput): OverlapRow[] {
   }
   for (const c of summaryCandidates) {
     if (!c.parts && !Number.isFinite(c.score)) continue
-    const ids = c.evalSummaryIds.filter(Boolean)
-    if (ids.some((id) => representedEvalIds.has(id))) continue
-    for (const id of ids) representedEvalIds.add(id)
+    const ids = [c.evalSummaryId, ...(c.parts ?? []).map((p) => p.evalSummaryId)].filter((id): id is string => Boolean(id))
+    if (ids.length === 0 || ids.some((id) => representedEvalIds.has(id))) continue
+    for (const id of [...ids, ...(c.ownEvalParts ?? []).map((p) => p.evalSummaryId)]) representedEvalIds.add(id)
     const partsFields = c.parts
       ? { evalSummaryId: "", parts: withDisplay(c.parts) }
       : {
-          evalSummaryId: ids[0] ?? "",
+          evalSummaryId: c.evalSummaryId ?? "",
           ...(c.ownEvalParts?.length ? { ownEvalParts: withDisplay(c.ownEvalParts) } : {}),
         }
     const statedUnitless = Boolean(c.statedUnitless && !c.unit)
     out.push(
-      overlapRowFrom(c.groupKey, c.groupKey, c.displayName, [
+      overlapRowFrom(c.rowKey ?? c.groupKey, c.groupKey, c.displayName, [
         {
           familyKey: c.familyKey,
           familyName: c.familyName,
@@ -686,6 +797,7 @@ export function buildOverlapRows(input: BuildOverlapRowsInput): OverlapRow[] {
           lowerIsBetter: c.lowerIsBetter,
           split: c.split,
           score: c.score,
+          rank: c.parts ? null : c.rank ?? null,
           displayScore: Number.isFinite(c.score)
             ? statedUnitless
               ? formatReading(c.score, null)
@@ -723,20 +835,15 @@ export function buildOverlapRows(input: BuildOverlapRowsInput): OverlapRow[] {
       !multiRowEvalIds.has(row.appearances[0]?.evalSummaryId ?? ""),
   )
 
-  // Row-level dedup: when two benchmark_index entries resolve to the
-  // exact same set of (familyKey, score) appearances, they're aliases
-  // of the same canonical (e.g. AIME vs aime-2025 both resolving to
-  // {Vals.ai 12.9%, Artificial Analysis 11.7%}). Collapse to one row.
-  // Tie-break on the shorter / cleaner canonical key — the longer
-  // alias is usually the year-suffixed or otherwise-disambiguated
-  // variant. Single-appearance rows are exempt from the score
-  // signature (two unrelated benchmarks from the same family can land
-  // on the same number); they collapse only when they point at the
-  // very same eval, or the very same parts.
+  // Row-level dedup: two benchmark_index entries that resolve to the very
+  // same readings (the same evals and metrics, or the same parts) are
+  // aliases of one row (e.g. AIME and aime-2025 listing the same evals).
+  // Tie-break on the shorter / cleaner canonical key: the longer alias is
+  // usually the year-suffixed or otherwise-disambiguated variant.
   const dedupSig = (row: OverlapRow) => {
     if (row.appearances.length >= 2) {
       return row.appearances
-        .map((a) => `${a.familyKey}::${a.score.toFixed(8)}`)
+        .map((a) => `${a.evalSummaryId || a.parts?.map((p) => p.evalSummaryId).join(",")}::${a.metricSummaryId}`)
         .sort()
         .join("|")
     }
@@ -757,7 +864,13 @@ export function buildOverlapRows(input: BuildOverlapRowsInput): OverlapRow[] {
       bestBySig.set(sig, row)
     }
   }
-  const deduped = Array.from(bestBySig.values())
+  // The lead: the model's merged-board cell when the row holds it, else the
+  // first reading in `compareLeadOrder` (set by overlapRowFrom).
+  const cells = comparisonIndex ? mergedCellsOf(comparisonIndex, currentModelIdentityKeys) : new Map<string, MergedCell>()
+  const deduped = Array.from(bestBySig.values()).map((row) => {
+    const published = mergedCellReading(row, cells)
+    return published ? { ...withLeadReading(row, published), leadIsMergedCell: true } : row
+  })
   deduped.sort(
     (a, b) =>
       b.appearances.length - a.appearances.length ||
