@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest"
 import { isNotAssessable } from "../components/signals/signal-utils"
 import type { ComparabilityStatus, RowAnnotations } from "../lib/backend-artifacts"
 import {
+  aggregateComponentLabel,
   aggregateComponentModel,
   groupByHeadlineModel,
   judgeCellSummary,
@@ -653,6 +654,19 @@ describe("Tier A — pipeline contracts (developer aliases and pooled readings' 
       expect(namesAggregateComponentModels(row.aggregate_components, row.row_model_id), row.kind).toBe(
         expected[row.kind],
       )
+    }
+  })
+
+  it("gives readings of the row's own model no entity label, only a published field that tells them apart", () => {
+    const rows = pooled.filter((row) => row.kind === "row_model_only")
+    expect(rows.length).toBeGreaterThan(0)
+    for (const row of rows) {
+      const comps = row.aggregate_components
+      for (const c of comps) {
+        const label = aggregateComponentLabel(c, "median", false, comps)
+        const published = ["", c.evaluation_timestamp ?? "", decodeURIComponent(c.evaluation_id)]
+        expect(published, `${row.evaluation_id}: ${label}`).toContain(label)
+      }
     }
   })
 })

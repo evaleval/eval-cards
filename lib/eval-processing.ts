@@ -5,6 +5,8 @@
  * were removed once the producer pipeline took over aggregation.
  */
 
+import { humanizeEvaluationId } from "@/lib/utils"
+
 import type {
   BenchmarkCard,
   BenchmarkEvaluation,
@@ -464,6 +466,70 @@ export function namesAggregateComponentModels(
     const model = aggregateComponentModel(component)
     return Boolean(component.inference_platform) || (model != null && model !== rowModelId)
   })
+}
+
+/** What tells apart readings of one model pooled into one row, from
+ *  published fields only: the run's stated time when every reading has a
+ *  different one, else its evaluation id when the row holds more than one,
+ *  else the stated time if any. Empty when nothing published tells them
+ *  apart. */
+export function aggregateComponentRunLabel(
+  component: AggregateComponent,
+  components: readonly AggregateComponent[],
+): string {
+  const timeOf = (c: AggregateComponent) => c.evaluation_timestamp?.trim() ?? ""
+  const idOf = (c: AggregateComponent) => c.evaluation_id?.trim() ?? ""
+  const times = components.map(timeOf)
+  if (times.every(Boolean) && new Set(times).size === times.length) return timeOf(component)
+  const id = idOf(component)
+  if (id && new Set(components.map(idOf)).size > 1) {
+    try {
+      return decodeURIComponent(id)
+    } catch {
+      return id
+    }
+  }
+  return timeOf(component)
+}
+
+/** The label on one reading of a pooled row. */
+export function aggregateComponentLabel(
+  component: AggregateComponent,
+  valueAggregation: string | null | undefined,
+  namesModel: boolean,
+  components: readonly AggregateComponent[],
+): string {
+  const evalId = component.evaluation_id?.trim() ?? ""
+  const isSuiteParts = valueAggregation === "mean" || valueAggregation === "weighted_mean"
+  if (isSuiteParts && evalId) {
+    const tail = evalId.includes("%2F")
+      ? decodeURIComponent(evalId.split("%2F").slice(1).join("%2F"))
+      : evalId.includes("/")
+        ? evalId.split("/").slice(1).join("/")
+        : evalId
+    if (tail) return humanizeEvaluationId(tail)
+  }
+  if ("model_id" in component || "model_raw" in component) {
+    const name = component.model_display_name?.trim() || component.model_raw?.trim()
+    if (namesModel && aggregateComponentModel(component) != null && name) return name
+    return aggregateComponentRunLabel(component, components)
+  }
+  if (evalId && evalId.includes("/")) {
+    // A snapshot that predates the components' model fields. Fact-level
+    // median components carry `suite/model_variant_id/timestamp`; surface
+    // the model variant segment so readers can see which runs pooled.
+    const parts = evalId.split("/").filter(Boolean)
+    if (parts.length >= 2) {
+      const candidate = parts.length >= 3 ? parts[1] : parts[parts.length - 1]
+      if (candidate) return candidate.replace(/^[^_]+_/, "")
+    }
+  }
+  return (
+    component.composite_display_name?.trim() ||
+    component.composite_benchmark_name?.trim() ||
+    evalId ||
+    "Report"
+  )
 }
 
 export interface BenchmarkEvalSummary extends SignalSummaries {
