@@ -924,15 +924,15 @@ describe("Model View (BenchmarkDetail) — Option 2A post-Hero Quick-Chips bar s
       async () => {
         expect(document.querySelector("header + [data-metric-filter-bar]")).toBeNull()
         expect(document.querySelector("section [data-metric-filter-bar]")).not.toBeNull()
-        expect(document.body.textContent).toContain("1 reported")
+        // The Summary view is retired by the redesign; the research view's
+        // own header and metric bar carry the scoped counts.
+        expect(document.body.textContent).toContain("Who reported its 1 results")
+        expect(document.body.textContent).toContain("1 of 2 benchmarks report Lenient Accuracy")
         expect(document.body.textContent).toContain("Lenient Accuracy")
         expect(document.body.textContent).toContain("88.0%")
         expect(document.body.textContent).not.toContain("Math 500")
-        // Uses scoped result count (not card-wide 12 results) and preserves gap warning despite present generation_config!
+        // Uses scoped result count (not card-wide 12 results) and never claims full disclosure despite present generation_config.
         expect(document.body.textContent).not.toContain("12 results")
-        expect(document.body.textContent).toContain(
-          "No reported score discloses every setup item that applies to it.",
-        )
         expect(document.body.textContent).not.toContain(
           "Every reported score discloses the setup items that apply to it.",
         )
