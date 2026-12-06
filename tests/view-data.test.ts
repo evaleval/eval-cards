@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "fs/promises"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "fs/promises"
 import os from "os"
 import path from "path"
 
@@ -2071,6 +2071,162 @@ describe("folded model id resolution (preflight bug A)", () => {
   it("still returns null for an id no row and no raw_model_ids entry backs", async () => {
     await withSnapshot({}, async (dataBackend) => {
       expect(await dataBackend.getModelSummaryById("openai%2Fnot-a-model")).toBeNull()
+    })
+  })
+})
+
+// Rewrites one table of a written snapshot before the first read loads it.
+async function rewriteParquet(snapshotDir: string, file: string, select: string) {
+  const target = path.join(snapshotDir, file)
+  const connection = await DuckDBConnection.create()
+  await connection.run(`CREATE TABLE t AS SELECT * FROM read_parquet(${sqlString(target)})`)
+  await copyParquet(connection, select, target)
+}
+
+describe("developer addresses", () => {
+  // Three developers. Before the backend read namespaces through the
+  // registry, `bfl` and `meta-llama` were developers of their own; the
+  // snapshot now lists them as `aliases` of the developer they read as.
+  async function writeDevelopers(snapshotDir: string, aliases: Record<string, string[]> | null) {
+    await rewriteParquet(
+      snapshotDir,
+      "models_view.parquet",
+      `SELECT * FROM t
+       UNION ALL BY NAME
+       SELECT * REPLACE ('bfl/flux-1' AS model_key, 'bfl/flux-1' AS model_id, 'bfl/flux-1' AS id,
+         'bfl%2Fflux-1' AS route_id, 'FLUX.1' AS model_name, 'Black Forest Labs' AS developer) FROM t
+       UNION ALL BY NAME
+       SELECT * REPLACE ('meta-llama/llama-4' AS model_key, 'meta-llama/llama-4' AS model_id,
+         'meta-llama/llama-4' AS id, 'meta-llama%2Fllama-4' AS route_id, 'Llama 4' AS model_name,
+         'Meta' AS developer) FROM t`,
+    )
+    const entry = (developer: string, route_id: string) => ({
+      developer,
+      route_id,
+      model_count: 1,
+      benchmark_count: 1,
+      evaluation_count: 1,
+      popular_evals: [],
+      ...(aliases ? { aliases: aliases[developer] ?? [] } : {}),
+    })
+    const headlinePath = path.join(snapshotDir, "headline.json")
+    const headline = JSON.parse(await readFile(headlinePath, "utf8"))
+    headline.developers = [
+      entry("OpenAI", "OpenAI"),
+      entry("Black Forest Labs", "Black%20Forest%20Labs"),
+      entry("Meta", "Meta"),
+    ]
+    await writeFile(headlinePath, JSON.stringify(headline))
+  }
+
+  const opened = async (
+    dataBackend: typeof import("../lib/data-backend"),
+    routeId: string,
+  ) => {
+    const summary = await dataBackend.getDeveloperSummaryById(routeId)
+    return summary && { developer: summary.developer, models: summary.models.map((m) => m.model_name) }
+  }
+
+  it("opens an old developer address through the entry's aliases", async () => {
+    await withSnapshot({}, async (dataBackend, snapshotDir) => {
+      await writeDevelopers(snapshotDir, {
+        "Black Forest Labs": ["Black Forest", "bfl"],
+        Meta: ["meta-llama"],
+      })
+      expect(await opened(dataBackend, "bfl")).toEqual({ developer: "Black Forest Labs", models: ["FLUX.1"] })
+      expect(await opened(dataBackend, "meta-llama")).toEqual({ developer: "Meta", models: ["Llama 4"] })
+      // The address is the alias percent-encoded as a route_id is.
+      expect(await opened(dataBackend, "Black%20Forest")).toEqual({
+        developer: "Black Forest Labs",
+        models: ["FLUX.1"],
+      })
+      expect(await opened(dataBackend, "Black%20Forest%20Labs")).toEqual({
+        developer: "Black Forest Labs",
+        models: ["FLUX.1"],
+      })
+    })
+  })
+
+  it("never lets an alias stand in for another developer's route_id", async () => {
+    await withSnapshot({}, async (dataBackend, snapshotDir) => {
+      await writeDevelopers(snapshotDir, { Meta: ["OpenAI", "meta-llama"] })
+      expect(await opened(dataBackend, "OpenAI")).toEqual({ developer: "OpenAI", models: ["GPT 5"] })
+    })
+  })
+
+  it("opens nothing for an address the snapshot does not list, whatever the frontend's name table says", async () => {
+    await withSnapshot({}, async (dataBackend, snapshotDir) => {
+      await writeDevelopers(snapshotDir, { Meta: ["meta-llama"] })
+      // `facebook` maps to Meta in KNOWN_DEVELOPER_NAMES but is no alias here.
+      expect(await opened(dataBackend, "facebook")).toBeNull()
+      expect(await opened(dataBackend, "bfl")).toBeNull()
+    })
+  })
+
+  it("resolves addresses as before on a snapshot that predates aliases", async () => {
+    await withSnapshot({}, async (dataBackend, snapshotDir) => {
+      await writeDevelopers(snapshotDir, null)
+      expect(await opened(dataBackend, "OpenAI")).toEqual({ developer: "OpenAI", models: ["GPT 5"] })
+      expect(await opened(dataBackend, "meta-llama")).toEqual({ developer: "Meta", models: ["Llama 4"] })
+      expect(await opened(dataBackend, "facebook")).toEqual({ developer: "Meta", models: ["Llama 4"] })
+      expect(await opened(dataBackend, "bfl")).toBeNull()
+    })
+  })
+})
+
+describe("pooled readings' models", () => {
+  const component = (fields: string) => `struct_pack(
+    evaluation_id := 'mmlu/openai_gpt-5-2025-08-07/1', composite_slug := 'openai',
+    composite_display_name := 'OpenAI', score := 0.8::DOUBLE, source_name := 'OpenAI'${fields})`
+
+  it("carries each reading's model, platform and nulls as the snapshot states them", async () => {
+    await withSnapshot({}, async (dataBackend, snapshotDir) => {
+      await rewriteParquet(
+        snapshotDir,
+        "eval_results_view.parquet",
+        `SELECT * REPLACE ([
+           ${component(`, model_id := 'openai/gpt-5-2025-08-07', model_display_name := 'GPT-5 (2025-08-07)',
+             model_raw := 'openai/gpt-5-2025-08-07', inference_platform := NULL::VARCHAR`)},
+           ${component(`, model_id := NULL::VARCHAR, model_display_name := NULL::VARCHAR,
+             model_raw := 'gpt5-preview', inference_platform := 'azure'`)}
+         ] AS aggregate_components) FROM t`,
+      )
+      const summary = await dataBackend.getEvalSummaryById("mmlu")
+      expect(
+        summary!.model_results[0].aggregate_components!.map(
+          ({ model_id, model_display_name, model_raw, inference_platform }) => ({
+            model_id,
+            model_display_name,
+            model_raw,
+            inference_platform,
+          }),
+        ),
+      ).toEqual([
+        {
+          model_id: "openai/gpt-5-2025-08-07",
+          model_display_name: "GPT-5 (2025-08-07)",
+          model_raw: "openai/gpt-5-2025-08-07",
+          inference_platform: null,
+        },
+        { model_id: null, model_display_name: null, model_raw: "gpt5-preview", inference_platform: "azure" },
+      ])
+    })
+  })
+
+  it("has no model fields on a snapshot that predates them", async () => {
+    await withSnapshot({}, async (dataBackend, snapshotDir) => {
+      await rewriteParquet(
+        snapshotDir,
+        "eval_results_view.parquet",
+        `SELECT * REPLACE ([${component("")}, ${component("")}] AS aggregate_components) FROM t`,
+      )
+      const summary = await dataBackend.getEvalSummaryById("mmlu")
+      const components = summary!.model_results[0].aggregate_components!
+      expect(components).toHaveLength(2)
+      for (const c of components) {
+        expect(c).not.toHaveProperty("model_id")
+        expect(c).not.toHaveProperty("model_raw")
+      }
     })
   })
 })

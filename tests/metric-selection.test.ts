@@ -1441,6 +1441,151 @@ describe("Per-Source Benchmark View (EvalDetail) — Option 2A post-Hero Quick-C
     })
   })
 
+  // The pooled readings of one cell, as a snapshot that names each
+  // reading's model lists them (aggregate_components model_id,
+  // model_display_name, model_raw, inference_platform).
+  function pooledSummary(
+    rowModelId: string,
+    components: Array<{
+      evaluation_id: string
+      score: number
+      model_id: string | null
+      model_display_name: string | null
+      model_raw: string | null
+      inference_platform: string | null
+    }>,
+  ) {
+    return makeHarmBenchSummary({
+      leaderboard_metrics: [HARMBENCH_METRICS[1]],
+      leaderboard_rows: [],
+      model_results: [
+        {
+          model_info: { id: rowModelId, name: "Row Model", developer: "Org" },
+          model_route_id: encodeURIComponent(rowModelId),
+          score: 0.7,
+          score_details: { score: 0.7 },
+          value_aggregation: "median",
+          aggregate_components: components.map((c) => ({
+            ...c,
+            composite_slug: "aixamine",
+            composite_display_name: "aiXamine",
+            source_name: "aiXamine",
+          })),
+          evaluation_timestamp: "2026-05-01T00:00:00Z",
+          source_metadata: {
+            source_name: "aiXamine",
+            source_type: "documentation",
+            evaluator_relationship: "third_party",
+          },
+          source_data: { dataset_name: "HarmBench" },
+          result: {
+            evaluation_name: "HarmBench",
+            evaluation_timestamp: "2026-05-01T00:00:00Z",
+            metric_config: { lower_is_better: false, score_type: "continuous" },
+            score_details: { score: 0.7 },
+          },
+        },
+      ] as any,
+    })
+  }
+
+  async function expandedText(summary: BenchmarkEvalSummary): Promise<string> {
+    let text = ""
+    await withMounted(createElement(EvalDetail, { summary }), async () => {
+      await act(async () => {
+        document.querySelector<HTMLButtonElement>('button[aria-label="Expand details"]')!.click()
+      })
+      text = document.body.textContent ?? ""
+    })
+    return text
+  }
+
+  it("names the model each pooled reading measured when the readings are not all the row's model", async () => {
+    const text = await expandedText(
+      pooledSummary("Qwen/Qwen3-30B-A3B", [
+        {
+          evaluation_id: "aixamine/Qwen_Qwen3-30B-A3B-Instruct-2507/a1",
+          score: 0.8,
+          model_id: "Qwen/Qwen3-30B-A3B-Instruct-2507",
+          model_display_name: "Qwen3 30B A3B Instruct 2507",
+          model_raw: "Qwen/Qwen3-30B-A3B-Instruct-2507",
+          inference_platform: null,
+        },
+        {
+          evaluation_id: "aixamine/Qwen_Qwen3-30B-A3B-Thinking-2507/a2",
+          score: 0.6,
+          model_id: "Qwen/Qwen3-30B-A3B-Thinking-2507",
+          model_display_name: "Qwen3 30B A3B Thinking 2507",
+          model_raw: "Qwen/Qwen3-30B-A3B-Thinking-2507",
+          inference_platform: null,
+        },
+        {
+          evaluation_id: "aixamine/qwen3-30b-preview/a3",
+          score: 0.7,
+          model_id: null,
+          model_display_name: null,
+          model_raw: "qwen3-30b-preview",
+          inference_platform: "fireworks-ai",
+        },
+      ]),
+    )
+    expect(text).toContain("Median across 3 reports")
+    expect(text).toContain("Qwen3 30B A3B Instruct 2507")
+    expect(text).toContain("Qwen3 30B A3B Thinking 2507")
+    // No registry leaf: the record's own model name, and where it was served.
+    expect(text).toContain("qwen3-30b-preview")
+    expect(text).toContain("Served by fireworks-ai")
+    // The label is read from the snapshot, never cut from the evaluation id.
+    expect(text).not.toContain("Qwen3-30B-A3B-Instruct-2507")
+  })
+
+  it("adds no model label when every pooled reading is the row's own model", async () => {
+    const text = await expandedText(
+      pooledSummary("openai/gpt-4.1-nano", [
+        {
+          evaluation_id: "artificial-analysis-llms/openai/gpt-4-1-nano/1775918921",
+          score: 0.8,
+          model_id: "openai/gpt-4.1-nano",
+          model_display_name: "GPT-4.1 nano",
+          model_raw: "openai/gpt-4-1-nano",
+          inference_platform: null,
+        },
+        {
+          evaluation_id: "artificial-analysis-llms/openai/gpt-4-1-nano/1793789349",
+          score: 0.6,
+          model_id: "openai/gpt-4.1-nano",
+          model_display_name: "GPT-4.1 nano",
+          model_raw: "openai/gpt-4-1-nano",
+          inference_platform: null,
+        },
+      ]),
+    )
+    expect(text).toContain("Median across 2 reports")
+    expect(text).not.toContain("GPT-4.1 nano")
+    expect(text).not.toContain("gpt-4-1-nano")
+    expect(text).not.toContain("Served by")
+    // Cutting the evaluation id gave the namespace (`openai`) as the label.
+    expect(text).not.toContain("openai")
+  })
+
+  it("names the readings when one of them states where it was served", async () => {
+    const reading = {
+      score: 0.8,
+      model_id: "anthropic/claude-sonnet-4",
+      model_display_name: "Claude Sonnet 4",
+      model_raw: "anthropic/claude-sonnet-4",
+    }
+    const text = await expandedText(
+      pooledSummary("anthropic/claude-sonnet-4", [
+        { ...reading, evaluation_id: "src/a/1", inference_platform: "amazon-bedrock" },
+        { ...reading, evaluation_id: "src/b/2", score: 0.6, inference_platform: null },
+      ]),
+    )
+    expect(text.match(/Claude Sonnet 4/g)).toHaveLength(2)
+    expect(text.match(/Served by/g)).toHaveLength(1)
+    expect(text).toContain("Served by amazon-bedrock")
+  })
+
   it("shows 'Direction not reported' on single-source evals with null lower_is_better (never 'Sources disagree')", async () => {
     const singleSourceUnknownDir = makeHarmBenchSummary({
       merged_view: undefined,

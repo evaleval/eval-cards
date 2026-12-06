@@ -243,6 +243,10 @@ export interface DeveloperListEntry {
   benchmark_count: number
   evaluation_count: number
   popular_evals: Array<{ benchmark: string; model_count: number }>
+  /** Old developer values that now read as this developer. An address
+   *  `/developers/<x>` that matches no `route_id` names the entry whose
+   *  alias encodes to `x`. Absent on snapshots that predate the field. */
+  aliases?: string[]
 }
 
 export interface Stratified<T> {

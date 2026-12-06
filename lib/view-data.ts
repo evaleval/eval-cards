@@ -5,7 +5,7 @@ import path from "node:path"
 import { getConnection, serialized } from "@/lib/duckdb"
 import { fetchCollectionContext, fetchCollections, fetchHeadline, fetchOrganizations } from "@/lib/sidecars"
 import { groupEvalsByEvaluator, type EvaluatorGroup } from "@/lib/evaluators"
-import { KNOWN_DEVELOPER_NAMES, normalizeDeveloperName } from "@/lib/known-developers"
+import { normalizeDeveloperName } from "@/lib/known-developers"
 import { cleanModelDisplayName, inferMissingDeveloper } from "@/lib/model-display-name"
 import { resolveOpenModelParamsBillions } from "@/lib/model-params"
 import { isMergedEvalId } from "@/lib/utils"
@@ -2636,6 +2636,8 @@ export interface AggregatedDeveloperGroup {
   entry: DeveloperListEntry
   rawNames: string[]
   rawRouteIds: string[]
+  /** The members' `aliases`; undefined on a snapshot that predates the field. */
+  aliases?: string[]
 }
 
 /**
@@ -2652,6 +2654,7 @@ export function aggregateDeveloperEntries(
     preferredRouteId: string | null
     rawNames: Set<string>
     rawRouteIds: Set<string>
+    aliases?: Set<string>
     modelCount: number
     maxBenchmarkCount: number
     evaluationCount: number
@@ -2693,6 +2696,10 @@ export function aggregateDeveloperEntries(
       bucket.rawRouteIds.add(item.route_id)
       bucket.rawRouteIds.add(decodeLoose(item.route_id))
     }
+    if (Array.isArray(item.aliases)) {
+      bucket.aliases ??= new Set()
+      for (const alias of item.aliases) bucket.aliases.add(alias)
+    }
     bucket.modelCount += asNumber(item.model_count)
     bucket.maxBenchmarkCount = Math.max(bucket.maxBenchmarkCount, asNumber(item.benchmark_count))
     bucket.evaluationCount += asNumber(item.evaluation_count)
@@ -2727,6 +2734,7 @@ export function aggregateDeveloperEntries(
       },
       rawNames: [...bucket.rawNames],
       rawRouteIds: [...bucket.rawRouteIds],
+      aliases: bucket.aliases && [...bucket.aliases],
     })
   }
 
@@ -2765,47 +2773,51 @@ function decodeLoose(value: string): string {
   }
 }
 
+function findDeveloperGroupByName(
+  groups: readonly AggregatedDeveloperGroup[],
+  target: string,
+): AggregatedDeveloperGroup | undefined {
+  const targetLower = target.trim().toLowerCase()
+  const targetNormalizedLower = normalizeDeveloperName(target).toLowerCase()
+  return groups.find(
+    (g) =>
+      g.entry.developer.toLowerCase() === targetLower ||
+      g.rawNames.some((n) => n.toLowerCase() === targetLower) ||
+      g.entry.developer.toLowerCase() === targetNormalizedLower,
+  )
+}
+
 export async function getDeveloperSummaryById(routeId: string) {
   const groups = await aggregateDeveloperGroups()
   // `route_id` is stored pre-percent-encoded for names with spaces/parens
   // (e.g. "Mistral AI" -> "Mistral%20AI"), but the incoming routeId arrives
   // already decoded (routeIdFromSegments only round-trips %2F). Match both
-  // canonical route_ids and every merged raw alias slug so legacy
-  // `/developers/<old-slug>` URLs (e.g. `/developers/meta-llama`) resolve.
+  // canonical route_ids and every merged member's route_id. An address no
+  // route_id matches is an old developer value: the snapshot lists those as
+  // `aliases`. A snapshot that predates the field falls back to matching
+  // developer names.
   const target = decodeLoose(routeId)
-  const targetLower = target.trim().toLowerCase()
-  const targetNormalizedLower = normalizeDeveloperName(target).toLowerCase()
 
   const group =
     groups.find((g) => g.entry.route_id === routeId) ??
     groups.find((g) => decodeLoose(g.entry.route_id) === target) ??
     groups.find((g) => g.rawRouteIds.includes(routeId) || g.rawRouteIds.includes(target)) ??
-    groups.find(
-      (g) =>
-        g.entry.developer.toLowerCase() === targetLower ||
-        g.rawNames.some((n) => n.toLowerCase() === targetLower) ||
-        g.entry.developer.toLowerCase() === targetNormalizedLower,
-    )
+    (groups.some((g) => g.aliases)
+      ? groups.find((g) => g.aliases?.includes(target))
+      : findDeveloperGroupByName(groups, target))
   if (!group) return null
 
-  const aliasSet = new Set<string>([
-    group.entry.developer.trim().toLowerCase(),
-    ...group.rawNames.map((n) => n.trim().toLowerCase()),
-  ])
-  for (const [aliasKey, canonicalName] of Object.entries(KNOWN_DEVELOPER_NAMES)) {
-    if (canonicalName.toLowerCase() === group.entry.developer.toLowerCase()) {
-      aliasSet.add(aliasKey.trim().toLowerCase())
-    }
-  }
-  const aliases = [...aliasSet].filter((a) => a.length > 0)
-  const placeholders = aliases.map(() => "?").join(", ")
+  const names = [
+    ...new Set([group.entry.developer, ...group.rawNames].map((n) => n.trim().toLowerCase())),
+  ].filter((n) => n.length > 0)
+  const placeholders = names.map(() => "?").join(", ")
 
   const modelRows = await readRows<Row>(
     `SELECT ${MODEL_CARD_COLUMNS}
      FROM models_view
      WHERE lower(trim(developer)) IN (${placeholders})
      ORDER BY benchmarks_count DESC NULLS LAST, evaluations_count DESC NULLS LAST, model_name ASC`,
-    aliases
+    names
   )
 
   return {

@@ -433,7 +433,37 @@ export interface ModelResultForBenchmark {
     source_type?: SourceMetadata["source_type"]
     source_organization_name?: string | null
     evaluator_relationship?: SourceMetadata["evaluator_relationship"]
+    /** The registry leaf the reading's record resolved to; null when it
+     *  did not resolve and on a suite part computed from its children.
+     *  The four model fields are absent on snapshots that predate them. */
+    model_id?: string | null
+    /** The registry's display name for `model_id`. */
+    model_display_name?: string | null
+    /** The model name the record states. */
+    model_raw?: string | null
+    inference_platform?: string | null
   }>
+}
+
+export type AggregateComponent = NonNullable<ModelResultForBenchmark["aggregate_components"]>[number]
+
+/** The model a pooled reading measured, as the snapshot states it: the
+ *  registry leaf, or the record's own model name when it did not resolve. */
+export function aggregateComponentModel(component: AggregateComponent): string | null {
+  return component.model_id ?? component.model_raw ?? null
+}
+
+/** Name each reading's model only where that tells the reader something:
+ *  a reading measured another model than the row's, or states where it
+ *  was served. */
+export function namesAggregateComponentModels(
+  components: readonly AggregateComponent[],
+  rowModelId: string | undefined,
+): boolean {
+  return components.some((component) => {
+    const model = aggregateComponentModel(component)
+    return Boolean(component.inference_platform) || (model != null && model !== rowModelId)
+  })
 }
 
 export interface BenchmarkEvalSummary extends SignalSummaries {

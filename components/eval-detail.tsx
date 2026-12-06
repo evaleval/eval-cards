@@ -67,12 +67,14 @@ import type { BenchmarkCard, SourceData } from "@/lib/benchmark-schema"
 import { tagLabel } from "@/lib/benchmark-schema"
 import { formatScaleBounds, resolveMetricScale } from "@/lib/metric-scales"
 import {
+  aggregateComponentModel,
   groupByHeadlineModel,
   isAssistedResult,
   isHeadlineResult,
   judgeCellSummary,
   judgeConditionSummary,
   modelGroupKey,
+  namesAggregateComponentModels,
   observationKey,
   primaryMetricColumnKey,
   scoreSortBaseDirection,
@@ -80,6 +82,7 @@ import {
   summariseScoreSpread,
 } from "@/lib/eval-processing"
 import type {
+  AggregateComponent,
   BenchmarkEvalSummary,
   MergedBenchmarkSummary,
   ModelResultForBenchmark,
@@ -1211,8 +1214,9 @@ function formatAggregateHeading(valueAggregation: string | null | undefined, cou
 }
 
 function formatAggregateComponentLabel(
-  component: NonNullable<ModelResultForBenchmark["aggregate_components"]>[number],
+  component: AggregateComponent,
   valueAggregation: string | null | undefined,
+  namesModel: boolean,
 ): string {
   const evalId = component.evaluation_id?.trim() ?? ""
   const isSuiteParts = valueAggregation === "mean" || valueAggregation === "weighted_mean"
@@ -1224,9 +1228,13 @@ function formatAggregateComponentLabel(
         : evalId
     if (tail) return humanizeEvaluationId(tail)
   }
-  if (evalId && evalId.includes("/")) {
-    // Fact-level median components carry `suite/model_variant_id/timestamp`.
-    // Surface the model variant segment so readers can see which runs pooled.
+  if (aggregateComponentModel(component) != null) {
+    const name = component.model_display_name?.trim() || component.model_raw?.trim()
+    if (namesModel && name) return name
+  } else if (evalId && evalId.includes("/")) {
+    // A snapshot that predates the components' model fields. Fact-level
+    // median components carry `suite/model_variant_id/timestamp`; surface
+    // the model variant segment so readers can see which runs pooled.
     const parts = evalId.split("/").filter(Boolean)
     if (parts.length >= 2) {
       const candidate = parts.length >= 3 ? parts[1] : parts[parts.length - 1]
@@ -4943,6 +4951,7 @@ export function EvalDetail({
                                 const minScore = finiteScores.length > 0 ? Math.min(...finiteScores) : null
                                 const maxScore = finiteScores.length > 0 ? Math.max(...finiteScores) : null
                                 const isSuiteParts = agg === "mean" || agg === "weighted_mean"
+                                const namesModels = namesAggregateComponentModels(comps, modelResult.model_info.id)
                                 const summaryPrefix =
                                   agg === "median"
                                     ? "Median"
@@ -4987,7 +4996,8 @@ export function EvalDetail({
                                     </div>
                                     <div className="divide-y divide-[color:var(--border-soft)]">
                                       {comps.map((component, i) => {
-                                        const compLabel = formatAggregateComponentLabel(component, agg)
+                                        const compLabel = formatAggregateComponentLabel(component, agg, namesModels)
+                                        const platform = component.inference_platform?.trim()
                                         const sourceLabel =
                                           component.source_name?.trim() ||
                                           component.source_organization_name?.trim() ||
@@ -5020,6 +5030,14 @@ export function EvalDetail({
                                                   title={component.evaluation_id || compLabel}
                                                 >
                                                   {compLabel}
+                                                </span>
+                                              )}
+                                              {platform && (
+                                                <span
+                                                  className="block truncate text-[11px]"
+                                                  style={{ color: "var(--fg-muted)" }}
+                                                >
+                                                  Served by {platform}
                                                 </span>
                                               )}
                                             </div>

@@ -1,4 +1,4 @@
-import { readdirSync } from "fs"
+import { readdirSync, readFileSync } from "fs"
 import path from "path"
 import { fileURLToPath } from "url"
 
@@ -7,13 +7,15 @@ import { describe, expect, it } from "vitest"
 import { isNotAssessable } from "../components/signals/signal-utils"
 import type { ComparabilityStatus, RowAnnotations } from "../lib/backend-artifacts"
 import {
+  aggregateComponentModel,
   groupByHeadlineModel,
   judgeCellSummary,
   judgeConditionSummary,
+  namesAggregateComponentModels,
   parseJudgeCondition,
   primaryMetricColumnKey,
 } from "../lib/eval-processing"
-import type { MergedBenchmarkSummary } from "../lib/eval-processing"
+import type { AggregateComponent, MergedBenchmarkSummary } from "../lib/eval-processing"
 import type { HFEvalDetail, HFEvalModelResult, HFModelDetail } from "../lib/hf-data"
 import { mergedSummaryToEvalSummary } from "../lib/merged-adapter"
 import { SETUP_ITEMS, setupItemLabel, setupItemState } from "../lib/setup-items"
@@ -575,6 +577,83 @@ describe("Tier A — pipeline contracts (setup-item reproducibility)", () => {
       "unknown",
     ])
     expect(gap.missing_fields.map(setupItemLabel)).toEqual(["Harness version", "Test set"])
+  })
+})
+
+// Pinned from a real snapshot by scripts/build-view-fields-fixture.mjs.
+describe("Tier A — pipeline contracts (developer aliases and pooled readings' models)", () => {
+  const read = <T,>(name: string): T =>
+    JSON.parse(readFileSync(path.join(FIXTURES_DIR, "view-fields", name), "utf8")) as T
+  const headline = read<{
+    route_ids: string[]
+    with_aliases: Array<{ developer: string; route_id: string; aliases: string[] }>
+  }>("headline-developers.json")
+  const pooled = read<
+    Array<{
+      kind: "several_models" | "one_other_model" | "stated_platform" | "row_model_only" | "suite_parts"
+      evaluation_id: string
+      row_model_id: string
+      aggregate_components: AggregateComponent[]
+    }>
+  >("aggregate-components.json")
+  // The producer's route_id encoding, Python `quote(value, safe="")`.
+  const encode = (value: string) =>
+    encodeURIComponent(value).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
+
+  it("lists each developer's aliases as sorted, non-empty strings", () => {
+    expect(headline.with_aliases.length).toBeGreaterThan(0)
+    for (const entry of headline.with_aliases) {
+      expect(entry.aliases.every((a) => typeof a === "string" && a.length > 0), entry.developer).toBe(true)
+      expect(entry.aliases, entry.developer).toEqual([...entry.aliases].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)))
+    }
+  })
+
+  it("never gives an alias that is another address or belongs to two developers", () => {
+    // The developer lookup tries route_ids first and then aliases; both
+    // rules keep an address naming exactly one developer.
+    const routes = new Set(headline.route_ids)
+    const owners = new Map<string, string[]>()
+    for (const entry of headline.with_aliases) {
+      for (const alias of entry.aliases) owners.set(alias, [...(owners.get(alias) ?? []), entry.developer])
+    }
+    expect([...owners.keys()].filter((alias) => routes.has(encode(alias)))).toEqual([])
+    expect([...owners].filter(([, devs]) => devs.length > 1)).toEqual([])
+  })
+
+  it("names the model of every fact-backed reading and none of a suite part", () => {
+    const violations: Violation[] = []
+    for (const row of pooled) {
+      for (const [i, c] of row.aggregate_components.entries()) {
+        const at = (detail: string) =>
+          violations.push({ fixture: row.evaluation_id, path: `aggregate_components[${i}]`, detail })
+        for (const field of ["model_id", "model_display_name", "model_raw", "inference_platform"] as const) {
+          if (!(field in c)) at(`missing ${field}`)
+        }
+        if ((c.model_id == null) !== (c.model_display_name == null)) at("display name without a leaf, or a leaf without one")
+        if (row.kind === "suite_parts") {
+          if (c.model_id != null || c.model_raw != null || c.inference_platform != null) at("suite part names a model")
+        } else if (aggregateComponentModel(c) == null) {
+          at("fact-backed reading names no model")
+        }
+      }
+    }
+    expect(violations, formatViolations(violations)).toEqual([])
+  })
+
+  it("labels a cell's readings exactly when they are not all the row's model or one states a platform", () => {
+    const expected = {
+      several_models: true,
+      one_other_model: true,
+      stated_platform: true,
+      row_model_only: false,
+      suite_parts: false,
+    }
+    expect(new Set(pooled.map((row) => row.kind))).toEqual(new Set(Object.keys(expected)))
+    for (const row of pooled) {
+      expect(namesAggregateComponentModels(row.aggregate_components, row.row_model_id), row.kind).toBe(
+        expected[row.kind],
+      )
+    }
   })
 })
 
