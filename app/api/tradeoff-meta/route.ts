@@ -122,6 +122,7 @@ async function buildTradeoffMeta(): Promise<TradeoffMetaPayload> {
     WHERE (r.benchmark_id = 'artificial-analysis-llms' OR starts_with(r.evaluation_id, 'artificial-analysis-llms'))
       AND r.score IS NOT NULL
       ${headlineClause}
+    ORDER BY 1, 3, 4
   `)
 
   const rawAaByModel: Record<string, RawAaModelMetrics> = {}
@@ -157,6 +158,7 @@ async function buildTradeoffMeta(): Promise<TradeoffMetaPayload> {
       COALESCE(benchmarks_count, 0) AS benchmarks_count,
       COALESCE(evaluations_count, 0) AS evaluations_count
     FROM models_view
+    ORDER BY 1, model_key
   `)
 
   const modelMeta: Record<string, ModelMetadataLite> = {}
@@ -254,8 +256,8 @@ async function buildTradeoffMeta(): Promise<TradeoffMetaPayload> {
 
   // Query 0-1 comparable observations for the flagship matrix + cost-frontier candidates
   const leadMetricExpr = caps.hasMergedView
-    ? "COALESCE(any_value(m.preferred_metric_id), arg_max(e.primary_metric_id, e.models_count))"
-    : "arg_max(e.primary_metric_id, e.models_count)"
+    ? "COALESCE(any_value(m.preferred_metric_id), first(e.primary_metric_id ORDER BY e.models_count DESC NULLS LAST, e.primary_metric_id))"
+    : "first(e.primary_metric_id ORDER BY e.models_count DESC NULLS LAST, e.primary_metric_id)"
 
   const matrixSqlIds = matrixBenchIds.map((id) => `'${id.replace(/'/g, "''")}'`).join(", ")
 
@@ -309,6 +311,7 @@ async function buildTradeoffMeta(): Promise<TradeoffMetaPayload> {
             AND r.score IS NOT NULL
             ${headlineClause}
           GROUP BY 1, 2
+          ORDER BY 1, 2
         `)
       : []
 
@@ -402,7 +405,9 @@ async function buildTradeoffMeta(): Promise<TradeoffMetaPayload> {
       return (
         bRecent - aRecent ||
         b.evaluatedCount - a.evaluatedCount ||
-        (b.releaseDate ?? "").localeCompare(a.releaseDate ?? "")
+        (b.releaseDate ?? "").localeCompare(a.releaseDate ?? "") ||
+        a.name.localeCompare(b.name) ||
+        a.modelId.localeCompare(b.modelId)
       )
     })
     .slice(0, 35)
@@ -457,6 +462,7 @@ async function buildTradeoffMeta(): Promise<TradeoffMetaPayload> {
             AND r.model_info.release_date IS NOT NULL
             ${headlineClause}
           GROUP BY 1, 2
+          ORDER BY 1, 2
         `)
       : []
 

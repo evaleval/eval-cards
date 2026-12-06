@@ -3182,7 +3182,8 @@ async function loadBenchmarkIndex(evaluator?: string): Promise<BenchmarkIndexPay
             )) AS has_latency_metric,
             -- Release dates arrive as YYYY-MM-DD or as YYYY-MM.
             CAST(MAX(COALESCE(TRY_CAST(r.model_info.release_date AS DATE), TRY_CAST(r.model_info.release_date || '-01' AS DATE))) AS VARCHAR) AS newest_model_date,
-            arg_max(r.model_info.name, COALESCE(TRY_CAST(r.model_info.release_date AS DATE), TRY_CAST(r.model_info.release_date || '-01' AS DATE))) AS newest_model_name,
+            first(r.model_info.name ORDER BY COALESCE(TRY_CAST(r.model_info.release_date AS DATE), TRY_CAST(r.model_info.release_date || '-01' AS DATE)) DESC, r.model_info.name)
+              FILTER (WHERE COALESCE(TRY_CAST(r.model_info.release_date AS DATE), TRY_CAST(r.model_info.release_date || '-01' AS DATE)) IS NOT NULL) AS newest_model_name,
             -- When the results were run: the fallback for benchmarks whose
             -- models the registry has not dated (most paper-only models).
             CAST(MAX(CAST(r.evaluation_timestamp AS DATE)) AS VARCHAR) AS last_run_date,
