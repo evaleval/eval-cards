@@ -619,7 +619,8 @@ describe("lib/model-compare — canonical ID resolution, scale formatting, and d
   })
 })
 
-// Readings pinned from a real snapshot (RmBm): three models on MMLU-Pro,
+// Readings pinned from a snapshot built from registry and backend main
+// (2026-12-05T00-00-00Z): three models on MMLU-Pro,
 // OR-Bench and one AIR-Bench 2024 slice, with each model's comparison index
 // slice. A cell on a merged board leads with the model's cell on that board,
 // and slices are rows of their own.

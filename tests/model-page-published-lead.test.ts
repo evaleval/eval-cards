@@ -12,7 +12,8 @@ vi.mock("next/navigation", () => import("./next-navigation-stub"))
 // row's readings. It computes no number of its own: no mean of sources, no
 // mean of parts. These build the page's list from a real warehouse snapshot
 // (SNAPSHOT_URL); the expected values are that snapshot's eval_results_view
-// and comparison_scores rows (built/RmBm). Skipped when no snapshot is set.
+// and comparison_scores rows (a snapshot built from registry and backend main,
+// 2026-12-05T00-00-00Z). Skipped when no snapshot is set.
 const SNAPSHOT = (process.env.SNAPSHOT_URL || "").replace(/\/+$/, "")
 
 async function payloads(routeId: string) {

@@ -673,7 +673,7 @@ describe("Tier A — pipeline contracts (developer aliases and pooled readings' 
   })
 
   it("names a reading's own collection when it is not the page's (LiveBench 2025-05-30 on the 2026-01-08 page)", () => {
-    // eval_results_view, evaluation livebench%2Flivebench, model openai/gpt-5 (RmBf7): the page's
+    // eval_results_view, evaluation livebench%2Flivebench, model openai/gpt-5 (a snapshot built by the backend #84 branch): the page's
     // composite is "LiveBench 2026-01-08"; these readings were published in the 2025-05-30 release.
     const reading = {
       evaluation_id: "livebench/2025-05-30/gpt-5-high",
