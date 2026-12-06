@@ -664,10 +664,36 @@ describe("Tier A — pipeline contracts (developer aliases and pooled readings' 
       const comps = row.aggregate_components
       for (const c of comps) {
         const label = aggregateComponentLabel(c, "median", false, comps)
-        const published = ["", c.evaluation_timestamp ?? "", decodeURIComponent(c.evaluation_id)]
+        const runs = ["", c.evaluation_timestamp ?? "", decodeURIComponent(c.evaluation_id)]
+        const composite = c.composite_display_name ?? ""
+        const published = [...runs, ...runs.map((run) => (run ? `${composite} · ${run}` : composite))]
         expect(published, `${row.evaluation_id}: ${label}`).toContain(label)
       }
     }
+  })
+
+  it("names a reading's own collection when it is not the page's (LiveBench 2025-05-30 on the 2026-01-08 page)", () => {
+    // eval_results_view, evaluation livebench%2Flivebench, model openai/gpt-5 (RmBf7): the page's
+    // composite is "LiveBench 2026-01-08"; these readings were published in the 2025-05-30 release.
+    const reading = {
+      evaluation_id: "livebench/2025-05-30/gpt-5-high",
+      composite_slug: "livebench",
+      composite_display_name: "LiveBench 2025-05-30",
+      score: 95.833,
+      normalized_score: null,
+      evaluation_timestamp: null,
+      source_name: "LiveBench",
+      source_type: "documentation",
+      source_organization_name: "LiveBench",
+      evaluator_relationship: "third_party",
+      model_id: "openai/gpt-5",
+      model_display_name: "GPT-5",
+      model_raw: "openai/gpt-5-high",
+      inference_platform: null,
+    } as unknown as AggregateComponent
+    const comps = [reading, { ...reading, score: 98.0 }]
+    expect(aggregateComponentLabel(reading, "median", false, comps, "LiveBench 2026-01-08")).toBe("LiveBench 2025-05-30")
+    expect(aggregateComponentLabel(reading, "median", false, comps, "LiveBench 2025-05-30")).toBe("")
   })
 })
 

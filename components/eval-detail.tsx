@@ -68,6 +68,7 @@ import { tagLabel } from "@/lib/benchmark-schema"
 import { formatScaleBounds, resolveMetricScale } from "@/lib/metric-scales"
 import {
   aggregateComponentLabel,
+  aggregateComponentSourceLabel,
   groupByHeadlineModel,
   isAssistedResult,
   isHeadlineResult,
@@ -4959,14 +4960,15 @@ export function EvalDetail({
                                     </div>
                                     <div className="divide-y divide-[color:var(--border-soft)]">
                                       {comps.map((component, i) => {
-                                        const compLabel = aggregateComponentLabel(component, agg, namesModels, comps)
+                                        const compLabel = aggregateComponentLabel(
+                                          component,
+                                          agg,
+                                          namesModels,
+                                          comps,
+                                          summary.composite_benchmark_name,
+                                        )
                                         const platform = component.inference_platform?.trim()
-                                        const sourceLabel =
-                                          component.source_name?.trim() ||
-                                          component.source_organization_name?.trim() ||
-                                          component.composite_display_name?.trim() ||
-                                          component.composite_benchmark_name?.trim() ||
-                                          ""
+                                        const sourceLabel = aggregateComponentSourceLabel(component)
                                         const childHref =
                                           isSuiteParts && component.evaluation_id?.includes("%2F")
                                             ? `/evals/${routeIdToPath(component.evaluation_id)}`

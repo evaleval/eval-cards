@@ -492,12 +492,28 @@ export function aggregateComponentRunLabel(
   return timeOf(component)
 }
 
-/** The label on one reading of a pooled row. */
+/** The source column of one reading of a pooled row. */
+export function aggregateComponentSourceLabel(component: AggregateComponent): string {
+  return (
+    component.source_name?.trim() ||
+    component.source_organization_name?.trim() ||
+    component.composite_display_name?.trim() ||
+    component.composite_benchmark_name?.trim() ||
+    ""
+  )
+}
+
+/** The label on one reading of a pooled row. A reading of the row's own
+ *  model names the collection it was published in (its composite name) when
+ *  that is neither the page's own collection (`pageComposite`) nor the
+ *  source column, e.g. an earlier LiveBench release pooled on the current
+ *  release's page; then the run label follows. */
 export function aggregateComponentLabel(
   component: AggregateComponent,
   valueAggregation: string | null | undefined,
   namesModel: boolean,
   components: readonly AggregateComponent[],
+  pageComposite?: string | null,
 ): string {
   const evalId = component.evaluation_id?.trim() ?? ""
   const isSuiteParts = valueAggregation === "mean" || valueAggregation === "weighted_mean"
@@ -512,7 +528,12 @@ export function aggregateComponentLabel(
   if ("model_id" in component || "model_raw" in component) {
     const name = component.model_display_name?.trim() || component.model_raw?.trim()
     if (namesModel && aggregateComponentModel(component) != null && name) return name
-    return aggregateComponentRunLabel(component, components)
+    const composite = component.composite_display_name?.trim() ?? ""
+    const ownCollection =
+      composite && composite !== (pageComposite?.trim() ?? "") && composite !== aggregateComponentSourceLabel(component)
+        ? composite
+        : ""
+    return [ownCollection, aggregateComponentRunLabel(component, components)].filter(Boolean).join(" · ")
   }
   if (evalId && evalId.includes("/")) {
     // A snapshot that predates the components' model fields. Fact-level
