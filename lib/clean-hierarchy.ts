@@ -6,7 +6,6 @@ import type {
   HierarchyComposite,
   HierarchyFamily,
 } from "@/lib/backend-artifacts"
-import { displayName } from "@/lib/benchmark-names"
 import { decorateHierarchyDerivedTags } from "@/lib/benchmark-tags"
 
 const CLEANED_MARKER = "_evalCardCleaned" as const
@@ -214,7 +213,6 @@ export function cleanHierarchy(
   consolidateDedicatedHomeBenchmarks(h)
   collapseValsAiSetupVariants(h)
   dedupValsAiAliasedBenches(h)
-  collapseValsAiOverallSubtaskSuites(h)
   flattenSplitFamilies(h)
   dropGroupingLeaderboardRollups(h)
   if (comparisonIndex) {
@@ -1164,112 +1162,6 @@ function dedupValsAiAliasedBenches(h: CleanableHierarchy) {
         c.benchmarks = c.benchmarks.filter((b) => !isAliasedDuplicate(b))
       }
     }
-  }
-}
-
-/**
- * Collapse Vals.ai flat `<prefix> overall` + `<prefix> <subtask>` suites
- * (e.g. `fabv2-1` with 11 flat subtask benchmarks, `hlab-v1` with 50,
- * `emb-v1-1` with 10, `finance agent v1` with 10, `claimbench` with 6,
- * `robo bench` with 8, `swebench-multimodal` with 12) into one parent
- * benchmark per suite with `slices[]` carrying each subtask.
- *
- * Without this, every subtask of `fabv2-1` renders as an independent row on
- * model detail pages and loses its parent suite's category tags. Only flat
- * benchmarks (0 existing slices) are collapsed, and every original
- * `constituent_evaluation_ids` entry is preserved verbatim so no URLs break.
- */
-function collapseValsAiOverallSubtaskSuites(h: CleanableHierarchy) {
-  for (const fam of h.families ?? []) {
-    if (fam.key !== "vals-ai") continue
-
-    const collapseList = (list: HierarchyBenchmark[] | undefined): HierarchyBenchmark[] | undefined => {
-      if (!list || list.length < 2) return list
-      const existingKeys = new Set(list.map((b) => b.key.toLowerCase()))
-      const flatOveralls = list.filter(
-        (b) => / overall$/i.test(b.key) && (!b.slices || b.slices.length === 0),
-      )
-      if (flatOveralls.length === 0) return list
-
-      const consumed = new Set<string>()
-      const replacements = new Map<string, HierarchyBenchmark>()
-
-      // Process longest prefixes first so nested prefixes don't steal children.
-      const sortedOveralls = [...flatOveralls].sort((a, b) => b.key.length - a.key.length)
-      for (const overall of sortedOveralls) {
-        if (consumed.has(overall.key)) continue
-        const prefix = overall.key.replace(/ overall$/i, "").trim()
-        if (!prefix) continue
-        const prefixLower = prefix.toLowerCase()
-        // Never overwrite an already-present parent benchmark with the same key.
-        if (existingKeys.has(prefixLower)) continue
-
-        const members = list.filter(
-          (b) =>
-            !consumed.has(b.key) &&
-            (!b.slices || b.slices.length === 0) &&
-            b.key.toLowerCase().startsWith(`${prefixLower} `),
-        )
-        // Require the overall row plus at least one distinct subtask sibling.
-        if (members.length < 2) continue
-
-        const allEvalIds = new Set<string>()
-        const slices: any[] = []
-        for (const id of overall.constituent_evaluation_ids ?? []) allEvalIds.add(id)
-        const rawSuiteName = (overall.display_name || prefix).replace(/\s+overall$/i, "").trim() || prefix
-        const suiteName = displayName(rawSuiteName)
-        slices.push({
-          key: prefix,
-          display_name: `${suiteName} Overall`,
-          slice_key: null,
-          is_bare_stem: true,
-          metrics: (overall as any).metrics ?? [],
-        })
-        for (const member of members) {
-          consumed.add(member.key)
-          if (member.key === overall.key) continue
-          for (const id of member.constituent_evaluation_ids ?? []) allEvalIds.add(id)
-          const rawSub = member.key.slice(prefix.length).trim()
-          slices.push({
-            key: member.key,
-            display_name: displayName(rawSub || member.display_name || member.key),
-            slice_key: member.key,
-            is_bare_stem: false,
-            metrics: (member as any).metrics ?? [],
-          })
-        }
-
-        const collapsed = {
-          ...overall,
-          key: prefix,
-          // Synthetic collapsed nodes carry no merged benchmark_id so links
-          // fall back to their real per-source evaluation_id (see
-          // HierarchyBenchmark.benchmark_id contract in lib/backend-artifacts.ts).
-          benchmark_id: null,
-          display_name: suiteName,
-          is_overall: true,
-          constituent_evaluation_ids: [...allEvalIds],
-          slices,
-        } as unknown as HierarchyBenchmark
-        replacements.set(overall.key, collapsed)
-        existingKeys.add(prefixLower)
-      }
-
-      if (replacements.size === 0) return list
-      const out: HierarchyBenchmark[] = []
-      for (const b of list) {
-        const rep = replacements.get(b.key)
-        if (rep) {
-          out.push(rep)
-        } else if (!consumed.has(b.key)) {
-          out.push(b)
-        }
-      }
-      return out
-    }
-
-    fam.benchmarks = collapseList(fam.benchmarks)
-    fam.standalone_benchmarks = collapseList(fam.standalone_benchmarks)
   }
 }
 
