@@ -83,12 +83,17 @@ describe("known-developers canonicalization and official lab status", () => {
 
   it("keeps InceptionAI (G42 Jais) strictly distinct from Inception Labs (Mercury)", () => {
     expect(normalizeDeveloperName("inceptionai")).toBe("InceptionAI")
-    expect(normalizeDeveloperName("inception-ai")).toBe("InceptionAI")
+    expect(normalizeDeveloperName("inception-ai")).not.toBe("InceptionAI")
     expect(normalizeDeveloperName("inception42")).toBe("InceptionAI")
     expect(normalizeDeveloperName("Inception Labs")).toBe("Inception Labs")
     expect(normalizeDeveloperName("inception-labs")).toBe("Inception Labs")
     expect(normalizeDeveloperName("inceptionlabs")).toBe("Inception Labs")
     expect(normalizeDeveloperName("inception42")).not.toBe(normalizeDeveloperName("inception-labs"))
+  })
+
+  it("keeps the PRIME research project apart from Prime Intellect", () => {
+    expect(normalizeDeveloperName("PRIME-RL")).not.toBe("Prime Intellect")
+    expect(normalizeDeveloperName("prime-intellect")).toBe("Prime Intellect")
   })
 
   it("recognizes promoted official labs/consortia and their aliases", () => {

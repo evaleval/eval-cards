@@ -158,6 +158,7 @@ export const LOGO_FILES: Readonly<Record<string, string>> = {
   "inception labs": "lh-inception.svg",
   "inception-labs": "lh-inception.svg",
   inceptionlabs: "lh-inception.svg",
+  "inception-ai": "lh-inception.svg",
 
   "liquid ai": "lh-liquid.svg",
   "liquid-ai": "lh-liquid.svg",
@@ -307,7 +308,6 @@ export const LOGO_FILES: Readonly<Record<string, string>> = {
 
   "prime intellect": "org-primeintellect.svg",
   "prime-intellect": "org-primeintellect.svg",
-  "prime-rl": "org-primeintellect.svg",
 
   zyphra: "org-zyphra.svg",
   mosaicml: "org-mosaicml.svg",
@@ -316,7 +316,6 @@ export const LOGO_FILES: Readonly<Record<string, string>> = {
 
   // InceptionAI (G42 / Core42 Jais) — distinct from Inception Labs (Mercury)
   inceptionai: "org-inceptionai.svg",
-  "inception-ai": "org-inceptionai.svg",
   inception42: "org-inceptionai.svg",
 
   eurollm: "org-eurollm.svg",

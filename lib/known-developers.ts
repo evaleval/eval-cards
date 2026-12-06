@@ -159,7 +159,6 @@ export const KNOWN_DEVELOPER_NAMES: Record<string, string> = {
   "swiss-ai": "Swiss AI Initiative",
   // InceptionAI (G42 / Core42 Jais) — strictly distinct from Inception Labs (Mercury)
   inceptionai: "InceptionAI",
-  "inception-ai": "InceptionAI",
   inception42: "InceptionAI",
   core42: "InceptionAI",
   g42: "InceptionAI",
@@ -216,7 +215,6 @@ export const KNOWN_DEVELOPER_NAMES: Record<string, string> = {
   zyphra: "Zyphra",
   "prime intellect": "Prime Intellect",
   "prime-intellect": "Prime Intellect",
-  "prime-rl": "Prime Intellect",
   "princeton nlp": "Princeton NLP",
   "princeton-nlp": "Princeton NLP",
   princeton: "Princeton NLP",
