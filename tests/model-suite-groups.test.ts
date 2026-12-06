@@ -98,6 +98,8 @@ describe("classifyMetricRole", () => {
   it("classifies uncertainty, operational, secondary, and primary metrics accurately", () => {
     expect(classifyMetricRole({ metricId: "prompt_strict_stderr", label: "Stderr" })).toBe("uncertainty")
     expect(classifyMetricRole({ metricId: "ci95", label: "CI 95" })).toBe("uncertainty")
+    // BFCL's spread of latency is a latency reading, not the score's ±.
+    expect(classifyMetricRole({ metricId: "latency-stddev", label: "Latency Standard Deviation", unit: "seconds" })).toBe("operational")
 
     expect(classifyMetricRole({ metricId: "cost_per_task", label: "Cost Per Task", unit: "usd" })).toBe("operational")
     expect(classifyMetricRole({ metricId: "latency_mean", label: "Latency Mean", unit: "s" })).toBe("operational")

@@ -227,7 +227,9 @@ export function classifyMetricRole(input: {
   const group = (input.group ?? "").trim().toLowerCase()
   const combined = `${id} ${label}`.trim()
 
-  if (UNCERTAINTY_PATTERN.test(combined) || group === "uncertainty" || group === "stderr") {
+  // The spread of a cost, latency or token count is no uncertainty of the score.
+  const operationalName = COST_PATTERN.test(combined) || LATENCY_PATTERN.test(combined) || TOKENS_PATTERN.test(combined)
+  if ((UNCERTAINTY_PATTERN.test(combined) && !operationalName) || group === "uncertainty" || group === "stderr") {
     return "uncertainty"
   }
 
@@ -238,9 +240,7 @@ export function classifyMetricRole(input: {
     group === "speed" ||
     group === "tokens" ||
     OPERATIONAL_UNIT_PATTERN.test(unit) ||
-    COST_PATTERN.test(combined) ||
-    LATENCY_PATTERN.test(combined) ||
-    TOKENS_PATTERN.test(combined)
+    operationalName
   ) {
     return "operational"
   }
