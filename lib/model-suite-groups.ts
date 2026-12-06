@@ -779,13 +779,18 @@ export function groupModelRowsIntoSuites<TRaw = unknown>(
   }
 
   // The row an item leads with: the one leading with the model's merged-board cell, else
-  // the one holding the model's published standing, else the first on the benchmark's lead
-  // metric, else the first.
+  // the one holding the model's standing (its best comparable reading; between equal
+  // readings the backend's tie-break, composite slug then evaluation id), else the first on
+  // the benchmark's lead metric, else the first.
   const leadIndex = (candidates: ReadonlyArray<ModelMetricRowInput<TRaw>>): number => {
     const merged = candidates.findIndex((r) => r.leadIsMergedCell && r.primary.role === "primary")
     if (merged >= 0) return merged
-    const standing = candidates.findIndex((r) => r.holdsStanding && r.primary.role === "primary")
-    if (standing >= 0) return standing
+    const byText = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0)
+    const standing = candidates
+      .map((r, i) => ({ r, i }))
+      .filter(({ r }) => r.holdsStanding && r.primary.role === "primary")
+      .sort((a, b) => byText(a.r.sourceKey, b.r.sourceKey) || byText(a.r.evalSummaryId, b.r.evalSummaryId))[0]
+    if (standing) return standing.i
     const onLead = candidates.findIndex((r) => r.readsLeadMetric && r.primary.role === "primary")
     if (onLead >= 0) return onLead
     const primary = candidates.findIndex((r) => r.primary.role === "primary")

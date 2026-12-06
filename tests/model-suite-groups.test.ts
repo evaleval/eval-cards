@@ -567,6 +567,28 @@ describe("groupModelRowsIntoSuites — rows merge only on the snapshot's benchma
     expect(item.officialAggregate?.value).toBe(0.6707)
     expect(item.memberRaws).toEqual(["mmlu-pro::mmlu-pro-leaderboard", "mmlu-pro::hf-open-llm-v2"])
   })
+  it("between equal standing readings leads with the backend's tie-break, composite slug first (MiniMax-M2.1 MMLU-Pro)", () => {
+    // TIGER-Lab and LLM Stats both report 0.88; the merged board's cell is LLM Stats'.
+    const mmluPro = [
+      ["mmlu-pro-leaderboard%2Fmmlu-pro", "mmlu-pro-leaderboard", "TIGER-Lab"],
+      ["llm-stats%2Fmmlu-pro", "llm-stats", "LLM Stats"],
+    ] as const
+    const rows = mmluPro.map(([evalSummaryId, sourceKey, sourceName]) =>
+      makeRow("MMLU-Pro", 0.88, {
+        rowKey: evalSummaryId,
+        canonicalKey: "mmlu-pro",
+        evalSummaryId,
+        sourceKey,
+        sourceName,
+        readsLeadMetric: true,
+        holdsStanding: true,
+        primary: makeReading({ label: "Accuracy", value: 0.88, sourceName }),
+        raw: evalSummaryId,
+      }),
+    )
+    const [item] = groupModelRowsIntoSuites(rows)
+    expect(item.officialAggregateRaw).toBe("llm-stats%2Fmmlu-pro")
+  })
 })
 
 describe("groupModelRowsIntoSuites — Qwen3.5-27B regression fixes (#60)", () => {
