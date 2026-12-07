@@ -252,7 +252,7 @@ export function isSaturated(entry: Pick<BenchmarkIndexEntry, "signals">): boolea
 }
 
 /**
- * Low-signal benchmark filter (`[DECISION-04]`): a benchmark is low-signal if
+ * Low-signal benchmark filter: a benchmark is low-signal if
  * either it evaluates <= 1 model in total OR fewer than 5 distinct models from
  * known major developers (`OFFICIAL_DEVELOPER_NAMES`).
  */

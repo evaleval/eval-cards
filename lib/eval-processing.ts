@@ -597,7 +597,7 @@ export interface BenchmarkEvalSummary extends SignalSummaries {
   avg_score: number
   /** avg_score normalised to 0-1 using metric_config.min/max_score */
   avg_score_norm: number | null
-  /** Rich benchmark card from the metadata/ folder, when available */
+  /** Rich benchmark card from the snapshot's benchmark-metadata sidecar (lib/benchmark-metadata.ts), when available */
   benchmark_card?: BenchmarkCard
   /** Card file path relative to the Auto-BenchmarkCards dataset root. */
   benchmark_card_source_path?: string | null

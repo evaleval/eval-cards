@@ -11,7 +11,7 @@
 //   CARD_BACKEND_REPO=evaleval/card_backend SNAPSHOT_BRANCH=main node scripts/resolve-latest-snapshot.mjs
 //
 // Override the snapshot entirely by setting SNAPSHOT_URL yourself and not calling
-// this — every consumer (gate, build, redirects-gen) reads SNAPSHOT_URL.
+// this — every consumer (build, redirects generator, runtime) reads SNAPSHOT_URL.
 //
 // Exit codes: 0 + URL on stdout; 1 on any failure (no network, empty listing).
 
