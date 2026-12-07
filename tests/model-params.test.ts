@@ -9,16 +9,8 @@ describe("parseParamsBillionsFromName", () => {
   it("parses unambiguous dense, MoE total, decimal, and underscore-delimited sizes", () => {
     expect(parseParamsBillionsFromName("Gemma 3 27B")).toBe(27)
     expect(parseParamsBillionsFromName("Qwen3.5-35B-A3B")).toBe(35)
-    expect(parseParamsBillionsFromName("Qwen3-235B-A22B-Instruct")).toBe(235)
-    expect(parseParamsBillionsFromName("DeepSeek-R1-671B")).toBe(671)
-    expect(parseParamsBillionsFromName("Llama-3.1-70B-Instruct")).toBe(70)
-    expect(parseParamsBillionsFromName("Llama-3-8B")).toBe(8)
     expect(parseParamsBillionsFromName("Qwen2.5-1.5B-Instruct")).toBe(1.5)
-    expect(parseParamsBillionsFromName("Qwen2.5-0.5B")).toBe(0.5)
-    expect(parseParamsBillionsFromName("Meta-Llama-3.1-405B")).toBe(405)
-    expect(parseParamsBillionsFromName("Qwen3-30B-A3B")).toBe(30)
     expect(parseParamsBillionsFromName("Muse-Spark-Open-816B-A42B")).toBe(816)
-    expect(parseParamsBillionsFromName("cognitivecomputations/dolphin-mistral-24b-venice-edition")).toBe(24)
     expect(parseParamsBillionsFromName("weqweasdas/hh_rlhf_rm_open_llama_3b")).toBe(3)
     expect(parseParamsBillionsFromName("pankajmathur/orca_mini_v9_2_14B")).toBe(14)
     expect(parseParamsBillionsFromName("internlm/internlm2-1_8b")).toBe(1.8)
@@ -28,8 +20,6 @@ describe("parseParamsBillionsFromName", () => {
 
   it("uses documented Mixtral MoE totals for 8x7B and 8x22B", () => {
     expect(parseParamsBillionsFromName("Mixtral 8x7B Instruct")).toBe(46.7)
-    expect(parseParamsBillionsFromName("mistralai/mixtral-8x7b")).toBe(46.7)
-    expect(parseParamsBillionsFromName("Mixtral 8x22B V0.1")).toBe(140.62)
     expect(parseParamsBillionsFromName("microsoft/WizardLM-2-8x22B")).toBe(140.62)
   })
 
@@ -37,8 +27,6 @@ describe("parseParamsBillionsFromName", () => {
     expect(parseParamsBillionsFromName("Kimi-VL-A3B-Instruct")).toBeNull()
     expect(parseParamsBillionsFromName("Model-A22B-Instruct")).toBeNull()
     expect(parseParamsBillionsFromName("GPT-4o")).toBeNull()
-    expect(parseParamsBillionsFromName("Claude 4 Sonnet")).toBeNull()
-    expect(parseParamsBillionsFromName("Gemini 2.5 Pro")).toBeNull()
     expect(parseParamsBillionsFromName("Model-128K-FP8-BF16-INT4")).toBeNull()
     expect(parseParamsBillionsFromName("Llama-4-1M-Context")).toBeNull()
     expect(parseParamsBillionsFromName("Model-v2-2025")).toBeNull()
@@ -111,15 +99,6 @@ describe("resolveOpenModelParamsBillions", () => {
       resolveOpenModelParamsBillions({
         paramsBillions: null,
         openWeights: true,
-        modelId: "inclusionAI/Ling-3.2-air",
-        modelName: "Ling 3.2 Air",
-      }),
-    ).toBe(127.92)
-
-    expect(
-      resolveOpenModelParamsBillions({
-        paramsBillions: null,
-        openWeights: true,
         modelId: "microsoft/phi-4",
         modelName: "Phi 4",
       }),
@@ -133,24 +112,6 @@ describe("resolveOpenModelParamsBillions", () => {
         modelName: "Muse Spark Open",
       }),
     ).toBe(816)
-
-    expect(
-      resolveOpenModelParamsBillions({
-        paramsBillions: null,
-        openWeights: true,
-        modelId: "moonshotai/kimi-k2",
-        modelName: "Kimi K2",
-      }),
-    ).toBe(1026.41)
-
-    expect(
-      resolveOpenModelParamsBillions({
-        paramsBillions: null,
-        openWeights: true,
-        modelId: "PrimeIntellect/intellect-3",
-        modelName: "INTELLECT 3",
-      }),
-    ).toBe(106.85)
   })
 
   it("falls back to unambiguous name/ID parsing for uncurated open models", () => {

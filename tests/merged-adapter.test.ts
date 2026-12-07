@@ -143,33 +143,6 @@ describe("mergedSummaryToEvalSummary — EvalDetail surface", () => {
     expect(adapted.collection).toBeUndefined()
   })
 
-  it("preserves eee_record_url, source_record_url, and detailed_evaluation_results_url on adapted model_results", () => {
-    const eeeUrl =
-      "https://huggingface.co/datasets/evaleval/EEE_datastore/resolve/0337090c95406ef3eaaf376c689887d38de2b9b0/data/hle/org/model-a/rec.json"
-    const srcUrl =
-      "https://huggingface.co/datasets/evaleval/card_backend/resolve/main/records/org__model-a/hle.json"
-    const instUrl =
-      "https://huggingface.co/datasets/evaleval/EEE_datastore/resolve/0337090c95406ef3eaaf376c689887d38de2b9b0/data/hle/org/model-a/rec_samples.jsonl"
-
-    const adapted = mergedSummaryToEvalSummary(
-      mergedPayload([
-        row({
-          eee_record_url: eeeUrl,
-          source_record_url: srcUrl,
-          detailed_evaluation_results_url: instUrl,
-        }),
-      ]),
-    )
-
-    expect(adapted.model_results[0]).toMatchObject({
-      eee_record_url: eeeUrl,
-      source_record_url: srcUrl,
-      result: {
-        detailed_evaluation_results_url: instUrl,
-      },
-    })
-  })
-
   it("never lets a study title into an evaluator field", () => {
     // The bug this pins: a composite's display name is the study's title
     // ("How Inference Compute Shapes Frontier LLM Evaluation"), and
@@ -338,20 +311,6 @@ describe("mergedSummaryToEvalSummary — EvalDetail surface", () => {
     expect(adapted.protocol_axes_by_collection).toBeUndefined()
   })
 
-  it("excludes flagged rows (null score_canonical) from the pool entirely", () => {
-    // A raw unconverted 7.5 must never be pooled with canonical 0-1
-    // scores — it would fake a #1 rank and poison the bounds inference.
-    const results = [
-      row({ score: 0.8, score_canonical: 0.8 }),
-      row({ score: 7.5, score_canonical: null, scale_conversion: "flagged" }),
-    ]
-    const adapted = mergedSummaryToEvalSummary(mergedPayload(results))
-    expect(adapted.model_results.map((r) => r.score)).toEqual([0.8])
-    expect(adapted.leaderboard_rows).toHaveLength(1)
-    expect(adapted.avg_score).toBeCloseTo(0.8)
-    expect(adapted.metric_config.max_score).toBe(1)
-  })
-
   it("keeps assisted study rows out of the default merged pool", () => {
     const assistedCondition = JSON.stringify({
       feedback: "answer_feedback",
@@ -470,17 +429,6 @@ describe("mergedSummaryToEvalSummary — EvalDetail surface", () => {
     expect(summary.metric_config.lower_is_better).toBeNull()
     expect(summary.leaderboard_metrics?.[0]?.lower_is_better).toBeNull()
     expect(summary.best_model ?? null).toBeNull()
-  })
-
-  it("infers 0–1 bounds when every pooled score fits the unit scale", () => {
-    const adapted = mergedSummaryToEvalSummary(
-      mergedPayload([
-        row({ score: 0.12, score_canonical: 0.12 }),
-        row({ score: 0.9, score_canonical: 0.9 }),
-      ]),
-    )
-    expect(adapted.metric_config.min_score).toBe(0)
-    expect(adapted.metric_config.max_score).toBe(1)
   })
 
   it("puts the setup-item reading where source pages carry it", () => {

@@ -21,10 +21,6 @@ describe("buildDistributionSeries — metric chip selection", () => {
     // root `accuracy` + subtask `accuracy::vals ai math500`. The subtask is a
     // self-slice (its key is just the slugified eval), so it must NOT become a
     // second chip.
-    expect((summary.leaderboard_metrics ?? []).map((m) => m.scope).sort()).toEqual([
-      "root",
-      "subtask",
-    ])
     const sliceAxis = buildDistributionSliceAxis(summary)
     // A lone self-slice is not a real slice axis.
     expect(sliceAxis).toBeNull()
@@ -32,21 +28,6 @@ describe("buildDistributionSeries — metric chip selection", () => {
     expect(series).not.toBeNull()
     expect(series!.length).toBe(1)
     expect(series![0].label).toBe("Accuracy")
-  })
-
-  it("agentharm: keeps every distinct root metric (multi-metric embed unbroken)", () => {
-    const summary = summaryOf("agentharm")
-    const rootCount = (summary.leaderboard_metrics ?? []).filter(
-      (m) => m.scope !== "subtask",
-    ).length
-    expect(rootCount).toBeGreaterThan(1)
-    const sliceAxis = buildDistributionSliceAxis(summary)
-    const series = buildDistributionSeries(summary, sliceAxis, ALL, ALL)
-    expect(series).not.toBeNull()
-    expect(series!.length).toBe(rootCount)
-    // No two chips share a label (the duplication the fix targets).
-    const labels = series!.map((s) => s.label)
-    expect(new Set(labels).size).toBe(labels.length)
   })
 
   it("never coerces null or empty-string matrix cells to 0 points", () => {

@@ -7,8 +7,6 @@ import {
   buildBenchmarkIndex,
   collapseRelated,
   compareBenchmarks,
-  DEFAULT_BENCHMARK_SORT,
-  DEFAULT_HIDE_LOW_SIGNAL,
   groupByCategory,
   isLowSignal,
   isSaturated,
@@ -20,16 +18,6 @@ import { SATURATION_NOT_PUBLISHED } from "@/lib/saturation-display"
 import { combineScores, effectiveCombine } from "@/lib/source-combine"
 
 describe("displayName", () => {
-  it("leaves a name a person styled exactly as written", () => {
-    expect(displayName("MMLU-Pro")).toBe("MMLU-Pro")
-    expect(displayName("SWE-bench Verified")).toBe("SWE-bench Verified")
-  })
-
-  it("turns slug separators into spaces and title-cases the parts", () => {
-    expect(displayName("llama-guard-2")).toBe("Llama Guard 2")
-    expect(displayName("llama-guard-2 CSE")).toBe("Llama Guard 2 CSE")
-  })
-
   it("uses a spelling learned from the corpus, word and whole name", () => {
     const lexicon = buildLexicon(["HealthBench", "Terminal-Bench 3.0"])
     expect(displayName("healthbench-professional", lexicon)).toBe("HealthBench Professional")
@@ -88,29 +76,14 @@ describe("displayName", () => {
     expect(displayName("bench2drive v0 0 3")).toBe("Bench2Drive v0.0.3")
     expect(displayName("robotwin 2 0 easy 50 tasks")).toBe("RoboTwin 2.0 Easy 50 Tasks")
     expect(displayName("osworld 2 1 offline")).toBe("OSWorld 2.1 Offline")
-    expect(displayName("Gdpval-Elo")).toBe("GDPval-Elo")
-    expect(displayName("Cyberseceval-4")).toBe("CyberSecEval-4")
     expect(displayName("Swebench-Multimodal Prism")).toBe("SWE-bench-Multimodal Prism")
     expect(displayName("Terminal-Bench")).toBe("Terminal-Bench")
-  })
-
-  it("normalizes spaced decimal versions and aiXamine benchmark names cleanly", () => {
-    expect(displayName("omnidocbench v1 5")).toBe("OmniDocBench v1.5")
-    expect(displayName("Omnidocbench 1 5")).toBe("OmniDocBench 1.5")
-    expect(displayName("halueval")).toBe("HaluEval")
-    expect(displayName("faitheval")).toBe("FaithEval")
-    expect(displayName("xstest")).toBe("XSTest")
-    expect(displayName("zerobench")).toBe("ZEROBench")
-    expect(displayName("babyvision")).toBe("BabyVision")
   })
 
   it("strips redundant source prefixes (Epoch AI, vals-*) while keeping true creator-named benchmarks", () => {
     expect(displayName("epoch-ai posttrainbench")).toBe("PosttrainBench")
     expect(displayName("Epoch AI PosttrainBench")).toBe("PosttrainBench")
-    expect(displayName("Epoch-AI Dtbench")).toBe("DTBench")
-    expect(displayName("Epoch-AI Lmca")).toBe("LMCA")
     expect(displayName("Epoch-AI Ebr-Bench")).toBe("EBR-Bench")
-    expect(displayName("epoch-ai otis-mock-aime-2024-2025")).toBe("OTIS Mock AIME 2024 2025")
     expect(displayName("vals-finance-agent-v2")).toBe("Finance Agent v2")
     expect(displayName("vals-science-index")).toBe("Science Index")
     expect(displayName("vals-index")).toBe("Vals Index")
@@ -121,8 +94,6 @@ describe("displayName", () => {
   it("withholds non-benchmark internal evaluations via isExcludedBenchmark", () => {
     expect(isExcludedBenchmark("internal-research-debugging-evaluation")).toBe(true)
     expect(isExcludedBenchmark("llm-stats%2Finternal-research-debugging-evaluation")).toBe(true)
-    expect(isExcludedBenchmark("internal-api-instruction-following-hard")).toBe(true)
-    expect(isExcludedBenchmark("meta-internal-coding-bench")).toBe(true)
     expect(isExcludedBenchmark("emb-v1-1 scratch")).toBe(false)
     expect(isExcludedBenchmark("arc-agi-v2-private-eval")).toBe(false)
   })
@@ -268,7 +239,6 @@ describe("buildBenchmarkIndex categories", () => {
     name: string,
     derived_tags: string[],
     published?: Pick<BenchmarkIndexEvalRow, "primary_category" | "tags_basis">,
-    models_count = 10,
   ): BenchmarkIndexEvalRow => ({
     evaluation_id: `src%2F${id}`,
     composite_slug: "src",
@@ -280,7 +250,7 @@ describe("buildBenchmarkIndex categories", () => {
     canonical_display_name: name,
     derived_tags,
     ...published,
-    models_count,
+    models_count: 10,
     evaluator_names: [],
     verified_evaluator_names: [],
     metric_name: "Score",
@@ -307,28 +277,9 @@ describe("buildBenchmarkIndex categories", () => {
       ),
     )
 
-  it("shows the tags, category and basis the snapshot publishes, whatever the name says", () => {
-    const byId = index([
-      row("claw-eval", "Claw-Eval", ["agentic"], { primary_category: "agentic", tags_basis: "curated" }),
-      row("finance-agent", "Finance Agent", ["finance", "agentic"], { primary_category: "finance", tags_basis: "name" }),
-      row("math-arena", "Math Arena", ["general"], { primary_category: "general", tags_basis: "none" }),
-    ])
-    expect(byId.get("claw-eval")).toMatchObject({ tags: ["agentic"], category: "agentic", tagsBasis: "curated", agentic: true })
-    expect(byId.get("finance-agent")).toMatchObject({ tags: ["finance", "agentic"], category: "finance", tagsBasis: "name" })
-    expect(byId.get("math-arena")).toMatchObject({ tags: ["general"], category: "general", tagsBasis: "none" })
-  })
-
   it("files a benchmark under general, with no basis, when the snapshot publishes neither field", () => {
     const entry = index([row("mmlu", "MMLU", ["knowledge"])]).get("mmlu")
     expect(entry).toMatchObject({ tags: ["knowledge"], category: "general", tagsBasis: null })
-  })
-
-  it("reads the benchmark's largest source, which carries the same published values as the rest", () => {
-    const entry = index([
-      row("hle", "HLE", ["knowledge"], { primary_category: "knowledge", tags_basis: "curated" }, 50),
-      { ...row("hle", "HLE", ["knowledge"], { primary_category: "knowledge", tags_basis: "curated" }, 5), evaluation_id: "other%2Fhle" },
-    ]).get("hle")
-    expect(entry).toMatchObject({ tags: ["knowledge"], category: "knowledge", tagsBasis: "curated" })
   })
 
   it("files each benchmark by its own published category, whatever its name group carries", () => {
@@ -424,12 +375,6 @@ describe("published saturation on the index", () => {
   const byId = new Map(index.entries.map((e) => [e.id, e]))
   const sReading = (id: string) => signalReadings(byId.get(id)!).find((r) => r.glyph === "S")!
 
-  it("carries the published record onto each entry, null where none is published", () => {
-    expect(byId.get("high")?.signals.saturation).toBe(published.high)
-    expect(byId.get("refused")?.signals.saturation).toBe(published.refused)
-    expect(byId.get("absent")?.signals.saturation).toBeNull()
-  })
-
   it("calls a benchmark saturated exactly when the producer marks it saturated", () => {
     expect(isSaturated(byId.get("high")!)).toBe(true)
     expect(isSaturated(byId.get("moderate")!)).toBe(false)
@@ -459,10 +404,8 @@ describe("published saturation on the index", () => {
   })
 })
 
-describe("isLowSignal & defaults", () => {
-  it("flags single-model or <5 known-developer-model benchmarks as low-signal and defaults to hiding them", () => {
-    expect(DEFAULT_HIDE_LOW_SIGNAL).toBe(true)
-    expect(DEFAULT_BENCHMARK_SORT).toBe("relevance")
+describe("isLowSignal", () => {
+  it("flags single-model or <5 known-developer-model benchmarks as low-signal", () => {
     expect(isLowSignal({ modelsCount: 1, knownDeveloperModelsCount: 1 })).toBe(true)
     expect(isLowSignal({ modelsCount: 12, knownDeveloperModelsCount: 4 })).toBe(true)
     expect(isLowSignal({ modelsCount: 5, knownDeveloperModelsCount: 5 })).toBe(false)

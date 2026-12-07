@@ -11333,7 +11333,6 @@ function formatSummaryScore(raw: number, unit?: string): string {
 
 /**
  * Donut + per-category bars showing first-party vs third-party row counts.
- * Adapted from mock_design/model_detail_a.jsx#EvaluatorMix.
  */
 /**
  * Plain-language version of §3 for Summary view. One sentence with the

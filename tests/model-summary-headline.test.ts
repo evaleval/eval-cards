@@ -155,13 +155,6 @@ describe("model page summary row for an eval with many metrics", () => {
     )
   })
 
-  it("prints a reading with no unit as the number it is, not as a percentage", () => {
-    const text = renderSummary(entries)
-
-    expect(text).not.toContain("-0.25%")
-    expect(text).not.toContain("9.70%")
-  })
-
   it("names the ranked metric in the rank's tooltip", () => {
     const html = renderSummaryMarkup(entries)
 

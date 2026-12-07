@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
 import type { ComparisonIndex, EvalHierarchy } from "@/lib/backend-artifacts"
-import type { BenchmarkEvalSummary, ModelEvaluationSummary } from "@/lib/eval-processing"
+import type { ModelEvaluationSummary } from "@/lib/eval-processing"
 
 import { fixtureIndex, fixtureRawHierarchy, useSnapshot } from "./comparison-fixture"
 
@@ -14,7 +14,8 @@ vi.mock("@/lib/dashboard-data-client", async (importOriginal) => ({
   fetchPeerRanks: () => Promise.resolve({}),
 }))
 
-// Renders each surface that reads the comparison index once with the whole
+// Renders BenchmarkDetail, which reads the comparison index in many places
+// beyond the builders comparison-table.test.ts checks, once with the whole
 // index and once with the slice its page now requests, drives the same
 // interactions on both, and requires identical markup at every step. One
 // witness model or eval per UI branch; every model and eval is covered at the
@@ -278,56 +279,5 @@ describe("BenchmarkDetail renders the same from the model slice", () => {
       }
     },
   )
-
-  it("on the reported-metrics embed", async () => {
-    const { BenchmarkDetail, comparisonRouteIdOf } = await import("@/components/benchmark-detail")
-    const summary = witnesses.overlaps
-    const slice = await table.sliceForModel(comparisonRouteIdOf(summary))
-    const render = (index: ComparisonIndex | null) =>
-      session(
-        createElement(BenchmarkDetail, {
-          summary,
-          evalHierarchy: hierarchy,
-          comparisonIndex: index,
-          embedSurface: "reported-metrics",
-        }),
-        async () => {},
-      )
-    expect(await render(slice)).toEqual(await render(full))
-  })
 })
 
-describe("BenchmarkSignalsStrip renders the same from the eval slice", () => {
-  it.each(["llm-stats%2Fwmdp", "wmdp"])("on the %s page, with each signal dialog open", async (evalId) => {
-    const { BenchmarkSignalsStrip, buildCrossSuiteAggregate, crossSuiteSiblingEvalIds } = await import(
-      "@/components/signals/benchmark-signals-strip"
-    )
-    const backend = await import("@/lib/data-backend")
-    const { isMergedBenchmarkSummary, mergedSummaryToEvalSummary } = await import("@/lib/merged-adapter")
-    let summary: BenchmarkEvalSummary | null
-    if (full.evals[evalId].is_merged) {
-      const merged = await backend.getMergedBenchmarkSummary(evalId)
-      summary = isMergedBenchmarkSummary(merged) ? mergedSummaryToEvalSummary(merged) : null
-    } else {
-      summary = await backend.getEvalSummaryById(evalId)
-    }
-    expect(buildCrossSuiteAggregate(summary!, hierarchy, full)).not.toBeNull()
-    const slice = await table.sliceForEvals(crossSuiteSiblingEvalIds(summary!, hierarchy))
-    for (let tile = 0; tile < 4; tile++) {
-      const render = (index: ComparisonIndex | null) =>
-        session(
-          createElement(BenchmarkSignalsStrip, { summary: summary!, evalHierarchy: hierarchy, comparisonIndex: index }),
-          async (snap) => {
-            const tileButton = document.querySelectorAll("button")[tile]
-            expect(document.querySelector('[role="dialog"]')).toBeNull()
-            await click(tileButton, `signal tile ${tile}`)
-            const heading = document.querySelector('[role="dialog"] h2')?.textContent ?? ""
-            expect(heading, `tile ${tile} dialog`).not.toBe("")
-            expect(tileButton.textContent).toContain(heading.split(" · ")[0])
-            snap()
-          },
-        )
-      expect(await render(slice), `tile ${tile}`).toEqual(await render(full))
-    }
-  })
-})

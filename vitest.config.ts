@@ -14,16 +14,16 @@ export default defineConfig({
     },
   },
   test: {
-    // upstream-drift.test.ts walks the full live HF cache (~16s) and is opt-in
-    // via `pnpm test:drift`. The drift script sets RUN_DRIFT=1; the test file
-    // self-skips otherwise. We DON'T exclude the path here because vitest's
-    // exclude wins over an explicit path arg, which would silently make
-    // `pnpm test:drift` find zero tests.
-    // tests/e2e/ is the Playwright (@playwright/test) suite — a different runner.
-    // Excluded so `pnpm test` (vitest) doesn't try to collect its *.spec.ts.
+    // tests/redirect-integrity.test.ts (`pnpm test:integrity`) needs a snapshot
+    // and self-skips when SNAPSHOT_URL is unset, so it is not excluded here:
+    // vitest's exclude wins over an explicit path argument, which would make
+    // `pnpm test:integrity` find zero tests.
+    // tests/e2e/ is the Playwright (@playwright/test) suite, a different runner.
+    // Excluded so vitest doesn't try to collect its *.spec.ts.
     exclude: ["**/node_modules/**", "**/dist/**", "**/tests/e2e/**"],
     // Fixture snapshots are read exactly as built: no source is withheld
-    // (lib/excluded-sources). The exclusion has its own tests.
+    // (EXCLUDED_SOURCES in lib/excluded-sources.ts). EXCLUDED_BENCHMARKS is
+    // not overridden, so its default list still applies in tests.
     env: { EXCLUDED_SOURCES: "" },
   },
 })

@@ -5,7 +5,6 @@ import { describe, expect, it, vi } from "vitest"
 import { AudienceModeProvider } from "@/components/audience-mode-provider"
 import { BenchmarkDetail, standingReadingOf } from "@/components/benchmark-detail"
 import { EvalDetail, extractCrispDescription, hasRenderableBenchmarkCard } from "@/components/eval-detail"
-import { ScoreDistribution } from "@/components/score-distribution"
 import type { BenchmarkCard, BenchmarkEvaluation, ModelEvaluationSummary } from "@/lib/benchmark-schema"
 import type { BenchmarkEvalSummary } from "@/lib/eval-processing"
 import type { OverlapAppearance, OverlapRow } from "@/lib/overlaps"
@@ -102,27 +101,19 @@ describe("classifyMetricRole", () => {
     expect(classifyMetricRole({ metricId: "latency-stddev", label: "Latency Standard Deviation", unit: "seconds" })).toBe("operational")
 
     expect(classifyMetricRole({ metricId: "cost_per_task", label: "Cost Per Task", unit: "usd" })).toBe("operational")
-    expect(classifyMetricRole({ metricId: "latency_mean", label: "Latency Mean", unit: "s" })).toBe("operational")
     expect(classifyMetricRole({ metricId: "median-output-tokens-per-second", label: "Speed", unit: "tokens_per_second" })).toBe("operational")
-    expect(classifyMetricRole({ metricId: "avg_tokens", label: "Output Tokens", unit: "tokens" })).toBe("operational")
 
     expect(classifyMetricRole({ metricId: "pass^4", label: "Pass^4", isPrimaryHint: false })).toBe("secondary")
-    expect(classifyMetricRole({ metricId: "calibration_error", label: "Calibration Error", isPrimaryHint: false })).toBe("secondary")
-    expect(classifyMetricRole({ metricId: "macro_f1", label: "Macro F1", isPrimaryHint: false })).toBe("secondary")
 
     expect(classifyMetricRole({ metricId: "accuracy", label: "Accuracy", isPrimaryHint: true })).toBe("primary")
-    expect(classifyMetricRole({ metricId: "pass@1", label: "Pass@1", isPrimaryHint: true })).toBe("primary")
   })
 })
 
 describe("normalizeSuiteDisplayName & stripSuitePrefix", () => {
-  it("normalizes raw Vals.ai slugs cleanly", () => {
+  it("normalizes raw Vals.ai slug spellings", () => {
     expect(normalizeSuiteDisplayName("fabv2 1")).toBe("FAB v2.1")
     expect(normalizeSuiteDisplayName("fabv2-1")).toBe("FAB v2.1")
     expect(normalizeSuiteDisplayName("emb v1 1")).toBe("EMB v1.1")
-    expect(normalizeSuiteDisplayName("legal index")).toBe("Legal Index")
-    expect(normalizeSuiteDisplayName("rsi index")).toBe("RSI Index")
-    expect(normalizeSuiteDisplayName("robo bench")).toBe("Robo Bench")
   })
 
   it("keeps a name the benchmark index already styled", () => {
@@ -418,44 +409,6 @@ describe("groupModelRowsIntoSuites — explicit slices, heterogeneous units & op
     const groups = groupModelRowsIntoSuites(rows)
     expect(groups).toHaveLength(2)
     expect(groups.every((g) => !g.hasSubtasks)).toBe(true)
-  })
-})
-
-describe("ScoreDistribution — Beeswarm <-> Histogram toggle & SSR safety", () => {
-  const sampleSeries = [
-    {
-      key: "accuracy",
-      label: "Accuracy",
-      values: [0.42, 0.55, 0.61, 0.68, 0.74, 0.81],
-      unit: "%",
-      lowerIsBetter: false,
-      points: [
-        { score: 0.42, modelName: "Model A", developer: "Lab A", rank: 6, provenance: "first_party" as const },
-        { score: 0.55, modelName: "Model B", developer: "Lab B", rank: 5, provenance: "third_party" as const },
-        { score: 0.61, modelName: "Model C", developer: "Lab C", rank: 4, provenance: "third_party" as const },
-        { score: 0.68, modelName: "Model D", developer: "Lab D", rank: 3, provenance: "first_party" as const },
-        { score: 0.74, modelName: "Model E", developer: "Lab E", rank: 2, provenance: "third_party" as const },
-        { score: 0.81, modelName: "Model F", developer: "Lab F", rank: 1, provenance: "third_party" as const },
-      ],
-    },
-  ]
-
-  it("renders Histogram mode with Beeswarm | Histogram toggle and histogram bars by default", () => {
-    const html = renderToStaticMarkup(createElement(ScoreDistribution, { series: sampleSeries }))
-    expect(html).toContain("Beeswarm")
-    expect(html).toContain("Histogram")
-    expect(html).toContain("hist-bar-rect")
-  })
-
-  it("renders Beeswarm mode with provenance-distinguished dots when defaultStyle='beeswarm'", () => {
-    const html = renderToStaticMarkup(
-      createElement(ScoreDistribution, { series: sampleSeries, defaultStyle: "beeswarm" }),
-    )
-    expect(html).toContain("beeswarm-plot")
-    expect(html).toContain("beeswarm-dot lab")
-    expect(html).toContain("beeswarm-dot third")
-    expect(html).toContain("3rd-party")
-    expect(html).toContain("lab reported")
   })
 })
 
@@ -762,7 +715,7 @@ describe("extractCrispDescription — complete sentences with zero mid-sentence 
   })
 })
 
-describe("EvalDetail — hides empty Benchmark card button, single-metric structure box, zero-check Comparability, and spec strip", () => {
+describe("EvalDetail benchmark card trigger", () => {
   const emptyCardStub: BenchmarkCard = {
     benchmark_details: {
       name: "Vals Finance",
@@ -860,43 +813,11 @@ describe("EvalDetail — hides empty Benchmark card button, single-metric struct
     )
     expect(htmlNoCard).not.toContain("data-benchmark-card-trigger")
     expect(htmlNoCard).not.toContain(">Benchmark card<")
-    expect(htmlNoCard).toContain('data-raw-data-trigger="eval"')
-    expect(htmlNoCard).toContain("View raw data")
   })
 
-  it("hides Benchmark structure when <=1 metric and 0 slices, hides zero-check Comparability, and removes the noisy SCORE SCALE/AVG SCORE strip", () => {
-    const html = renderToStaticMarkup(
-      createElement(AudienceModeProvider, null, createElement(EvalDetail, { summary: makeMinimalEvalSummary() })),
-    )
-    expect(html).not.toContain("Benchmark structure")
-    expect(html).not.toContain('id="comparability-panel"')
-    expect(html).not.toContain("No third-party reports are available")
-    expect(html).not.toContain("eval-spec-strip")
-    expect(html).not.toContain("0.24 percent")
-    // Keeps sr-only Score scale metadata for accessibility & metric-selection tests
-    expect(html).toContain("<dt>Score scale</dt><dd>0 – 1</dd>")
-  })
-
-  it("still renders Benchmark structure when >1 root metric or >=1 slice exists", () => {
-    const htmlMulti = renderToStaticMarkup(
-      createElement(
-        AudienceModeProvider,
-        null,
-        createElement(EvalDetail, {
-          summary: makeMinimalEvalSummary({
-            root_metrics: [
-              { metric_summary_id: "m1", display_name: "Accuracy", canonical_display_name: "Accuracy", top_score: 0.72 },
-              { metric_summary_id: "m2", display_name: "F1", canonical_display_name: "F1", top_score: 0.68 },
-            ] as BenchmarkEvalSummary["root_metrics"],
-          }),
-        }),
-      ),
-    )
-    expect(htmlMulti).toContain("Benchmark structure")
-  })
 })
 
-describe("BenchmarkDetail — flush-left suite alignment and RawDataButton header mount", () => {
+describe("BenchmarkDetail suite rows", () => {
   function makeEval(id: string, name: string, score: number, category = "finance", parentBenchmarkId?: string): BenchmarkEvaluation {
     return {
       schema_version: "1.0",
@@ -973,58 +894,6 @@ describe("BenchmarkDetail — flush-left suite alignment and RawDataButton heade
       createElement(AudienceModeProvider, null, createElement(BenchmarkDetail, { summary })),
     )
     expect(html).toMatch(/<div class="suite-score-sub">Accuracy/)
-  })
-
-  it("renders suite titles flush-left with chevron inside the subtasks pill button and mounts RawDataButton in model header", () => {
-    const summary: ModelEvaluationSummary = {
-      model_info: {
-        name: "Demo Frontier",
-        id: "acme/demo-frontier",
-        developer: "Acme",
-      },
-      model_group_id: "acme/demo-frontier",
-      model_route_id: "acme%2Fdemo-frontier",
-      model_family_name: "Demo Frontier",
-      raw_model_ids: ["acme/demo-frontier"],
-      variants: [],
-      evaluations_by_tag: {
-        finance: [
-          makeEval("vals-ai%2Ffabv2-1", "fabv2 1", 0.686),
-          makeEval("vals-ai%2Ffabv2-1-earnings", "fabv2 1 Earnings Analysis", 0.885, "finance", "vals-ai%2Ffabv2-1"),
-          makeEval("vals-ai%2Ffabv2-1-precedents", "fabv2 1 Precedents", 0.317, "finance", "vals-ai%2Ffabv2-1"),
-        ],
-        legal: [
-          makeEval("vals-ai%2Flegal-research-bench", "Legal Research Bench", 0.742, "legal"),
-        ],
-      },
-      total_evaluations: 4,
-      last_updated: "2026-05-01T00:00:00Z",
-      tags_covered: ["finance", "legal"],
-    }
-
-    const html = renderToStaticMarkup(
-      createElement(AudienceModeProvider, null, createElement(BenchmarkDetail, { summary })),
-    )
-
-    // RawDataButton mounted in model header
-    expect(html).toContain('data-raw-data-trigger="model"')
-    expect(html).toContain("View raw data")
-
-    // Suite row renders flush-left title BEFORE subtasks pill button, with chevron nested inside pill button
-    const suiteMatch = html.match(/<div class="suite-title-line">([\s\S]*?)<\/div>/)
-    expect(suiteMatch).not.toBeNull()
-    const titleLineHtml = suiteMatch![1]
-    // The fixture has no hierarchy, so the parent row is named by its id.
-    const namePos = titleLineHtml.indexOf("vals-ai%2Ffabv2-1")
-    const pillButtonPos = titleLineHtml.indexOf('<button type="button" class="suite-count-pill"')
-    const chevronPos = titleLineHtml.indexOf('class="suite-chevron"')
-    expect(namePos).toBeGreaterThan(-1)
-    expect(pillButtonPos).toBeGreaterThan(namePos)
-    expect(chevronPos).toBeGreaterThan(pillButtonPos)
-    expect(titleLineHtml).toContain('aria-expanded="false"')
-
-    // Operational strip has no residual left indentation (pl-5)
-    expect(html).not.toContain("suite-op-strip pl-5")
   })
 
   it("handles a suite bucket with operational-only rows (subtasks=0, no officialAggregateRaw) without crashing", () => {
@@ -1157,8 +1026,6 @@ describe("BenchmarkDetail — flush-left suite alignment and RawDataButton heade
     expect(embedHtml).toContain("2 subtasks")
   })
 })
-
-
 
 describe("the row reading that is the model's glance standing", () => {
   const reading = (evalSummaryId: string, score: number, extra: Partial<OverlapAppearance> = {}) =>

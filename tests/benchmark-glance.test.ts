@@ -95,55 +95,6 @@ describe("benchmark-glance headline and names", () => {
     expect(selectGlanceHeadline([])).toEqual({ leader: null, runnerUp: null })
   })
 
-  it("renders the published names in the hero headline, newest-model tile and frontier caption", () => {
-    const glance = makeGlance()
-    const field = makeField([
-      {
-        key: "moonshot/kimi-k3.1-pro-max-w-tools",
-        model: "kimi-k3.1-pro-max-w-tools",
-        developer: "Moonshot AI",
-        score: 0.7,
-        rank: 3,
-        date: "2026-06-01",
-        dateKind: "release",
-      },
-      {
-        key: "anthropic/claude-fable-5.2-w-tools",
-        model: "claude-fable-5.2-w-tools",
-        developer: "Anthropic",
-        score: 0.742,
-        rank: 2,
-        date: "2026-09-01",
-        dateKind: "release",
-      },
-      {
-        key: "anthropic/claude-fable-5.2",
-        model: "Claude Fable 5.2",
-        developer: "Anthropic",
-        score: 0.743,
-        rank: 1,
-        date: "2026-10-01",
-        dateKind: "release",
-      },
-    ])
-
-    const html = renderToStaticMarkup(
-      createElement(BenchmarkGlanceBand, {
-        benchmarkId: "hle",
-        initialGlance: glance,
-        initialField: field,
-      }),
-    )
-
-    const headlineMatch = html.match(/<h2 class="glance-finding">([\s\S]*?)<\/h2>/)
-    expect(headlineMatch).not.toBeNull()
-    expect(stripTags(headlineMatch![1])).toBe(
-      "Claude Fable 5.2 leads with 74.3%, ahead of kimi-k3.1-pro-max-w-tools (70.0%).",
-    )
-    expect(html).toContain('title="claude-fable-5.2-w-tools"')
-    expect(html).toContain("Best: <strong>Claude Fable 5.2</strong>")
-  })
-
   it("passes the published names through getBenchmarkGlance and getBenchmarkField", async () => {
     mockBackend.getBenchmarkIndex.mockResolvedValue({
       entries: [

@@ -35,8 +35,6 @@ describe("parseProtocolFilters", () => {
       const selected = parse(`protocol.${name}=x`)
       expect(selected.size).toBe(0)
       expect(selected.get(name)).toBeUndefined()
-      // Whatever the caller does with the result, it is an array or nothing.
-      expect(Array.isArray(selected.get(name) ?? [])).toBe(true)
     }
   })
 

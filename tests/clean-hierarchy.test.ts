@@ -114,8 +114,10 @@ describe("cleanHierarchy", () => {
   })
 
   it("drops degenerate entries with only one distinct family", () => {
+    // The family survives cleaning and the two appearances carry distinct
+    // ids, so only the one-family rule can drop the entry.
     const raw: EvalHierarchy = {
-      families: [],
+      families: [family("fam-a", "Fam A", { standalone_benchmarks: [bench("lonely")] })],
       benchmark_index: [
         {
           key: "lonely",

@@ -5062,47 +5062,5 @@
     }
    }
   }
- ],
- "headline": {
-  "benchmarks_count": 2995,
-  "computed_count": 59,
-  "saturated_count": 24,
-  "by_category": {
-   "very_low": 7,
-   "low": 10,
-   "moderate": 18,
-   "high": 6,
-   "very_high": 18
-  },
-  "by_reason": {
-   "no_scores": 0,
-   "diagnostic_metric": 12,
-   "too_few_models": 1449,
-   "scale_unknown": 706,
-   "scores_outside_bounds": 0,
-   "direction_unknown": 0,
-   "test_set_size_not_agreed": 42,
-   "no_test_set_size": 727,
-   "zero_standard_error": 0
-  }
- },
- "benchmark_index_counts": {
-  "benchmarks_count": 2995,
-  "computed_count": 59,
-  "saturated_count": 24,
-  "by_category": {
-   "very_high": 18,
-   "very_low": 7,
-   "moderate": 18,
-   "high": 6,
-   "low": 10
-  },
-  "by_reason": {
-   "too_few_models": 1449,
-   "scale_unknown": 706,
-   "diagnostic_metric": 12,
-   "no_test_set_size": 727,
-   "test_set_size_not_agreed": 42
-  }
- }
+ ]
 }

@@ -278,6 +278,10 @@ async function dropExcludedSources(connection: DuckDBConnection): Promise<void> 
 export async function getConnection(): Promise<DuckDBConnection> {
   if (!connectionPromise) {
     const pending = (async () => {
+      // Check SNAPSHOT_URL before starting DuckDBConnection.create(): if it is
+      // unset, rejecting while the native connection open is still in flight
+      // leaves an orphaned handle that aborts Node with Napi::Error at exit.
+      getSnapshotUrl()
       const t0 = Date.now()
       const allFiles = [
         ...Object.values(VIEW_FILES),
@@ -322,6 +326,13 @@ export async function getConnection(): Promise<DuckDBConnection> {
           `[duckdb] loaded ${Object.keys(VIEW_FILES).length + optionalLoaded} snapshot tables in ${Date.now() - t0}ms` +
             (prefetched.paths.size > 0 ? ` (prefetched ${prefetched.paths.size} in parallel)` : ""),
         )
+      } catch (err) {
+        try {
+          connection.closeSync?.()
+        } catch {
+          // Ignore close errors while propagating the original init failure.
+        }
+        throw err
       } finally {
         if (prefetched.dir) {
           await rm(prefetched.dir, { recursive: true, force: true }).catch(() => {})

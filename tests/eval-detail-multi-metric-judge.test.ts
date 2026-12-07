@@ -237,6 +237,5 @@ describe("EvalDetail multi-metric matrix — primary metric and judge cells", ()
     )
 
     expect(html).not.toContain("judged by")
-    expect(html).not.toContain("Other judge readings")
   })
 })

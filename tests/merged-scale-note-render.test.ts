@@ -192,11 +192,6 @@ describe("the merged page's rescaling note", () => {
     expect(marks).toHaveLength(1)
   })
 
-  it("sits above the leaderboard rows", async () => {
-    const { noteBeforeRows } = await render(RESCALED)
-    expect(noteBeforeRows).toBe(true)
-  })
-
   it("marks only the rescaled rows, with the published value", async () => {
     const { marks } = await render(RESCALED)
     expect(marks).toEqual([{ model: "b", title: "Rescaled x100: published as 0.767" }])

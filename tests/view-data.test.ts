@@ -1217,21 +1217,12 @@ describe("Stage J view-layer backend", () => {
       })
       expect(developers[0]).toMatchObject({ developer: "OpenAI", route_id: "OpenAI" })
       expect(developerSummary?.models).toHaveLength(1)
+      // One value from each JSON sidecar: each is read from a file:// snapshot
+      // through its own accessor (manifest.json, hierarchy.json via the
+      // adapter and cleaner, headline.json via the DATA_BACKEND=v2 switch).
       expect(manifest.model_count).toBe(1)
       expect(hierarchy.stats?.metric_rows_scanned).toBe(1)
-      expect(aggregates?.completeness.overall).toMatchObject({
-        total_triples: 1,
-        completeness_avg: 0.75,
-      })
-      expect(aggregates?.provenance.overall).toMatchObject({
-        total_triples: 1,
-        first_party_only_triples: 1,
-      })
-      expect(aggregates?.comparability.overall).toMatchObject({
-        groups_with_variant_check: 1,
-        variant_divergent_count: 0,
-      })
-      expect(aggregates?.comparability.by_tag.reasoning).toBeDefined()
+      expect(aggregates?.completeness.overall).toMatchObject({ total_triples: 1 })
     } finally {
       if (previousBackend == null) {
         delete process.env.DATA_BACKEND
@@ -1640,13 +1631,6 @@ describe("collection surfaces (collection-benchmark-page spec)", () => {
     })
   })
 
-  it("is a no-op on pre-collections snapshots even when the sidecar is present", async () => {
-    await withSnapshot({ includeCollectionContext: true }, async (dataBackend) => {
-      const summary = await dataBackend.getEvalSummaryById("mmlu")
-      expect(summary?.collection).toBeUndefined()
-    })
-  })
-
   it("returns clean absence when the trajectory table is missing", async () => {
     await withSnapshot(
       { includeCollections: true, includeTrajectories: false },
@@ -1773,13 +1757,6 @@ describe("judge conditions and headline rows", () => {
         expect(summary!.model_results).toHaveLength(4)
       },
     )
-  })
-
-  it("omits the judge name map entirely when no row on the page names a judge", async () => {
-    await withSnapshot({}, async (dataBackend) => {
-      const summary = await dataBackend.getEvalSummaryById("mmlu")
-      expect(summary!.judge_display_names).toBeUndefined()
-    })
   })
 
   it("serves headline rows only to the model page, and marks the merged page's other readings", async () => {

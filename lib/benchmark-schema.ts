@@ -394,7 +394,7 @@ export interface EvaluationCardData {
   resolution_granularity?: string     // enum: variant | group | family
 }
 
-// ── Benchmark Card types (from metadata/benchmark_card_*.json) ────────────────
+// ── Benchmark Card types (from the snapshot's benchmark-metadata sidecar) ────
 
 export interface BenchmarkCardDetails {
   name: string

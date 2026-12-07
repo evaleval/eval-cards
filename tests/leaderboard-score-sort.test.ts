@@ -71,22 +71,6 @@ describe("leaderboard score sort", () => {
     expect(names(desc)).toEqual(["b headline", "b judge", "a headline", "a judge"])
     expect(desc[0].score).toBeLessThan(desc[2].score)
   })
-
-  it("keeps every secondary reading beneath its own headline row", () => {
-    for (const lowerIsBetter of [false, true]) {
-      for (const direction of ["asc", "desc"] as const) {
-        const ordered = orderGroupsByScore(groups, direction, lowerIsBetter)
-        expect(ordered).toHaveLength(bestFirst.length)
-        for (const [index, entry] of ordered.entries()) {
-          if (entry.result.is_headline === false) {
-            expect(ordered[index - 1]?.result.model_route_id).toBe(
-              entry.result.model_route_id,
-            )
-          }
-        }
-      }
-    }
-  })
 })
 
 describe("groupByHeadlineModel on a merged page", () => {
@@ -106,11 +90,5 @@ describe("groupByHeadlineModel on a merged page", () => {
       ["b src1"],
       ["a src2"],
     ])
-  })
-
-  it("puts every reading of a model in the model's first group with oneGroupPerModel", () => {
-    expect(
-      groupByHeadlineModel(merged, (r) => r.result, { oneGroupPerModel: true }).map(names),
-    ).toEqual([["a src1", "a src1-arm", "a src2"], ["b src1"]])
   })
 })

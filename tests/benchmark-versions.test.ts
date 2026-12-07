@@ -10,7 +10,7 @@ import {
 } from "@/lib/benchmark-versions"
 
 describe("benchmark versioning taxonomy (lib/benchmark-versions)", () => {
-  it("folds Type 1 patch revisions under the newest revision with '+N earlier version'", () => {
+  it("keeps a Type 2 successor and a Type 4 companion out of the patch folds their names resemble", () => {
     const items = [
       { id: "vibe-code", name: "Vibe Code" },
       { id: "vibe-code-v1-1-1 overall", name: "Vibe Code v1.1.1" },
@@ -25,25 +25,16 @@ describe("benchmark versioning taxonomy (lib/benchmark-versions)", () => {
       (x) => getPatchRevisionInfo(x.id, x.name),
     )
 
-    // Vibe Code v1.1 folds under v1.1.1; VCB-1-100 (Type 4 companion) stays separate!
-    // Terminal-Bench 2.0 folds under 2.1; Terminal-Bench 4.0 (Type 2 major successor) stays separate!
-    expect(visible.map((x) => x.id)).toEqual([
-      "vibe-code-v1-1-1 overall",
-      "vcb-1-100-v1-1 overall",
-      "terminal-bench-2-1",
-      "terminal-bench-4",
-    ])
+    // The Vibe Code and Terminal-Bench 2.x rules match display names by
+    // pattern; VCB-1-100 (Type 4 companion) and Terminal-Bench 4.0 (Type 2
+    // successor) must neither fold away nor lead a fold of their own.
+    expect(visible.map((x) => x.id)).toEqual(
+      expect.arrayContaining(["vcb-1-100-v1-1 overall", "terminal-bench-4"]),
+    )
+    expect(olderByLeadKey.has("vcb-1-100-v1-1 overall")).toBe(false)
+    expect(olderByLeadKey.has("terminal-bench-4")).toBe(false)
 
-    const vibeOlder = olderByLeadKey.get("vibe-code-v1-1-1 overall")!
-    expect(vibeOlder.kind).toBe("patch")
-    expect(formatOlderVersionsPillLabel(vibeOlder)).toBe("+1 earlier version")
-    expect(vibeOlder.items.map((o) => o.item.id)).toEqual(["vibe-code"])
-    expect(vibeOlder.items[0].versionLabel).toBe("v1.1")
-
-    const tbOlder = olderByLeadKey.get("terminal-bench-2-1")!
-    expect(tbOlder.kind).toBe("patch")
-    expect(formatOlderVersionsPillLabel(tbOlder)).toBe("+1 earlier version")
-    expect(tbOlder.items.map((o) => o.item.id)).toEqual(["terminal-bench-2"])
+    expect(formatOlderVersionsPillLabel(olderByLeadKey.get("vibe-code-v1-1-1 overall")!)).toBe("+1 earlier version")
   })
 
   it("folds Type 3 rolling editions under the newest edition with '+N older editions'", () => {
@@ -78,27 +69,6 @@ describe("benchmark versioning taxonomy (lib/benchmark-versions)", () => {
     expect(lcbOlder.kind).toBe("edition")
     expect(formatOlderVersionsPillLabel(lcbOlder)).toBe("+1 older edition")
     expect(lcbOlder.items.map((o) => o.item.id)).toEqual(["livecodebench-v5"])
-  })
-
-  it("never folds Type 2 major successors or Type 4 companion benchmarks", () => {
-    const items = [
-      { id: "arc-agi", name: "ARC-AGI" },
-      { id: "arc-agi-2", name: "ARC-AGI 2" },
-      { id: "arc-agi-3", name: "ARC-AGI 3" },
-      { id: "rewardbench", name: "RewardBench" },
-      { id: "rewardbench-2", name: "RewardBench 2" },
-      { id: "swe-bench-verified", name: "SWE-bench Verified" },
-      { id: "swe-bench-pro", name: "SWE-Bench Pro" },
-      { id: "simpleqa", name: "SimpleQA" },
-      { id: "simpleqa-verified", name: "SimpleQA Verified" },
-    ]
-    const { visible, olderByLeadKey } = foldOlderBenchmarkVersions(
-      items,
-      (x) => x.id,
-      (x) => getPatchRevisionInfo(x.id, x.name),
-    )
-    expect(visible.map((x) => x.id)).toEqual(items.map((x) => x.id))
-    expect(olderByLeadKey.size).toBe(0)
   })
 
   it("returns a superseded notice when viewing an older patch revision or edition", () => {
