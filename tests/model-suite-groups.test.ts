@@ -1370,4 +1370,131 @@ describe("dedupeAggregatorDuplicateSuites — Papers with Code & LLM Stats dedup
     expect(areAggregatorDuplicateNames(["GDPval AA 2.1"], ["GDPval AA v2.1"])).toBe(true)
     expect(areAggregatorDuplicateNames(["AIME 2024"], ["AIME 2025"])).toBe(false)
   })
+
+  it("merges Artificial Analysis Intelligence Index (20.1) with Artificial Analysis LLMs (20.1% via LLM Stats) while preserving operational telemetry", () => {
+    const aaIndex = makeRow("Artificial Analysis Intelligence Index", 20.1, {
+      rowKey: "artificial-analysis-intelligence-index",
+      canonicalKey: "artificial-analysis-intelligence-index",
+      sourceKey: "artificial-analysis-llms",
+      sourceName: "Artificial Analysis",
+      primary: makeReading({
+        label: "Artificial Analysis Index",
+        value: 20.1,
+        displayValue: "20.1",
+        rank: { position: 201, total: 565 },
+        sourceName: "Artificial Analysis",
+      }),
+    })
+    const aaLlms = makeRow("Artificial Analysis LLMs", 0.201, {
+      rowKey: "artificial-analysis-llms",
+      canonicalKey: "artificial-analysis-llms",
+      sourceKey: "llm-stats",
+      sourceName: "LLM Stats",
+      sources: [
+        { key: "llm-stats", name: "LLM Stats", provenance: "first_party", displayScore: "20.1%" },
+        { key: "artificial-analysis-llms", name: "Artificial Analysis", provenance: "third_party" },
+      ],
+      primary: makeReading({
+        label: "Score",
+        value: 0.201,
+        isPercentScale: false,
+        displayValue: "20.1%",
+        rank: { position: 15, total: 15 },
+        sourceName: "LLM Stats",
+      }),
+      extraMetrics: [
+        makeReading({
+          metricId: "price-per-1m-input-tokens",
+          label: "Price per 1M Input Tokens",
+          role: "operational",
+          value: 0.15,
+          displayValue: "$0.15/1M",
+          plainUnit: "$/1M",
+          sourceName: "Artificial Analysis",
+          evalSummaryId: "llm-stats%2Fartificial-analysis-llms",
+        }),
+      ],
+    })
+
+    const deduped = dedupeAggregatorDuplicateSuites(groupModelRowsIntoSuites([aaIndex, aaLlms]))
+    expect(deduped).toHaveLength(1)
+    expect(deduped[0].displayName).toBe("Artificial Analysis Intelligence Index")
+    expect(deduped[0].officialAggregate?.rank).toEqual({ position: 201, total: 565 })
+    expect(deduped[0].sources.map((s) => s.name)).toEqual(["Artificial Analysis", "LLM Stats"])
+    expect(deduped[0].operational.map((m) => m.displayValue)).toEqual(["$0.15/1M"])
+  })
+
+  it("folds Artificial Analysis LLMs latency/speed telemetry into Artificial Analysis Intelligence Index and deduplicates identical operational chips", () => {
+    const aaIndex = makeRow("Artificial Analysis Intelligence Index", 62.2, {
+      rowKey: "artificial-analysis-intelligence-index",
+      canonicalKey: "artificial-analysis-intelligence-index",
+      sourceKey: "artificial-analysis-llms",
+      sourceName: "Artificial Analysis",
+      primary: makeReading({
+        label: "Artificial Analysis Index",
+        value: 62.2,
+        displayValue: "62.2",
+        rank: { position: 2, total: 71 },
+        sourceName: "Artificial Analysis",
+      }),
+    })
+    const aaLlms = makeRow("Artificial Analysis LLMs", 39.8, {
+      rowKey: "artificial-analysis-llms",
+      canonicalKey: "artificial-analysis-llms",
+      sourceKey: "artificial-analysis-llms",
+      sourceName: "Artificial Analysis",
+      evalSummaryId: "artificial-analysis-llms%2Fartificial-analysis-llms",
+      primary: makeReading({
+        label: "Score",
+        value: 39.8,
+        plainUnit: "seconds",
+        displayValue: "39.8 seconds",
+        sourceName: "Artificial Analysis",
+        evalSummaryId: "artificial-analysis-llms%2Fartificial-analysis-llms",
+      }),
+      extraMetrics: [
+        makeReading({
+          metricId: "median-time-to-first-token",
+          label: "TTFT",
+          role: "operational",
+          value: 2.98,
+          plainUnit: "s",
+          displayValue: "2.98s",
+          sourceName: "Artificial Analysis",
+          evalSummaryId: "artificial-analysis-llms%2Fartificial-analysis-llms",
+        }),
+        makeReading({
+          metricId: "median-time-to-first-answer-token",
+          label: "TTFAT",
+          role: "operational",
+          value: 2.98,
+          plainUnit: "s",
+          displayValue: "2.98s",
+          sourceName: "Artificial Analysis",
+          evalSummaryId: "artificial-analysis-llms%2Fartificial-analysis-llms",
+        }),
+        makeReading({
+          metricId: "median-output-tokens-per-second",
+          label: "Speed",
+          role: "operational",
+          value: 35,
+          plainUnit: "tok/s",
+          displayValue: "35 tok/s",
+          sourceName: "Artificial Analysis",
+          evalSummaryId: "artificial-analysis-llms%2Fartificial-analysis-llms",
+        }),
+      ],
+    })
+
+    const deduped = dedupeAggregatorDuplicateSuites(groupModelRowsIntoSuites([aaIndex, aaLlms]))
+    expect(deduped).toHaveLength(1)
+    expect(deduped[0].displayName).toBe("Artificial Analysis Intelligence Index")
+    expect(deduped[0].officialAggregate?.displayValue).toBe("62.2")
+    // Duplicate `2.98s` chip is collapsed to once; `39.8 seconds` is carried over as operational telemetry
+    expect(deduped[0].operational.map((m) => formatOperationalChip(m))).toEqual([
+      "2.98s",
+      "35 tok/s",
+      "39.8s",
+    ])
+  })
 })

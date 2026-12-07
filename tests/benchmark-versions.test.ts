@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 
+import { displayName } from "@/lib/benchmark-names"
 import {
   findSupersedingPatch,
   foldOlderBenchmarkVersions,
@@ -226,5 +227,11 @@ describe("benchmark versioning taxonomy (lib/benchmark-versions)", () => {
       ["HealthBench", "start"],
       ["HealthBench Hard", "end"],
     ])
+  })
+
+  it("restores hyphenated numeric ranges like Tiers 1-3 instead of Tiers 1 3", () => {
+    expect(displayName("FrontierMath Tiers 1 3 v2 Private")).toBe("FrontierMath Tiers 1-3 v2 Private")
+    expect(displayName("epoch-ai frontiermath-tiers-1-3-v2-private")).toBe("FrontierMath Tiers 1-3 v2 Private")
+    expect(displayName("frontiermath tiers 1 3 v2 private")).toBe("FrontierMath Tiers 1-3 v2 Private")
   })
 })

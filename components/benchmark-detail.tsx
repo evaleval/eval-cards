@@ -7202,7 +7202,6 @@ export function BenchmarkDetail({
                     expandedOverlapRows.has(suite.suiteKey)
                   const olderVersions = olderVersionsBySuiteKey.get(suite.suiteKey)
                   const companionPos = companionPositionBySuiteKey.get(suite.suiteKey) ?? "solo"
-                  const isCompanionFollowOn = companionPos === "middle" || companionPos === "end"
                   const isCompanionInnerDivider = companionPos === "start" || companionPos === "middle"
                   const companionClass =
                     companionPos === "solo"
@@ -7276,11 +7275,6 @@ export function BenchmarkDetail({
                           {/* Col 1: Flush-left Normalized Suite Name + Subtasks Expand Pill + Operational Strip */}
                           <div className="min-w-0">
                             <div className="suite-title-line">
-                              {isCompanionFollowOn && (
-                                <span className="companion-branch-mark" aria-hidden="true">
-                                  ↳
-                                </span>
-                              )}
                               {suite.officialAggregate ? (
                                 <Link
                                   href={suite.officialAggregate.evalHref}
@@ -7814,11 +7808,6 @@ export function BenchmarkDetail({
                         >
                           <div className="min-w-0">
                             <div className="flex min-w-0 items-center gap-1.5 truncate text-[13px] font-semibold text-[color:var(--fg)]">
-                              {isCompanionFollowOn && (
-                                <span className="companion-branch-mark" aria-hidden="true">
-                                  ↳
-                                </span>
-                              )}
                               <Link
                                 href={fallbackHref}
                                 prefetch={false}
@@ -7916,11 +7905,6 @@ export function BenchmarkDetail({
                       >
                         <div className="min-w-0">
                           <div className="flex min-w-0 items-center gap-2 text-[13px] font-semibold text-[color:var(--fg)]">
-                            {isCompanionFollowOn && (
-                              <span className="companion-branch-mark" aria-hidden="true">
-                                ↳
-                              </span>
-                            )}
                             {(() => {
                               const href = info?.href ?? `/evals/${routeIdToPath(row.appearances[0]?.evalSummaryId ?? row.canonicalKey)}`
                               const link = (

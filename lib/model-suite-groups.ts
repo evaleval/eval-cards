@@ -683,11 +683,14 @@ function dedupeSecondaryMetrics(
 
 function dedupeOperationalMetrics(candidates: ReadonlyArray<MetricReading>): MetricReading[] {
   const seen = new Set<string>()
+  const seenChips = new Set<string>()
   const out: MetricReading[] = []
   for (const reading of candidates) {
     const id = readingIdentity(reading)
-    if (seen.has(id)) continue
+    const chip = formatOperationalChip(reading).trim().toLowerCase()
+    if (seen.has(id) || (chip && seenChips.has(chip))) continue
     seen.add(id)
+    if (chip) seenChips.add(chip)
     out.push({ ...reading, role: "operational" })
   }
   return out
@@ -1470,6 +1473,21 @@ export function areAggregatorDuplicateNames(aNames: string[], bNames: string[]):
       if (sJ.length >= 5 && !GENERIC_PREFIX_STOPWORDS.has(sJ) && lJ.startsWith(sJ)) {
         return true
       }
+
+      // Same 2-token benchmark brand prefix where one side is a container/index slug
+      // (e.g. "Artificial Analysis Intelligence Index" ↔ "Artificial Analysis LLMs")
+      if (
+        tA.length >= 3 &&
+        tB.length >= 3 &&
+        tA[0] === tB[0] &&
+        tA[1] === tB[1] &&
+        (tA[tA.length - 1] === "llms" ||
+          tB[tB.length - 1] === "llms" ||
+          tA[tA.length - 1] === "index" ||
+          tB[tB.length - 1] === "index")
+      ) {
+        return true
+      }
     }
   }
   return false
@@ -1483,10 +1501,16 @@ function suiteIsOnlyAggregator<TRaw>(suite: ModelSuiteGroup<TRaw>): boolean {
   return suite.sources.length > 0 && suite.sources.every((s) => isAggregatorSource(s.key, s.name))
 }
 
-function suitePreferenceScore<TRaw>(suite: ModelSuiteGroup<TRaw>): number {
+function suitePreferenceScore<TRaw>(
+  suite: ModelSuiteGroup<TRaw>,
+  getBenchmarkId?: (suite: ModelSuiteGroup<TRaw>) => string | null | undefined,
+): number {
   let score = 0
   // Strongly prefer canonical non-aggregator source over mega-aggregators
   if (!suiteIsOnlyAggregator(suite)) score += 100_000
+  // Always prefer `Artificial Analysis Intelligence Index` over the `Artificial Analysis LLMs` telemetry container
+  if (isAaIntelligenceIndexSuite(suite, getBenchmarkId)) score += 50_000
+  if (isAaTelemetrySuite(suite, getBenchmarkId)) score -= 50_000
   // Prefer multi-subtask suite over standalone flat duplicate
   if (suite.hasSubtasks) score += 10_000
   // Prefer non-general category over uncategorized
@@ -1499,13 +1523,36 @@ function suitePreferenceScore<TRaw>(suite: ModelSuiteGroup<TRaw>): number {
   return score
 }
 
+function isAaTelemetrySuite<TRaw>(
+  suite: ModelSuiteGroup<TRaw>,
+  getBenchmarkId?: (suite: ModelSuiteGroup<TRaw>) => string | null | undefined,
+): boolean {
+  const ids = [suite.suiteKey, suite.displayName, getBenchmarkId?.(suite) ?? ""].map((s) =>
+    s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(),
+  )
+  return ids.includes("artificial analysis llms")
+}
+
+function isAaIntelligenceIndexSuite<TRaw>(
+  suite: ModelSuiteGroup<TRaw>,
+  getBenchmarkId?: (suite: ModelSuiteGroup<TRaw>) => string | null | undefined,
+): boolean {
+  const ids = [suite.suiteKey, suite.displayName, getBenchmarkId?.(suite) ?? ""].map((s) =>
+    s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(),
+  )
+  return ids.includes("artificial analysis intelligence index")
+}
+
 /**
  * Deduplicate identical-score rows caused by mega-aggregators (Papers with Code,
- * LLM Stats) scraping the same benchmark under a different slug, unit, or scale.
+ * LLM Stats) scraping the same benchmark under a different slug, unit, or scale,
+ * and fold Artificial Analysis's operational telemetry container
+ * (`artificial-analysis-llms`) cleanly into `Artificial Analysis Intelligence Index`.
  *
  * Returns a new list with duplicates collapsed into their canonical row, carrying
- * the deduplicated union of `sources` and `memberRaws` so both source chips show
- * on the single row and both source records remain inspectable when expanded.
+ * the deduplicated union of `sources`, `operational` telemetry, and `memberRaws`
+ * so all source chips show on the single row and every source record stays
+ * inspectable when expanded.
  */
 export function dedupeAggregatorDuplicateSuites<TRaw>(
   suites: ModelSuiteGroup<TRaw>[],
@@ -1521,21 +1568,52 @@ export function dedupeAggregatorDuplicateSuites<TRaw>(
     let group: ModelSuiteGroup<TRaw>[] = [suites[i]]
 
     const readingA = suites[i].officialAggregate
-    if (readingA && Number.isFinite(readingA.value)) {
+    const aIsAaIdx = isAaIntelligenceIndexSuite(suites[i], getBenchmarkId)
+    const aIsAaTel = isAaTelemetrySuite(suites[i], getBenchmarkId)
+
+    if ((readingA && Number.isFinite(readingA.value)) || aIsAaIdx || aIsAaTel) {
       const namesA = [suites[i].displayName, suites[i].suiteKey, getBenchmarkId?.(suites[i]) ?? ""]
 
       for (let j = i + 1; j < suites.length; j++) {
         if (absorbed.has(j)) continue
-        const readingB = suites[j].officialAggregate
-        if (!readingB || !Number.isFinite(readingB.value)) continue
+        const bIsAaIdx = isAaIntelligenceIndexSuite(suites[j], getBenchmarkId)
+        const bIsAaTel = isAaTelemetrySuite(suites[j], getBenchmarkId)
 
-        // At least one side must involve an aggregator source
+        // Always fold `Artificial Analysis LLMs` (telemetry container + stray AA score)
+        // cleanly into `Artificial Analysis Intelligence Index` on the same model.
+        if ((aIsAaIdx && bIsAaTel) || (aIsAaTel && bIsAaIdx)) {
+          group.push(suites[j])
+          absorbed.add(j)
+          continue
+        }
+
+        const readingB = suites[j].officialAggregate
+        if (!readingA || !Number.isFinite(readingA.value) || !readingB || !Number.isFinite(readingB.value)) {
+          continue
+        }
+
+        // At least one side must involve an aggregator source, and the candidate must
+        // come from a different primary-score source (never collapse two benchmarks
+        // reported by the exact same source, while allowing e.g. `[Artificial Analysis]`
+        // to absorb `[LLM Stats, Artificial Analysis]` when LLM Stats duplicates the score).
         if (!suiteHasAggregator(suites[i]) && !suiteHasAggregator(suites[j])) continue
 
-        // Source sets must be disjoint (never collapse two benchmarks from the same source)
         const srcKeysA = new Set(group.flatMap((g) => g.sources.map((s) => s.key.toLowerCase())))
         const srcKeysB = suites[j].sources.map((s) => s.key.toLowerCase())
-        if (srcKeysB.some((k) => srcKeysA.has(k))) continue
+        const primaryA = readingA.sourceName.trim().toLowerCase()
+        const primaryB = readingB.sourceName.trim().toLowerCase()
+        const introducesNewAggregator =
+          suites[j].sources.some(
+            (s) => isAggregatorSource(s.key, s.name) && !srcKeysA.has(s.key.toLowerCase()),
+          ) ||
+          group.some((g) =>
+            g.sources.some(
+              (s) => isAggregatorSource(s.key, s.name) && !srcKeysB.includes(s.key.toLowerCase()),
+            ),
+          )
+        if (!introducesNewAggregator && (primaryA === primaryB || srcKeysB.some((k) => srcKeysA.has(k)))) {
+          continue
+        }
 
         // Metric value must match across all scales (0..1, 0..100, raw/Elo/points)
         if (!scoresMatchAcrossScales(readingA, readingB)) continue
@@ -1554,9 +1632,11 @@ export function dedupeAggregatorDuplicateSuites<TRaw>(
       continue
     }
 
-    // Pick the best canonical lead row (non-aggregator > subtasks > higher peer count > lower orderIndex)
+    // Pick the best canonical lead row (non-aggregator > AA Intelligence Index > subtasks > higher peer count > lower orderIndex)
     group = [...group].sort(
-      (a, b) => suitePreferenceScore(b) - suitePreferenceScore(a) || a.orderIndex - b.orderIndex,
+      (a, b) =>
+        suitePreferenceScore(b, getBenchmarkId) - suitePreferenceScore(a, getBenchmarkId) ||
+        a.orderIndex - b.orderIndex,
     )
     const [winner, ...dups] = group
 
@@ -1579,8 +1659,24 @@ export function dedupeAggregatorDuplicateSuites<TRaw>(
       }
     }
 
+    // Carry over operational telemetry (including an absorbed telemetry container's
+    // operational primary such as "39.8 seconds" on `artificial-analysis-llms`)
+    // deduplicated by formatted chip label so chips like `2.98s` never repeat.
+    const extraOpFromDups: MetricReading[] = []
+    for (const d of dups) {
+      extraOpFromDups.push(...d.operational)
+      if (d.officialAggregate && unitKind(d.officialAggregate) !== "score") {
+        extraOpFromDups.push({ ...d.officialAggregate, role: "operational" })
+      }
+    }
+
     result.push({
       ...winner,
+      operational: dedupeOperationalMetrics([...winner.operational, ...extraOpFromDups]),
+      secondaryMetrics: dedupeSecondaryMetrics(
+        [...winner.secondaryMetrics, ...dups.flatMap((d) => d.secondaryMetrics)],
+        winner.officialAggregate,
+      ),
       sources: mergedSources,
       sourcesUniform: false,
       orderIndex: Math.min(...group.map((g) => g.orderIndex)),
