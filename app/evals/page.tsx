@@ -23,7 +23,6 @@ import {
   groupByInitial,
   isSaturated,
   matchesBenchmarkQuery,
-  SATURATED_AT,
   type BenchmarkIndexEntry,
   type BenchmarkSort,
 } from "@/lib/benchmark-index"
@@ -630,7 +629,7 @@ function EvalsPageInner() {
                   <span>
                     Hide saturated
                     <span className="hint">
-                      Saturation index ≥ {SATURATED_AT}: top models indistinguishable
+                      Marked saturated by the saturation index: top models indistinguishable
                     </span>
                   </span>
                   <span className="count">{saturatedCount.toLocaleString()}</span>

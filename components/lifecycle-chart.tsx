@@ -45,10 +45,10 @@ export interface LifecycleRow {
   passed95: number | null
   firstMonth: number
   status: LifecycleStatus
-  /** Optional statistical saturation index in [0, 1] from BenchmarkIndexEntry. */
+  /** Optional published saturation index in [0, 1] from BenchmarkIndexEntry. */
   saturationIndex?: number | null
-  /** Optional statistical saturation flag (`isSaturated(entry)` — index >= 0.7). */
-  saturated?: boolean
+  /** Optional published saturation verdict (`is_saturated`). */
+  saturated?: boolean | null
   /** Optional latest known best 0–1 score across all models. */
   latestBest?: number | null
   /** Optional release date (YYYY-MM-DD) of newest model reported on this benchmark. */
@@ -60,7 +60,6 @@ export interface LifecycleRow {
 }
 
 const CEILING_SCORE = 0.85
-const SATURATED_INDEX_THRESHOLD = 0.7
 
 export interface LifecycleHeadroomInfo {
   bucket: HeadroomBucket
@@ -90,9 +89,7 @@ function latestBestOf(row: LifecycleRow): number | null {
 export function classifyLifecycleHeadroom(row: LifecycleRow): LifecycleHeadroomInfo {
   const latestBest = latestBestOf(row)
   const bestPct = latestBest != null ? Math.round(latestBest * 100) : null
-  const statSat =
-    row.saturated === true ||
-    (typeof row.saturationIndex === "number" && row.saturationIndex >= SATURATED_INDEX_THRESHOLD)
+  const statSat = row.saturated === true
   const ceilingSat =
     (latestBest != null && latestBest >= CEILING_SCORE) ||
     row.passed85 != null ||

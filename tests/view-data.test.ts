@@ -1348,9 +1348,15 @@ describe("merged benchmark accessor (merged-benchmark-view F1)", () => {
       // The 0.64 / 0.62 pair is the unranked Grok group: this snapshot
       // marks no headline, and the derived rule keeps every row of a group
       // the producer never ranked rather than emptying it.
+      expect(
+        merged!.results.filter((r) => r.is_headline).map((r) => r.score_canonical),
+      ).toEqual([0.9, 0.9, 0.85, 0.8, 0.64, 0.62])
+      // gpt-5's unranked arm comes too, marked as no headline, in score
+      // order with the rest.
       expect(merged!.results.map((r) => r.score_canonical)).toEqual([
-        0.9, 0.9, 0.85, 0.8, 0.64, 0.62,
+        0.9, 0.9, 0.88, 0.85, 0.8, 0.64, 0.62,
       ])
+      expect(merged!.results.find((r) => r.score_canonical === 0.88)!.is_headline).toBe(false)
       const echoes = merged!.results.filter((r) => r.model_info.name === "Llama 4")
       expect(echoes).toHaveLength(2)
       expect(new Set(echoes.map((r) => r.composite_slug))).toEqual(new Set(["src-a", "src-b"]))
@@ -1379,9 +1385,11 @@ describe("merged benchmark accessor (merged-benchmark-view F1)", () => {
       // Unknown metric ids fall back to the page default.
       const unknown = await dataBackend.getMergedBenchmarkSummary("mmlu", "does-not-exist")
       expect(unknown!.selected_metric_id).toBe("accuracy")
-      // Four ranked readings plus the unranked Grok pair; the unranked
-      // gpt-5 arm is dropped, because its group IS ranked elsewhere.
-      expect(unknown!.results).toHaveLength(6)
+      // Four ranked readings plus the unranked Grok pair as headline
+      // readings, and gpt-5's unranked arm, which is no headline because
+      // its group IS ranked elsewhere.
+      expect(unknown!.results).toHaveLength(7)
+      expect(unknown!.results.filter((r) => r.is_headline)).toHaveLength(6)
     })
   })
 
@@ -1689,7 +1697,7 @@ describe("setup-item evidence for one result row", () => {
       const merged = await dataBackend.getMergedBenchmarkSummary("mmlu")
       const sourceRow = source!.model_results.find((r) => r.model_route_id === "openai%2Fgpt-5")
       const mergedRow = merged!.results.find(
-        (r) => r.model_route_id === "openai%2Fgpt-5" && r.evaluation_id === "mmlu",
+        (r) => r.model_route_id === "openai%2Fgpt-5" && r.evaluation_id === "mmlu" && r.is_headline,
       )
       expect(merged!.snapshot_id).toBe(source!.snapshot_id)
       expect(mergedRow!.result_row).toBe(sourceRow!.result_row)
@@ -1774,7 +1782,7 @@ describe("judge conditions and headline rows", () => {
     })
   })
 
-  it("serves headline rows only to the model page and the merged page", async () => {
+  it("serves headline rows only to the model page, and marks the merged page's other readings", async () => {
     await withSnapshot({ includeJudgeColumns: true }, async (dataBackend) => {
       const model = await dataBackend.getModelSummaryById("openai%2Fgpt-5")
       const modelRows = model!.evaluations_by_tag.applied_reasoning
@@ -1782,9 +1790,16 @@ describe("judge conditions and headline rows", () => {
       expect(modelRows[0]?.evaluation_results[0]?.score_details?.score).toBe(0.8)
 
       // The merged pool is one observation per (model, source); three
-      // judge readings of one model are not three observations.
+      // judge readings of one model are not three observations. The other
+      // two come marked as no headline, so the page can list them under
+      // the model and count neither.
       const merged = await dataBackend.getMergedBenchmarkSummary("mmlu")
-      expect(merged!.results.map((r) => r.score_canonical)).toEqual([0.9, 0.9, 0.85, 0.8])
+      expect(
+        merged!.results.filter((r) => r.is_headline).map((r) => r.score_canonical),
+      ).toEqual([0.9, 0.9, 0.85, 0.8])
+      expect(
+        merged!.results.filter((r) => r.is_headline === false).map((r) => r.score_canonical),
+      ).toEqual([0.82, 0.79, 0.77])
     })
   })
 
@@ -1955,11 +1970,11 @@ describe("judge conditions and headline rows", () => {
       const model = await dataBackend.getModelSummaryById("openai%2Fgpt-5")
       expect(model!.evaluations_by_tag.applied_reasoning).toHaveLength(1)
       const merged = await dataBackend.getMergedBenchmarkSummary("mmlu")
-      // The unranked gpt-5 arm is filtered out of the one-row-per-model
-      // pools; the two unranked grok rows are not, because nothing ranked
-      // them either.
-      expect(merged!.results).toHaveLength(6)
-      expect(merged!.results.every((r) => r.is_headline === true)).toBe(true)
+      // The unranked gpt-5 arm is no headline, so it stays out of the
+      // one-row-per-model pools; the two unranked grok rows are headline,
+      // because nothing ranked them either.
+      expect(merged!.results).toHaveLength(7)
+      expect(merged!.results.filter((r) => r.is_headline === false).map((r) => r.score)).toEqual([0.88])
     })
   })
 })

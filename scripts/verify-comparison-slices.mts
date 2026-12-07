@@ -45,7 +45,6 @@ const table = await import("../lib/comparison-table")
 const { fullComparisonIndex } = await import("./comparison-full-index")
 const { parseJsonWithBounds, stringifyJsonWithBounds } = await import("../lib/json-bounds")
 const { cleanHierarchy } = await import("../lib/clean-hierarchy")
-const { decorateHierarchyDerivedTags } = await import("../lib/benchmark-tags")
 const { buildBenchmarkHistograms } = await import("../components/benchmark-detail")
 const { buildBenchmarkEntryIndex, collectPeerObservationsFrom } = await import("../lib/split-peers")
 const { buildOverlapRows } = await import("../lib/overlaps")
@@ -82,7 +81,7 @@ if (!cleanerEqual) fail("d: cleaned hierarchy differs")
 console.log(
   `[${elapsed()}] d. cleaner: deep-equal=${cleanerEqual} coverage entries=${Object.keys(fromIndex._modelCoverageMap ?? {}).length}`,
 )
-const hierarchy = decorateHierarchyDerivedTags(fromIndex)
+const hierarchy = fromIndex
 const familyDisplayByKey = new Map(hierarchy.families.map((f) => [f.key, f.display_name]))
 
 // Identity keys per model, from every models_view field the model page's

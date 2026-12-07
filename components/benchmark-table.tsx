@@ -14,7 +14,17 @@ import {
   type BenchmarkRow,
 } from "@/lib/benchmark-index"
 import { areaColor, areaOf } from "@/lib/benchmark-areas"
-import { categoryLabel } from "@/lib/benchmark-tags"
+import { categoryLabel, isInferredBasis } from "@/lib/benchmark-tags"
+import { SATURATION_CATEGORY_DESCRIPTION, SATURATION_CATEGORY_LABEL } from "@/lib/saturation-display"
+
+const BASIS_WORD: Record<string, string> = {
+  name: "name",
+  metric: "metric",
+  card: "declared domains and tasks",
+  dataset: "dataset",
+  description: "description",
+  source: "source",
+}
 
 const SOURCES_INLINE = 2
 const MEMBERS_INLINE = 2
@@ -190,6 +200,7 @@ function BenchmarkRowView({
 }) {
   const router = useRouter()
   const saturated = isSaturated(entry)
+  const saturationCategory = entry.signals.saturation?.category
   const dormant = entry.activity === "dormant"
   const newest = formatMonth(entry.newestModelDate)
   const lastRun = formatMonth(entry.lastRunDate)
@@ -200,8 +211,9 @@ function BenchmarkRowView({
 
   const rowArea = areaOf(entry.category)
   const rowAccent = rowArea === "other" ? "var(--accent)" : areaColor(rowArea)
-  const primaryTag = entry.tags[0] ?? entry.category ?? "general"
-  const extraTags = entry.tags.slice(1)
+  const primaryTag = entry.category
+  const extraTags = entry.tags.filter((tag) => tag !== primaryTag)
+  const inferred = isInferredBasis(entry.tagsBasis)
   const primaryTagArea = areaOf(primaryTag)
   const primaryTagOn = Boolean(highlightTags?.has(primaryTag))
   const displayTitle =
@@ -308,10 +320,10 @@ function BenchmarkRowView({
               Dormant
             </span>
           )}
-          {saturated && (
+          {saturated && saturationCategory && (
             <span
               className="bench-chip state warn"
-              title="Saturation index at or above 0.7: the top five models are largely indistinguishable on this benchmark."
+              title={`${SATURATION_CATEGORY_LABEL[saturationCategory]} saturation: ${SATURATION_CATEGORY_DESCRIPTION[saturationCategory]} on this benchmark.`}
             >
               Saturated
             </span>
@@ -347,7 +359,7 @@ function BenchmarkRowView({
       <td className="hidden md:table-cell min-w-0">
         <div className="flex items-center gap-1 flex-nowrap min-w-0 max-w-full">
           <span
-            className={`bench-cat-pill${primaryTag === "general" ? " general" : ""}${primaryTagOn ? " on" : ""}`}
+            className={`bench-cat-pill${primaryTag === "general" ? " general" : ""}${inferred ? " inferred" : ""}${primaryTagOn ? " on" : ""}`}
             style={
               primaryTag !== "general"
                 ? ({ "--pill-area": areaColor(primaryTagArea) } as CSSProperties)
@@ -356,7 +368,9 @@ function BenchmarkRowView({
             title={
               primaryTag === "general"
                 ? "Not yet categorised"
-                : categoryLabel(primaryTag)
+                : inferred
+                  ? `Inferred from the benchmark's ${BASIS_WORD[entry.tagsBasis ?? "name"]}; not yet curated`
+                  : categoryLabel(primaryTag)
             }
           >
             {primaryTag !== "general" && (

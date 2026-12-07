@@ -88,3 +88,29 @@ describe("leaderboard score sort", () => {
     }
   })
 })
+
+describe("groupByHeadlineModel on a merged page", () => {
+  // Two sources each publish a headline reading of model a, and one of
+  // them also reports a second arm. On a merged page they are all
+  // readings of one model.
+  const merged: Row[] = [
+    row("a src1", 0.9),
+    row("a src1-arm", 0.8, false),
+    row("b src1", 0.7),
+    row("a src2", 0.6),
+  ]
+
+  it("keeps each headline reading in its own group by default", () => {
+    expect(groupByHeadlineModel(merged, (r) => r.result).map(names)).toEqual([
+      ["a src1", "a src1-arm"],
+      ["b src1"],
+      ["a src2"],
+    ])
+  })
+
+  it("puts every reading of a model in the model's first group with oneGroupPerModel", () => {
+    expect(
+      groupByHeadlineModel(merged, (r) => r.result, { oneGroupPerModel: true }).map(names),
+    ).toEqual([["a src1", "a src1-arm", "a src2"], ["b src1"]])
+  })
+})

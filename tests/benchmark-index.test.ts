@@ -1,15 +1,19 @@
 import { describe, expect, it } from "vitest"
 
 import { assignGroups, buildLexicon, displayName, parseVersion } from "@/lib/benchmark-names"
+import type { Saturation } from "@/lib/backend-artifacts"
 import {
   buildBenchmarkIndex,
   collapseRelated,
   compareBenchmarks,
+  groupByCategory,
+  isSaturated,
+  signalReadings,
   type BenchmarkIndexEntry,
   type BenchmarkIndexEvalRow,
 } from "@/lib/benchmark-index"
+import { SATURATION_NOT_PUBLISHED } from "@/lib/saturation-display"
 import { combineScores, effectiveCombine } from "@/lib/source-combine"
-import { testSetSizeFromCard } from "@/lib/test-set-size"
 
 describe("displayName", () => {
   it("leaves a name a person styled exactly as written", () => {
@@ -200,15 +204,6 @@ describe("combineScores", () => {
   })
 })
 
-describe("testSetSizeFromCard", () => {
-  it("accepts only an exact count with a unit", () => {
-    expect(testSetSizeFromCard("2,700 questions")).toBe(2700)
-    expect(testSetSizeFromCard("500 prompts")).toBe(500)
-    expect(testSetSizeFromCard("1K to 10K examples")).toBeNull()
-    expect(testSetSizeFromCard("Not specified")).toBeNull()
-  })
-})
-
 describe("index ordering and folding", () => {
   const entry = (id: string, extra: Partial<BenchmarkIndexEntry> = {}) =>
     ({ id, name: id, modelsCount: 10, newestModelDate: null, relevance: 0, ...extra }) as BenchmarkIndexEntry
@@ -232,8 +227,14 @@ describe("index ordering and folding", () => {
   })
 })
 
-describe("buildBenchmarkIndex classification", () => {
-  const row = (id: string, name: string, derived_tags: string[], models_count = 10): BenchmarkIndexEvalRow => ({
+describe("buildBenchmarkIndex categories", () => {
+  const row = (
+    id: string,
+    name: string,
+    derived_tags: string[],
+    published?: Pick<BenchmarkIndexEvalRow, "primary_category" | "tags_basis">,
+    models_count = 10,
+  ): BenchmarkIndexEvalRow => ({
     evaluation_id: `src%2F${id}`,
     composite_slug: "src",
     composite_display_name: "Src",
@@ -243,6 +244,7 @@ describe("buildBenchmarkIndex classification", () => {
     evaluation_name: name,
     canonical_display_name: name,
     derived_tags,
+    ...published,
     models_count,
     evaluator_names: [],
     verified_evaluator_names: [],
@@ -263,44 +265,161 @@ describe("buildBenchmarkIndex classification", () => {
     cmp_variant_divergent: 0,
     cmp_cross_divergent: 0,
   })
+  const index = (evals: BenchmarkIndexEvalRow[]) =>
+    new Map(
+      buildBenchmarkIndex({ asOf: "2026-12-04", evals, merged: [], results: [], saturation: {} }).entries.map(
+        (e) => [e.id, e],
+      ),
+    )
 
-  it("applies freshly curated categories.json fixes over stale upstream derived_tags", () => {
-    const idx = buildBenchmarkIndex({
-      asOf: "2026-12-04",
-      evals: [
-        row("claw-eval", "Claw-Eval", ["law"]),
-        row("finance-agent", "Finance Agent", ["agentic"]),
-        row("fleurs", "FLEURS", ["linguistic_core"]),
-        row("openai-mrcr", "OpenAI-MRCR: 2 needle 128k", ["hallucination"]),
-      ],
-      merged: [],
-      results: [],
-      saturation: [],
-    })
-    const byId = new Map(idx.entries.map((e) => [e.id, e]))
-    expect(byId.get("claw-eval")?.category).toBe("agentic")
-    expect(byId.get("finance-agent")?.tags).toEqual(["finance", "agentic"])
-    expect(byId.get("fleurs")?.tags).toEqual(["multimodal", "linguistic_core"])
-    expect(byId.get("openai-mrcr")?.category).toBe("linguistic_core")
+  it("shows the tags, category and basis the snapshot publishes, whatever the name says", () => {
+    const byId = index([
+      row("claw-eval", "Claw-Eval", ["agentic"], { primary_category: "agentic", tags_basis: "curated" }),
+      row("finance-agent", "Finance Agent", ["finance", "agentic"], { primary_category: "finance", tags_basis: "name" }),
+      row("math-arena", "Math Arena", ["general"], { primary_category: "general", tags_basis: "none" }),
+    ])
+    expect(byId.get("claw-eval")).toMatchObject({ tags: ["agentic"], category: "agentic", tagsBasis: "curated", agentic: true })
+    expect(byId.get("finance-agent")).toMatchObject({ tags: ["finance", "agentic"], category: "finance", tagsBasis: "name" })
+    expect(byId.get("math-arena")).toMatchObject({ tags: ["general"], category: "general", tagsBasis: "none" })
   })
 
-  it("files each benchmark by its own published tags, whatever its name group carries", () => {
-    const idx = buildBenchmarkIndex({
-      asOf: "2026-12-04",
-      evals: [
-        row("zorb-v1", "Zorb v1", ["law"]),
-        row("zorb-v1-a", "Zorb v1 Alpha", ["general"]),
-        row("zorb-v1-b", "Zorb v1 Beta", ["finance"]),
-        row("zorb-v1-c", "Zorb v1 Gamma", ["law"]),
-      ],
-      merged: [],
-      results: [],
-      saturation: [],
+  it("files a benchmark under general, with no basis, when the snapshot publishes neither field", () => {
+    const entry = index([row("mmlu", "MMLU", ["knowledge"])]).get("mmlu")
+    expect(entry).toMatchObject({ tags: ["knowledge"], category: "general", tagsBasis: null })
+  })
+
+  it("reads the benchmark's largest source, which carries the same published values as the rest", () => {
+    const entry = index([
+      row("hle", "HLE", ["knowledge"], { primary_category: "knowledge", tags_basis: "curated" }, 50),
+      { ...row("hle", "HLE", ["knowledge"], { primary_category: "knowledge", tags_basis: "curated" }, 5), evaluation_id: "other%2Fhle" },
+    ]).get("hle")
+    expect(entry).toMatchObject({ tags: ["knowledge"], category: "knowledge", tagsBasis: "curated" })
+  })
+
+  it("files each benchmark by its own published category, whatever its name group carries", () => {
+    const byId = index([
+      row("zorb-v1", "Zorb v1", ["law"], { primary_category: "law", tags_basis: "curated" }),
+      row("zorb-v1-a", "Zorb v1 Alpha", ["general"], { primary_category: "general", tags_basis: "none" }),
+      row("zorb-v1-b", "Zorb v1 Beta", ["finance"], { primary_category: "finance", tags_basis: "name" }),
+      row("zorb-v1-c", "Zorb v1 Gamma", ["law"], { primary_category: "law", tags_basis: "name" }),
+    ])
+    expect(byId.get("zorb-v1-a")?.group?.key).toBe(byId.get("zorb-v1")?.group?.key)
+    const sections = groupByCategory([...byId.values()])
+    expect(Object.fromEntries(sections.map((s) => [s.key, s.entries.map((e) => e.id).sort()]))).toEqual({
+      law: ["zorb-v1", "zorb-v1-c"],
+      finance: ["zorb-v1-b"],
+      general: ["zorb-v1-a"],
     })
-    const byId = new Map(idx.entries.map((e) => [e.id, e]))
-    expect(byId.get("zorb-v1-a")?.tags).toEqual(["general"])
-    expect(byId.get("zorb-v1-a")?.category).toBe("general")
-    expect(byId.get("zorb-v1-b")?.category).toBe("finance")
-    expect(byId.get("zorb-v1")?.category).toBe("law")
+  })
+})
+
+describe("published saturation on the index", () => {
+  const evalRow = (id: string): BenchmarkIndexEvalRow => ({
+    evaluation_id: `src%2F${id}`,
+    composite_slug: "src",
+    composite_display_name: "Src",
+    benchmark_id: id,
+    is_slice: false,
+    parent_benchmark_id: null,
+    evaluation_name: id,
+    canonical_display_name: id,
+    derived_tags: ["math"],
+    models_count: 20,
+    evaluator_names: [],
+    verified_evaluator_names: [],
+    metric_name: "Accuracy",
+    overview: null,
+    domains: [],
+    dataset_name: null,
+    goal: null,
+    repro_total: 0,
+    repro_gap: 0,
+    prov_groups: 0,
+    prov_multi: 0,
+    prov_first_party: 0,
+    prov_third_party: 0,
+    prov_results: 0,
+    cmp_variant_checks: 0,
+    cmp_cross_checks: 0,
+    cmp_variant_divergent: 0,
+    cmp_cross_divergent: 0,
+  })
+
+  const record = (extra: Partial<Saturation>): Saturation => ({
+    metric_id: "accuracy",
+    slice_id: null,
+    index: null,
+    category: null,
+    reason: null,
+    models_count: 20,
+    top_n: 5,
+    s1: null,
+    s_n: null,
+    s1_reading: null,
+    s_n_reading: null,
+    mean_top: null,
+    score_range: null,
+    is_saturated: null,
+    scale_min: 0,
+    scale_max: 1,
+    lower_is_better: false,
+    test_set_size: null,
+    test_set_size_source: null,
+    n_eff: null,
+    se_delta: null,
+    r_norm: null,
+    statistically_similar: null,
+    ...extra,
+  })
+
+  const published: Record<string, Saturation | null> = {
+    high: record({ index: 0.82, category: "high", is_saturated: true, test_set_size: 2700, test_set_size_source: "card" }),
+    moderate: record({ index: 0.45, category: "moderate", is_saturated: false, test_set_size: 500, test_set_size_source: "results" }),
+    low: record({ index: 0.05, category: "very_low", is_saturated: false, test_set_size: 500, test_set_size_source: "results" }),
+    refused: record({ reason: "too_few_models", models_count: 3 }),
+  }
+
+  const index = buildBenchmarkIndex({
+    asOf: "2026-12-04",
+    evals: ["high", "moderate", "low", "refused", "absent"].map(evalRow),
+    merged: [],
+    results: [],
+    saturation: published,
+  })
+  const byId = new Map(index.entries.map((e) => [e.id, e]))
+  const sReading = (id: string) => signalReadings(byId.get(id)!).find((r) => r.glyph === "S")!
+
+  it("carries the published record onto each entry, null where none is published", () => {
+    expect(byId.get("high")?.signals.saturation).toBe(published.high)
+    expect(byId.get("refused")?.signals.saturation).toBe(published.refused)
+    expect(byId.get("absent")?.signals.saturation).toBeNull()
+  })
+
+  it("calls a benchmark saturated exactly when the producer marks it saturated", () => {
+    expect(isSaturated(byId.get("high")!)).toBe(true)
+    expect(isSaturated(byId.get("moderate")!)).toBe(false)
+    expect(isSaturated(byId.get("refused")!)).toBe(false)
+    expect(isSaturated(byId.get("absent")!)).toBe(false)
+    expect(byId.get("high")!.relevance).toBeCloseTo(byId.get("moderate")!.relevance * 0.5)
+  })
+
+  it("shows the published index, category and test-set size on the S square", () => {
+    expect(sReading("high")).toMatchObject({ level: "flag" })
+    expect(sReading("high").detail).toBe(
+      "Index 82% (high) over the top 5 models, n = 2,700 (from the benchmark card). Higher means the top models are harder to tell apart.",
+    )
+    expect(sReading("moderate")).toMatchObject({ level: "partial" })
+    expect(sReading("moderate").detail).not.toContain("benchmark card")
+    expect(sReading("low")).toMatchObject({ level: "full" })
+  })
+
+  it("shows the published reason, or that the snapshot publishes none", () => {
+    expect(sReading("refused")).toEqual({
+      glyph: "S",
+      name: "Saturation",
+      level: "na",
+      detail: "3 models have a score on this metric; the index needs 5.",
+    })
+    expect(sReading("absent")).toMatchObject({ level: "na", detail: SATURATION_NOT_PUBLISHED })
   })
 })

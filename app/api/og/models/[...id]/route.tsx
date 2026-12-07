@@ -254,9 +254,9 @@ export async function GET(
       // Fallback path when standings don't cover this model: read bounded scores from summary.
       if (topBars.length === 0) {
         const fallbackCandidates: OgModelBenchmarkBar[] = []
-        for (const [tag, items] of Object.entries(categories)) {
-          const area = areaOf(tag)
+        for (const items of Object.values(categories)) {
           for (const item of items ?? []) {
+            const area = areaOf(item.primary_category ?? "general")
             const benchId = (item.parent_benchmark_id ?? item.benchmark ?? item.evaluation_id ?? "").toLowerCase()
             if (!benchId || SKIP_BENCHMARKS.has(benchId)) continue
             const primary = item.evaluation_results?.[0]

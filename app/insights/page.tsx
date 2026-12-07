@@ -197,7 +197,7 @@ export default async function InsightsPage() {
         firstMonth: Math.max(0, models.findIndex((v) => v > 0)),
         status,
         saturationIndex: entry.signals.saturation?.index ?? null,
-        saturated,
+        saturated: entry.signals.saturation?.is_saturated ?? null,
         latestBest,
         newestModelDate: entry.newestModelDate,
         activity: entry.activity,

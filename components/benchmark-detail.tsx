@@ -66,7 +66,7 @@ import {
 } from "lucide-react"
 import { RunProtocolSummary } from "@/components/protocol-axis-fields"
 import type { BenchmarkCard, BenchmarkEvaluation, EvalTag, EvaluationResult } from "@/lib/benchmark-schema"
-import { getTagColor as getCategoryTone, inferTagsFromBenchmark } from "@/lib/benchmark-schema"
+import { getTagColor as getCategoryTone } from "@/lib/benchmark-schema"
 import { formatTagLabel } from "@/lib/benchmark-tags"
 import {
   formatBoundedScaleScore,
@@ -3093,11 +3093,11 @@ export function BenchmarkDetail({
   // Tri-state view selector. "source" = the warehouse's natural shape:
   // family-rooted plotboxes / family-grouped accordions, no cross-family
   // collapse. "category" = same composite/standalone units, but the top-
-  // level grouping switches to the curated category tag (data/benchmarks/
-  // categories.json) so similarly-tagged benchmarks cluster across
-  // families. "overlaps" = cross-family duplicates only, rendered as a
-  // table (no plotbox/list toggle) with mean and 95% CI for the model's
-  // score across each canonical's appearances.
+  // level grouping switches to the published category tag so
+  // similarly-tagged benchmarks cluster across families. "overlaps" =
+  // cross-family duplicates only, rendered as a table (no plotbox/list
+  // toggle) with mean and 95% CI for the model's score across each
+  // canonical's appearances.
   // `null` until the user explicitly picks a view; the effective default is
   // derived from the data (overlaps when this model has any cross-suite
   // overlaps, else source) — see `groupingMode` just after `overlapsRows`.
@@ -3409,28 +3409,11 @@ export function BenchmarkDetail({
 
   const allCategoryResults = useMemo(
     () =>
-      Object.entries(summary.evaluations_by_tag).flatMap(([fallbackCategory, evals]) =>
+      Object.values(summary.evaluations_by_tag).flatMap((evals) =>
         evals.flatMap((evaluation) => {
-          // Re-bucket by curated tag from data/benchmarks/categories.json.
-          // The hierarchy lookup gives us the leaf benchmark's derivedTags;
-          // the first tag becomes the displayed category. Fall back to the
-          // legacy 5-bucket category only when no tag is found, so existing
-          // ordering / filter wiring still works.
-          //
-          // Normalise both branches into the lowercase-snake_case form used
-          // by categories.json so visually-identical categories (the
-          // legacy "General" fallback and the curated "general" tag, the
-          // legacy "Safety" and "safety", etc.) collapse to the same
-          // EvalTag — otherwise downstream surfaces show two
-          // adjacent rows / pills with the same label.
-          const evalSummaryId = evaluation.eval_summary_id
-          const tags = evalSummaryId ? hierarchyIndex?.get(evalSummaryId)?.tags : undefined
-          const primaryTag = tags && tags.length > 0 ? tags[0] : null
-          const normalisedFallback = fallbackCategory
-            .toLowerCase()
-            .trim()
-            .replace(/\s+/g, "_")
-          const category = (primaryTag ?? normalisedFallback) as EvalTag
+          // The evaluation's published primary category; a snapshot
+          // without one files it as "general".
+          const category = (evaluation.primary_category ?? "general") as EvalTag
           return evaluation.evaluation_results.map((result) => ({
             evaluation,
             result,
@@ -3438,7 +3421,7 @@ export function BenchmarkDetail({
           }))
         })
       ),
-    [summary.evaluations_by_tag, hierarchyIndex]
+    [summary.evaluations_by_tag]
   )
 
   const modelMetricOptions = useMemo(
@@ -5250,7 +5233,7 @@ export function BenchmarkDetail({
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               {(() => {
-                // Surface every curated category tag the benchmark
+                // Surface every published category tag the benchmark
                 // carries (same list `categoriesForUnit` uses to bucket
                 // the unit into multiple sections in category-mode), not
                 // just the primary. Falls back to the unit's own
@@ -5263,7 +5246,7 @@ export function BenchmarkDetail({
                   for (const tab of view.tabs) {
                     const evalId = tab.evalSummaryId
                     if (!evalId) continue
-                    const tags = hierarchyIndex?.get(evalId)?.tags
+                    const tags = evaluationById.get(evalId)?.derived_tags
                     if (!tags) continue
                     for (const t of tags) {
                       const k = t.toLowerCase().trim().replace(/\s+/g, "_")
@@ -8382,11 +8365,9 @@ export function BenchmarkDetail({
             const categoryOrder = new Map(
               availableCategories.map((cat, i) => [cat, i])
             )
-            // A benchmark with multiple curated tags should surface in
-            // each of those category sections, not just its primary.
-            // Pull the full tag list off the curated hierarchy index;
-            // fall back to the unit's primary category when no tags are
-            // available (legacy 5-bucket fallback).
+            // A benchmark with multiple published tags surfaces in each
+            // of those category sections, not just its primary; a unit
+            // without tags falls back to its primary category.
             const normaliseCategory = (raw: string): EvalTag =>
               raw.toLowerCase().trim().replace(/\s+/g, "_") as EvalTag
             const categoriesForUnit = (unit: PlotboxUnit): EvalTag[] => {
@@ -8396,7 +8377,7 @@ export function BenchmarkDetail({
                 for (const tab of view.tabs) {
                   const evalId = tab.evalSummaryId
                   if (!evalId) continue
-                  const tags = hierarchyIndex?.get(evalId)?.tags
+                  const tags = evaluationById.get(evalId)?.derived_tags
                   if (!tags) continue
                   for (const t of tags) {
                     const cat = normaliseCategory(t)
@@ -11338,12 +11319,9 @@ function CategoryStatsView({
               <div className="divide-y">
                 {evals.map((eval_: BenchmarkEvaluation, idx: number) => {
                   // Filter results to only show those carrying this tag
-                  const relevantResults = eval_.evaluation_results.filter((result: any) => {
-                    const resultTags = eval_.derived_tags && eval_.derived_tags.length > 0
-                      ? eval_.derived_tags
-                      : inferTagsFromBenchmark(result.evaluation_name)
-                    return resultTags.includes(stat.category)
-                  })
+                  const relevantResults = (eval_.derived_tags ?? []).includes(stat.category)
+                    ? eval_.evaluation_results
+                    : []
                   
                   if (relevantResults.length === 0) return null
                   

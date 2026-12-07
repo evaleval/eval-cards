@@ -42,7 +42,7 @@ pipeline_revised.py
 !/data/survey/eval-schema-fields.json
 !/data/benchmarks/
 /data/benchmarks/*
-!/data/benchmarks/categories.json
+!/data/benchmarks/name-spellings.json
 mock_design/
 shoot.mjs
 whisker-render.mjs

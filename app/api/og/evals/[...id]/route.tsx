@@ -150,7 +150,6 @@ export async function GET(
       const summary = await getEvalSummaryById(evalId)
       if (summary) {
         evalName = (summary.is_slice ? null : indexName(summary.benchmark_id)) ?? summary.evaluation_name ?? evalName
-        category = category ?? summary.derived_tags?.[0] ?? null
         modelsCount = summary.models_count ?? null
         sourcesCount = 1
         lowerIsBetter = summary.metric_config?.lower_is_better ?? null

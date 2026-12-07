@@ -9,12 +9,13 @@ import type {
   ComparisonIndex,
   ComparisonMetricEntry,
   EvalHierarchy,
+  Saturation,
 } from "@/lib/backend-artifacts"
 import type { BenchmarkEvalSummary } from "@/lib/eval-processing"
 import { SETUP_ITEMS, setupItemState } from "@/lib/setup-items"
 import { averageable, onOneScale, type AverageableReading } from "@/lib/headline-readings"
 import type { ModelResultForBenchmark } from "@/lib/eval-processing"
-import { isHeadlineResult, modelGroupKey } from "@/lib/eval-processing"
+import { isHeadlineResult } from "@/lib/eval-processing"
 
 /**
  * The rows every page-level statistic on this strip is computed over.
@@ -28,10 +29,12 @@ function headlineResults(summary: BenchmarkEvalSummary): ModelResultForBenchmark
   return (summary.model_results ?? []).filter(isHeadlineResult)
 }
 import {
-  heuristicToScale,
-} from "@/lib/score-scale"
-import { computeSaturationMetrics, type SaturationCategory } from "@/lib/saturation"
-import { testSetSizeFromCard } from "@/lib/test-set-size"
+  SATURATION_CATEGORY_DESCRIPTION,
+  SATURATION_CATEGORY_LABEL,
+  SATURATION_NOT_PUBLISHED,
+  saturationForMetric,
+  saturationReasonText,
+} from "@/lib/saturation-display"
 import {
   formatNotAssessableReason,
   summarizeNotAssessable,
@@ -1452,309 +1455,108 @@ function CrossSuiteBreakdown({ aggregate }: { aggregate: CrossSuiteAggregate }) 
   )
 }
 
-// Saturation index, following evaleval/benchmark-saturation
+// Saturation index, following evaleval/benchmark-saturation. The pipeline
+// computes it (`Saturation` on evals_view / merged_evals_view); this tile
+// only shows the published record for the metric on screen.
 
-const SATURATION_TOP_N = 5
-const SATURATION_RANGE_TOLERANCE = 1e-9
+const SATURATION_FORMULA =
+  "S_index = exp(-R_norm²); R_norm = (s1 − s5) / SE_Δ; SE_Δ ≈ sqrt(SE(s1)² + SE(s5)²); " +
+  "SE(s) ≈ sqrt(s(1−s) / n_eff); n_eff = test_set_size^0.5, over the top 5 models. " +
+  "Higher = more saturated. Method from evaleval/benchmark-saturation."
 
-// Band names are the paper's five bins; the descriptions are the reference's
-// own (saturation_utils.py, categorize_saturation).
-const SATURATION_CATEGORY_LABEL: Record<SaturationCategory, string> = {
-  very_low: "Very low",
-  low: "Low",
-  moderate: "Moderate",
-  high: "High",
-  very_high: "Very high",
+function formatSaturationValue(value: number | null): string {
+  return value == null ? "—" : formatFixed3(value)
 }
 
-const SATURATION_CATEGORY_DESCRIPTION: Record<SaturationCategory, string> = {
-  very_low: "strong discriminative power",
-  low: "some clustering, meaningful separations remain",
-  moderate: "compression observed, sensitivity weakening",
-  high: "models largely indistinguishable",
-  very_high: "no reliable signal for comparison",
+function formatSaturationScore(used: number | null, reading: number | null): string {
+  if (used == null) return "—"
+  return reading != null && reading !== used
+    ? `${formatFixed3(used)} (canonical value ${formatReported(reading)})`
+    : formatFixed3(used)
 }
 
-const SATURATION_FRACTION_UNITS = new Set(["", "percent", "proportion"])
-
-function finiteBounds(
-  metricConfig: BenchmarkEvalSummary["metric_config"] | undefined,
-): { min: number; max: number } | null {
-  const min = metricConfig?.min_score
-  const max = metricConfig?.max_score
-  if (typeof min !== "number" || typeof max !== "number") return null
-  if (!Number.isFinite(min) || !Number.isFinite(max) || max <= min) return null
-  return { min, max }
-}
-
-/**
- * Whether scores can be placed on a 0 to 1 scale at all. Declared finite
- * bounds always can. Without them the fallback reads a value above 1.5 as
- * a percentage, which only makes sense for a higher-is-better metric whose
- * unit is percent, proportion or unstated.
- *
- * Stopgap: these rules, the 1.5 fallback and the range check in
- * deriveSaturation infer the scale from per-page metadata. They should be
- * replaced by the metric's scale, bounds and direction read from the entity
- * registry once the registry carries them.
- */
-function saturationScaleIsKnown(metricConfig: BenchmarkEvalSummary["metric_config"] | undefined): boolean {
-  if (metricConfig != null && typeof metricConfig !== "object") return false
-  if (finiteBounds(metricConfig)) return true
-  if (metricConfig?.lower_is_better) return false
-  const unit = typeof metricConfig?.unit === "string" ? metricConfig.unit.trim().toLowerCase() : ""
-  return SATURATION_FRACTION_UNITS.has(unit)
-}
-
-function normalizeScoreToFraction(
-  score: number,
-  metricConfig: BenchmarkEvalSummary["metric_config"] | undefined,
-): number | null {
-  if (typeof score !== "number" || !Number.isFinite(score)) return null
-  const bounds = finiteBounds(metricConfig)
-  if (bounds) {
-    const fraction = (score - bounds.min) / (bounds.max - bounds.min)
-    return metricConfig?.lower_is_better ? 1 - fraction : fraction
-  }
-  return heuristicToScale(score, false)
-}
-
-/** Why saturationScaleIsKnown said no, in the order it checks. */
-function describeUnknownScale(metricConfig: BenchmarkEvalSummary["metric_config"] | undefined): string {
-  if (metricConfig != null && typeof metricConfig !== "object") return "metric configuration could not be read"
-  const bounds = describeMissingBounds(metricConfig)
-  if (metricConfig?.lower_is_better) return `lower is better and ${bounds}`
-  const unit = typeof metricConfig?.unit === "string" ? metricConfig.unit.trim().toLowerCase() : ""
-  return `unit is ${unit} and ${bounds}`
-}
-
-function describeMissingBounds(metricConfig: BenchmarkEvalSummary["metric_config"] | undefined): string {
-  const min = metricConfig?.min_score
-  const max = metricConfig?.max_score
-  if (min == null && max == null) return "no bounds are declared"
-  return `declared bounds ${min ?? "none"} to ${max ?? "none"} are not a usable range`
-}
-
-/** Why a top-five score fell outside 0 to 1 once scaled, from the reported values. */
-function describeOutOfRange(
-  reported: number[],
-  metricConfig: BenchmarkEvalSummary["metric_config"] | undefined,
-): string {
-  const lo = Math.min(...reported)
-  const hi = Math.max(...reported)
-  const bounds = finiteBounds(metricConfig)
-  if (bounds) {
-    const extent = hi > bounds.max ? `reach ${formatReported(hi)}` : `go as low as ${formatReported(lo)}`
-    return `top scores ${extent} but declared bounds are ${bounds.min} to ${bounds.max}`
-  }
-  const missing = describeMissingBounds(metricConfig)
-  if (lo < 0) return `top scores go as low as ${formatReported(lo)} and ${missing}`
-  return `top scores reach ${formatReported(hi)}, which reads as neither a 0 to 1 fraction nor a percentage, and ${missing}`
-}
-
-function sourceDataSamplesNumber(sourceData: ModelResultForBenchmark["source_data"]): number | undefined {
-  if (!sourceData || Array.isArray(sourceData)) return undefined
-  const n = (sourceData as { samples_number?: unknown }).samples_number
-  return typeof n === "number" && Number.isFinite(n) && n > 0 ? n : undefined
-}
-
-function resolveTestSetSize(results: ModelResultForBenchmark[]): number | null {
-  const counts = new Map<number, number>()
-  for (const r of results) {
-    const n = r.score_details?.sample_size ?? sourceDataSamplesNumber(r.source_data)
-    if (typeof n === "number" && Number.isFinite(n) && n > 0) {
-      counts.set(n, (counts.get(n) ?? 0) + 1)
-    }
-  }
-  let best: number | null = null
-  let bestCount = 0
-  let recorded = 0
-  for (const [n, count] of counts) {
-    recorded += count
-    if (count > bestCount) {
-      best = n
-      bestCount = count
-    }
-  }
-  // Only a size the results agree on is the test set. A study that logs
-  // each run's own subsample size records many different numbers; the
-  // most common of those is not the benchmark's size. Same rule as the
-  // benchmark index (lib/view-data getBenchmarkIndex).
-  if (bestCount < 3 || bestCount * 2 < recorded) return null
-  return best
-}
-
-/** Whether any result carries a sample-size field at all, usable or not. */
-function hasSampleSizeField(results: ModelResultForBenchmark[]): boolean {
-  return results.some((r) => {
-    if (r.score_details?.sample_size != null) return true
-    const sourceData = r.source_data
-    if (!sourceData || Array.isArray(sourceData)) return false
-    return (sourceData as { samples_number?: unknown }).samples_number != null
-  })
+function describeSaturationScale(s: Saturation): string {
+  const bounds =
+    s.scale_min != null && s.scale_max != null
+      ? `declared bounds ${s.scale_min} to ${s.scale_max}`
+      : "each result's declared bounds (they differ across results)"
+  if (s.lower_is_better == null) return `${bounds}; direction differs across results`
+  return s.lower_is_better ? `${bounds}, inverted (lower is better)` : bounds
 }
 
 export function deriveSaturation(
   summary: BenchmarkEvalSummary,
   activeMetric?: ActiveBenchmarkMetricOverride,
 ): DerivedSignal {
-  const triples = headlineResults(summary)
-  const isNonPrimary = Boolean(activeMetric && !activeMetric.isPrimary)
-  const effectiveMetricConfig: BenchmarkEvalSummary["metric_config"] = isNonPrimary
-    ? {
-        evaluation_description: activeMetric!.label,
-        lower_is_better: activeMetric!.lowerIsBetter ?? false,
-        score_type: "continuous",
-        unit: activeMetric!.unit ?? undefined,
-        min_score: undefined,
-        max_score: undefined,
-      }
-    : summary.metric_config
-
-  // Deduplicate by distinct model (taking max normalized score per model),
-  // matching lib/view-data.ts so multi-source merged benchmarks (e.g. HLE)
-  // never let repeated observations of the top 1–2 models fill the top-5
-  // window and artificially inflate S_index.
-  const bestByModel = new Map<string, { norm: number; reported: number }>()
-  if (isNonPrimary) {
-    const rows = summary.leaderboard_rows ?? []
-    for (let i = 0; i < rows.length; i += 1) {
-      const row = rows[i]
-      const val = row.values[activeMetric!.columnKey]
-      if (typeof val !== "number" || !Number.isFinite(val)) continue
-      const norm = normalizeScoreToFraction(val, effectiveMetricConfig)
-      if (norm == null) continue
-      const key = modelGroupKey(row) || `row:${i}`
-      const prev = bestByModel.get(key)
-      if (!prev || norm > prev.norm) bestByModel.set(key, { norm, reported: val })
-    }
-  } else {
-    for (let i = 0; i < triples.length; i += 1) {
-      const t = triples[i]
-      const norm = normalizeScoreToFraction(t.score, effectiveMetricConfig)
-      if (norm == null) continue
-      const key = modelGroupKey(t) || `triple:${i}`
-      const prev = bestByModel.get(key)
-      if (!prev || norm > prev.norm) bestByModel.set(key, { norm, reported: t.score })
-    }
-  }
-  const scored = Array.from(bestByModel.values())
-
-  const formula =
-    "S_index = exp(-R_norm²); R_norm = (s1 − s5) / SE_Δ; SE_Δ ≈ sqrt(SE(s1)² + SE(s5)²); " +
-    "SE(s) ≈ sqrt(s(1−s) / n_eff); n_eff = test_set_size^0.5, over the top 5 models. " +
-    "Higher = more saturated. Method from evaleval/benchmark-saturation."
-
-  const modelsInput = { label: "Models with a scoreable result", value: scored.length.toString() }
-  const notComputed = (headline: string, reason: string): DerivedSignal => ({
+  const record = saturationForMetric(
+    summary.saturation,
+    summary.saturation_by_metric,
+    activeMetric?.metricId ?? summary.primary_metric_id,
+    summary.saturation_slice_id,
+  )
+  const notShown = (headline: string, inputs: BreakdownLine[], detail = ""): DerivedSignal => ({
     statValue: "—",
     statUnit: "",
     headline,
-    detail: "",
-    breakdown: { formula, inputs: [modelsInput], empty: `Not computed: ${reason}.` },
+    detail,
+    breakdown: { formula: SATURATION_FORMULA, inputs, empty: headline },
   })
+  const sizeText = (s: Saturation) =>
+    s.test_set_size == null ? "—" : `${s.test_set_size}${s.test_set_size_source === "card" ? " (benchmark card)" : ""}`
 
-  if (scored.length < SATURATION_TOP_N) {
-    return notComputed(
-      scored.length === 0
-        ? "No reported scores yet."
-        : `Need at least ${SATURATION_TOP_N} models, found ${scored.length}.`,
-      scored.length === 0
-        ? "no model has a reported score"
-        : `found ${scored.length} ${scored.length === 1 ? "model" : "models"}, need ${SATURATION_TOP_N}`,
+  if (record?.reason) {
+    // A refused value can still carry its N (zero_standard_error does).
+    return notShown(
+      saturationReasonText(record),
+      [
+        { label: "Models with a score", value: record.models_count.toString() },
+        ...(record.test_set_size != null ? [{ label: "Test-set size", value: sizeText(record) }] : []),
+      ],
+      record.test_set_size != null ? `n = ${sizeText(record)}` : "",
     )
   }
-
-  if (isNonPrimary && activeMetric!.lowerIsBetter == null) {
-    return notComputed("Not computed for this metric's scale.", "no direction is declared")
-  }
-  if (isNonPrimary && !(activeMetric!.unit ?? "").trim()) {
-    return notComputed(
-      "Not computed for this metric's scale.",
-      "no unit or bounds are declared for this metric",
-    )
-  }
-  if (!saturationScaleIsKnown(effectiveMetricConfig)) {
-    return notComputed(
-      "Not computed for this metric's scale.",
-      describeUnknownScale(effectiveMetricConfig),
-    )
-  }
-  const top = scored.sort((x, y) => y.norm - x.norm).slice(0, SATURATION_TOP_N)
-  const topRaw = top.map((x) => x.norm)
-  if (topRaw.some((x) => x < -SATURATION_RANGE_TOLERANCE || x > 1 + SATURATION_RANGE_TOLERANCE)) {
-    return notComputed(
-      "Not computed for this metric's scale.",
-      describeOutOfRange(top.map((x) => x.reported), effectiveMetricConfig),
-    )
-  }
-  const topScores = topRaw.map((x) => Math.min(1, Math.max(0, x)))
-
-  // Same fallback the benchmark index uses (lib/test-set-size), so the
-  // page and the index never disagree about whether saturation exists.
-  const resultsTestSetSize = resolveTestSetSize(triples)
-  const cardTestSetSize =
-    resultsTestSetSize == null ? testSetSizeFromCard(summary.benchmark_card?.data?.size) : null
-  const testSetSize = resultsTestSetSize ?? cardTestSetSize
-  if (testSetSize == null) {
-    if (hasSampleSizeField(triples)) {
-      return notComputed(
-        "No usable test-set size for this benchmark.",
-        "no usable test-set size (sample_size or samples_number is present but not a positive number)",
-      )
-    }
-    return notComputed(
-      "No test-set size is recorded for this benchmark.",
-      "no test-set size recorded (no sample_size or samples_number on these results)",
-    )
+  if (record == null || record.index == null || record.category == null) {
+    return notShown(SATURATION_NOT_PUBLISHED, [])
   }
 
-  const metrics = computeSaturationMetrics(topScores, testSetSize, SATURATION_TOP_N)
-
-  if (metrics.seDelta === 0 && metrics.s1 !== metrics.sN) {
-    return notComputed(
-      "Not computed: the standard error is zero.",
-      "the top score is 1 and the 5th is 0 on the 0 to 1 scale, so the standard error of their difference is zero",
-    )
-  }
-
-  const usedWithReported = (used: number, reported: number): string =>
-    Math.abs(used - reported) > SATURATION_RANGE_TOLERANCE
-      ? `${formatFixed3(used)} (reported ${formatReported(reported)})`
-      : formatFixed3(used)
-
-  const bounds = finiteBounds(effectiveMetricConfig)
-  const scaleNote = bounds
-    ? `declared bounds ${bounds.min} to ${bounds.max}${
-        effectiveMetricConfig?.lower_is_better ? ", inverted (lower is better)" : ""
-      }`
-    : "no declared bounds; values above 1.5 read as percent"
+  const category = record.category
+  const sizeNote = record.test_set_size_source === "card" ? " (benchmark card)" : ""
+  const topN = record.top_n
 
   return {
-    statValue: pctNum(metrics.sIndex),
+    statValue: pctNum(record.index),
     statUnit: "%",
-    headline: `${SATURATION_CATEGORY_LABEL[metrics.category]}: ${SATURATION_CATEGORY_DESCRIPTION[metrics.category]}.`,
-    detail: `higher = more saturated · n = ${testSetSize}${cardTestSetSize != null ? " (benchmark card)" : ""}`,
+    headline: `${SATURATION_CATEGORY_LABEL[category]}: ${SATURATION_CATEGORY_DESCRIPTION[category]}.`,
+    detail: `higher = more saturated · n = ${record.test_set_size ?? "—"}${sizeNote}`,
     breakdown: {
-      formula,
+      formula: SATURATION_FORMULA,
       inputs: [
-        { label: "Category", value: SATURATION_CATEGORY_LABEL[metrics.category].toLowerCase() },
-        { label: "Models compared (top N)", value: SATURATION_TOP_N.toString() },
-        { label: "Scores scaled to 0 to 1 by", value: scaleNote },
-        { label: "Top score (s1)", value: usedWithReported(metrics.s1, top[0].reported) },
+        { label: "Category", value: SATURATION_CATEGORY_LABEL[category].toLowerCase() },
+        { label: "Models compared (top N)", value: topN.toString() },
+        { label: "Scores scaled to 0 to 1 by", value: describeSaturationScale(record) },
+        { label: "Top score (s1)", value: formatSaturationScore(record.s1, record.s1_reading) },
+        { label: `#${topN} score (s${topN})`, value: formatSaturationScore(record.s_n, record.s_n_reading) },
+        { label: "Score range (s1 − s" + topN + ")", value: formatSaturationValue(record.score_range) },
+        { label: `Mean score (top ${topN})`, value: formatSaturationValue(record.mean_top) },
+        { label: "Models with a score", value: record.models_count.toString() },
         {
-          label: `#${SATURATION_TOP_N} score (s${SATURATION_TOP_N})`,
-          value: usedWithReported(metrics.sN, top[SATURATION_TOP_N - 1].reported),
+          label: "Test-set size",
+          value:
+            record.test_set_size == null
+              ? "—"
+              : `${record.test_set_size} (${record.test_set_size_source === "card" ? "benchmark card" : "results"})`,
         },
-        { label: "Score range", value: formatFixed3(metrics.scoreRange) },
-        { label: `Mean score (top ${SATURATION_TOP_N})`, value: formatFixed3(metrics.meanScore) },
-        { label: "Test-set size", value: testSetSize.toString() },
-        { label: "Effective n (n_eff)", value: formatFixed3(metrics.nEff) },
-        { label: `SE of top/#${SATURATION_TOP_N} difference`, value: formatFixed3(metrics.seDelta) },
-        { label: "Normalized range (R_norm)", value: formatFixed3(metrics.rNorm) },
+        { label: "Effective n (n_eff)", value: formatSaturationValue(record.n_eff) },
+        { label: `SE of top/#${topN} difference`, value: formatSaturationValue(record.se_delta) },
+        { label: "Normalized range (R_norm)", value: formatSaturationValue(record.r_norm) },
         {
           label: "Statistically similar?",
-          value: metrics.isStatisticallySimilar ? "yes (Δ ≤ 1.96·SE_Δ)" : "no",
+          value:
+            record.statistically_similar == null
+              ? "—"
+              : record.statistically_similar
+                ? "yes (Δ ≤ 1.96·SE_Δ)"
+                : "no",
         },
       ],
     },

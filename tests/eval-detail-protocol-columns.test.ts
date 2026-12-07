@@ -376,10 +376,10 @@ describe("EvalDetail leaderboard — folded model rows", () => {
     }
   })
 
-  it("keeps a merged page's sources on their own rows, each with its own score", () => {
-    // Two sources measured the same model. They share no protocol and no
-    // comparability contract, so there is nothing to collapse them to:
-    // each keeps its own score, standing and source.
+  it("puts a merged page's sources under one row per model, reporting the best-ranked reading", () => {
+    // Two sources measured the same model. Nothing is combined: the
+    // model's row shows its best-ranked reading as published, and both
+    // readings keep their own score, standing and source beneath it.
     const summary = summaryWith([
       run(0.9, { feedback: "none", reasoning_tokens: 64000 }, {
         is_headline: true,
@@ -401,13 +401,14 @@ describe("EvalDetail leaderboard — folded model rows", () => {
     } as unknown as BenchmarkEvalSummary
 
     const html = render(merged)
+    expect(html.match(/id="row-anthropic%2Fclaude-opus-4\.6"/g) ?? []).toHaveLength(1)
     expect(html).toContain("0.90")
-    expect(html).toContain("0.41")
     expect(html.match(/#1/g) ?? []).toHaveLength(1)
-    expect(html.match(/#2/g) ?? []).toHaveLength(1)
-    // Nothing folded, so nothing claims to stand for both readings.
+    // The second reading's own #2 sits in the expanded list, and the row
+    // says how many readings are under it.
+    expect(html).not.toContain("#2")
+    expect(html).toContain("0.41 to 0.90 across 2 readings")
     expect(html).not.toContain("also listed")
-    expect(html).not.toContain("across 2 runs")
   })
 
   it("ranks by the headline run, so a weak secondary run cannot demote its model", () => {

@@ -423,6 +423,7 @@ describe("v2 view-data perf optimizations (lite models, developer aliases, evalu
         false AS is_slice,
         NULL::VARCHAR AS parent_benchmark_id,
         '["reasoning"]' AS derived_tags,
+        'reasoning' AS primary_category,
         struct_pack(evaluation_description := 'Accuracy', lower_is_better := false, score_type := 'continuous', min_score := 0.0, max_score := 1.0, unit := 'proportion') AS metric_config,
         2::BIGINT AS models_count,
         ['Artificial Analysis', 'Meta']::VARCHAR[] AS evaluator_names,

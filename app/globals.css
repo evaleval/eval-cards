@@ -2710,6 +2710,10 @@
   background: var(--bg-warm);
   color: var(--fg-muted);
 }
+.bench-cat-pill.inferred {
+  border-style: solid;
+  border-color: var(--border);
+}
 .bench-cat-pill.on {
   background: var(--accent-ink);
   border-color: var(--accent-ink);

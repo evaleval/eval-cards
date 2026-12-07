@@ -7,6 +7,7 @@ import type { CorpusAggregates } from "@/lib/backend-artifacts"
 import type { BenchmarkIndexPayload } from "@/lib/benchmark-index"
 import { fetchBenchmarkIndex, fetchCorpusAggregates } from "@/lib/dashboard-data-client"
 import { safeStorage } from "@/lib/safe-storage"
+import { isSaturatedRecord, SATURATION_NOT_PUBLISHED } from "@/lib/saturation-display"
 
 function parseThemeParam(raw: string | null): "light" | "dark" | null {
   const v = raw?.trim().toLowerCase()
@@ -121,13 +122,15 @@ function EmbedCorpusSignalsInner() {
         ? cmp.variant_divergent_count / cmp.groups_with_variant_check
         : null
 
-    // Corpus saturation from benchmark index
+    // Published saturation records of the benchmarks shown (null = the
+    // snapshot publishes none for that benchmark).
     const relevantBenchmarks = (index?.entries ?? []).filter(
       (e) => !category || e.category === category || e.tags.includes(category),
     )
-    const satComputed = relevantBenchmarks.filter((e) => e.signals?.saturation != null)
-    const satHigh = satComputed.filter((e) => (e.signals?.saturation?.index ?? 0) >= 0.7)
-    const satRate = satComputed.length > 0 ? satHigh.length / satComputed.length : null
+    const satPublished = relevantBenchmarks.filter((e) => e.signals?.saturation != null)
+    // Counts of the published flags over the benchmarks shown.
+    const satComputed = satPublished.filter((e) => e.signals.saturation?.is_saturated != null)
+    const satHigh = satComputed.filter((e) => isSaturatedRecord(e.signals.saturation))
 
     return [
       {
@@ -142,11 +145,13 @@ function EmbedCorpusSignalsInner() {
         glyph: "S",
         cssKey: "saturation",
         name: "Saturation",
-        value: pctStr(satRate),
+        value: satComputed.length > 0 ? `${satHigh.length} of ${satComputed.length}` : "—",
         detail:
           satComputed.length > 0
-            ? `${satHigh.length}/${satComputed.length} statistically saturated (S ≥ 0.7)`
-            : "Requires test-set size disclosure",
+            ? `${satHigh.length} of ${satComputed.length} benchmarks with a saturation index are saturated`
+            : satPublished.length > 0
+              ? "No benchmark here has a saturation index"
+              : SATURATION_NOT_PUBLISHED,
         anchor: "saturation",
       },
       {

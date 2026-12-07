@@ -210,9 +210,89 @@ export interface SignalSummaries {
   comparability_summary?: ComparabilitySummary
 }
 
+export type SaturationCategory = "very_low" | "low" | "moderate" | "high" | "very_high"
+
+export type SaturationReason =
+  | "no_scores"
+  | "diagnostic_metric"
+  | "too_few_models"
+  | "scale_unknown"
+  | "direction_unknown"
+  | "scores_outside_bounds"
+  | "no_test_set_size"
+  | "test_set_size_not_agreed"
+  | "zero_standard_error"
+
+/**
+ * The producer's saturation index for one pool of results (one eval, one
+ * merged benchmark, one benchmark index entry or one org's entry) on one
+ * metric. Published on `evals_view.saturation[_by_metric]`,
+ * `merged_evals_view.saturation[_by_metric]` and `benchmark_index.json`.
+ * `index` and `category` are null exactly when `reason` says why.
+ */
+export interface Saturation {
+  metric_id: string | null
+  /** The slice the pool was built on: a slice eval's own benchmark id, or
+   *  on a slice-grain merged row the slice the record belongs to. */
+  slice_id: string | null
+  index: number | null
+  category: SaturationCategory | null
+  reason: SaturationReason | null
+  models_count: number
+  top_n: number
+  s1: number | null
+  s_n: number | null
+  /** The two models' canonical readings (after the producer's scale
+   *  conversion), before scaling to 0 to 1. */
+  s1_reading: number | null
+  s_n_reading: number | null
+  mean_top: number | null
+  /** s1 - s_n on the 0 to 1 scale. */
+  score_range: number | null
+  /** The producer's verdict that the top models are saturated; null when
+   *  no index was computed. */
+  is_saturated: boolean | null
+  /** Declared bounds and direction when every counted row shares them. */
+  scale_min: number | null
+  scale_max: number | null
+  lower_is_better: boolean | null
+  test_set_size: number | null
+  test_set_size_source: "results" | "card" | null
+  n_eff: number | null
+  se_delta: number | null
+  r_norm: number | null
+  statistically_similar: boolean | null
+}
+
+/** `headline.json` `saturation`: counts over the benchmark index entries
+ *  (non-slice benchmarks). */
+export interface HeadlineSaturation {
+  benchmarks_count: number
+  computed_count: number
+  /** Entries whose `is_saturated` is true. */
+  saturated_count: number
+  by_category: Partial<Record<SaturationCategory, number>>
+  by_reason: Partial<Record<SaturationReason, number>>
+}
+
+/** The fields of `benchmark_index.json` this app reads. */
+export interface BenchmarkIndexSidecar {
+  benchmarks: Record<
+    string,
+    {
+      /** On the benchmark's lead metric, all sources pooled. */
+      saturation?: Saturation | null
+      /** Evaluator name -> that org's own evals, on its own lead metric. */
+      saturation_by_evaluator?: Record<string, Saturation> | null
+    }
+  >
+}
+
 export interface CorpusAggregates {
   generated_at: string
   signal_version: string
+  /** Absent on snapshots baked before the producer published it. */
+  saturation?: HeadlineSaturation
   stratification_dimensions: ["tag"]
   reproducibility: Stratified<ReproducibilityCorpusBlock>
   /** In item order. */
@@ -352,7 +432,7 @@ export interface HierarchySlice {
   /** Marks the bare-stem "Overall" slice (e.g. `gaia` inside the
    *  `gaia` benchmark). Frontend labels such a row "Overall". */
   is_bare_stem?: boolean
-  /** Categorical tags derived client-side; see HierarchyFamily.derivedTags. */
+  /** Published category tags; see HierarchyFamily.derivedTags. */
   derivedTags?: string[]
 }
 
@@ -386,7 +466,7 @@ export interface HierarchyBenchmark extends SignalSummaries {
   metrics: HierarchyMetric[]
   /** Evaluation_ids this node is composed of (rolled-up coverage). */
   constituent_evaluation_ids?: string[]
-  /** Categorical tags derived client-side; see HierarchyFamily.derivedTags. */
+  /** Published category tags; see HierarchyFamily.derivedTags. */
   derivedTags?: string[]
 }
 
@@ -400,7 +480,7 @@ export interface HierarchyComposite extends SignalSummaries {
   constituent_evaluation_ids?: string[]
   /** True for the headline composite within a multi-composite family. */
   is_primary?: boolean
-  /** Categorical tags derived client-side; see HierarchyFamily.derivedTags. */
+  /** Published category tags; see HierarchyFamily.derivedTags. */
   derivedTags?: string[]
 }
 
@@ -415,11 +495,8 @@ export interface HierarchyFamily extends SignalSummaries {
   standalone_benchmarks?: HierarchyBenchmark[]
   benchmarks?: HierarchyBenchmark[]
   composites?: HierarchyComposite[]
-  /** Categorical tags derived at hydration time from
-   *  data/benchmarks/categories.json (ref lookup with parent
-   *  inheritance, regex fallback). Populated client-side after
-   *  fetchEvalHierarchy via decorateHierarchyDerivedTags in
-   *  lib/benchmark-tags.ts; not present in the snapshot artefact. */
+  /** Category tags as hierarchy.json publishes them, in display order.
+   *  Absent on a node the frontend builds itself (lib/clean-hierarchy.ts). */
   derivedTags?: string[]
 }
 

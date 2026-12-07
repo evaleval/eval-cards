@@ -5,7 +5,8 @@ import { fileURLToPath } from "url"
 import { describe, expect, it } from "vitest"
 
 import { isNotAssessable } from "../components/signals/signal-utils"
-import type { ComparabilityStatus, RowAnnotations } from "../lib/backend-artifacts"
+import type { ComparabilityStatus, HeadlineSaturation, RowAnnotations, Saturation } from "../lib/backend-artifacts"
+import { TAGS_BASES } from "../lib/benchmark-tags"
 import {
   aggregateComponentLabel,
   aggregateComponentModel,
@@ -19,6 +20,12 @@ import {
 import type { AggregateComponent, MergedBenchmarkSummary } from "../lib/eval-processing"
 import type { HFEvalDetail, HFEvalModelResult, HFModelDetail } from "../lib/hf-data"
 import { mergedSummaryToEvalSummary } from "../lib/merged-adapter"
+import {
+  isSaturatedRecord,
+  SATURATION_CATEGORY_LABEL,
+  SATURATION_REASON_TEXT,
+  saturationForMetric,
+} from "../lib/saturation-display"
 import { SETUP_ITEMS, setupItemLabel, setupItemState } from "../lib/setup-items"
 
 import { fixtureEntries, loadAllFixtures, walkHierarchyResults } from "./fixtures/loader"
@@ -694,6 +701,174 @@ describe("Tier A — pipeline contracts (developer aliases and pooled readings' 
     const comps = [reading, { ...reading, score: 98.0 }]
     expect(aggregateComponentLabel(reading, "median", false, comps, "LiveBench 2026-01-08")).toBe("LiveBench 2025-05-30")
     expect(aggregateComponentLabel(reading, "median", false, comps, "LiveBench 2025-05-30")).toBe("")
+  })
+})
+
+// Pinned from a real snapshot by scripts/build-categories-fixture.mjs.
+describe("Tier A, pipeline contracts (published benchmark categories)", () => {
+  const { evals_view: rows, hierarchy } = JSON.parse(
+    readFileSync(path.join(FIXTURES_DIR, "view-fields", "benchmark-categories.json"), "utf8"),
+  ) as {
+    evals_view: Array<{
+      evaluation_id: string
+      derived_tags: string[]
+      tags_basis: string
+      primary_category: string
+    }>
+    hierarchy: Array<{ level: string; path: string[]; derivedTags: string[] | null }>
+  }
+
+  it("gives every row a tags_basis the frontend knows", () => {
+    const known = new Set<string>(TAGS_BASES)
+    const unknown = rows.filter((row) => !known.has(row.tags_basis)).map((row) => row.evaluation_id)
+    expect(unknown).toEqual([])
+  })
+
+  it("publishes derived_tags never empty, with general only alone", () => {
+    for (const row of rows) {
+      expect(row.derived_tags.length, row.evaluation_id).toBeGreaterThan(0)
+      if (row.derived_tags.includes("general")) expect(row.derived_tags, row.evaluation_id).toEqual(["general"])
+    }
+  })
+
+  it("publishes a primary_category that is one of the row's own tags", () => {
+    for (const row of rows) {
+      expect(row.derived_tags, row.evaluation_id).toContain(row.primary_category)
+    }
+  })
+
+  it("publishes derivedTags on every hierarchy level", () => {
+    expect(new Set(hierarchy.map((node) => node.level))).toEqual(
+      new Set(["family", "composite", "benchmark", "slice"]),
+    )
+    for (const node of hierarchy) {
+      expect(node.derivedTags?.length ?? 0, node.path.join(" / ")).toBeGreaterThan(0)
+    }
+  })
+})
+
+// Pinned from a real snapshot by scripts/build-saturation-fixture.mjs.
+describe("Tier A — pipeline contracts (published saturation index)", () => {
+  const fixture = JSON.parse(readFileSync(path.join(FIXTURES_DIR, "saturation", "saturation.json"), "utf8")) as {
+    evals: Array<{
+      evaluation_id: string
+      primary_metric_id: string
+      root_metric_ids: string[]
+      saturation: Saturation
+      saturation_by_metric: Saturation[]
+    }>
+    merged: Array<{
+      benchmark_id: string
+      grain: "benchmark" | "slice"
+      preferred_metric_id: string
+      metric_ids: string[]
+      slice_ids: string[] | null
+      saturation: Saturation
+      saturation_by_metric: Saturation[]
+    }>
+    benchmark_index: Array<{ benchmark_id: string; is_slice: boolean; saturation: Saturation }>
+    benchmark_index_by_evaluator: Array<{ benchmark_id: string; saturation_by_evaluator: Record<string, Saturation> }>
+    headline: HeadlineSaturation
+    benchmark_index_counts: HeadlineSaturation
+  }
+  // Every field the app reads, in the contract's order. Typed so a field
+  // dropped from `Saturation` fails to compile here.
+  const FIELDS: Array<keyof Saturation> = [
+    "metric_id", "slice_id", "index", "category", "reason", "models_count", "top_n", "s1", "s_n",
+    "s1_reading", "s_n_reading", "mean_top", "score_range", "is_saturated", "scale_min", "scale_max", "lower_is_better",
+    "test_set_size", "test_set_size_source", "n_eff", "se_delta", "r_norm", "statistically_similar",
+  ]
+  const CATEGORIES = Object.keys(SATURATION_CATEGORY_LABEL)
+  const REASONS = Object.keys(SATURATION_REASON_TEXT)
+  const all: Array<{ at: string; s: Saturation }> = [
+    ...fixture.evals.flatMap((e) => [
+      { at: `evals_view ${e.evaluation_id}.saturation`, s: e.saturation },
+      ...e.saturation_by_metric.map((s, i) => ({ at: `evals_view ${e.evaluation_id}.saturation_by_metric[${i}]`, s })),
+    ]),
+    ...fixture.merged.flatMap((m) => [
+      { at: `merged_evals_view ${m.benchmark_id}.saturation`, s: m.saturation },
+      ...m.saturation_by_metric.map((s, i) => ({ at: `merged_evals_view ${m.benchmark_id}.saturation_by_metric[${i}]`, s })),
+    ]),
+    ...fixture.benchmark_index.map((b) => ({ at: `benchmark_index ${b.benchmark_id}.saturation`, s: b.saturation })),
+    ...fixture.benchmark_index_by_evaluator.flatMap((b) =>
+      Object.entries(b.saturation_by_evaluator).map(([name, s]) => ({
+        at: `benchmark_index ${b.benchmark_id}.saturation_by_evaluator[${name}]`,
+        s,
+      })),
+    ),
+  ]
+
+  it("carries every field on every record, and a value exactly when no reason is given", () => {
+    const violations: Violation[] = []
+    for (const { at, s } of all) {
+      const v = (detail: string) => violations.push({ fixture: "saturation.json", path: at, detail })
+      for (const field of FIELDS) if (!(field in s)) v(`missing ${field}`)
+      if ((s.index == null) === (s.reason == null)) v(`index=${s.index} with reason=${s.reason}`)
+      if ((s.category == null) !== (s.index == null)) v(`category=${s.category} with index=${s.index}`)
+      if ((s.is_saturated == null) !== (s.index == null)) v(`is_saturated=${s.is_saturated} with index=${s.index}`)
+      if ((s.score_range == null) !== (s.index == null)) v(`score_range=${s.score_range} with index=${s.index}`)
+      if (s.index != null && !(s.index >= 0 && s.index <= 1)) v(`index ${s.index} outside 0 to 1`)
+      if (s.category != null && !CATEGORIES.includes(s.category)) v(`unknown category ${s.category}`)
+      if (s.reason != null && !REASONS.includes(s.reason)) v(`reason ${s.reason} has no display sentence`)
+      if ((s.test_set_size == null) !== (s.test_set_size_source == null)) v("test-set size without its source")
+      if (s.test_set_size_source != null && !["results", "card"].includes(s.test_set_size_source)) {
+        v(`unknown test_set_size_source ${s.test_set_size_source}`)
+      }
+      if (!Number.isInteger(s.models_count)) v(`models_count ${s.models_count}`)
+    }
+    expect(violations, formatViolations(violations)).toEqual([])
+  })
+
+  it("covers every category and every reason the pages explain", () => {
+    const seen = new Set<string>(all.flatMap(({ s }) => [s.category, s.reason]).filter((x): x is NonNullable<typeof x> => x != null))
+    // A reason the producer never publishes on the pinned snapshot needs no
+    // page to show it; each category does.
+    for (const category of CATEGORIES) expect(seen.has(category), category).toBe(true)
+    expect([...seen].filter((x) => !CATEGORIES.includes(x) && !REASONS.includes(x))).toEqual([])
+  })
+
+  it("finds the tile's record by metric id on per-source and merged pages", () => {
+    for (const e of fixture.evals) {
+      expect(e.saturation.metric_id, e.evaluation_id).toBe(e.primary_metric_id)
+      // One record per metric the eval has rows on, plus its primary, by metric_id.
+      const ids = e.saturation_by_metric.map((s) => s.metric_id as string)
+      expect(ids, e.evaluation_id).toEqual([...new Set(ids)].sort())
+      expect(ids, e.evaluation_id).toContain(e.primary_metric_id)
+      for (const metricId of ids) {
+        expect(saturationForMetric(e.saturation, e.saturation_by_metric, metricId)?.metric_id).toBe(metricId)
+      }
+    }
+    for (const m of fixture.merged) {
+      expect(m.saturation.metric_id, m.benchmark_id).toBe(m.preferred_metric_id)
+      // A slice-grain row has one record per slice and metric; the page
+      // opens on its first slice.
+      const slices = m.grain === "slice" ? (m.slice_ids ?? []) : [null]
+      expect(m.saturation.slice_id, m.benchmark_id).toBe(slices[0])
+      expect(
+        m.saturation_by_metric.map((s) => `${s.slice_id}|${s.metric_id}`),
+        m.benchmark_id,
+      ).toEqual(slices.flatMap((slice) => m.metric_ids.map((metric) => `${slice}|${metric}`)))
+      for (const slice of slices) {
+        for (const metricId of m.metric_ids) {
+          const s = saturationForMetric(m.saturation, m.saturation_by_metric, metricId, slice)
+          expect([s?.metric_id, s?.slice_id ?? null], `${m.benchmark_id} ${slice} ${metricId}`).toEqual([metricId, slice])
+        }
+      }
+    }
+  })
+
+  it("calls saturated exactly what the producer flags, the same on home and the index", () => {
+    expect(isSaturatedRecord({ is_saturated: true })).toBe(true)
+    for (const flag of [false, null] as const) expect(isSaturatedRecord({ is_saturated: flag })).toBe(false)
+    expect(isSaturatedRecord(null)).toBe(false)
+    // Home reads headline.json; the index and the signals embed read the
+    // entries. They must give the same count.
+    const nonZero = (h: HeadlineSaturation) => ({
+      ...h,
+      by_category: Object.fromEntries(Object.entries(h.by_category).filter(([, n]) => n !== 0)),
+      by_reason: Object.fromEntries(Object.entries(h.by_reason).filter(([, n]) => n !== 0)),
+    })
+    expect(nonZero(fixture.headline)).toEqual(nonZero(fixture.benchmark_index_counts))
   })
 })
 

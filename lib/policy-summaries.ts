@@ -36,10 +36,10 @@ export function pluralize(count: number, singular: string, plural?: string): str
  * Categories the EvalCards taxonomy can express. We compare against this
  * canonical list to surface what *isn't* reported, not just what is.
  *
- * Sourced from data/benchmarks/categories.json — top-level tags that the
- * derivedTag pipeline produces. We list the headliners only; obscure
- * categories ("multilingual_general", "video_understanding") aren't
- * useful as gap-callouts on a policy summary.
+ * Top-level tags the backend publishes in derived_tags. We list the
+ * headliners only; obscure categories ("multilingual_general",
+ * "video_understanding") aren't useful as gap-callouts on a policy
+ * summary.
  */
 export const HEADLINE_POLICY_CATEGORIES = [
   "general",

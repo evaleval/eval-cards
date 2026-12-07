@@ -284,3 +284,24 @@ describe("scaleHarmonizedTitle", () => {
     expect(scaleHarmonizedTitle({ score_published: 0.5 })).toBeUndefined()
   })
 })
+
+describe("harmonizeUnboundedScales with a model's other arms", () => {
+  it("judges each source's scale on its headline readings and moves the arms with them", () => {
+    // llm-stats publishes fractions. Its arm at 1.5 would read the source
+    // as percent if it counted, and the two sources would share a scale.
+    const { rows, toPercent } = harmonizeUnboundedScales(
+      [
+        row("benchpress", "a", 83.8),
+        row("benchpress", "b", 76.7),
+        row("llm-stats", "b", 0.767),
+        row("llm-stats", "c", 0.738),
+        row("llm-stats", "c", 1.5, { is_headline: false }),
+      ],
+      false,
+    )
+    expect(toPercent).toBe(true)
+    const arm = rows.find((r) => r.is_headline === false)!
+    expect(arm.score_canonical).toBe(150)
+    expect(arm.scale_harmonized).toBe("mul100")
+  })
+})

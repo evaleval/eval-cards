@@ -25,6 +25,7 @@ import type {
   ComparabilityStatus,
   EvalcardsAnnotations,
   RowAnnotations,
+  Saturation,
   SignalSummaries,
 } from './backend-artifacts'
 import type {
@@ -304,10 +305,16 @@ export function observationKey(result: ModelResultForBenchmark): string {
  * headline, and an arbitrary key sort separates them from their model
  * entirely. A non-headline row whose model has no group yet opens one of
  * its own rather than attaching to an unrelated model above it.
+ *
+ * With `oneGroupPerModel`, every row of a model joins the model's first
+ * group, headline or not. A merged page uses it: each source's headline
+ * reading of a model is another reading of the same model, and the model
+ * is one row.
  */
 export function groupByHeadlineModel<T>(
   rows: readonly T[],
   resultOf: (row: T) => { is_headline?: boolean | null; model_route_id?: string; model_info?: { id?: string; name?: string } },
+  { oneGroupPerModel = false }: { oneGroupPerModel?: boolean } = {},
 ): T[][] {
   const groups: T[][] = []
   const openByModel = new Map<string, T[]>()
@@ -315,7 +322,7 @@ export function groupByHeadlineModel<T>(
     const result = resultOf(row)
     const key = modelGroupKey(result)
     const open = openByModel.get(key)
-    if (open && !isHeadlineResult(result)) {
+    if (open && (oneGroupPerModel || !isHeadlineResult(result))) {
       open.push(row)
       continue
     }
@@ -594,6 +601,14 @@ export interface BenchmarkEvalSummary extends SignalSummaries {
   benchmark_card?: BenchmarkCard
   /** Card file path relative to the Auto-BenchmarkCards dataset root. */
   benchmark_card_source_path?: string | null
+  /** `evals_view.saturation` (primary metric) and `.saturation_by_metric`
+   *  (one per root metric). A merged page carries its merged row's pair.
+   *  Absent on snapshots that predate them. */
+  saturation?: Saturation | null
+  saturation_by_metric?: Saturation[] | null
+  /** A slice-grain merged page's selected slice, whose records it shows
+   *  from `saturation_by_metric`. Absent on every other page. */
+  saturation_slice_id?: string | null
   /** Tags from the pipeline (domains, languages, tasks) */
   tags?: { domains: string[]; languages: string[]; tasks: string[] }
   /** Number of distinct metrics for this benchmark */
@@ -806,8 +821,7 @@ export interface MergedObservationRow {
   composite_slug: string
   composite_display_name?: string
   score: number
-  /** The test-set size this source recorded for the score, when it did.
-   *  Carried so the saturation signal can be computed on a merged page. */
+  /** The test-set size this source recorded for the score, when it did. */
   sample_size?: number
   /** Score on the metric's registry canonical scale; null for flagged rows. */
   score_canonical: number | null
@@ -895,6 +909,11 @@ export interface MergedBenchmarkSummary {
   /** For grain='slice': the slice actually queried (defaults to the first). */
   selected_slice_id: string | null
   results: MergedObservationRow[]
+  /** `merged_evals_view.saturation` (preferred metric) and
+   *  `.saturation_by_metric` (one per `metrics[]` entry). Absent on
+   *  snapshots that predate them. */
+  saturation?: Saturation | null
+  saturation_by_metric?: Saturation[] | null
   /** Registry display names for the judge ids named by these rows, keyed
    *  by the raw id — same map and same fallback rule as
    *  BenchmarkEvalSummary.judge_display_names. */

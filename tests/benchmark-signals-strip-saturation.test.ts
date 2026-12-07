@@ -4,60 +4,87 @@ import { describe, expect, it } from "vitest"
 
 import { AudienceModeProvider } from "@/components/audience-mode-provider"
 import { BenchmarkSignalsStrip, deriveSaturation } from "@/components/signals/benchmark-signals-strip"
-import type { BenchmarkEvalSummary, ModelResultForBenchmark } from "@/lib/eval-processing"
+import type { Saturation } from "@/lib/backend-artifacts"
+import type { BenchmarkEvalSummary } from "@/lib/eval-processing"
+import { mergedSummaryToEvalSummary } from "@/lib/merged-adapter"
+import type { MergedBenchmarkSummary } from "@/lib/eval-processing"
+import { SATURATION_NOT_PUBLISHED } from "@/lib/saturation-display"
 
-function result(name: string, score: number, sampleSize?: number): ModelResultForBenchmark {
+const DASH = "—"
+
+function computed(overrides: Partial<Saturation> = {}): Saturation {
   return {
-    model_info: { name, id: `org/${name}` },
-    model_route_id: `org%2F${name}`,
-    score,
-    score_details: { score, sample_size: sampleSize },
-    evaluation_timestamp: "2026-01-01T00:00:00Z",
-    source_metadata: {
-      source_name: "OpenEval",
-      source_type: "leaderboard",
-      source_organization_name: "OpenEval",
-      evaluator_relationship: "third_party",
-    },
-    source_data: { dataset_name: "Bench" },
-    result: {
-      evaluation_name: "Score",
-      evaluation_timestamp: "2026-01-01T00:00:00Z",
-      metric_config: {
-        evaluation_description: "Score",
-        lower_is_better: false,
-        score_type: "continuous",
-        min_score: 0,
-        max_score: 1,
-      },
-      score_details: { score, sample_size: sampleSize },
-    },
-    is_headline: true,
+    metric_id: "score",
+    slice_id: null,
+    index: 0.6763747065348314,
+    category: "moderate",
+    reason: null,
+    models_count: 12,
+    top_n: 5,
+    s1: 0.95,
+    s_n: 0.91,
+    s1_reading: 0.95,
+    s_n_reading: 0.91,
+    mean_top: 0.93,
+    score_range: 0.04,
+    is_saturated: false,
+    scale_min: 0,
+    scale_max: 1,
+    lower_is_better: false,
+    test_set_size: 1000,
+    test_set_size_source: "results",
+    n_eff: 31.622776601683793,
+    se_delta: 0.06418,
+    r_norm: 0.6232,
+    statistically_similar: true,
+    ...overrides,
   }
 }
 
-type MetricConfigOverrides = Partial<BenchmarkEvalSummary["metric_config"]>
+function notComputed(reason: Saturation["reason"], overrides: Partial<Saturation> = {}): Saturation {
+  return {
+    ...computed(),
+    index: null,
+    category: null,
+    reason,
+    s1: null,
+    s_n: null,
+    s1_reading: null,
+    s_n_reading: null,
+    mean_top: null,
+    score_range: null,
+    is_saturated: null,
+    scale_min: null,
+    scale_max: null,
+    lower_is_better: null,
+    test_set_size: null,
+    test_set_size_source: null,
+    n_eff: null,
+    se_delta: null,
+    r_norm: null,
+    statistically_similar: null,
+    ...overrides,
+  }
+}
 
 function summaryWith(
-  modelResults: ModelResultForBenchmark[],
-  metricConfig: MetricConfigOverrides = {},
+  saturation: Partial<Pick<BenchmarkEvalSummary, "saturation" | "saturation_by_metric">> = {},
 ): BenchmarkEvalSummary {
   return {
     evaluation_id: "openeval%2Fwildbench",
     evaluation_name: "WildBench",
     composite_benchmark_key: "openeval",
     composite_benchmark_name: "OpenEval",
+    primary_metric_id: "score",
     metric_config: {
       evaluation_description: "WildBench score",
       lower_is_better: false,
       score_type: "continuous",
       min_score: 0,
       max_score: 1,
-      unit: "proportion",
-      ...metricConfig,
     },
-    model_results: modelResults,
-    models_count: modelResults.length,
+    model_results: [],
+    models_count: 0,
     evaluator_names: ["OpenEval"],
     source_types: [],
     third_party_ratio: 1,
@@ -66,6 +93,7 @@ function summaryWith(
     worst_model: null,
     avg_score: 0.8,
     avg_score_norm: 0.8,
+    ...saturation,
   } as BenchmarkEvalSummary
 }
 
@@ -77,22 +105,22 @@ function tileText(summary: BenchmarkEvalSummary): string {
   return tile.replace(/<[^>]+>/g, "").replace(/&#x27;/g, "'")
 }
 
-function models(scores: number[], sampleSize?: number): ModelResultForBenchmark[] {
-  return scores.map((score, i) => result(`m${i}`, score, sampleSize))
-}
-
 function breakdownValue(signal: ReturnType<typeof deriveSaturation>, label: string): string | undefined {
   return signal.breakdown.inputs.find((line) => line.label === label)?.value
 }
 
-const NO_BOUNDS = { min_score: undefined, max_score: undefined }
-const SCALE_HEADLINE = "Not computed for this metric's scale."
-const DASH = "\u2014"
+const OTHER_METRIC = {
+  metricId: "win-rate",
+  columnKey: "win-rate",
+  label: "Win rate",
+  lowerIsBetter: false,
+  unit: "percent",
+  isPrimary: false,
+}
 
 describe("BenchmarkSignalsStrip, Saturation tile", () => {
-  it("computes the reference index and names the band in the reference's words", () => {
-    // compute_saturation_metrics([0.95, 0.94, 0.93, 0.92, 0.91], 1000) -> s_index 0.6763747065348314, "moderate"
-    const summary = summaryWith(models([0.95, 0.94, 0.93, 0.92, 0.91], 1000))
+  it("shows the published record for the primary metric", () => {
+    const summary = summaryWith({ saturation: computed() })
     const signal = deriveSaturation(summary)
     expect(signal.statValue).toBe("68")
     expect(signal.statUnit).toBe("%")
@@ -103,241 +131,206 @@ describe("BenchmarkSignalsStrip, Saturation tile", () => {
     )
   })
 
-  it("requires five models, as the reference does", () => {
-    const summary = summaryWith(models([0.9, 0.85, 0.8, 0.75], 1000))
+  it("lists the published fields in the breakdown and no field the record does not carry", () => {
+    const signal = deriveSaturation(summaryWith({ saturation: computed() }))
+    expect(signal.breakdown.inputs.map((line) => [line.label, line.value])).toEqual([
+      ["Category", "moderate"],
+      ["Models compared (top N)", "5"],
+      ["Scores scaled to 0 to 1 by", "declared bounds 0 to 1"],
+      ["Top score (s1)", "0.950"],
+      ["#5 score (s5)", "0.910"],
+      ["Score range (s1 − s5)", "0.040"],
+      ["Mean score (top 5)", "0.930"],
+      ["Models with a score", "12"],
+      ["Test-set size", "1000 (results)"],
+      ["Effective n (n_eff)", "31.623"],
+      ["SE of top/#5 difference", "0.064"],
+      ["Normalized range (R_norm)", "0.623"],
+      ["Statistically similar?", "yes (Δ ≤ 1.96·SE_Δ)"],
+    ])
+  })
+
+  it("shows the canonical reading beside a scaled score, an inverted scale, and a card-sourced size", () => {
+    const signal = deriveSaturation(
+      summaryWith({
+        saturation: computed({
+          s1: 0.88,
+          s1_reading: 12,
+          s_n: 0.8,
+          s_n_reading: 20,
+          scale_min: 0,
+          scale_max: 100,
+          lower_is_better: true,
+          test_set_size: 2700,
+          test_set_size_source: "card",
+          statistically_similar: false,
+        }),
+      }),
+    )
+    expect(signal.detail).toBe("higher = more saturated · n = 2700 (benchmark card)")
+    expect(breakdownValue(signal, "Top score (s1)")).toBe("0.880 (canonical value 12)")
+    expect(breakdownValue(signal, "#5 score (s5)")).toBe("0.800 (canonical value 20)")
+    expect(breakdownValue(signal, "Scores scaled to 0 to 1 by")).toBe(
+      "declared bounds 0 to 100, inverted (lower is better)",
+    )
+    expect(breakdownValue(signal, "Test-set size")).toBe("2700 (benchmark card)")
+    expect(breakdownValue(signal, "Statistically similar?")).toBe("no")
+  })
+
+  it("says the bounds differ across results when the record publishes none", () => {
+    const signal = deriveSaturation(
+      summaryWith({ saturation: computed({ scale_min: null, scale_max: null }) }),
+    )
+    expect(breakdownValue(signal, "Scores scaled to 0 to 1 by")).toBe(
+      "each result's declared bounds (they differ across results)",
+    )
+  })
+
+  it("shows the selected non-primary metric's own record, not the primary one", () => {
+    const summary = summaryWith({
+      saturation: computed(),
+      saturation_by_metric: [
+        computed(),
+        computed({ metric_id: "win-rate", index: 0.95, category: "very_high", test_set_size: 500 }),
+      ],
+    })
+    const signal = deriveSaturation(summary, OTHER_METRIC)
+    expect(signal.statValue).toBe("95")
+    expect(signal.headline).toBe("Very high: no reliable signal for comparison.")
+    expect(signal.detail).toBe("higher = more saturated · n = 500")
+  })
+
+  it("reads the primary record when the selected metric is the primary one", () => {
+    const summary = summaryWith({
+      saturation: computed(),
+      saturation_by_metric: [computed(), computed({ metric_id: "win-rate", index: 0.95, category: "very_high" })],
+    })
+    const signal = deriveSaturation(summary, { ...OTHER_METRIC, metricId: "score", columnKey: "score", isPrimary: true })
+    expect(signal.statValue).toBe("68")
+  })
+
+  it("shows a dash and the reason sentence when the record says why there is no index", () => {
+    const summary = summaryWith({ saturation: notComputed("too_few_models", { models_count: 4 }) })
     const signal = deriveSaturation(summary)
     expect(signal.statValue).toBe(DASH)
-    expect(signal.headline).toBe("Need at least 5 models, found 4.")
-    expect(signal.breakdown.empty).toBe("Not computed: found 4 models, need 5.")
+    expect(signal.headline).toBe("4 models have a score on this metric; the index needs 5.")
+    expect(signal.detail).toBe("")
+    expect(signal.breakdown.empty).toBe(signal.headline)
+    expect(breakdownValue(signal, "Models with a score")).toBe("4")
     expect(tileText(summary)).not.toContain("n =")
   })
 
-  it("is not computed when no test-set size is reported", () => {
-    const signal = deriveSaturation(summaryWith(models([0.9, 0.85, 0.8, 0.75, 0.7])))
-    expect(signal.statValue).toBe(DASH)
-    expect(signal.headline).toBe("No test-set size is recorded for this benchmark.")
-    expect(signal.breakdown.empty).toBe(
-      "Not computed: no test-set size recorded (no sample_size or samples_number on these results).",
-    )
-  })
-
-  it("does not call a present but unusable sample size absent", () => {
-    const signal = deriveSaturation(summaryWith(models([0.9, 0.85, 0.8, 0.75, 0.7], 0)))
-    expect(signal.statValue).toBe(DASH)
-    expect(signal.headline).toBe("No usable test-set size for this benchmark.")
-    expect(signal.breakdown.empty).toBe(
-      "Not computed: no usable test-set size (sample_size or samples_number is present but not a positive number).",
-    )
-  })
-
-  it("prints a nonzero value that rounds to zero as <0.001, never 0.000", () => {
-    const signal = deriveSaturation(summaryWith(models([0.9004, 0.9003, 0.9002, 0.9001, 0.9], 1e12)))
-    expect(signal.statValue).toBe("41")
-    expect(breakdownValue(signal, "Score range")).toBe("<0.001")
-    expect(breakdownValue(signal, "SE of top/#5 difference")).toBe("<0.001")
-    expect(breakdownValue(signal, "Top score (s1)")).toBe("0.900")
-    for (const input of signal.breakdown.inputs) {
-      expect(input.value).not.toMatch(/-0\.000|NaN|Infinity/)
-    }
-  })
-
-  it.each([
-    [
-      "a unit that is not a fraction",
-      { unit: "points", ...NO_BOUNDS },
-      [0.9, 0.8, 0.7, 0.6, 0.5],
-      "Not computed: unit is points and no bounds are declared.",
-    ],
-    [
-      "a lower-is-better metric without bounds",
-      { lower_is_better: true, ...NO_BOUNDS },
-      [0.1, 0.2, 0.3, 0.4, 0.5],
-      "Not computed: lower is better and no bounds are declared.",
-    ],
-    [
-      "scores above the declared bounds",
-      { unit: "percent" },
-      [87, 86, 85, 84, 83],
-      "Not computed: top scores reach 87 but declared bounds are 0 to 1.",
-    ],
-    [
-      "bounds that are not finite",
-      { unit: "points", min_score: Number.NEGATIVE_INFINITY, max_score: Number.POSITIVE_INFINITY },
-      [1500, 1480, 1460, 1440, 1420],
-      "Not computed: unit is points and declared bounds -Infinity to Infinity are not a usable range.",
-    ],
-    [
-      "unbounded scores above 100",
-      { unit: undefined, ...NO_BOUNDS },
-      [1500, 1480, 1460, 1440, 1420],
-      "Not computed: top scores reach 1500, which reads as neither a 0 to 1 fraction nor a percentage, and no bounds are declared.",
-    ],
-    [
-      "negative scores with bounds that are declared but unusable",
-      { min_score: 0, max_score: 0 },
-      [-0.1, -0.2, -0.3, -0.4, -0.5],
-      "Not computed: top scores go as low as -0.5 and declared bounds 0 to 0 are not a usable range.",
-    ],
-    [
-      "unbounded negative scores",
-      { ...NO_BOUNDS },
-      [-0.1, -0.2, -0.3, -0.4, -0.5],
-      "Not computed: top scores go as low as -0.5 and no bounds are declared.",
-    ],
-  ] as [string, MetricConfigOverrides, number[], string][])(
-    "states the reason in the dialog for %s",
-    (_name, metricConfig, scores, reason) => {
-      const signal = deriveSaturation(summaryWith(models(scores, 1000), metricConfig))
-      expect(signal.statValue).toBe(DASH)
-      expect(signal.breakdown.empty).toBe(reason)
-    },
-  )
-
-  it("says so when the metric configuration cannot be read", () => {
-    const summary = summaryWith(models([0.9, 0.8, 0.7, 0.6, 0.5], 1000))
-    const signal = deriveSaturation({ ...summary, metric_config: "broken" as never })
-    expect(signal.statValue).toBe(DASH)
-    expect(signal.breakdown.empty).toBe("Not computed: metric configuration could not be read.")
-  })
-
-  it("formats the dialog's score-like values to three decimals and sizes as integers", () => {
-    const signal = deriveSaturation(summaryWith(models([0.95, 0.94, 0.93, 0.92, 0.91], 1000)))
-    for (const label of [
-      "Top score (s1)",
-      "#5 score (s5)",
-      "Score range",
-      "Mean score (top 5)",
-      "Effective n (n_eff)",
-      "SE of top/#5 difference",
-      "Normalized range (R_norm)",
-    ]) {
-      expect(breakdownValue(signal, label)).toMatch(/^\d+\.\d{3}$/)
-    }
-    expect(breakdownValue(signal, "Top score (s1)")).toBe("0.950")
-    expect(breakdownValue(signal, "Score range")).toBe("0.040")
-    expect(breakdownValue(signal, "Test-set size")).toBe("1000")
-  })
-
-  it.each([
-    ["a top score above the declared bounds", {}, [1.2, 0.85, 0.8, 0.75, 0.7]],
-    ["percent-scale scores declared with 0 to 1 bounds", { unit: "percent" }, [95, 94, 93, 92, 91]],
-    ["infinite bounds on a points metric", { unit: "points", min_score: Number.NEGATIVE_INFINITY, max_score: Number.POSITIVE_INFINITY }, [1500, 1480, 1460, 1440, 1420]],
-    ["no bounds and scores above 100", { unit: undefined, ...NO_BOUNDS }, [1500, 1480, 1460, 1440, 1420]],
-    ["an explicit non-fraction unit without bounds", { unit: "points", ...NO_BOUNDS }, [0.9, 0.8, 0.7, 0.6, 0.5]],
-    ["a negative score among the top five", { ...NO_BOUNDS }, [-0.1, -0.2, -0.3, -0.4, -0.5]],
-    ["a lower-is-better metric without bounds", { lower_is_better: true, ...NO_BOUNDS }, [0.1, 0.2, 0.3, 0.4, 0.5]],
-  ] as [string, MetricConfigOverrides, number[]][])("is not computed for %s", (_name, metricConfig, scores) => {
-    const signal = deriveSaturation(summaryWith(models(scores, 1000), metricConfig))
-    expect(signal.statValue).toBe(DASH)
-    expect(signal.headline).toBe(SCALE_HEADLINE)
-    expect(signal.detail).toBe("")
-  })
-
-  it("validates only the five scores used: an out-of-range sixth still computes", () => {
-    // compute_saturation_metrics([0.95, 0.94, 0.93, 0.92, 0.91], 1000) -> s_index 0.6763747065348314
-    const signal = deriveSaturation(summaryWith(models([0.95, 0.94, 0.93, 0.92, 0.91, -0.1], 1000)))
-    expect(signal.statValue).toBe("68")
-  })
-
-  it("computes without declared bounds when every score lies in [0, 1]", () => {
-    const signal = deriveSaturation(
-      summaryWith(models([0.95, 0.94, 0.93, 0.92, 0.91], 1000), { unit: undefined, ...NO_BOUNDS }),
-    )
-    expect(signal.statValue).toBe("68")
-  })
-
-  it("reads undeclared percent scores as percentages", () => {
-    // calc_saturation_metrics.py on top models 88.2, 87.9, 87.5, 86.1, 85.0 with n = 1319
-    // -> Saturation Index 0.8516379261980636
-    const signal = deriveSaturation(
-      summaryWith(models([88.2, 87.9, 87.5, 86.1, 85.0], 1319), { unit: "percent", ...NO_BOUNDS }),
-    )
-    expect(signal.statValue).toBe("85")
-    expect(signal.headline).toBe("High: models largely indistinguishable.")
-    expect(breakdownValue(signal, "Top score (s1)")).toBe("0.882 (reported 88.2)")
-  })
-
-  it("normalises by declared bounds", () => {
-    // 1 to 10 scale: (s - 1) / 9 -> [0.8, 0.7, 0.6, 0.5, 0.4]
-    // compute_saturation_metrics([0.8, 0.7, 0.6, 0.5, 0.4], 1000) -> s_index 3.210414052979477e-06, "very_low"
-    const signal = deriveSaturation(
-      summaryWith(models([8.2, 7.3, 6.4, 5.5, 4.6], 1000), { unit: "points", min_score: 1, max_score: 10 }),
-    )
-    expect(signal.statValue).toBe("<1")
-    expect(signal.headline).toBe("Very low: strong discriminative power.")
-    expect(breakdownValue(signal, "Top score (s1)")).toBe("0.800 (reported 8.2)")
-    expect(breakdownValue(signal, "#5 score (s5)")).toBe("0.400 (reported 4.6)")
-  })
-
-  it("inverts a lower-is-better metric so the lowest raw scores are the top five", () => {
-    // 1 - s -> top five [0.9, 0.85, 0.8, 0.75, 0.7]
-    // compute_saturation_metrics([0.9, 0.85, 0.8, 0.75, 0.7], 400) -> s_index 0.06948345122280139, "low"
-    const signal = deriveSaturation(
-      summaryWith(models([0.6, 0.3, 0.1, 0.25, 0.9, 0.15, 0.2], 400), { lower_is_better: true }),
-    )
-    expect(signal.statValue).toBe("7")
-    expect(breakdownValue(signal, "Top score (s1)")).toBe("0.900 (reported 0.1)")
-    expect(breakdownValue(signal, "#5 score (s5)")).toBe("0.700 (reported 0.3)")
-  })
-
-  it("computes when all five scores are equal at a boundary", () => {
-    // compute_saturation_metrics([1, 1, 1, 1, 1], 1000) -> se_delta 0.0, r_norm 0.0, s_index 1.0, "very_high"
-    const signal = deriveSaturation(summaryWith(models([1, 1, 1, 1, 1], 1000)))
-    expect(signal.statValue).toBe("100")
-    expect(signal.headline).toBe("Very high: no reliable signal for comparison.")
-  })
-
-  it("does not label a top score of 1 and a 5th of 0 as saturated", () => {
-    // saturation_utils.py returns s_index 1.0 here and the paper script leaves it empty.
-    const signal = deriveSaturation(summaryWith(models([1, 0.5, 0.5, 0.5, 0], 1000)))
-    expect(signal.statValue).toBe(DASH)
-    expect(signal.headline).toBe("Not computed: the standard error is zero.")
-  })
-
-  it("keeps the wording consistent when a low band is also within 1.96 SE", () => {
-    // compute_saturation_metrics([0.9, 0.85, 0.8, 0.75, 0.7], 400)
-    // -> s_index 0.06948345122280139, "low", is_statistically_similar True
-    const summary = summaryWith(models([0.9, 0.85, 0.8, 0.75, 0.7], 400))
+  it("keeps the published N beside a zero-standard-error reason", () => {
+    const summary = summaryWith({
+      saturation: notComputed("zero_standard_error", { test_set_size: 200, test_set_size_source: "card" }),
+    })
     const signal = deriveSaturation(summary)
-    expect(signal.statValue).toBe("7")
-    expect(signal.headline).toBe("Low: some clustering, meaningful separations remain.")
-    expect(signal.detail).toBe("higher = more saturated · n = 400")
-    expect(breakdownValue(signal, "Statistically similar?")).toBe("yes (Δ ≤ 1.96·SE_Δ)")
-    expect(tileText(summary)).not.toMatch(/within noise|distinguishable/)
-  })
-
-  it("takes one test-set size for the page: the most common across its models", () => {
-    // compute_saturation_metrics([0.95, 0.94, 0.93, 0.92, 0.91], 2000) -> s_index 0.5752394459869926
-    const signal = deriveSaturation(
-      summaryWith([
-        ...models([0.95, 0.94, 0.93, 0.92, 0.91], 100),
-        ...[0.6, 0.5, 0.4, 0.3, 0.2, 0.1].map((score, i) => result(`rest${i}`, score, 2000)),
-      ]),
+    expect(signal.statValue).toBe(DASH)
+    expect(signal.headline).toBe(
+      "The top score is 1 and the fifth is 0, so the standard error of their difference is zero.",
     )
-    expect(breakdownValue(signal, "Test-set size")).toBe("2000")
-    expect(signal.statValue).toBe("58")
+    expect(signal.detail).toBe("n = 200 (benchmark card)")
+    expect(breakdownValue(signal, "Test-set size")).toBe("200 (benchmark card)")
   })
 
-  it("uses only the top five scores, including for the mean", () => {
-    // compute_saturation_metrics([0.8, 0.79, 0.78, 0.77, 0.76], 1000)
-    // -> s_index 0.8626295106100751, mean_score 0.78
-    const signal = deriveSaturation(summaryWith(models([0.1, 0.77, 0.8, 0.2, 0.76, 0.79, 0.78], 1000)))
-    expect(signal.statValue).toBe("86")
-    expect(breakdownValue(signal, "Mean score (top 5)")).toBe("0.780")
-    expect(breakdownValue(signal, "#5 score (s5)")).toBe("0.760")
+  it("shows the non-primary metric's reason, not the primary record's index", () => {
+    const summary = summaryWith({
+      saturation: computed(),
+      saturation_by_metric: [computed(), notComputed("scale_unknown", { metric_id: "win-rate" })],
+    })
+    const signal = deriveSaturation(summary, OTHER_METRIC)
+    expect(signal.statValue).toBe(DASH)
+    expect(signal.headline).toBe(
+      "The registry states no score range for this metric, so its scores cannot be put on a 0 to 1 scale.",
+    )
   })
 
-  it("takes the fifth of the sorted scores when several tie there", () => {
-    // compute_saturation_metrics([0.9, 0.8, 0.8, 0.7, 0.7], 1000) -> s_index 0.014752094392597552, mean_score 0.78
-    const signal = deriveSaturation(summaryWith(models([0.7, 0.8, 0.7, 0.9, 0.7, 0.8, 0.7], 1000)))
-    expect(signal.statValue).toBe("1")
-    expect(breakdownValue(signal, "#5 score (s5)")).toBe("0.700")
-    expect(breakdownValue(signal, "Mean score (top 5)")).toBe("0.780")
+  it("shows a dash and says the index is not published when the snapshot carries no record", () => {
+    for (const summary of [
+      summaryWith(),
+      summaryWith({ saturation: null, saturation_by_metric: null }),
+    ]) {
+      const signal = deriveSaturation(summary)
+      expect(signal.statValue).toBe(DASH)
+      expect(signal.headline).toBe(SATURATION_NOT_PUBLISHED)
+      expect(signal.breakdown.empty).toBe(SATURATION_NOT_PUBLISHED)
+    }
+    const noOtherRecord = summaryWith({ saturation: computed(), saturation_by_metric: [computed()] })
+    expect(deriveSaturation(noOtherRecord, OTHER_METRIC).headline).toBe(SATURATION_NOT_PUBLISHED)
+  })
+})
+
+describe("Saturation tile on a merged benchmark page", () => {
+  function merged(overrides: Partial<MergedBenchmarkSummary>): MergedBenchmarkSummary {
+    return {
+      merged: true,
+      evaluation_id: "realguardrails",
+      benchmark_id: "realguardrails",
+      display_name: "RealGuardrails",
+      grain: "benchmark",
+      preferred_metric_id: "success-rate",
+      preferred_metric_display_name: "Success rate",
+      preferred_from_registry: true,
+      lower_is_better: false,
+      sources_count: 1,
+      all_sources_count: 1,
+      results_count: 0,
+      models_count: 0,
+      best_result: null,
+      aggregate_sources: [],
+      metrics: [
+        { metric_id: "success-rate", display_name: "Success rate", results_count: 0, models_count: 0, sources_count: 1, lower_is_better: false },
+        { metric_id: "accuracy", display_name: "Accuracy", results_count: 0, models_count: 0, sources_count: 1, lower_is_better: false },
+      ],
+      slices: null,
+      selected_metric_id: "success-rate",
+      selected_lower_is_better: false,
+      selected_slice_id: null,
+      results: [],
+      ...overrides,
+    } as MergedBenchmarkSummary
+  }
+
+  it("shows the preferred metric's record, and the selected metric's record after ?metric=", () => {
+    const records = {
+      saturation: computed({ metric_id: "success-rate" }),
+      saturation_by_metric: [
+        computed({ metric_id: "success-rate" }),
+        computed({ metric_id: "accuracy", index: 0.2, category: "low" }),
+      ],
+    }
+    expect(deriveSaturation(mergedSummaryToEvalSummary(merged(records))).statValue).toBe("68")
+    const selected = mergedSummaryToEvalSummary(merged({ ...records, selected_metric_id: "accuracy" }))
+    expect(deriveSaturation(selected).statValue).toBe("20")
   })
 
-  it("ignores non-headline rows", () => {
-    const extra = { ...result("m0-judge-b", 0.99, 1000), is_headline: false }
-    const signal = deriveSaturation(summaryWith([...models([0.95, 0.94, 0.93, 0.92, 0.91], 1000), extra]))
-    expect(signal.statValue).toBe("68")
+  it("on a slice-grain page shows the selected slice's record for the selected metric", () => {
+    const slices = [
+      { slice_id: "rg-ifeval", display_name: "IFEval" },
+      { slice_id: "rg-rules", display_name: "Rules" },
+    ]
+    const records = {
+      grain: "slice" as const,
+      slices,
+      saturation: computed({ metric_id: "success-rate", slice_id: "rg-ifeval" }),
+      saturation_by_metric: [
+        computed({ metric_id: "success-rate", slice_id: "rg-ifeval" }),
+        computed({ metric_id: "accuracy", slice_id: "rg-ifeval", index: 0.2, category: "low" }),
+        notComputed("no_test_set_size", { metric_id: "success-rate", slice_id: "rg-rules" }),
+        computed({ metric_id: "accuracy", slice_id: "rg-rules", index: 0.9, category: "very_high" }),
+      ],
+    }
+    const first = mergedSummaryToEvalSummary(merged({ ...records, selected_slice_id: "rg-ifeval" }))
+    expect(deriveSaturation(first).statValue).toBe("68")
+
+    const rules = mergedSummaryToEvalSummary(merged({ ...records, selected_slice_id: "rg-rules" }))
+    expect(deriveSaturation(rules).headline).toBe(
+      "No result records a test-set size and the benchmark card states no exact count.",
+    )
+
+    const rulesAccuracy = mergedSummaryToEvalSummary(
+      merged({ ...records, selected_slice_id: "rg-rules", selected_metric_id: "accuracy" }),
+    )
+    expect(deriveSaturation(rulesAccuracy).statValue).toBe("90")
   })
 })
