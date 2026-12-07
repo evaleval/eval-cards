@@ -388,9 +388,10 @@ describe("mergedSummaryToEvalSummary — EvalDetail surface", () => {
     expect(adapted.best_model).toEqual({ name: "Model A", score: 0.8 })
   })
 
-  it("keeps non-headline judge rows out of the merged pool", () => {
+  it("lists non-headline judge rows under their model and keeps them out of the merged pool", () => {
     // Three judge readings of one model are three rows on the
-    // per-source page, but ONE observation on the merged page.
+    // per-source page, but ONE observation on the merged page. The other
+    // two are listed beneath the model, marked as no headline.
     const judged = (judge: string, score: number) =>
       row({
         score,
@@ -417,7 +418,10 @@ describe("mergedSummaryToEvalSummary — EvalDetail surface", () => {
     ]
     const adapted = mergedSummaryToEvalSummary(mergedPayload(results))
 
-    expect(adapted.model_results.map((r) => r.score)).toEqual([0.8, 0.7])
+    expect(adapted.model_results.map((r) => r.score)).toEqual([0.8, 0.99, 0.61, 0.7])
+    expect(adapted.model_results.map((r) => r.is_headline)).toEqual([true, false, false, undefined])
+    // The matrix, the counts and the statistics read the pool only.
+    expect(adapted.leaderboard_rows!.map((r) => r.values.accuracy)).toEqual([0.8, 0.7])
     expect(adapted.models_count).toBe(2)
     // The losing judge's 0.99 never becomes the page's best model.
     expect(adapted.best_model).toEqual({ name: "Model A", score: 0.8 })

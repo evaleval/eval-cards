@@ -78,6 +78,7 @@ function makeEval(opts: {
   benchmarkId: string
   benchmark: string
   tags: string[]
+  primaryCategory?: string
   metricKey: string
   metricLabel: string
   score: number
@@ -122,6 +123,7 @@ function makeEval(opts: {
     display_name: opts.benchmark,
     canonical_display_name: opts.benchmark,
     derived_tags: opts.tags,
+    primary_category: opts.primaryCategory,
     benchmark_id: opts.benchmarkId,
     primary_metric_id: opts.metricKey,
     is_slice: opts.isSlice ?? false,
@@ -565,6 +567,43 @@ describe("lib/model-compare — canonical ID resolution, scale formatting, and d
 
     const hy4Ctx = result.contextByModelId["tencent/hy4-flash"]
     expect(hy4Ctx.paramsLabel).toBe("220B")
+  })
+
+  it("files each benchmark under the section of its published primary category", () => {
+    const card = makeLiteModelCard({
+      id: "org/model",
+      route_id: "org%2Fmodel",
+      model_name: "Model",
+      developer: "Org",
+    })
+    const reading = (benchmarkId: string, benchmark: string, primaryCategory?: string) =>
+      makeEval({
+        evaluationId: `src%2F${benchmarkId}`,
+        benchmarkId,
+        benchmark,
+        tags: ["agentic"],
+        primaryCategory,
+        metricKey: "score",
+        metricLabel: "Score",
+        score: 0.5,
+        minScore: 0,
+        maxScore: 1,
+      })
+    const result = buildModelComparisonData([card], {
+      [card.id]: makeSummary(card, [
+        // Named like an agent benchmark, published as code.
+        reading("swe-agent-bench", "SWE Agent Bench", "software_engineering"),
+        reading("tau-bench", "tau-bench", "agentic"),
+        reading("legal-eval", "Legal Eval", "law"),
+        // A snapshot that publishes no category.
+        reading("older-eval", "Agent Arena", undefined),
+      ]),
+    })
+    const sectionOf = (key: string) => result.rows.find((r) => r.benchmarkKey === key)?.section
+    expect(sectionOf("swe-agent-bench")).toBe("Code")
+    expect(sectionOf("tau-bench")).toBe("Agentic")
+    expect(sectionOf("legal-eval")).toBe("Other")
+    expect(sectionOf("older-eval")).toBe("General")
   })
 
   it("highlights the LOWEST score on lower-is-better metrics", () => {

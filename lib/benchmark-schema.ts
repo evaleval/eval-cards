@@ -25,6 +25,9 @@ export interface BenchmarkEvaluation {
   display_name?: string
   canonical_display_name?: string
   derived_tags?: EvalTag[]
+  /** The benchmark's published category (`evals_view.primary_category`);
+   *  absent on snapshots that predate it. */
+  primary_category?: EvalTag
   /** The registry benchmark this evaluation measures. */
   benchmark_id?: string
   family_id?: string
@@ -268,36 +271,6 @@ export function tagLabel(tag: string): string {
  */
 export function getTagColor(tag: string): string {
   return TAG_COLORS[tag] ?? 'bg-muted text-muted-foreground border-border'
-}
-
-// Regex fallback: derive tags from a benchmark name when the warehouse
-// didn't supply derived_tags. Mirrors the producer's _FALLBACK_RULES
-// (evalcard_tags.py). Returns 1+ tags; defaults to ['general'].
-const TAG_FALLBACK_RULES: Array<[RegExp, EvalTag]> = [
-  [/\b(?:safety|harmful|toxic|truthful|unsafe|civilcomments|civil_comments|jailbreak|red[-_]?team|adversarial)\b/i, 'safety'],
-  [/\b(?:agent|swe[-_]?bench\b|terminal[-_]?bench\b|tau[-_]?bench\b|appworld\b|browsecomp\b)/i, 'agentic'],
-  [/\b(?:math|gsm|aime|minerva|olympiad|arithmetic)\b/i, 'mathematics'],
-  [/\b(?:code|humaneval|livecodebench|mbpp|codecontests|apps|bigcodebench|swe)\b/i, 'software_engineering'],
-  [/\b(?:reasoning|bbh|musr|gpqa|arc[-_]?c|logiqa|winogrande)\b/i, 'applied_reasoning'],
-  [/\b(?:mmlu|knowledge|trivia|medqa|legalbench|theory[-_]?of[-_]?mind)\b/i, 'knowledge'],
-  [/\b(?:multimodal|vision|vqa|mmmu|image|video|visual)\b/i, 'multimodal'],
-  [/(?:hallucin|\bfaithful|\bfactual)/i, 'hallucination'],
-  [/(?:robust|\bperturbation|\bnoisy|\bcorrupted)/i, 'robustness'],
-  [/\b(?:legal|law|jurisprudence)\b/i, 'law'],
-  [/\b(?:finance|financial|trading|accounting)\b/i, 'finance'],
-]
-
-/**
- * Helper to derive tags from a benchmark name. The pipeline now provides
- * derived_tags directly, so this is only a fallback for names the
- * warehouse left untagged.
- */
-export function inferTagsFromBenchmark(benchmarkName: string): EvalTag[] {
-  // First matching rule wins, exactly as the producer's resolve_benchmark_tags
-  // does; a union here made the two repos tag the same fallback name
-  // differently (SWE-bench-Live: agentic vs agentic + software_engineering).
-  const hit = TAG_FALLBACK_RULES.find(([re]) => re.test(benchmarkName))
-  return hit ? [hit[1]] : ['general']
 }
 
 /**

@@ -6,7 +6,6 @@ import type {
   OrgMetadata,
   PeerRanksMap,
 } from "@/lib/backend-artifacts"
-import { decorateHierarchyDerivedTags } from "@/lib/benchmark-tags"
 import type { BenchmarkEvaluationCardData } from "@/components/benchmark-evaluation-card"
 import type { HFEvalDetail } from "@/lib/hf-data"
 import type {
@@ -367,7 +366,7 @@ export function fetchBackendManifest() {
 
 export function fetchEvalHierarchy() {
   return getCachedOrFetch(indexCache, "eval-hierarchy", INDEX_CACHE_TTL_MS, () =>
-    fetchJson<EvalHierarchy>("/api/eval-hierarchy").then(decorateHierarchyDerivedTags),
+    fetchJson<EvalHierarchy>("/api/eval-hierarchy"),
   )
 }
 

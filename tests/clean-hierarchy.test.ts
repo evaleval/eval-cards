@@ -132,34 +132,30 @@ describe("cleanHierarchy", () => {
     expect(cleaned.benchmark_index).toEqual([])
   })
 
-  it("decorates derivedTags top-down + bottom-up union", () => {
+  it("keeps the derivedTags the snapshot publishes and adds none", () => {
     const raw: EvalHierarchy = {
       families: [
-        family("math-mc", "MATH-MC", {
-          benchmarks: [
+        family("zorb", "Zorb", {
+          derivedTags: ["law", "agentic"],
+          standalone_benchmarks: [
             {
-              key: "level-1",
-              display_name: "Level 1",
-              family_id: "math-mc",
-              is_slice: false,
-              is_overall: false,
-              has_card: true,
-              tags: { domains: [], languages: [], tasks: [] },
-              slices: [],
-              metrics: [],
-            } as never,
+              ...bench("zorb-law", "Zorb Law"),
+              derivedTags: ["law"],
+              slices: [{ key: "zorb-law-a", display_name: "A", metrics: [], derivedTags: ["law"] }],
+            },
+            // A node the snapshot left untagged stays untagged.
+            bench("zorb-math", "Zorb Math"),
           ],
         }),
       ],
     }
 
-    const cleaned = cleanHierarchy(raw)
-    const fam = cleaned.families[0]
-    // Family inherits tags from its children's union — the "math" tag
-    // should propagate up even though the family name itself doesn't
-    // resolve to a math entry in categories.json.
-    expect(fam.derivedTags).toBeDefined()
-    expect(fam.derivedTags?.length).toBeGreaterThan(0)
+    const fam = cleanHierarchy(raw).families[0]
+    expect(fam.derivedTags).toEqual(["law", "agentic"])
+    const [lawBench, mathBench] = fam.standalone_benchmarks ?? []
+    expect(lawBench.derivedTags).toEqual(["law"])
+    expect(lawBench.slices[0].derivedTags).toEqual(["law"])
+    expect(mathBench.derivedTags).toBeUndefined()
   })
 
   it("flattens split families (Fibble Arena, CapArena, AgentHarm) into a single sliced benchmark", () => {

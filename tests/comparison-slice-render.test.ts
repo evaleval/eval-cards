@@ -33,8 +33,7 @@ beforeAll(async () => {
   table = await import("@/lib/comparison-table")
   full = fixtureIndex()
   const { cleanHierarchy } = await import("@/lib/clean-hierarchy")
-  const { decorateHierarchyDerivedTags } = await import("@/lib/benchmark-tags")
-  hierarchy = decorateHierarchyDerivedTags(cleanHierarchy(fixtureRawHierarchy(), full))
+  hierarchy = cleanHierarchy(fixtureRawHierarchy(), full)
   const backend = await import("@/lib/data-backend")
   summaries = []
   for (const routeId of Object.keys(full.by_model ?? {})) {

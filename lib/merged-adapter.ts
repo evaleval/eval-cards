@@ -80,8 +80,11 @@ export function harmonizeUnboundedScales(
   totalMax?: number,
 ): { rows: MergedObservationRow[]; toPercent: boolean | null } {
   const unchanged = { rows: [...rows], toPercent: null }
+  // Each source's scale is judged on its headline readings. A model's
+  // other arms take whatever move their source's readings take.
   const finite = rows.filter(
-    (row) => row.score_canonical != null && Number.isFinite(row.score_canonical),
+    (row) =>
+      isHeadlineResult(row) && row.score_canonical != null && Number.isFinite(row.score_canonical),
   )
   if (finite.length === 0) return unchanged
   if (finite.some((row) => row.scale_conversion !== "no_bounds")) return unchanged
@@ -250,12 +253,17 @@ export function scaleHarmonizedTitle(row: {
  * source), and a model's three judge readings are not three sources.
  */
 export function convertedRows(merged: MergedBenchmarkSummary): MergedObservationRow[] {
-  return merged.results.filter(
-    (row) =>
-      isHeadlineResult(row) &&
-      !isAssistedResult(row.protocol_condition) &&
-      row.score_canonical != null &&
-      Number.isFinite(row.score_canonical),
+  return merged.results.filter((row) => isHeadlineResult(row) && isListedReading(row))
+}
+
+/** A reading the merged page lists: unassisted and on the canonical scale.
+ *  The headline ones form the pool; the rest are a model's other arms,
+ *  listed beneath the model's row and counted nowhere. */
+function isListedReading(row: MergedObservationRow): boolean {
+  return (
+    !isAssistedResult(row.protocol_condition) &&
+    row.score_canonical != null &&
+    Number.isFinite(row.score_canonical)
   )
 }
 
@@ -401,7 +409,9 @@ export function mergedSummaryToEvalSummary(merged: MergedBenchmarkSummary): Benc
       ? row.source_data
       : fallbackSourceData
 
-  const model_results = rows.map((row) => {
+  // The rows the table lists: the pool plus each model's other arms, which
+  // keep `is_headline` false so nothing ranks or counts them.
+  const model_results = merged.results.filter(isListedReading).map((row) => {
     const score = row.score_canonical as number
     const sourceData = sourceDataOf(row)
     return {
@@ -465,8 +475,8 @@ export function mergedSummaryToEvalSummary(merged: MergedBenchmarkSummary): Benc
     metrics_present: 1,
   }))
 
-  const scores = model_results
-    .map((r) => r.score)
+  const scores = rows
+    .map((r) => r.score_canonical as number)
     .filter((s): s is number => Number.isFinite(s))
   const avgScore = scores.length > 0 ? scores.reduce((a, b) => a + b, 0) / scores.length : 0
 
@@ -521,6 +531,9 @@ export function mergedSummaryToEvalSummary(merged: MergedBenchmarkSummary): Benc
     merged_view: true,
     benchmark_card: merged.benchmark_card ?? undefined,
     benchmark_card_source_path: merged.benchmark_card_source_path ?? null,
+    saturation: merged.saturation ?? null,
+    saturation_by_metric: merged.saturation_by_metric ?? null,
+    saturation_slice_id: merged.selected_slice_id,
     metrics_count: merged.metrics.length,
     metric_names: merged.metrics.map((m) => m.display_name),
     leaderboard_metrics: [

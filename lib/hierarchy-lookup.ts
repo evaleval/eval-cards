@@ -16,17 +16,11 @@ export interface HierarchyEvalLocation {
    *  per-split eval rows renders as one plotbox, not N). */
   benchmarkKey?: string
   benchmarkDisplayName?: string
-  /** Curated category tags (data/benchmarks/categories.json vocabulary)
-   *  for the leaf benchmark this eval belongs to, falling back to its
-   *  composite/family. Decorated by `decorateHierarchyDerivedTags` at
-   *  hydration time. */
-  tags?: string[]
 }
 
 interface FamilyAppearance {
   family: HierarchyFamily
   composite?: HierarchyComposite
-  benchmarkTags?: string[]
   benchmarkKey?: string
   benchmarkDisplayName?: string
 }
@@ -60,7 +54,7 @@ function findBenchmark(
   composite: HierarchyComposite | undefined,
   evalSummaryId: string,
 ):
-  | { key: string; displayName: string; tags?: string[] }
+  | { key: string; displayName: string }
   | undefined {
   const benchmarks = [
     ...(composite?.benchmarks ?? []),
@@ -72,7 +66,6 @@ function findBenchmark(
       return {
         key: benchmark.key,
         displayName: benchmark.display_name,
-        tags: benchmark.derivedTags,
       }
     }
   }
@@ -95,7 +88,6 @@ function buildAppearancesIndex(
       list.push({
         family,
         composite,
-        benchmarkTags: bench?.tags,
         benchmarkKey: bench?.key,
         benchmarkDisplayName: bench?.displayName,
       })
@@ -138,14 +130,6 @@ export function buildHierarchyEvalIndex(
       }
     }
 
-    // Tag preference order for the leaf: benchmark > composite > family.
-    // We want the most specific tags available so the model-view bucketing
-    // groups by leaf semantics, not by the family-level union.
-    const tags =
-      chosen.benchmarkTags && chosen.benchmarkTags.length > 0
-        ? chosen.benchmarkTags
-        : chosen.composite?.derivedTags ?? chosen.family.derivedTags ?? []
-
     index.set(evalSummaryId, {
       familyKey: chosen.family.key,
       familyDisplayName: chosen.family.display_name,
@@ -153,7 +137,6 @@ export function buildHierarchyEvalIndex(
       compositeDisplayName: chosen.composite?.display_name,
       benchmarkKey: chosen.benchmarkKey,
       benchmarkDisplayName: chosen.benchmarkDisplayName,
-      tags,
     })
   }
 

@@ -34,6 +34,7 @@ import {
 } from "@/lib/merged-adapter"
 import {
   isAssistedResult,
+  isHeadlineResult,
   type MergedBenchmarkSummary,
   type ModelResultForBenchmark,
 } from "@/lib/eval-processing"
@@ -347,8 +348,9 @@ export function MergedBenchmarkView({
 
   // Counts at the SELECTED metric's visible merged grain. The raw payload
   // can include assisted and unconvertible observations that the merged
-  // adapter intentionally withholds.
-  const visibleRows = adapted?.model_results ?? []
+  // adapter intentionally withholds. Only headline readings count: a
+  // model's other arms are listed beneath its row.
+  const visibleRows = (adapted?.model_results ?? []).filter(isHeadlineResult)
   const resultsCount = visibleRows.length
   const sourcesCount = new Set(
     visibleRows.map((row) => row.merged_source_slug).filter(Boolean),
@@ -375,18 +377,20 @@ export function MergedBenchmarkView({
       : !selectedMetricSourceSlugs.has(s.composite_slug)
   })
 
-  const assistedExcludedCount = summary
-    ? summary.results.filter((row) => isAssistedResult(row.protocol_condition)).length
-    : 0
+  const headlineResults = useMemo(
+    () => (summary?.results ?? []).filter(isHeadlineResult),
+    [summary],
+  )
+  const assistedExcludedCount = headlineResults.filter((row) =>
+    isAssistedResult(row.protocol_condition),
+  ).length
   // Keep this disclosure distinct from intentional protocol filtering:
   // these rows are absent because their scores cannot share the axis.
-  const unconvertibleCount = summary
-    ? summary.results.filter(
-        (row) =>
-          !isAssistedResult(row.protocol_condition) &&
-          (row.score_canonical == null || !Number.isFinite(row.score_canonical)),
-      ).length
-    : 0
+  const unconvertibleCount = headlineResults.filter(
+    (row) =>
+      !isAssistedResult(row.protocol_condition) &&
+      (row.score_canonical == null || !Number.isFinite(row.score_canonical)),
+  ).length
 
   // Sources whose scores were moved onto the page's scale because the
   // metric declares no bounds of its own.
@@ -520,11 +524,11 @@ export function MergedBenchmarkView({
   // has no per-source evaluation_id in scope on merged pages, so resolve
   // the study source here — the protocol-carrying observation rows name
   // their per-source page directly.
-  const studyRow = studySourceRow(summary.results)
+  const studyRow = studySourceRow(headlineResults)
   const studySourceHref = studyRow ? `/evals/${routeIdToPath(studyRow.evaluation_id)}` : undefined
   // The "View all protocol points" link is about any protocol point, study
   // or not, and exists only when one source page lists them all.
-  const protocolRow = protocolSourceRow(summary.results)
+  const protocolRow = protocolSourceRow(headlineResults)
   const protocolPointsHref = protocolRow
     ? `/evals/${routeIdToPath(protocolRow.evaluation_id)}`
     : undefined

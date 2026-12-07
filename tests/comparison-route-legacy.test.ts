@@ -48,8 +48,7 @@ beforeAll(async () => {
   try {
     full = fixtureIndex()
     const { cleanHierarchy } = await import("@/lib/clean-hierarchy")
-    const { decorateHierarchyDerivedTags } = await import("@/lib/benchmark-tags")
-    hierarchy = decorateHierarchyDerivedTags(cleanHierarchy(fixtureRawHierarchy(), full))
+    hierarchy = cleanHierarchy(fixtureRawHierarchy(), full)
     const backend = await import("@/lib/data-backend")
     const { isMergedBenchmarkSummary, mergedSummaryToEvalSummary } = await import("@/lib/merged-adapter")
     summaries = []

@@ -108,8 +108,9 @@ import {
   protocolValueTitle,
   hasProtocolPointRow,
   isStudyProtocolRow,
-  parseProtocolCondition,
+  protocolColumnsForRow,
   readProtocolAxis,
+  statedRunConditionColumns,
   summariseProtocolReadings,
   unionProtocolAxes,
   type ProtocolAxisReading,
@@ -501,6 +502,10 @@ interface LeaderboardFold {
   /** Set on a merged page's combined row: the row's score is a statistic
    *  over this many sources' readings, not one source's number. */
   combined?: { mode: SourceCombine; sources: number }
+  /** Set on a merged page's combined model row: the model's readings
+   *  combined per run condition, best first. The row reports the first;
+   *  `members` holds every reading of the model. */
+  pools?: LeaderboardFold[]
 }
 
 interface LeaderboardRow {
@@ -1497,9 +1502,15 @@ export function EvalDetail({
   }
   const [showSparseProtocolColumns, setShowSparseProtocolColumns] = useState(false)
 
+  // A merged page counts each source's headline reading. A model's other
+  // arms are listed beneath its row and enter no count, scale or chart.
+  const countedResults = useMemo(
+    () => (summary.merged_view ? lb.model_results.filter(isHeadlineResult) : lb.model_results),
+    [summary.merged_view, lb.model_results],
+  )
   const observedLeaderboardScores = useMemo(
-    () => lb.model_results.map((r) => r.score).filter((s): s is number => Number.isFinite(s)),
-    [lb.model_results],
+    () => countedResults.map((r) => r.score).filter((s): s is number => Number.isFinite(s)),
+    [countedResults],
   )
   const resolvedMetricScale = useMemo(
     () =>
@@ -1679,6 +1690,18 @@ export function EvalDetail({
       ),
     [axesByCollection, pageDeclaredKeys]
   )
+  const declaredAxesOf = (result: ModelResultForBenchmark) =>
+    axesByCollection
+      ? axesByCollection[result.collection_id ?? ""]
+      : summary.collection?.protocol_axes
+  /** Every condition a reading states, as "Effort: Max, Tools: yes". */
+  const statedSetupText = (result: ModelResultForBenchmark): string => {
+    const items = protocolColumnsForRow(result.protocol_condition, declaredAxesOf(result))
+      .map((column) => ({ column, reading: protocolReading(result, column) }))
+      .filter(({ reading }) => reading.state === "value")
+      .map(({ column, reading }) => `${column.label}: ${formatProtocolValue(reading, column)}`)
+    return items.length > 0 ? items.join(", ") : "No setup stated"
+  }
 
   // The view ships one row per (model, protocol arm, judge
   // panel) and marks ONE of them as the model's headline reading. Sort
@@ -1786,11 +1809,11 @@ export function EvalDetail({
   // whose protocol point is a reasoning-effort tier or thinking budget read
   // off the model name is an ordinary result and raises no caution.
   const studyRowCount = useMemo(
-    () => lb.model_results.filter((r) => isStudyProtocolRow(r.protocol_condition)).length,
-    [lb.model_results]
+    () => countedResults.filter((r) => isStudyProtocolRow(r.protocol_condition)).length,
+    [countedResults]
   )
   const hasStudyRows = studyRowCount > 0
-  const allRowsAreStudyRows = studyRowCount === lb.model_results.length
+  const allRowsAreStudyRows = studyRowCount === countedResults.length
   const hasAssistedRows = useMemo(
     () => lb.model_results.some((r) => isAssistedResult(r.protocol_condition)),
     [lb.model_results]
@@ -1846,7 +1869,7 @@ export function EvalDetail({
   const hideOtherDevelopers = otherDeveloperCount > 0 && !showOtherDevelopers
 
   const filteredResults = useMemo(() => {
-    return sortedResults.filter((modelResult) => {
+    const kept = sortedResults.filter((modelResult) => {
       if (hideOtherDevelopers && !isOfficialDeveloper(modelResult.model_info.developer ?? "")) return false
       if (
         canCombineSources &&
@@ -1870,6 +1893,16 @@ export function EvalDetail({
       if (numericMaxParams != null && paramsBillions > numericMaxParams) return false
       return true
     })
+    if (!summary.merged_view) return kept
+    // A merged page lists a source's other arms beneath the model's
+    // headline reading. A model with no headline reading in view has no
+    // row for them to sit under, so its arms are not listed.
+    const headlineModels = new Set(
+      kept.filter((result) => isHeadlineResult(result)).map((result) => modelGroupKey(result)),
+    )
+    return kept.filter(
+      (result) => isHeadlineResult(result) || headlineModels.has(modelGroupKey(result)),
+    )
   }, [
     assistedRowsAreNonHeadline,
     canCombineSources,
@@ -1880,6 +1913,7 @@ export function EvalDetail({
     showAssistedRows,
     showUnknownSize,
     sortedResults,
+    summary.merged_view,
   ])
 
   // One standing per model, assigned here on the individual readings and
@@ -2039,11 +2073,12 @@ export function EvalDetail({
   const opennessCounts = useMemo(() => {
     const tally: Partial<Record<ModelOpenness, number>> = {}
     for (const row of leaderboardRows) {
+      if (summary.merged_view && !isHeadlineResult(row.modelResult)) continue
       const bucket = modelOpenness(row.modelResult.model_info?.open_weights)
       tally[bucket] = (tally[bucket] ?? 0) + 1
     }
     return tally
-  }, [leaderboardRows])
+  }, [leaderboardRows, summary.merged_view])
 
   // Protocol filters narrow the same way the weights filter does: after
   // ranking, before pagination, so a filtered page still reports each
@@ -2078,27 +2113,30 @@ export function EvalDetail({
   // together. Sorting the flattened row list would immediately break that:
   // reversing it alone puts every secondary row ABOVE its own headline.
   const leaderboardGroups = useMemo(
-    () => groupByHeadlineModel(visibleRows, (row) => row.modelResult),
-    [visibleRows]
+    () =>
+      groupByHeadlineModel(visibleRows, (row) => row.modelResult, {
+        oneGroupPerModel: Boolean(summary.merged_view),
+      }),
+    [visibleRows, summary.merged_view]
   )
 
-  // Folding is a per-source presentation: a study that ran one model
-  // under many configurations produced many readings of one model, and
-  // listing them all at top level made the standings unreadable. A
-  // MERGED page's repeated rows are different SOURCES measuring the same
-  // model, which share no protocol and no score to collapse to, so they
-  // stay one row per source and model.
+  // A study that ran one model under many configurations produced many
+  // readings of one model, and listing them all at top level made the
+  // standings unreadable, so a per-source page folds them under the
+  // model's headline run and lets the reader unfold them.
+  //
+  // A merged page always shows one row per model: every source's reading
+  // and every arm a source reports sit beneath it, each with its own
+  // score, source and setup. What the model's row reports depends on the
+  // combine rule (see combineSourceFolds below).
   const canFoldRows = !summary.merged_view && hasProtocolRows
   const [foldRows, setFoldRows] = useState(true)
   // Sorting or filtering by a protocol axis asks a question about the
   // runs, which a row standing for all of them cannot answer, so either
   // switches the table to the flat all-runs view. Ranks live on the
   // readings, so neither view renumbers anything.
-  //
-  // A merged page folds on a different rule (combineSourceFolds below):
-  // its repeated rows are sources, and the reader picks how they combine.
   const combineSources = canCombineSources && appliedCombine !== "separate"
-  const flatRunView = combineSources
+  const flatRunView = summary.merged_view
     ? sortedProtocolColumn != null || protocolFilterCount > 0
     : !canFoldRows || !foldRows || sortedProtocolColumn != null || protocolFilterCount > 0
 
@@ -2186,73 +2224,82 @@ export function EvalDetail({
    * A merged page's rows, one per model: the selected sources' readings of
    * that model combined by the rule the reader chose.
    *
-   * Only readings the backend placed on the metric's registry scale are
+   * Readings are combined only within one run condition (the whole
+   * `protocol_condition`, where a missing condition is a condition of its
+   * own): a reading at `max` effort with tools and one at `low` effort
+   * are different measurements, so each condition is its own pool. Only
+   * readings the backend placed on the metric's registry scale are
    * combined: those are one quantity in one unit. A raw reading
    * (`no_bounds`: the registry states no bounds, so nothing was converted)
    * can be a fraction beside another source's percent or points total, so
-   * it keeps its own row. Standings are recomputed over the numbers the
-   * rows show, because a rank assigned to one source's reading does not
-   * describe the mean of three.
+   * it is a pool of its own. Only headline, unassisted readings are
+   * combined.
    *
-   * Only headline, unassisted readings are combined; a model's other
-   * readings stay listed behind its expander.
+   * The model's row reports its best pool and names that pool's
+   * condition; the other pools and every reading stay listed behind its
+   * expander. Standings are recomputed over the numbers the rows show,
+   * because a rank assigned to one source's reading does not describe the
+   * mean of three.
    */
   const combineSourceFolds = (rows: LeaderboardRow[]): LeaderboardFold[] => {
     const lowerIsBetter = lb.metric_config.lower_is_better
     const mode = appliedCombine === "best" ? "best" : "mean"
-    const byModel = new Map<string, LeaderboardRow[]>()
+    const direction = lowerIsBetter ? 1 : -1
+    const byModel = new Map<string, Map<string, LeaderboardRow[]>>()
     for (const row of rows) {
-      // Never silently merge runs that differ in scaffold/tool conditions.
-      const scaffoldVal = parseProtocolCondition(row.modelResult.protocol_condition)?.scaffold
-      const modelKey =
-        typeof scaffoldVal === "string" && scaffoldVal.trim()
-          ? `${modelGroupKey(row.modelResult)}::scaffold=${scaffoldVal.trim().toLowerCase()}`
-          : modelGroupKey(row.modelResult)
-      const key = isOnCanonicalScale(row.modelResult.scale_conversion)
-        ? modelKey
-        : `${modelKey}::reading=${row.key}`
-      const list = byModel.get(key)
-      if (list) list.push(row)
-      else byModel.set(key, [row])
+      const modelKey = modelGroupKey(row.modelResult)
+      const poolKey = isOnCanonicalScale(row.modelResult.scale_conversion)
+        ? `condition=${row.modelResult.protocol_condition ?? ""}`
+        : `reading=${row.key}`
+      const pools = byModel.get(modelKey) ?? new Map<string, LeaderboardRow[]>()
+      byModel.set(modelKey, pools)
+      const pool = pools.get(poolKey)
+      if (pool) pool.push(row)
+      else pools.set(poolKey, [row])
     }
     const folds: LeaderboardFold[] = []
-    for (const [modelKey, members] of byModel) {
-      const counted = members.filter(
-        (row) =>
-          isHeadlineResult(row.modelResult) &&
-          !isAssistedResult(row.modelResult.protocol_condition),
-      )
-      const combined = combineScores(
-        counted.map((row) => row.modelResult.score),
-        mode,
-        lowerIsBetter,
-      )
-      if (!combined) {
-        for (const row of members) folds.push({ ...soloFold(row), rank: 0 })
-        continue
+    for (const [modelKey, poolsByKey] of byModel) {
+      const members = [...poolsByKey.values()].flat()
+      const pools: LeaderboardFold[] = []
+      for (const [poolKey, poolMembers] of poolsByKey) {
+        const counted = poolMembers.filter(
+          (row) =>
+            isHeadlineResult(row.modelResult) &&
+            !isAssistedResult(row.modelResult.protocol_condition),
+        )
+        const combined = combineScores(
+          counted.map((row) => row.modelResult.score),
+          mode,
+          lowerIsBetter,
+        )
+        if (!combined) continue
+        // The reading closest to the reported number stands for the model's
+        // metadata (name, developer, release date). The score is the pool's.
+        const representative = [...counted].sort(
+          (a, b) =>
+            Math.abs(a.modelResult.score - combined.score) -
+            Math.abs(b.modelResult.score - combined.score),
+        )[0]
+        pools.push({
+          key: `combined|${modelKey}|${poolKey}`,
+          rank: 0,
+          headlineRow: representative,
+          members: poolMembers,
+          score: combined.score,
+          normalizedScore: normalizeScore(combined.score),
+          runCount: combined.n,
+          minScore: combined.min,
+          maxScore: combined.max,
+          assistedCount: poolMembers.length - counted.length,
+          combined: { mode, sources: combined.n },
+        })
       }
-      // The reading closest to the reported number stands for the model's
-      // metadata (name, developer, release date). The score is the fold's.
-      const representative = [...counted].sort(
-        (a, b) =>
-          Math.abs(a.modelResult.score - combined.score) -
-          Math.abs(b.modelResult.score - combined.score),
-      )[0]
-      folds.push({
-        key: `combined|${modelKey}`,
-        rank: 0,
-        headlineRow: representative,
-        members,
-        score: combined.score,
-        normalizedScore: normalizeScore(combined.score),
-        runCount: combined.n,
-        minScore: combined.min,
-        maxScore: combined.max,
-        assistedCount: members.length - counted.length,
-        combined: { mode, sources: combined.n },
-      })
+      // Every model in view has a headline reading (see filteredResults),
+      // so a model with no pool has no number to report and takes no row.
+      if (pools.length === 0) continue
+      pools.sort((a, b) => (a.score - b.score) * direction)
+      folds.push({ ...pools[0], key: `combined|${modelKey}`, members, pools })
     }
-    const direction = lowerIsBetter ? 1 : -1
     folds.sort(
       (a, b) =>
         Number(b.combined != null) - Number(a.combined != null) ||
@@ -2273,6 +2320,17 @@ export function EvalDetail({
   const foldedLeaderboardGroups = useMemo<LeaderboardFold[]>(() => {
     if (flatRunView) return visibleRows.map(soloFold)
     if (combineSources) return combineSourceFolds(visibleRows)
+    if (summary.merged_view) {
+      // Nothing is combined: the model's row is its best-ranked headline
+      // reading as its source published it, and every reading keeps its
+      // own standing. An arm that outscores it is listed beneath, unranked.
+      // The model's rows arrive with its headline readings in score order
+      // ahead of its arms, so the group sits where that reading ranks.
+      return leaderboardGroups.map((members) => {
+        const headline = members.find((row) => isHeadlineResult(row.modelResult)) ?? members[0]
+        return members.length > 1 ? buildFold(headline, members) : soloFold(headline)
+      })
+    }
     const folds: LeaderboardFold[] = []
     for (const members of leaderboardGroups) {
       const split = splitFoldMembers(members)
@@ -2285,7 +2343,7 @@ export function EvalDetail({
     }
     return folds
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [flatRunView, combineSources, appliedCombine, leaderboardGroups, visibleRows, normalizeScore])
+  }, [flatRunView, combineSources, appliedCombine, leaderboardGroups, visibleRows, normalizeScore, summary.merged_view])
 
   const orderedLeaderboardRows = useMemo(() => {
     // A protocol axis is the one sort that reads a run rather than a
@@ -2393,10 +2451,42 @@ export function EvalDetail({
         : b.modelResult.score - a.modelResult.score
     )
 
+  /** A fold's reading list. A combined model row lists each of its pools
+   *  that combines several readings, followed by those readings, then any
+   *  reading no pool took up. */
+  const foldListing = (
+    fold: LeaderboardFold,
+  ): Array<{ pool: LeaderboardFold; row?: undefined } | { pool?: undefined; row: LeaderboardRow }> => {
+    if (!fold.pools || fold.pools.length < 2) return foldMemberRows(fold).map((row) => ({ row }))
+    const listed = new Set<LeaderboardRow>()
+    const entries: Array<{ pool: LeaderboardFold } | { row: LeaderboardRow }> = []
+    for (const pool of fold.pools) {
+      if ((pool.combined?.sources ?? 0) > 1) entries.push({ pool })
+      for (const row of foldMemberRows(pool)) {
+        entries.push({ row })
+        listed.add(row)
+      }
+    }
+    for (const row of foldMemberRows(fold)) if (!listed.has(row)) entries.push({ row })
+    return entries
+  }
+
+  /** The unassisted readings behind the number the row reports. On a
+   *  combined model row that is its reported pool, not every reading. */
   const foldUnassistedRows = (fold: LeaderboardFold) =>
-    foldMemberRows(fold).filter(
+    foldMemberRows(fold.pools?.[0] ?? fold).filter(
       (member) => !isAssistedResult(member.modelResult.protocol_condition)
     )
+
+  /** A model row is highlighted when any reading under it is. */
+  const foldIsHighlighted = (fold: LeaderboardFold) =>
+    rowHighlight != null && fold.members.some((member) => rowHighlight(member.modelResult))
+
+  /** Whether a row's protocol cells summarise its fold's runs. A merged
+   *  page's model row reports one reading, or one pool of readings under
+   *  one condition, so its cells show that reading's own setup. */
+  const foldShowsRange = (fold: LeaderboardFold) =>
+    fold.members.length > 1 && !summary.merged_view
 
   /** The axis summary a folded row shows in place of one run's value:
    *  the study's own range across the runs the row stands for. */
@@ -2414,18 +2504,32 @@ export function EvalDetail({
     const parts: string[] = []
     if (fold.combined) {
       // A combined row's number is a statistic, so the label names the
-      // statistic and the spread it summarises.
+      // statistic and the spread it summarises. A model measured under
+      // several run conditions also names the condition the row reports.
       const label = combineLabel(fold.combined.mode, fold.combined.sources)
-      if (!label) return null
-      return fold.maxScore - fold.minScore > 1e-9
-        ? `${label} · ${formatRawScore(fold.minScore)}–${formatRawScore(fold.maxScore)}`
-        : label
+      if (label) {
+        parts.push(
+          fold.maxScore - fold.minScore > 1e-9
+            ? `${label} · ${formatRawScore(fold.minScore)}–${formatRawScore(fold.maxScore)}`
+            : label,
+        )
+      }
+      const otherPools = (fold.pools?.length ?? 1) - 1
+      if (otherPools > 0) {
+        parts.push(
+          `${statedSetupText(fold.headlineRow.modelResult)} · ${otherPools} other ${otherPools === 1 ? "setup" : "setups"} listed`,
+        )
+      }
+      return parts.length > 0 ? parts.join(" · ") : null
     }
+    // A merged page's model row stands for readings from several sources
+    // and arms; a per-source fold stands for one study's runs.
+    const unit = summary.merged_view ? "readings" : "runs"
     if (fold.runCount > 1) {
       parts.push(
         fold.maxScore - fold.minScore > 1e-9
-          ? `${formatRawScore(fold.minScore)} to ${formatRawScore(fold.maxScore)} across ${fold.runCount} runs`
-          : `${formatRawScore(fold.minScore)} across ${fold.runCount} runs`,
+          ? `${formatRawScore(fold.minScore)} to ${formatRawScore(fold.maxScore)} across ${fold.runCount} ${unit}`
+          : `${formatRawScore(fold.minScore)} across ${fold.runCount} ${unit}`,
       )
     }
     if (fold.assistedCount > 0) {
@@ -2606,6 +2710,30 @@ export function EvalDetail({
         : visibleProtocolColumns,
     [showAdditionalDetailsColumn, visibleProtocolColumns, sparseProtocolColumns],
   )
+  const shownProtocolKeys = useMemo(
+    () => new Set(mobileProtocolColumns.map((column) => column.key)),
+    [mobileProtocolColumns],
+  )
+  const unshownRunConditions = (result: ModelResultForBenchmark) =>
+    statedRunConditionColumns(result.protocol_condition, declaredAxesOf(result), shownProtocolKeys)
+  /** The columns a fold's reading list needs: the page's own, then any
+   *  always-shown run condition a reading states that the page has no
+   *  column for. */
+  const foldListColumns = (fold: LeaderboardFold): ProtocolColumn[] => {
+    const keys = new Set(protocolColumns.map((column) => column.key))
+    const extra: ProtocolColumn[] = []
+    for (const member of fold.members) {
+      for (const column of statedRunConditionColumns(
+        member.modelResult.protocol_condition,
+        declaredAxesOf(member.modelResult),
+        keys,
+      )) {
+        keys.add(column.key)
+        extra.push(column)
+      }
+    }
+    return [...protocolColumns, ...extra]
+  }
   const desktopTableColSpan =
     7 + visibleProtocolColumns.length + (showAdditionalDetailsColumn ? 1 : 0)
 
@@ -2817,12 +2945,12 @@ export function EvalDetail({
 
   const canShowTradeoff = useMemo(() => {
     const count = Math.max(
-      lb.model_results?.length ?? 0,
+      countedResults.length,
       lb.leaderboard_rows?.length ?? 0,
       lb.models_count ?? 0,
     )
     return count >= 3
-  }, [lb.model_results, lb.leaderboard_rows, lb.models_count])
+  }, [countedResults, lb.leaderboard_rows, lb.models_count])
 
   const hasGlanceBand = Boolean(!summary.is_slice && summary.benchmark_id)
 
@@ -3486,11 +3614,11 @@ export function EvalDetail({
               className="font-mono text-[10px] uppercase tracking-[0.12em]"
               style={{ color: "var(--fg-muted)" }}
             >
-              {/* Merged pages count OBSERVATION rows (one per model+source),
-                  so "5024 of 4882" phrasing would read as a broken filter —
-                  spell out both grains instead. */}
+              {/* Merged pages count OBSERVATION rows (one headline reading
+                  per model+source), so "5024 of 4882" phrasing would read as
+                  a broken filter — spell out both grains instead. */}
               {lb.merged_view
-                ? `${leaderboardRows.length.toLocaleString()} results · ${lb.models_count.toLocaleString()} models`
+                ? `${leaderboardRows.filter((r) => isHeadlineResult(r.modelResult)).length.toLocaleString()} results · ${lb.models_count.toLocaleString()} models`
                 : unassistedLeaderboardRows.length === lb.models_count
                   ? `${lb.models_count} models`
                   : `${rankedRowCount} of ${lb.models_count}`}
@@ -3549,7 +3677,7 @@ export function EvalDetail({
               />
               {summary.merged_view && hasProtocolPointRow(lb.model_results) && (
                 <p className="mt-2 text-[12px]" style={{ color: "var(--fg-muted)" }}>
-                  This page carries one headline protocol point per source and model.
+                  Each model's other protocol points sit beneath its row.
                   {protocolPointsHref && (
                     <>
                       {" "}
@@ -3960,7 +4088,7 @@ export function EvalDetail({
                       key={key}
                       style={{
                         borderBottom: "1px solid var(--border-soft)",
-                        ...(rowHighlight?.(modelResult) ? { background: "var(--bg-warm)" } : undefined),
+                        ...(foldIsHighlighted(fold) ? { background: "var(--bg-warm)" } : undefined),
                       }}
                     >
                       <td
@@ -4014,7 +4142,7 @@ export function EvalDetail({
                             "32k" does not say which budget it is. A row
                             standing for several runs shows the range
                             instead of one run's value. */}
-                        {fold.members.length > 1 ? (
+                        {foldShowsRange(fold) ? (
                           <ProtocolNarrowRanges
                             columns={mobileProtocolColumns}
                             summaryFor={(column) => {
@@ -4030,7 +4158,7 @@ export function EvalDetail({
                           />
                         ) : (
                           <ProtocolNarrowItems
-                            columns={mobileProtocolColumns}
+                            columns={[...mobileProtocolColumns, ...unshownRunConditions(modelResult)]}
                             readingFor={(column) => {
                               const reading = protocolReading(modelResult, column)
                               if (
@@ -4041,6 +4169,12 @@ export function EvalDetail({
                               }
                               return reading
                             }}
+                          />
+                        )}
+                        {foldShowsRange(fold) && (
+                          <ProtocolNarrowItems
+                            columns={unshownRunConditions(modelResult)}
+                            readingFor={(column) => protocolReading(modelResult, column)}
                           />
                         )}
                       </td>
@@ -4204,6 +4338,10 @@ export function EvalDetail({
                   const { key, rank, normalizedScore } = fold
                   const { modelResult, judgeLabel, judgeTooltip } = fold.headlineRow
                   const isFolded = fold.members.length > 1
+                  const showsRange = foldShowsRange(fold)
+                  // The readings behind the row's number: on a combined
+                  // model row, its reported pool.
+                  const reportedPool = fold.pools?.[0] ?? fold
                   // A judge column earns its place only when the fold's
                   // readings actually differ by judge.
                   const foldHasJudgeLabels = fold.members.some((member) => member.judgeLabel)
@@ -4221,13 +4359,19 @@ export function EvalDetail({
                   const foldHasSources =
                     new Set(fold.members.map((member) => foldSourceOf(member) ?? "")).size > 1
                   const foldHasAssisted = fold.assistedCount > 0
+                  const listColumns = isFolded ? foldListColumns(fold) : protocolColumns
+                  // A merged model row's readings come from several sources
+                  // and arms, so each names its source, and outside the
+                  // combine modes each keeps its own standing.
+                  const listShowsSource = foldHasSources || Boolean(summary.merged_view)
+                  const listShowsRank = Boolean(summary.merged_view) && !combineSources
                   // A combined row stands for several sources' readings, so
                   // its Evaluator and Source cells describe all of them
                   // rather than borrowing one member's.
                   const combinedSources = fold.combined
                     ? Array.from(
                         new Set(
-                          fold.members
+                          reportedPool.members
                             .filter(
                               (member) =>
                                 isHeadlineResult(member.modelResult) &&
@@ -4240,7 +4384,7 @@ export function EvalDetail({
                   const isCombinedRow = combinedSources.length > 1
                   const combinedRelationships = isCombinedRow
                     ? new Set(
-                        fold.members.map(
+                        reportedPool.members.map(
                           (member) => member.modelResult.source_metadata.evaluator_relationship,
                         ),
                       )
@@ -4326,7 +4470,7 @@ export function EvalDetail({
                         id={modelResult.model_route_id ? `row-${modelResult.model_route_id}` : undefined}
                         className={cn(
                           "align-top",
-                          (isExpanded || rowHighlight?.(modelResult)) && "bg-[color:var(--bg-warm)]",
+                          (isExpanded || foldIsHighlighted(fold)) && "bg-[color:var(--bg-warm)]",
                         )}
                       >
                         <td className="num align-top">
@@ -4408,6 +4552,10 @@ export function EvalDetail({
                                   )}
                                 </div>
                               )}
+                              <ProtocolNarrowItems
+                                columns={unshownRunConditions(modelResult)}
+                                readingFor={(column) => protocolReading(modelResult, column)}
+                              />
                               {/* Mobile-only developer line. On desktop the
                                   Developer is its own column; on narrow
                                   viewports it folds under the model name
@@ -4445,14 +4593,14 @@ export function EvalDetail({
                           // value for an axis the study varied, so the cell
                           // states the range those runs covered rather than
                           // one member's setting.
-                          const summary = isFolded ? foldProtocolSummary(fold, column) : null
+                          const summary = showsRange ? foldProtocolSummary(fold, column) : null
                           return (
                             <td
                               key={`protocol-cell-${key}-${column.key}`}
                               className="hidden lg:table-cell align-top font-mono ec-axis"
                               style={{ fontSize: 11, lineHeight: 1.35 }}
                             >
-                              {isFolded ? (
+                              {showsRange ? (
                                 <span
                                   title={summary?.title ?? `${column.label} not reported`}
                                   style={{ color: summary ? "var(--fg)" : "var(--fg-subtle)" }}
@@ -4473,7 +4621,7 @@ export function EvalDetail({
                           const detailItems = buildAdditionalDetailsItems(
                             sparseProtocolColumns,
                             (column) => {
-                              if (isFolded) {
+                              if (showsRange) {
                                 const summaryVal = foldProtocolSummary(fold, column)
                                 return summaryVal
                                   ? { text: summaryVal.text, title: summaryVal.title }
@@ -4563,8 +4711,10 @@ export function EvalDetail({
                               style={{ fontSize: 10, color: fold.combined ? "var(--fg-muted)" : "var(--fg-subtle)" }}
                               title={
                                 fold.combined
-                                  ? `${combinedSources.join(", ")} each report ${modelResult.model_info.name}. This row shows the ${fold.combined.mode === "best" ? "best" : "mean"} of their scores; expand it for each source's own number.`
-                                  : `This row reports the run the producer picked as ${modelResult.model_info.name}'s headline report on this page. Expand it to see every run the study reported.`
+                                  ? `${combinedSources.join(", ")} each report ${modelResult.model_info.name}. This row shows the ${fold.combined.mode === "best" ? "best" : "mean"} of their scores; expand it for each source's own number.${(fold.pools?.length ?? 1) > 1 ? " Readings under different setups are combined separately." : ""}`
+                                  : summary.merged_view
+                                    ? `This row shows ${modelResult.model_info.name}'s best-ranked reading as its source published it. Expand it to see every reading on this page.`
+                                    : `This row reports the run the producer picked as ${modelResult.model_info.name}'s headline report on this page. Expand it to see every run the study reported.`
                               }
                             >
                               {foldRangeLabel(fold)}
@@ -4737,7 +4887,11 @@ export function EvalDetail({
                                     className="font-mono uppercase"
                                     style={{ fontSize: 10, letterSpacing: "0.14em", color: "var(--fg-subtle)" }}
                                   >
-                                    {foldHasSources ? "Sources on this page" : "Runs on this page"}
+                                    {summary.merged_view
+                                      ? "Readings on this page"
+                                      : foldHasSources
+                                        ? "Sources on this page"
+                                        : "Runs on this page"}
                                   </div>
                                   {/* One line showing where the readings
                                       fall relative to each other. The table
@@ -4828,9 +4982,10 @@ export function EvalDetail({
                                     <table className="ec-htable">
                                       <thead>
                                         <tr>
-                                          {foldHasSources && <th>Source</th>}
+                                          {listShowsSource && <th>Source</th>}
+                                          {listShowsRank && <th className="num">Rank</th>}
                                           {foldHasAssisted && <th>Run</th>}
-                                          {protocolColumns.map((column) => (
+                                          {listColumns.map((column) => (
                                             <th
                                               key={`fold-head-${key}-${column.key}`}
                                               className="ec-axis"
@@ -4844,16 +4999,52 @@ export function EvalDetail({
                                         </tr>
                                       </thead>
                                       <tbody>
-                                        {foldMemberRows(fold).map((member) => (
-                                          <tr key={`fold-run-${member.key}`}>
-                                            {foldHasSources && (
+                                        {foldListing(fold).map((entry) =>
+                                          entry.pool ? (
+                                            // A pool line: the combined number for
+                                            // the readings listed under it, which
+                                            // share one run condition.
+                                            <tr key={`fold-pool-${entry.pool.key}`} style={{ fontWeight: 600 }}>
+                                              {listShowsSource && (
+                                                <td className="text-[12px]">
+                                                  {entry.pool.combined
+                                                    ? combineLabel(entry.pool.combined.mode, entry.pool.combined.sources)
+                                                    : null}
+                                                </td>
+                                              )}
+                                              {listShowsRank && <td />}
+                                              {foldHasAssisted && <td />}
+                                              {listColumns.map((column) => (
+                                                <td
+                                                  key={`fold-pool-cell-${entry.pool!.key}-${column.key}`}
+                                                  className="font-mono text-[12px] ec-axis"
+                                                >
+                                                  <ProtocolValueText
+                                                    reading={protocolReading(entry.pool!.headlineRow.modelResult, column)}
+                                                    column={column}
+                                                  />
+                                                </td>
+                                              ))}
+                                              {foldHasJudgeLabels && <td />}
+                                              <td className="num font-mono tabular-nums text-[13px]" style={{ color: "var(--fg)" }}>
+                                                {formatRawScore(entry.pool.score)}
+                                              </td>
+                                            </tr>
+                                          ) : (
+                                          <tr key={`fold-run-${entry.row.key}`}>
+                                            {listShowsSource && (
                                               <td className="text-[12px]" style={{ color: "var(--fg-muted)" }}>
-                                                {foldSourceOf(member) ?? "—"}
+                                                {foldSourceOf(entry.row) ?? "—"}
+                                              </td>
+                                            )}
+                                            {listShowsRank && (
+                                              <td className="num font-mono tabular-nums text-[12px]" style={{ color: "var(--fg-muted)" }}>
+                                                {entry.row.rank > 0 ? `#${entry.row.rank}` : "—"}
                                               </td>
                                             )}
                                             {foldHasAssisted && (
                                               <td>
-                                                {isAssistedResult(member.modelResult.protocol_condition) ? (
+                                                {isAssistedResult(entry.row.modelResult.protocol_condition) ? (
                                                   <span
                                                     className="inline-block font-mono uppercase"
                                                     style={{
@@ -4871,27 +5062,28 @@ export function EvalDetail({
                                                 ) : null}
                                               </td>
                                             )}
-                                            {protocolColumns.map((column) => (
+                                            {listColumns.map((column) => (
                                               <td
-                                                key={`fold-cell-${member.key}-${column.key}`}
+                                                key={`fold-cell-${entry.row.key}-${column.key}`}
                                                 className="font-mono text-[12px] ec-axis"
                                               >
                                                 <ProtocolValueText
-                                                  reading={protocolReading(member.modelResult, column)}
+                                                  reading={protocolReading(entry.row.modelResult, column)}
                                                   column={column}
                                                 />
                                               </td>
                                             ))}
                                             {foldHasJudgeLabels && (
                                               <td className="text-[12px]" style={{ color: "var(--fg-muted)" }}>
-                                                {member.judgeLabel ?? "—"}
+                                                {entry.row.judgeLabel ?? "—"}
                                               </td>
                                             )}
                                             <td className="num font-mono tabular-nums text-[13px]" style={{ color: "var(--fg)" }}>
-                                              {formatRawScore(member.modelResult.score)}
+                                              {formatRawScore(entry.row.modelResult.score)}
                                             </td>
                                           </tr>
-                                        ))}
+                                          ),
+                                        )}
                                       </tbody>
                                     </table>
                                   </div>

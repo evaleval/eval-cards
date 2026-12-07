@@ -218,22 +218,8 @@ export function orgMonogramStyle(name: string): {
 }
 
 export function areaHexForTag(tag: string | null | undefined): string {
-  if (!tag) return OG_PALETTE.accent
-  const key = tag
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "")
-  const direct = areaOf(key)
-  if (direct !== "other") return OG_AREA_HEX[direct]
-  if (/code|software|program/.test(key)) return OG_AREA_HEX.code
-  if (/agent|tool|computer|os/.test(key)) return OG_AREA_HEX.agents
-  if (/math|reason|logic|commonsense/.test(key)) return OG_AREA_HEX.reasoning
-  if (/safe|robust|halluc|align|red_team/.test(key)) return OG_AREA_HEX.safety
-  if (/vision|image|audio|video|speech|multimodal/.test(key)) return OG_AREA_HEX.multimodal
-  if (/finan|law|legal|med|health|work|prof/.test(key)) return OG_AREA_HEX.work
-  if (/know|science|lang|lingu|human|qa|read/.test(key)) return OG_AREA_HEX.knowledge
-  return OG_PALETTE.accent
+  const area = tag ? areaOf(tag) : "other"
+  return area === "other" ? OG_PALETTE.accent : OG_AREA_HEX[area]
 }
 
 export function formatCategoryLabel(raw: string | null | undefined): string | null {

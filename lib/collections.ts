@@ -84,11 +84,13 @@ export function parseProtocolCondition(
 }
 
 /** The run conditions the pipeline reads off a model name
- *  (`o1-2024-12-17-low`, `…-thinking-16k`). Any source can state them, so
- *  on their own they do not mark a row as part of a study. */
+ *  (`o1-2024-12-17-low`, `…-thinking-16k`, `…-w-tools`). Any source can
+ *  state them, so on their own they do not mark a row as part of a study. */
 const MODEL_NAME_CONDITION_KEYS: ReadonlySet<string> = new Set([
   "reasoning_effort",
   "reasoning_tokens",
+  "tools",
+  "fallback",
 ])
 
 /** Whether a row's protocol point is a study's own protocol, as opposed to
@@ -352,6 +354,32 @@ export function protocolColumnsForRow(
     columns.push(column)
   }
   return columns
+}
+
+/** Run conditions that change what was measured: the model working with
+ *  tools, or a system that falls back to another model. A score read
+ *  without them reads as the bare model's, so a row that states one always
+ *  shows it, also when every row on the page states the same value. */
+const ALWAYS_SHOWN_CONDITION_KEYS: ReadonlySet<string> = new Set(["tools", "fallback"])
+
+/**
+ * The always-shown run conditions a row states that the page's columns
+ * leave out. A leaderboard drops an axis every row shares, so a page where
+ * every row ran with tools would otherwise never say so.
+ */
+export function statedRunConditionColumns(
+  protocolCondition: string | null | undefined,
+  declaredAxes: CollectionProtocolAxis[] | null | undefined,
+  shownKeys: ReadonlySet<string>,
+): ProtocolColumn[] {
+  const fields = parseProtocolCondition(protocolCondition)
+  if (fields == null) return []
+  return protocolColumnsForRow(protocolCondition, declaredAxes).filter(
+    (column) =>
+      ALWAYS_SHOWN_CONDITION_KEYS.has(column.key) &&
+      !shownKeys.has(column.key) &&
+      fields[column.key] != null,
+  )
 }
 
 /** The key set a row's readings are judged against, so an axis the study

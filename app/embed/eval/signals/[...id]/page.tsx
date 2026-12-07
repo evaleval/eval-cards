@@ -4,10 +4,14 @@ import { Suspense, useEffect, useMemo, type CSSProperties } from "react"
 import { useParams, useSearchParams } from "next/navigation"
 
 import { EmbedSourcePicker, useEmbedEvalSummary } from "@/components/embed-eval-source"
-import { isHeadlineResult, type BenchmarkEvalSummary } from "@/lib/eval-processing"
+import type { BenchmarkEvalSummary } from "@/lib/eval-processing"
 import { safeStorage } from "@/lib/safe-storage"
-import { computeSaturationMetrics } from "@/lib/saturation"
-import { testSetSizeFromCard } from "@/lib/test-set-size"
+import {
+  SATURATION_CATEGORY_LABEL,
+  SATURATION_NOT_PUBLISHED,
+  saturationForMetric,
+  saturationReasonText,
+} from "@/lib/saturation-display"
 import { routeIdFromSegments, routeIdToPath } from "@/lib/utils"
 
 function parseThemeParam(raw: string | null): "light" | "dark" | null {
@@ -54,13 +58,10 @@ interface SignalCardData {
 }
 
 /**
- * Compute the 5 R·S·P·C·X signals for one benchmark summary, using the unified
- * model-deduplicated S_index calculation (deduplicating by model_route_id so
- * multi-source merged benchmarks like HLE never inflate saturation).
+ * The 5 R·S·P·C·X signals for one benchmark summary. S is the saturation
+ * record the producer publishes for the summary's primary metric.
  */
 function deriveEvalSignals(summary: BenchmarkEvalSummary): SignalCardData[] {
-  const headlines = (summary.model_results ?? []).filter(isHeadlineResult)
-
   // R · Reproducibility
   const repro = summary.reproducibility_summary
   const reproValue =
@@ -72,54 +73,20 @@ function deriveEvalSignals(summary: BenchmarkEvalSummary): SignalCardData[] {
       ? `${repro.results_total - repro.has_reproducibility_gap_count}/${repro.results_total} results disclose every setup item that applies`
       : "No reproducibility annotations"
 
-  // S · Saturation (deduplicated per distinct model!)
-  const minS = summary.metric_config?.min_score
-  const maxS = summary.metric_config?.max_score
-  const hasBounds =
-    typeof minS === "number" &&
-    typeof maxS === "number" &&
-    Number.isFinite(minS) &&
-    Number.isFinite(maxS) &&
-    maxS > minS
-  const lowerIsBetter = Boolean(summary.metric_config?.lower_is_better)
-  const sampleSizeFromRows = headlines
-    .map((r) => r.score_details?.sample_size ?? r.result?.score_details?.sample_size)
-    .find((n): n is number => typeof n === "number" && Number.isFinite(n) && n > 0)
-  const testSetSize =
-    sampleSizeFromRows ??
-    testSetSizeFromCard(summary.benchmark_card?.data?.size) ??
-    summary.source_data?.samples_number ??
-    null
-
+  // S · Saturation
+  const sat = saturationForMetric(
+    summary.saturation,
+    summary.saturation_by_metric,
+    summary.primary_metric_id,
+    summary.saturation_slice_id,
+  )
   let satValue = "—"
-  let satDetail = "Needs test-set size & ≥5 models"
-  if (hasBounds && headlines.length >= 5) {
-    const bestByModel = new Map<string, number>()
-    for (const row of headlines) {
-      const key = row.model_route_id ?? row.model_info?.id ?? row.model_info?.name
-      if (!key || !Number.isFinite(row.score)) continue
-      const norm = Math.max(0, Math.min(1, (row.score - minS) / (maxS - minS)))
-      const aligned = lowerIsBetter ? 1 - norm : norm
-      const prev = bestByModel.get(key)
-      if (prev === undefined || aligned > prev) {
-        bestByModel.set(key, aligned)
-      }
-    }
-    const dedupedScores = [...bestByModel.values()].sort((a, b) => b - a)
-    if (dedupedScores.length >= 5 && testSetSize && testSetSize > 0) {
-      try {
-        const sat = computeSaturationMetrics(dedupedScores, testSetSize, 5)
-        if (sat && Number.isFinite(sat.sIndex)) {
-          satValue = `${Math.round(sat.sIndex * 100)}%`
-          satDetail = `${sat.category.replace(/_/g, " ")} · top ${(dedupedScores[0] * 100).toFixed(1)}%`
-        }
-      } catch {
-        // leave as declared absence
-      }
-    } else if (dedupedScores.length > 0) {
-      satValue = `${Math.round(dedupedScores[0] * 100)}%`
-      satDetail = `Top score (${Math.max(0, 100 - Math.round(dedupedScores[0] * 100))} pts headroom)`
-    }
+  let satDetail = SATURATION_NOT_PUBLISHED
+  if (sat?.index != null && sat.category != null) {
+    satValue = `${Math.round(sat.index * 100)}%`
+    satDetail = `${SATURATION_CATEGORY_LABEL[sat.category]} saturation`
+  } else if (sat) {
+    satDetail = saturationReasonText(sat)
   }
 
   // P · Provenance

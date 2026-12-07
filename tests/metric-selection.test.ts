@@ -15,7 +15,6 @@ import {
   MetricFilterControl,
   type MetricFilterItem,
 } from "@/components/metric-filter-control"
-import { deriveSaturation } from "@/components/signals/benchmark-signals-strip"
 import type { ComparisonIndex, EvalHierarchy } from "@/lib/backend-artifacts"
 import type { BenchmarkEvaluation, EvaluationResult, ModelSummaryCore } from "@/lib/benchmark-schema"
 import type { BenchmarkEvalSummary, BenchmarkLeaderboardRow } from "@/lib/eval-processing"
@@ -29,6 +28,7 @@ import {
   isStatedUnitlessReading,
 } from "@/lib/metric-selection"
 import { buildOverlapRows } from "@/lib/overlaps"
+import { SATURATION_NOT_PUBLISHED } from "@/lib/saturation-display"
 
 vi.mock("next/navigation", () => import("./next-navigation-stub"))
 vi.mock("@/lib/dashboard-data-client", async (importOriginal) => ({
@@ -1191,7 +1191,8 @@ describe("Per-Source Benchmark View (EvalDetail) — Option 2A post-Hero Quick-C
         expect(document.body.textContent).toContain("Attack Success Rate: Lower is better ↓")
         expect(document.body.innerHTML).toContain("<dt>Score scale</dt><dd>Attack Success Rate: not reported</dd>")
         expect(document.body.textContent).not.toContain("HarmBench Refusal Score across adversarial prompts.")
-        expect(document.body.textContent).toContain("Not computed for this metric's scale.")
+        // No published record for this metric: the tile says so, it never computes one.
+        expect(document.body.textContent).toContain(SATURATION_NOT_PUBLISHED)
 
         const asrRows = Array.from(document.querySelectorAll("table.ec-htable tbody tr"))
         expect(asrRows).toHaveLength(5)
@@ -1298,65 +1299,51 @@ describe("Per-Source Benchmark View (EvalDetail) — Option 2A post-Hero Quick-C
     )
   })
 
-  it("never plots another metric's distribution when the selected metric has <3 reporting models, and never leaks primary bounds into secondary Saturation breakdown", async () => {
-    const sparseSummary = makeHarmBenchSummary({
-      // Saturation needs a test-set size: one model result alone does not
-      // settle it, so the card states it.
-      benchmark_card: { data: { size: "200 examples" } } as never,
-      leaderboard_metrics: [
-        ...HARMBENCH_METRICS,
-        {
-          column_key: "lenient-accuracy",
-          metric_id: "lenient-accuracy",
-          metric_summary_id: "harmbench%3Alenient-accuracy",
-          metric_name: "Lenient Accuracy",
-          display_name: "Lenient Accuracy",
-          lower_is_better: false,
-          unit: "proportion",
-          scope: "root" as const,
-        },
-        {
-          column_key: "word-count",
-          metric_id: "word-count",
-          metric_summary_id: "harmbench%3Aword-count",
-          metric_name: "Word Count",
-          display_name: "Word Count",
-          lower_is_better: false,
-          unit: undefined,
-          scope: "root" as const,
-        },
-      ],
-      leaderboard_rows: [
-        hbRow("org/m1", "Model 1", { "harmbench-refusal-score": 0.9, "attack-success-rate": 0.1, "lenient-accuracy": 0.92, "word-count": 410 }),
-        hbRow("org/m2", "Model 2", { "harmbench-refusal-score": 0.8, "attack-success-rate": 0.2, "lenient-accuracy": 0.88, "word-count": 390 }),
-        hbRow("org/m3", "Model 3", { "harmbench-refusal-score": 0.7, "attack-success-rate": 0.3, "lenient-accuracy": 0.84, "word-count": 420 }),
-        hbRow("org/m4", "Model 4", { "harmbench-refusal-score": 0.6, "attack-success-rate": 0.4, "lenient-accuracy": 0.80, "word-count": 380 }),
-        hbRow("org/m5", "Model 5", { "attack-success-rate": 0.5, "lenient-accuracy": 0.76, "word-count": 405 }),
-      ],
+  it("never plots another metric's distribution when the selected metric has <3 reporting models, and shows the selected metric's own published Saturation record", async () => {
+    const record = (metricId: string, index: number, category: "low" | "very_high", testSetSize: number) => ({
+      metric_id: metricId,
+      slice_id: null,
+      index,
+      category,
+      reason: null,
+      models_count: 5,
+      top_n: 5,
+      s1: 0.9,
+      s_n: 0.6,
+      s1_reading: 0.9,
+      s_n_reading: 0.6,
+      mean_top: 0.75,
+      score_range: null,
+      is_saturated: null,
+      scale_min: 0,
+      scale_max: 1,
+      lower_is_better: false,
+      test_set_size: testSetSize,
+      test_set_size_source: "results" as const,
+      n_eff: Math.sqrt(testSetSize),
+      se_delta: 0.1,
+      r_norm: 1,
+      statistically_similar: false,
     })
-
-    const lenientSat = deriveSaturation(sparseSummary, {
-      metricId: "lenient-accuracy",
-      columnKey: "lenient-accuracy",
-      label: "Lenient Accuracy",
-      lowerIsBetter: false,
-      unit: "proportion",
-      isPrimary: false,
+    const primary = record("harmbench-refusal-score", 0.12, "low", 200)
+    const published = makeHarmBenchSummary({
+      saturation: primary,
+      saturation_by_metric: [record("attack-success-rate", 0.95, "very_high", 400), primary],
     })
-    expect(lenientSat.statUnit).toBe("%")
-    expect(
-      lenientSat.breakdown.inputs.find((i) => i.label === "Scores scaled to 0 to 1 by")?.value,
-    ).toBe("no declared bounds; values above 1.5 read as percent")
-
-    const wordCountSat = deriveSaturation(sparseSummary, {
-      metricId: "word-count",
-      columnKey: "word-count",
-      label: "Word Count",
-      lowerIsBetter: false,
-      unit: null,
-      isPrimary: false,
+    const tileText = () =>
+      document.querySelector(".sig-saturation")?.closest("button")?.textContent ?? ""
+    await withMounted(createElement(EvalDetail, { summary: published }), async () => {
+      expect(tileText()).toContain("12%")
+      expect(tileText()).toContain("n = 200")
     })
-    expect(wordCountSat.statValue).toBe("—")
+    await withMounted(
+      createElement(EvalDetail, { summary: published, selectedMetricId: "attack-success-rate" }),
+      async () => {
+        expect(tileText()).toContain("95%")
+        expect(tileText()).toContain("Very high: no reliable signal for comparison.")
+        expect(tileText()).toContain("n = 400")
+      },
+    )
 
     const twoModelSummary = makeHarmBenchSummary({
       leaderboard_rows: [

@@ -101,7 +101,7 @@ $S$ runs from 0 to 1, and higher means more saturated. The top five are also cal
 | High | $0.7 \le S < 0.9$ | models largely indistinguishable |
 | Very high | $S \ge 0.9$ | no reliable signal for comparison |
 
-The index is not computed when fewer than five models have a score on the metric, when no test-set size is recorded, when the scores cannot be placed on a 0 to 1 scale, or when the standard error is zero (a top score of 1 and a fifth score of 0). The tile then shows a dash and the reason. The method is from [evaleval/benchmark-saturation](https://github.com/evaleval/benchmark-saturation).
+The index is not computed when fewer than five models have a score on the metric, when the metric is a diagnostic count or rate that does not rank models, when the scores cannot be placed on a 0 to 1 scale (the metric states no range or no direction, or a score falls outside its range), when fewer than three of the top five results record a test-set size and the benchmark card states no exact count, when the top five results do not agree on one test-set size with each other or with the benchmark card, or when the standard error is zero (a top score of 1 and a fifth score of 0). The tile then shows a dash and the reason. The method is from [evaleval/benchmark-saturation](https://github.com/evaleval/benchmark-saturation).
 
 **On a benchmark page.** The tile shows $S$ as a percentage with its band. The panel lists $s_1$, $s_5$, the test-set size, $n_{\mathrm{eff}}$, $\mathrm{SE}_{\Delta}$ and $R_{\mathrm{norm}}$. On the Benchmarks index, a benchmark with $S \ge 0.7$ carries a "Saturated" tag.
 

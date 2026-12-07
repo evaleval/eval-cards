@@ -18,6 +18,7 @@ import {
   protocolValueId,
   protocolValueTitle,
   readProtocolAxis,
+  statedRunConditionColumns,
   type CollectionContextSidecar,
   type ProtocolAxisReading,
   type ProtocolColumn,
@@ -852,5 +853,44 @@ describe("isStudyProtocolRow", () => {
   it("does not count a row with no protocol point", () => {
     expect(isStudyProtocolRow(null)).toBe(false)
     expect(isStudyProtocolRow("not json")).toBe(false)
+  })
+
+  it("does not count a tools or fallback setup, alone or with an effort tier", () => {
+    expect(isStudyProtocolRow('{"tools":"yes"}')).toBe(false)
+    expect(isStudyProtocolRow('{"tools":"no"}')).toBe(false)
+    expect(isStudyProtocolRow('{"reasoning_effort":"max","tools":"yes"}')).toBe(false)
+    expect(isStudyProtocolRow('{"fallback":"default","reasoning_effort":"max"}')).toBe(false)
+    expect(isStudyProtocolRow('{"fallback":"yes"}')).toBe(false)
+    expect(studySourceRow([{ protocol_condition: '{"tools":"yes"}', evaluation_id: "src%2Fhle" }])).toBeUndefined()
+  })
+})
+
+describe("statedRunConditionColumns", () => {
+  it("returns a stated tools value the page's columns leave out, even when every row shares it", () => {
+    const conditions = [cond({ tools: "yes" }), cond({ tools: "yes" })]
+    // The page drops the axis because it never varies...
+    expect(chooseProtocolColumns(conditions).map((c) => c.key)).toEqual([])
+    // ...so the row states it itself.
+    const columns = statedRunConditionColumns(conditions[0], undefined, new Set())
+    expect(columns.map((c) => c.key)).toEqual(["tools"])
+    expect(readProtocolAxis(conditions[0], columns[0])).toEqual({ state: "value", raw: "yes" })
+  })
+
+  it("returns tools and fallback, and nothing the page already shows", () => {
+    const raw = cond({ fallback: "default", reasoning_effort: "max", tools: "no" })
+    expect(statedRunConditionColumns(raw, undefined, new Set()).map((c) => c.key)).toEqual([
+      "fallback",
+      "tools",
+    ])
+    expect(statedRunConditionColumns(raw, undefined, new Set(["tools"])).map((c) => c.key)).toEqual([
+      "fallback",
+    ])
+  })
+
+  it("leaves other run conditions and study axes to the page's own column rule", () => {
+    expect(statedRunConditionColumns(cond({ reasoning_effort: "high" }), undefined, new Set())).toEqual([])
+    expect(statedRunConditionColumns(cond({ scaffold: "ReAct" }), undefined, new Set())).toEqual([])
+    expect(statedRunConditionColumns(cond({ tools: null }), undefined, new Set())).toEqual([])
+    expect(statedRunConditionColumns(null, undefined, new Set())).toEqual([])
   })
 })

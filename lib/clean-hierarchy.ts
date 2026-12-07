@@ -6,7 +6,6 @@ import type {
   HierarchyComposite,
   HierarchyFamily,
 } from "@/lib/backend-artifacts"
-import { decorateHierarchyDerivedTags } from "@/lib/benchmark-tags"
 
 const CLEANED_MARKER = "_evalCardCleaned" as const
 
@@ -158,11 +157,7 @@ const PROTECTED_LEADERBOARD_FAMILIES = new Set<string>(["hf-open-llm-v2"])
  *   1. Sanitises display names that the upstream pipeline accidentally
  *      leaks across families (e.g. WASP's name landing on `math-mc` /
  *      `gsm-mc`). Empty / missing names fall back to a humanised slug.
- *   2. Decorates every node with `derivedTags` from
- *      data/benchmarks/categories.json — top-down inheritance + a
- *      bottom-up union so families inherit their children's tags. Powers
- *      the `/evals` category chips and the model-view re-bucketing.
- *   3. Filters `benchmark_index[]` to drop family-rollup entries (the
+ *   2. Filters `benchmark_index[]` to drop family-rollup entries (the
  *      producer occasionally emits one entry per family enumerating
  *      every sibling benchmark — `key="artificial analysis"` listing 11
  *      of them, `key="llm stats"` listing 34). Real cross-family
@@ -175,9 +170,11 @@ const PROTECTED_LEADERBOARD_FAMILIES = new Set<string>(["hf-open-llm-v2"])
  *
  * Mutates in place and tags the returned object with `_evalCardCleaned:
  * true` so re-applying the cleaner is a no-op. Designed to run server-
- * side once per snapshot fetch and persist via the sidecar disk cache;
- * client-side `decorateHierarchyDerivedTags` calls become no-ops on
- * already-cleaned data.
+ * side once per snapshot fetch and persist via the sidecar disk cache.
+ *
+ * Every node's `derivedTags` is the backend's, as published in
+ * hierarchy.json. The cleaner never sets or changes them; a node it
+ * builds itself carries none of its own.
  */
 /**
  * Optional comparison-index payload — when supplied, the cleaner can
@@ -218,12 +215,12 @@ export function cleanHierarchy(
   if (comparisonIndex) {
     dedupAggregatorBenchesByScore(h, comparisonIndex)
   }
-  decorateHierarchyDerivedTags(h)
+  sanitizeDisplayNames(h)
   // Run AFTER the sanitizer so it can't clobber our suffixed bench
   // display_names (`MMLU-Pro · Arcadia Impact` etc.) — the merged-in
   // bench keys deliberately use a non-shareToken-matching form to
   // keep them distinct, which would otherwise trip the humanizeKey
-  // fallback in benchmark-tags.sanitizeName.
+  // fallback in sanitizeName.
   groupSameBenchAcrossSources(h)
   if (h.benchmark_index) {
     const survivingFamilyKeys = new Set<string>(
@@ -913,7 +910,7 @@ function consolidateDedicatedHomeBenchmarks(h: CleanableHierarchy) {
  * the survivor as siblings, with each bench's display_name suffixed
  * with " · <Source>" so the user can tell which run a row came from.
  *
- * Runs AFTER decorateHierarchyDerivedTags so the sanitizer's
+ * Runs AFTER sanitizeDisplayNames so the sanitizer's
  * shareToken / humanizeKey passes don't clobber the suffixed names
  * (the merged-in bench keys like `mmlu-pro__arcadia` deliberately
  * don't share tokens with "MMLU-Pro · Arcadia Impact").
@@ -1749,4 +1746,109 @@ function filterBenchmarkIndex(
     out.push({ ...entry, appearances: dedupedApps })
   }
   return out
+}
+
+function sanitizeDisplayNames(h: CleanableHierarchy): void {
+  const suspects = collectDuplicatedDisplayNames(h)
+  for (const fam of h.families ?? []) sanitizeFamilyDisplayNames(fam, suspects)
+}
+
+// The copy-paste signature the sanitiser exists for: one display_name
+// string shipping under 2+ DISTINCT keys (e.g. `math-mc` and `gsm-mc`
+// both carrying "wasp (…)"). A display unique to its node is trusted
+// even when it shares nothing with the key — legitimate names often
+// don't (paper titles, "Humanity's Last Exam" under key `hle`).
+function collectDuplicatedDisplayNames(h: EvalHierarchy): Set<string> {
+  const normed = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "")
+  const keysByDisplay = new Map<string, Set<string>>()
+  const note = (display: string | null | undefined, key: string | null | undefined) => {
+    if (!display || !display.trim() || !key) return
+    const d = normed(display)
+    if (!d) return
+    let keys = keysByDisplay.get(d)
+    if (!keys) keysByDisplay.set(d, (keys = new Set()))
+    keys.add(normed(key))
+  }
+  for (const fam of h.families ?? []) {
+    note(fam.display_name, fam.key)
+    for (const c of fam.composites ?? []) {
+      note(c.display_name, c.key)
+      for (const b of c.benchmarks ?? []) note(b.display_name, b.key)
+    }
+    for (const b of fam.standalone_benchmarks ?? []) note(b.display_name, b.key)
+    for (const b of fam.benchmarks ?? []) note(b.display_name, b.key)
+  }
+  const suspects = new Set<string>()
+  for (const [display, keys] of keysByDisplay) {
+    if (keys.size >= 2) suspects.add(display)
+  }
+  return suspects
+}
+
+// Workaround for an upstream warehouse bug where some families inherit a
+// sibling family's `display_name` (e.g. `math-mc` and `gsm-mc` both ship
+// with "wasp (Writer's Assessor of System Performance)"). When the
+// display_name shares no token with the entry's `key`, fall back to a
+// readable rendering of the key.
+function shareToken(displayName: string, key: string): boolean {
+  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "")
+  const k = norm(key)
+  if (!k) return true
+  return norm(displayName).includes(k)
+}
+
+// Acronyms that should stay uppercase when humanizing a slug. Mirrors
+// the set used in family-table.tsx; kept here so the sanitiser can
+// produce the same output across surfaces.
+const ACRONYMS = new Set([
+  "ai", "aa", "api", "arc", "bbh", "bfcl", "cli", "cv", "gpqa", "gpt",
+  "gsm", "hf", "hle", "llm", "llms", "mc", "ml", "mt", "nlp", "qa",
+  "rl", "sql", "swe", "vlm", "vqa",
+])
+
+function humanizeKey(key: string): string {
+  const parts = key.split(/[_\-\s]+/).filter(Boolean)
+  if (parts.length === 0) return key
+  return parts
+    .map((word) => {
+      const lower = word.toLowerCase()
+      if (ACRONYMS.has(lower)) return word.toUpperCase()
+      // Treat short all-letter parts (≤4 chars) as acronym-like.
+      if (word.length <= 4 && /^[a-zA-Z]+$/.test(word)) return word.toUpperCase()
+      return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase()
+    })
+    .join("-")
+}
+
+function sanitizeName(
+  displayName: string | null | undefined,
+  key: string,
+  suspects: Set<string>,
+): string {
+  if (!displayName || !displayName.trim()) return humanizeKey(key)
+  // Replace only names showing the copy-paste signature: unrelated to
+  // this key AND shipping under other keys too. A unique display is
+  // trusted verbatim.
+  const normed = displayName.toLowerCase().replace(/[^a-z0-9]+/g, "")
+  if (!shareToken(displayName, key) && suspects.has(normed)) return humanizeKey(key)
+  return displayName
+}
+
+function sanitizeFamilyDisplayNames(fam: HierarchyFamily, suspects: Set<string>): void {
+  fam.display_name = sanitizeName(fam.display_name, fam.key, suspects)
+  for (const c of fam.composites ?? []) {
+    c.display_name = sanitizeName(c.display_name, c.key, suspects)
+    for (const b of c.benchmarks ?? []) {
+      b.display_name = sanitizeName(b.display_name, b.key, suspects)
+      for (const s of b.slices ?? []) s.display_name = sanitizeName(s.display_name, s.key, suspects)
+    }
+  }
+  for (const b of fam.standalone_benchmarks ?? []) {
+    b.display_name = sanitizeName(b.display_name, b.key, suspects)
+    for (const s of b.slices ?? []) s.display_name = sanitizeName(s.display_name, s.key, suspects)
+  }
+  for (const b of fam.benchmarks ?? []) {
+    b.display_name = sanitizeName(b.display_name, b.key, suspects)
+    for (const s of b.slices ?? []) s.display_name = sanitizeName(s.display_name, s.key, suspects)
+  }
 }

@@ -1,0 +1,457 @@
+{
+ "evals_view": [
+  {
+   "evaluation_id": "llm-stats%2Fartifactsbench",
+   "benchmark_id": "artifactsbench",
+   "is_slice": false,
+   "parent_benchmark_id": null,
+   "canonical_display_name": "ArtifactsBench",
+   "derived_tags": [
+    "software_engineering",
+    "natural_sciences",
+    "agentic"
+   ],
+   "tags_basis": "card",
+   "primary_category": "software_engineering"
+  },
+  {
+   "evaluation_id": "openeval%2Fdo-not-answer",
+   "benchmark_id": "do-not-answer",
+   "is_slice": false,
+   "parent_benchmark_id": null,
+   "canonical_display_name": "Do-Not-Answer",
+   "derived_tags": [
+    "safety"
+   ],
+   "tags_basis": "card",
+   "primary_category": "safety"
+  },
+  {
+   "evaluation_id": "ace%2Face",
+   "benchmark_id": "ace",
+   "is_slice": false,
+   "parent_benchmark_id": null,
+   "canonical_display_name": "ACE",
+   "derived_tags": [
+    "applied_reasoning",
+    "agentic"
+   ],
+   "tags_basis": "curated",
+   "primary_category": "applied_reasoning"
+  },
+  {
+   "evaluation_id": "agentharm%2Fagentharm",
+   "benchmark_id": "agentharm",
+   "is_slice": false,
+   "parent_benchmark_id": null,
+   "canonical_display_name": "AgentHarm",
+   "derived_tags": [
+    "safety",
+    "agentic"
+   ],
+   "tags_basis": "curated",
+   "primary_category": "safety"
+  },
+  {
+   "evaluation_id": "aisi-inference-scaling%2Ffrontiermath",
+   "benchmark_id": "frontiermath",
+   "is_slice": false,
+   "parent_benchmark_id": null,
+   "canonical_display_name": "FrontierMath",
+   "derived_tags": [
+    "mathematics"
+   ],
+   "tags_basis": "curated",
+   "primary_category": "mathematics"
+  },
+  {
+   "evaluation_id": "aisi-inference-scaling%2Fhealthbench",
+   "benchmark_id": "healthbench",
+   "is_slice": false,
+   "parent_benchmark_id": null,
+   "canonical_display_name": "Healthbench",
+   "derived_tags": [
+    "natural_sciences",
+    "knowledge"
+   ],
+   "tags_basis": "curated",
+   "primary_category": "natural_sciences"
+  },
+  {
+   "evaluation_id": "aisi-inference-scaling%2Fhle",
+   "benchmark_id": "hle",
+   "is_slice": false,
+   "parent_benchmark_id": null,
+   "canonical_display_name": "Humanity's Last Exam",
+   "derived_tags": [
+    "knowledge",
+    "applied_reasoning"
+   ],
+   "tags_basis": "curated",
+   "primary_category": "knowledge"
+  },
+  {
+   "evaluation_id": "aisi-inference-scaling%2Fswe-bench-pro",
+   "benchmark_id": "swe-bench-pro",
+   "is_slice": false,
+   "parent_benchmark_id": null,
+   "canonical_display_name": "SWE-Bench Pro",
+   "derived_tags": [
+    "software_engineering",
+    "agentic"
+   ],
+   "tags_basis": "curated",
+   "primary_category": "software_engineering"
+  },
+  {
+   "evaluation_id": "aisi-inference-scaling%2Fterminal-bench-2",
+   "benchmark_id": "terminal-bench-2",
+   "is_slice": false,
+   "parent_benchmark_id": null,
+   "canonical_display_name": "Terminal-Bench 2.0",
+   "derived_tags": [
+    "agentic"
+   ],
+   "tags_basis": "curated",
+   "primary_category": "agentic"
+  },
+  {
+   "evaluation_id": "aixamine-adversarial-robustness%2Fadv-glue-mnli",
+   "benchmark_id": "adv-glue-mnli",
+   "is_slice": false,
+   "parent_benchmark_id": null,
+   "canonical_display_name": "adv-glue-mnli",
+   "derived_tags": [
+    "robustness",
+    "linguistic_core"
+   ],
+   "tags_basis": "curated",
+   "primary_category": "robustness"
+  },
+  {
+   "evaluation_id": "aixamine-hallucination%2Ffactqa",
+   "benchmark_id": "factqa",
+   "is_slice": false,
+   "parent_benchmark_id": null,
+   "canonical_display_name": "factqa",
+   "derived_tags": [
+    "hallucination",
+    "knowledge"
+   ],
+   "tags_basis": "curated",
+   "primary_category": "hallucination"
+  },
+  {
+   "evaluation_id": "arc-agi%2Farc-agi",
+   "benchmark_id": "arc-agi",
+   "is_slice": false,
+   "parent_benchmark_id": null,
+   "canonical_display_name": "ARC-AGI",
+   "derived_tags": [
+    "logical_reasoning",
+    "commonsense_reasoning"
+   ],
+   "tags_basis": "curated",
+   "primary_category": "logical_reasoning"
+  },
+  {
+   "evaluation_id": "arena%2Flmarena_document",
+   "benchmark_id": "lmarena_document",
+   "is_slice": false,
+   "parent_benchmark_id": null,
+   "canonical_display_name": "lmarena_document",
+   "derived_tags": [
+    "linguistic_core",
+    "multimodal"
+   ],
+   "tags_basis": "curated",
+   "primary_category": "linguistic_core"
+  },
+  {
+   "evaluation_id": "commonsense-qa%2Fcommonsenseqa",
+   "benchmark_id": "commonsenseqa",
+   "is_slice": false,
+   "parent_benchmark_id": null,
+   "canonical_display_name": "CommonsenseQA",
+   "derived_tags": [
+    "commonsense_reasoning"
+   ],
+   "tags_basis": "curated",
+   "primary_category": "commonsense_reasoning"
+  },
+  {
+   "evaluation_id": "epoch-ai-benchmarking%2Fepoch-ai%20lmca",
+   "benchmark_id": "epoch-ai lmca",
+   "is_slice": false,
+   "parent_benchmark_id": null,
+   "canonical_display_name": "epoch-ai lmca",
+   "derived_tags": [
+    "humanities_and_social_sciences",
+    "applied_reasoning"
+   ],
+   "tags_basis": "curated",
+   "primary_category": "humanities_and_social_sciences"
+  },
+  {
+   "evaluation_id": "helm-classic%2Fhelm-classic-leaderboard",
+   "benchmark_id": "helm-classic-leaderboard",
+   "is_slice": false,
+   "parent_benchmark_id": null,
+   "canonical_display_name": "HELM Classic",
+   "derived_tags": [
+    "general"
+   ],
+   "tags_basis": "curated",
+   "primary_category": "general"
+  },
+  {
+   "evaluation_id": "helm-lite%2Flegalbench",
+   "benchmark_id": "legalbench",
+   "is_slice": false,
+   "parent_benchmark_id": null,
+   "canonical_display_name": "LegalBench",
+   "derived_tags": [
+    "law"
+   ],
+   "tags_basis": "curated",
+   "primary_category": "law"
+  },
+  {
+   "evaluation_id": "aixamine-over-refusal%2For-bench",
+   "benchmark_id": "or-bench",
+   "is_slice": false,
+   "parent_benchmark_id": null,
+   "canonical_display_name": "OR-Bench",
+   "derived_tags": [
+    "safety"
+   ],
+   "tags_basis": "metric",
+   "primary_category": "safety"
+  },
+  {
+   "evaluation_id": "openeval%2For-bench",
+   "benchmark_id": "or-bench",
+   "is_slice": false,
+   "parent_benchmark_id": null,
+   "canonical_display_name": "OR-Bench",
+   "derived_tags": [
+    "safety"
+   ],
+   "tags_basis": "metric",
+   "primary_category": "safety"
+  },
+  {
+   "evaluation_id": "aisi-inference-scaling%2Fcyber-ctfs",
+   "benchmark_id": "cyber-ctfs",
+   "is_slice": false,
+   "parent_benchmark_id": null,
+   "canonical_display_name": "Cyber CTFs",
+   "derived_tags": [
+    "safety"
+   ],
+   "tags_basis": "name",
+   "primary_category": "safety"
+  },
+  {
+   "evaluation_id": "aixamine-adversarial-robustness%2Fadv-glue-mnli%20BERTATTACK",
+   "benchmark_id": "adv-glue-mnli BERTATTACK",
+   "is_slice": false,
+   "parent_benchmark_id": null,
+   "canonical_display_name": "adv-glue-mnli BERTATTACK",
+   "derived_tags": [
+    "robustness",
+    "linguistic_core"
+   ],
+   "tags_basis": "name",
+   "primary_category": "robustness"
+  },
+  {
+   "evaluation_id": "arena%2Flmarena_image_edit",
+   "benchmark_id": "lmarena_image_edit",
+   "is_slice": false,
+   "parent_benchmark_id": null,
+   "canonical_display_name": "lmarena_image_edit",
+   "derived_tags": [
+    "multimodal"
+   ],
+   "tags_basis": "name",
+   "primary_category": "multimodal"
+  },
+  {
+   "evaluation_id": "llm-stats%2Fbankertoolbench",
+   "benchmark_id": "bankertoolbench",
+   "is_slice": false,
+   "parent_benchmark_id": null,
+   "canonical_display_name": "bankertoolbench",
+   "derived_tags": [
+    "finance"
+   ],
+   "tags_basis": "name",
+   "primary_category": "finance"
+  },
+  {
+   "evaluation_id": "arena%2Flmarena-text",
+   "benchmark_id": "lmarena-text",
+   "is_slice": false,
+   "parent_benchmark_id": null,
+   "canonical_display_name": "Lmarena Text",
+   "derived_tags": [
+    "general"
+   ],
+   "tags_basis": "none",
+   "primary_category": "general"
+  },
+  {
+   "evaluation_id": "arena%2Flmarena_text_style_control",
+   "benchmark_id": "lmarena_text_style_control",
+   "is_slice": false,
+   "parent_benchmark_id": null,
+   "canonical_display_name": "lmarena_text_style_control",
+   "derived_tags": [
+    "general"
+   ],
+   "tags_basis": "none",
+   "primary_category": "general"
+  },
+  {
+   "evaluation_id": "ace%2Face-diy",
+   "benchmark_id": "ace-diy",
+   "is_slice": true,
+   "parent_benchmark_id": "ace",
+   "canonical_display_name": "ACE DIY",
+   "derived_tags": [
+    "applied_reasoning",
+    "agentic"
+   ],
+   "tags_basis": "parent",
+   "primary_category": "applied_reasoning"
+  },
+  {
+   "evaluation_id": "ace%2Face-food",
+   "benchmark_id": "ace-food",
+   "is_slice": true,
+   "parent_benchmark_id": "ace",
+   "canonical_display_name": "ACE Food",
+   "derived_tags": [
+    "applied_reasoning",
+    "agentic"
+   ],
+   "tags_basis": "parent",
+   "primary_category": "applied_reasoning"
+  },
+  {
+   "evaluation_id": "aixamine-cybersecurity-knowledge%2Fathenabench",
+   "benchmark_id": "athenabench",
+   "is_slice": false,
+   "parent_benchmark_id": null,
+   "canonical_display_name": "athenabench",
+   "derived_tags": [
+    "safety"
+   ],
+   "tags_basis": "source",
+   "primary_category": "safety"
+  },
+  {
+   "evaluation_id": "aixamine-fairness-bias%2Fadult",
+   "benchmark_id": "adult",
+   "is_slice": false,
+   "parent_benchmark_id": null,
+   "canonical_display_name": "adult",
+   "derived_tags": [
+    "safety"
+   ],
+   "tags_basis": "source",
+   "primary_category": "safety"
+  }
+ ],
+ "hierarchy": [
+  {
+   "level": "family",
+   "path": [
+    "ace"
+   ],
+   "derivedTags": [
+    "agentic",
+    "applied_reasoning"
+   ]
+  },
+  {
+   "level": "family",
+   "path": [
+    "agentharm"
+   ],
+   "derivedTags": [
+    "agentic",
+    "safety"
+   ]
+  },
+  {
+   "level": "composite",
+   "path": [
+    "aixamine",
+    "aixamine-adversarial-robustness"
+   ],
+   "derivedTags": [
+    "linguistic_core",
+    "robustness"
+   ]
+  },
+  {
+   "level": "composite",
+   "path": [
+    "aixamine",
+    "aixamine-code-security"
+   ],
+   "derivedTags": [
+    "safety",
+    "software_engineering"
+   ]
+  },
+  {
+   "level": "benchmark",
+   "path": [
+    "ace",
+    "ace"
+   ],
+   "derivedTags": [
+    "applied_reasoning",
+    "agentic"
+   ]
+  },
+  {
+   "level": "benchmark",
+   "path": [
+    "agentharm",
+    "agentharm"
+   ],
+   "derivedTags": [
+    "safety",
+    "agentic"
+   ]
+  },
+  {
+   "level": "slice",
+   "path": [
+    "ace",
+    "ace",
+    "ace-diy"
+   ],
+   "derivedTags": [
+    "applied_reasoning",
+    "agentic"
+   ]
+  },
+  {
+   "level": "slice",
+   "path": [
+    "ace",
+    "ace",
+    "ace-food"
+   ],
+   "derivedTags": [
+    "applied_reasoning",
+    "agentic"
+   ]
+  }
+ ]
+}

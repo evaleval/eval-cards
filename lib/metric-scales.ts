@@ -1016,8 +1016,8 @@ export function formatBoundedScaleScore(score: number, scale: CanonicalMetricSca
 
 /**
  * Known bounded higher-is-better benchmarks whose raw scores sit on a non-[0, 1]
- * scale in the warehouse, exported for `comparableReadingsSql` and saturation
- * queries in `lib/view-data.ts`.
+ * scale in the warehouse, exported for `comparableReadingsSql` in
+ * `lib/view-data.ts`.
  *
  * Each entry lists the exact warehouse `benchmark_id` spellings and `[min, max]`.
  */
@@ -1080,7 +1080,7 @@ export const WAREHOUSE_BOUNDED_SCALE_OVERRIDES: ReadonlyArray<{
 
 /**
  * Unbounded metric ids and physical units that must NEVER enter 0–1 comparable
- * standings or saturation calculations even when raw EEE rows stamped bogus
+ * standings even when raw EEE rows stamped bogus
  * `min_score = 0, max_score = 1`.
  */
 export const WAREHOUSE_UNBOUNDED_METRIC_IDS: readonly string[] = Object.keys(

@@ -13,13 +13,14 @@ import {
 } from "@/components/signals/corpus-signals-strip"
 import { deriveSaturation } from "@/components/signals/benchmark-signals-strip"
 import { SignalSquares, SignalSquaresHeader } from "@/components/signals/signal-squares"
-import type { CorpusAggregates } from "@/lib/backend-artifacts"
+import type { CorpusAggregates, Saturation } from "@/lib/backend-artifacts"
 import {
   buildBenchmarkIndex,
   type BenchmarkIndexEvalRow,
   type SignalReading,
 } from "@/lib/benchmark-index"
 import type { BenchmarkEvalSummary, ModelResultForBenchmark } from "@/lib/eval-processing"
+import { SATURATION_NOT_PUBLISHED, saturationReasonText } from "@/lib/saturation-display"
 
 function makeResult(
   routeId: string,
@@ -58,39 +59,8 @@ function makeResult(
 }
 
 describe("CorpusSignalsStrip (5-card R · S · P · C · X)", () => {
-  it("computes corpus saturation ceiling share, median headroom, and statistical counts", () => {
-    const entries = [
-      {
-        id: "b1",
-        signals: {
-          reproducibility: null,
-          completeness: null,
-          provenance: { sources: 1, multiSourceShare: null, thirdPartyShare: null },
-          comparability: { checks: 0, divergent: 0 },
-          saturation: { index: 0.85, category: "very_high" as const, testSetSize: 1000, sizeSource: "results" as const },
-        },
-      },
-      {
-        id: "b2",
-        signals: {
-          reproducibility: null,
-          completeness: null,
-          provenance: { sources: 1, multiSourceShare: null, thirdPartyShare: null },
-          comparability: { checks: 0, divergent: 0 },
-          saturation: { index: 0.4, category: "low" as const, testSetSize: 1000, sizeSource: "results" as const },
-        },
-      },
-      {
-        id: "b3",
-        signals: {
-          reproducibility: null,
-          completeness: null,
-          provenance: { sources: 1, multiSourceShare: null, thirdPartyShare: null },
-          comparability: { checks: 0, divergent: 0 },
-          saturation: null,
-        },
-      },
-    ]
+  it("computes the top-score ceiling share and median headroom, and no saturation counts", () => {
+    const entries = [{ id: "b1" }, { id: "b2" }, { id: "b3" }]
     const spreads = new Map<string, { max: number }>([
       ["b1", { max: 0.92 }],
       ["b2", { max: 0.75 }],
@@ -102,8 +72,6 @@ describe("CorpusSignalsStrip (5-card R · S · P · C · X)", () => {
       ceilingCount: 1,
       ceilingTotal: 3,
       medianHeadroomPts: 25,
-      statisticalSaturated: 1,
-      statisticalTotal: 2,
     })
   })
 
@@ -137,6 +105,13 @@ describe("CorpusSignalsStrip (5-card R · S · P · C · X)", () => {
         },
         by_category: {},
       },
+      saturation: {
+        benchmarks_count: 300,
+        computed_count: 144,
+        saturated_count: 65,
+        by_category: { high: 40, very_high: 25, moderate: 79 },
+        by_reason: { too_few_models: 156 },
+      },
     } as unknown as CorpusAggregates
 
     const html = renderToStaticMarkup(
@@ -146,8 +121,6 @@ describe("CorpusSignalsStrip (5-card R · S · P · C · X)", () => {
           ceilingCount: 717,
           ceilingTotal: 2122,
           medianHeadroomPts: 24.6,
-          statisticalSaturated: 65,
-          statisticalTotal: 144,
         },
       }),
     )
@@ -163,7 +136,9 @@ describe("CorpusSignalsStrip (5-card R · S · P · C · X)", () => {
     expect(order).toEqual([...order].sort((a, b) => a - b))
     expect(html).toContain("34")
     expect(html).toContain("24.6 pts median headroom")
-    expect(html).toContain("65 of 144 (45%)")
+    expect(html).toContain("65 of 144 benchmarks with a saturation index are saturated.")
+    expect(html).not.toContain("45%")
+    expect(html).not.toContain("S ≥")
     expect((html.match(/class="sig-tile-bar"/g) ?? []).length).toBe(0)
     expect(html).toContain("signals-grid-clean")
   })
@@ -196,55 +171,55 @@ describe("SignalSquares color-coded classes", () => {
   })
 })
 
-describe("deriveSaturation multi-source deduplication (HLE fix)", () => {
-  it("deduplicates repeated observations of the same model before taking top 5", () => {
-    const uniqueTopFive: ModelResultForBenchmark[] = [
-      makeResult("org%2Fm1", "Model 1", 0.58, "SourceA"),
-      makeResult("org%2Fm2", "Model 2", 0.52, "SourceA"),
-      makeResult("org%2Fm3", "Model 3", 0.47, "SourceA"),
-      makeResult("org%2Fm4", "Model 4", 0.43, "SourceA"),
-      makeResult("org%2Fm5", "Model 5", 0.39, "SourceA"),
-    ]
-    const withDuplicates: ModelResultForBenchmark[] = [
-      ...uniqueTopFive,
-      // Four extra sources reporting slightly lower/identical scores for m1 & m2.
-      // Without deduplication these would flood the top-5 window and inflate S_index.
-      makeResult("org%2Fm1", "Model 1", 0.57, "SourceB"),
-      makeResult("org%2Fm1", "Model 1", 0.56, "SourceC"),
-      makeResult("org%2Fm1", "Model 1", 0.55, "SourceD"),
-      makeResult("org%2Fm2", "Model 2", 0.51, "SourceB"),
-    ]
-
-    const baseSummary = {
+describe("deriveSaturation shows the published record", () => {
+  const published: Saturation = {
+    metric_id: "accuracy",
+    slice_id: null,
+    index: 0.42,
+    category: "moderate",
+    reason: null,
+    models_count: 12,
+    top_n: 5,
+    s1: 0.58,
+    s_n: 0.39,
+    s1_reading: 58,
+    s_n_reading: 39,
+    mean_top: 0.478,
+    score_range: null,
+    is_saturated: null,
+    scale_min: 0,
+    scale_max: 100,
+    lower_is_better: false,
+    test_set_size: 2500,
+    test_set_size_source: "results",
+    n_eff: 50,
+    se_delta: 0.1,
+    r_norm: 0.93,
+    statistically_similar: true,
+  }
+  const summary = (saturation: Saturation | null) =>
+    ({
       evaluation_id: "hle",
-      evaluation_name: "Humanity's Last Exam",
-      composite_benchmark_key: "merged",
-      composite_benchmark_name: "Merged",
-      metric_config: {
-        evaluation_description: "Accuracy",
-        lower_is_better: false,
-        score_type: "continuous",
-        min_score: 0,
-        max_score: 1,
-        unit: "proportion",
-      },
-      evaluator_names: ["SourceA", "SourceB"],
-      source_types: [],
-      third_party_ratio: 1,
-      missing_generation_config_count: 0,
-      best_model: null,
-      worst_model: null,
-      avg_score: 0.48,
-      avg_score_norm: 0.48,
-    } as unknown as BenchmarkEvalSummary
+      primary_metric_id: "accuracy",
+      // A result that would give another index if the tile computed one.
+      model_results: [makeResult("org%2Fm1", "Model 1", 0.99, "SourceA")],
+      saturation,
+      saturation_by_metric: saturation ? [saturation] : [],
+    }) as unknown as BenchmarkEvalSummary
 
-    const sUnique = deriveSaturation({ ...baseSummary, model_results: uniqueTopFive, models_count: 5 })
-    const sDup = deriveSaturation({ ...baseSummary, model_results: withDuplicates, models_count: 5 })
+  it("renders the published index and inputs", () => {
+    const s = deriveSaturation(summary(published))
+    expect(s.statValue).toBe("42")
+    expect(s.breakdown.inputs.find((i) => i.label === "Top score (s1)")?.value).toBe("0.580 (canonical value 58)")
+    expect(s.breakdown.inputs.find((i) => i.label === "#5 score (s5)")?.value).toBe("0.390 (canonical value 39)")
+  })
 
-    expect(sDup.statValue).toBe(sUnique.statValue)
-    expect(sDup.breakdown.inputs.find((i) => i.label === "Top score (s1)")?.value).toBe("0.580")
-    expect(sDup.breakdown.inputs.find((i) => i.label === "#5 score (s5)")?.value).toBe("0.390")
-    expect(sDup.breakdown.inputs.find((i) => i.label === "Score range")?.value).toBe("0.190")
+  it("renders the published reason, or not available when nothing is published", () => {
+    const refused = { ...published, index: null, category: null, reason: "no_test_set_size" as const }
+    const s = deriveSaturation(summary(refused))
+    expect(s.statValue).toBe("—")
+    expect(s.headline).toBe(saturationReasonText(refused))
+    expect(deriveSaturation(summary(null)).headline).toBe(SATURATION_NOT_PUBLISHED)
   })
 })
 
@@ -298,13 +273,7 @@ describe("BenchmarkIndexEntry optional capability & headroom fields", () => {
           top_score: 0.724,
         },
       ],
-      saturation: [
-        {
-          benchmark_id: "bfcl",
-          top: [0.9, 0.71, 0.69, 0.67, 0.65],
-          test_set_size: 2000,
-        },
-      ],
+      saturation: {},
     })
 
     expect(index.entries).toHaveLength(1)

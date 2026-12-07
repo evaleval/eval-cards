@@ -15,6 +15,7 @@ import { join } from "node:path"
 
 import type {
   BackendManifest,
+  BenchmarkIndexSidecar,
   CorpusAggregates,
   EvalHierarchy,
   OrgMetadata,
@@ -38,6 +39,7 @@ let cache: {
   headline?: CacheSlot<CorpusAggregates>
   hierarchy?: CacheSlot<EvalHierarchy>
   peerRanks?: CacheSlot<PeerRanksMap>
+  benchmarkIndexSaturation?: CacheSlot<BenchmarkIndexSidecar["benchmarks"]>
   organizations?: CacheSlot<Record<string, OrgMetadata>>
   collections?: CacheSlot<Record<string, CollectionsSidecarEntry>>
   collectionContext?: CacheSlot<CollectionContextSidecar>
@@ -330,7 +332,7 @@ export function fetchHeadline(): Promise<CorpusAggregates> {
 
 /**
  * Returns the cleaned hierarchy used by the rest of the app — sanitised
- * display names, populated `derivedTags`, filtered `benchmark_index[]`.
+ * display names, filtered `benchmark_index[]`.
  *
  * Disk cache layout: distinct from the raw `hierarchy.json` cache so the
  * cleaner runs at most once per snapshot. On a cold container we hit the
@@ -371,6 +373,37 @@ export function fetchPeerRanks(): Promise<PeerRanksMap> {
             `falling back to empty map. ${err instanceof Error ? err.message : String(err)}`,
         )
         return {} as PeerRanksMap
+      }),
+  )
+}
+
+/**
+ * The saturation fields of `benchmark_index.json`, keyed by benchmark id.
+ * Only those two fields are kept: the file also lists every appearance of
+ * every benchmark, which nothing here reads. Empty when the snapshot does
+ * not carry the file; an entry without the fields means the snapshot was
+ * baked before the producer published them.
+ */
+export function fetchBenchmarkIndexSaturation(): Promise<BenchmarkIndexSidecar["benchmarks"]> {
+  return getCachedValue("benchmarkIndexSaturation", "benchmark index", (preferStale) =>
+    fetchJson<BenchmarkIndexSidecar>("benchmark_index.json", preferStale)
+      .then((payload) => {
+        const out: BenchmarkIndexSidecar["benchmarks"] = {}
+        for (const [id, entry] of Object.entries(payload?.benchmarks ?? {})) {
+          if (entry?.saturation === undefined && entry?.saturation_by_evaluator === undefined) continue
+          out[id] = {
+            saturation: entry.saturation ?? null,
+            saturation_by_evaluator: entry.saturation_by_evaluator ?? null,
+          }
+        }
+        return out
+      })
+      .catch((err) => {
+        console.warn(
+          `[sidecars] benchmark_index.json not available on snapshot; ` +
+            `no saturation on the index. ${err instanceof Error ? err.message : String(err)}`,
+        )
+        return {} as BenchmarkIndexSidecar["benchmarks"]
       }),
   )
 }

@@ -8,15 +8,21 @@
 // Pure and isomorphic: the server assembles entries from snapshot rows
 // (`buildBenchmarkIndex`), the browser sorts, filters and groups them.
 
-import categoriesJson from "@/data/benchmarks/categories.json"
+import nameSpellings from "@/data/benchmarks/name-spellings.json"
 import {
   assignGroups,
   buildLexicon,
   displayName,
   type GroupMembership,
 } from "@/lib/benchmark-names"
-import { getCuratedTags } from "@/lib/benchmark-tags"
-import { computeSaturationMetrics, type SaturationCategory } from "@/lib/saturation"
+import type { TagsBasis } from "@/lib/benchmark-tags"
+import type { Saturation, SaturationCategory } from "@/lib/backend-artifacts"
+import {
+  isSaturatedRecord,
+  SATURATION_CATEGORY_LABEL,
+  SATURATION_NOT_PUBLISHED,
+  saturationReasonText,
+} from "@/lib/saturation-display"
 
 // ---------------------------------------------------------------------------
 // Policy thresholds. Each is one named constant on purpose: the coalition
@@ -29,17 +35,10 @@ import { computeSaturationMetrics, type SaturationCategory } from "@/lib/saturat
  *  model is dated, its latest evaluation run is that old). */
 export const DORMANT_AFTER_MONTHS = 12
 
-/** A benchmark is "saturated" at or above this saturation index. 0.7 is
- *  the lower edge of the reference method's "high" band ("models largely
- *  indistinguishable"), evaleval/benchmark-saturation. */
-export const SATURATED_AT = 0.7
-
 /** Whether the index hides dormant / saturated benchmarks before the
  *  reader asks. Off until the thresholds above are agreed. */
 export const DEFAULT_HIDE_DORMANT = false
 export const DEFAULT_HIDE_SATURATED = false
-
-const SATURATION_TOP_N = 5
 
 export type BenchmarkActivity = "active" | "dormant" | "unknown"
 
@@ -49,15 +48,6 @@ export interface BenchmarkIndexSource {
   models: number
   /** Per-source page id; null when the source has no page of its own. */
   evaluationId: string | null
-}
-
-export interface BenchmarkIndexSaturation {
-  /** Saturation index in [0, 1]; higher = top models harder to tell apart. */
-  index: number
-  category: SaturationCategory
-  testSetSize: number
-  /** Where `testSetSize` came from. */
-  sizeSource: "results" | "card"
 }
 
 export interface BenchmarkIndexSignals {
@@ -74,9 +64,11 @@ export interface BenchmarkIndexSignals {
   }
   /** X: where the same thing was measured twice, how often it disagreed. */
   comparability: { checks: number; divergent: number }
-  /** S: null when it cannot be computed (no test-set size, no declared
-   *  scale, or fewer than five models). */
-  saturation: BenchmarkIndexSaturation | null
+  /** S: the producer's record (`benchmark_index.json`) on the lead metric,
+   *  or the evaluator's own on an evaluator index. Its `index` is null when
+   *  `reason` says why; the whole record is null when the snapshot
+   *  publishes none. */
+  saturation: Saturation | null
 }
 
 export interface BenchmarkIndexEntry {
@@ -93,10 +85,15 @@ export interface BenchmarkIndexEntry {
   /** True when `href` is the merged all-sources page. */
   merged: boolean
   description: string | null
-  /** Category tags, most specific first; never empty. */
+  /** The benchmark's published tags (`derived_tags`), in the
+   *  snapshot's order; never empty. */
   tags: string[]
-  /** The tag this benchmark is filed under in the grouped view. */
+  /** The published category it is filed under (`primary_category`);
+   *  "general" when the snapshot does not publish one. */
   category: string
+  /** What the published tags rest on (`tags_basis`); null when the
+   *  snapshot does not say. */
+  tagsBasis: TagsBasis | null
   agentic: boolean
   /** Every source reporting this benchmark, most models first. */
   sources: BenchmarkIndexSource[]
@@ -151,6 +148,9 @@ export interface BenchmarkIndexEvalRow {
   evaluation_name: string | null
   canonical_display_name: string | null
   derived_tags: string[]
+  /** Absent or null on a snapshot that predates the column. */
+  primary_category?: string | null
+  tags_basis?: TagsBasis | null
   models_count: number
   evaluator_names: string[]
   verified_evaluator_names: string[]
@@ -204,31 +204,12 @@ export interface BenchmarkIndexResultRow {
   top_score?: number | null
 }
 
-export interface BenchmarkIndexSaturationRow {
-  benchmark_id: string
-  /** Top scores on a 0 to 1 scale, best first, one per model. */
-  top: number[]
-  test_set_size: number | null
-  /** True when no result recorded a size and the benchmark card's was used. */
-  size_from_card?: boolean
-}
-
 // ---------------------------------------------------------------------------
 // Assembly
 // ---------------------------------------------------------------------------
 
 const GENERAL_TAG = "general"
 const AGENTIC_TAG = "agentic"
-
-/** The tag a benchmark is filed under: its first subject tag. "general"
- *  is the taxonomy's catch-all and "agentic" an interaction style, so
- *  either is a last resort. */
-export function primaryCategory(tags: readonly string[]): string {
-  const subject = tags.find((t) => t !== GENERAL_TAG && t !== AGENTIC_TAG)
-  if (subject) return subject
-  if (tags.includes(AGENTIC_TAG)) return AGENTIC_TAG
-  return GENERAL_TAG
-}
 
 function share(numerator: number, denominator: number): number | null {
   return denominator > 0 ? numerator / denominator : null
@@ -256,26 +237,7 @@ export function activityFor(newestModelDate: string | null, asOf: string | null)
 }
 
 export function isSaturated(entry: Pick<BenchmarkIndexEntry, "signals">): boolean {
-  const s = entry.signals.saturation
-  return s != null && s.index >= SATURATED_AT
-}
-
-function saturationFor(row: BenchmarkIndexSaturationRow | undefined): BenchmarkIndexSaturation | null {
-  if (!row || row.test_set_size == null || !(row.test_set_size > 0)) return null
-  const top = row.top.filter((v) => Number.isFinite(v))
-  if (top.length < SATURATION_TOP_N) return null
-  // A top score outside 0 to 1 means the declared bounds do not describe
-  // the scores; the page-level signal refuses those too.
-  if (top.some((v) => v < -1e-9 || v > 1 + 1e-9)) return null
-  const clamped = top.map((v) => Math.min(1, Math.max(0, v)))
-  const m = computeSaturationMetrics(clamped, row.test_set_size, SATURATION_TOP_N)
-  if (m.seDelta === 0 && m.s1 !== m.sN) return null
-  return {
-    index: m.sIndex,
-    category: m.category,
-    testSetSize: row.test_set_size,
-    sizeSource: row.size_from_card ? "card" : "results",
-  }
+  return isSaturatedRecord(entry.signals.saturation)
 }
 
 /**
@@ -317,11 +279,11 @@ export function buildBenchmarkIndex(input: {
   evals: BenchmarkIndexEvalRow[]
   merged: BenchmarkIndexMergedRow[]
   results: BenchmarkIndexResultRow[]
-  saturation: BenchmarkIndexSaturationRow[]
+  /** The producer's saturation record per benchmark id (`benchmark_index.json`). */
+  saturation: Readonly<Record<string, Saturation | null>>
 }): BenchmarkIndexPayload {
   const mergedById = new Map(input.merged.map((row) => [row.benchmark_id, row]))
   const resultsById = new Map(input.results.map((row) => [row.benchmark_id, row]))
-  const saturationById = new Map(input.saturation.map((row) => [row.benchmark_id, row]))
 
   const slicesByParent = new Map<string, number>()
   const groups = new Map<string, BenchmarkIndexEvalRow[]>()
@@ -361,26 +323,10 @@ export function buildBenchmarkIndex(input: {
         }))
     sources.sort((a, b) => b.models - a.models || a.name.localeCompare(b.name))
 
-    // Curated categories.json takes precedence when it carries specific
-    // (non-general) tags, so freshly curated fixes (e.g. Claw-Eval, Finance
-    // Agent, OpenAI-MRCR, FLEURS) apply immediately without waiting on an
-    // upstream warehouse rebuild.
-    const curated = getCuratedTags(
-      [id, merged?.display_name, lead.canonical_display_name, lead.evaluation_name],
-      { allowGeneral: false },
-    )
-    const tagSet = new Set<string>()
-    if (curated) {
-      for (const tag of curated) if (tag) tagSet.add(tag)
-    } else {
-      for (const row of bySize) for (const tag of row.derived_tags) if (tag) tagSet.add(tag)
-    }
-    // Subject tags first, then the interaction style, then the catch-all,
-    // which is dropped whenever anything more specific is known.
-    const tags = [...tagSet].filter((t) => t !== GENERAL_TAG && t !== AGENTIC_TAG)
-    if (tagSet.has(AGENTIC_TAG)) tags.push(AGENTIC_TAG)
-    if (tags.length === 0) tags.push(GENERAL_TAG)
-    const agentic = tagSet.has(AGENTIC_TAG)
+    // The backend publishes the same tags, category and basis on every
+    // row of a benchmark, so the lead row's are the benchmark's.
+    const tags = lead.derived_tags.length > 0 ? lead.derived_tags : [GENERAL_TAG]
+    const agentic = tags.includes(AGENTIC_TAG)
 
     const sum = (pick: (row: BenchmarkIndexEvalRow) => number) =>
       rows.reduce((total, row) => total + (pick(row) || 0), 0)
@@ -402,8 +348,7 @@ export function buildBenchmarkIndex(input: {
     // run is not evidence that a benchmark is still in use.
     const lastActiveDate = newestModelDate ?? lastRunDate
     const activity = activityFor(lastActiveDate, input.asOf)
-    const saturationRow = saturationById.get(id)
-    const saturation = saturationFor(saturationRow)
+    const saturation = input.saturation[id] ?? null
     const mergedCounts = merged && !merged.counts_stale ? merged : undefined
     const modelsCount = mergedCounts?.models_count ?? agg?.models ?? lead.models_count
     const rowMaxMetrics = rows.reduce(
@@ -445,7 +390,8 @@ export function buildBenchmarkIndex(input: {
         200,
       ),
       tags,
-      category: primaryCategory(tags),
+      category: lead.primary_category ?? GENERAL_TAG,
+      tagsBasis: lead.tags_basis ?? null,
       agentic,
       sources,
       evaluators,
@@ -466,20 +412,20 @@ export function buildBenchmarkIndex(input: {
         modelsCount,
         sourcesCount: sources.length,
         activity,
-        saturated: saturation != null && saturation.index >= SATURATED_AT,
+        saturated: isSaturatedRecord(saturation),
       }),
     })
   }
 
   // Names: spellings are learned from the corpus (every styled name any
-  // source wrote, plus the curated category file) and applied to all of
-  // it, so a slug takes the form a person already gave that benchmark.
+  // source wrote, plus the curated spellings) and applied to all of it, so
+  // a slug takes the form a person already gave that benchmark.
   const lexicon = buildLexicon(
     [
       ...entries.map((e) => e.name),
       ...input.evals.flatMap((row) => [row.canonical_display_name ?? "", row.evaluation_name ?? ""]),
     ],
-    Object.keys(categoriesJson as Record<string, string[]>),
+    nameSpellings as string[],
   )
   // Groups are found on the names as the snapshot wrote them; the labels
   // come back styled.
@@ -611,6 +557,14 @@ export interface SignalReading {
 
 const pct = (v: number) => `${Math.round(v * 100)}%`
 
+const SATURATION_LEVEL: Record<SaturationCategory, SignalLevel> = {
+  very_low: "full",
+  low: "full",
+  moderate: "partial",
+  high: "flag",
+  very_high: "flag",
+}
+
 export function signalReadings(entry: BenchmarkIndexEntry): SignalReading[] {
   const { reproducibility: r, completeness: c, provenance: p, comparability: x, saturation: s } = entry.signals
   const sourceNames = entry.sources.map((src) => src.name)
@@ -632,11 +586,17 @@ export function signalReadings(entry: BenchmarkIndexEntry): SignalReading[] {
     {
       glyph: "S",
       name: "Saturation",
-      level: s == null ? "na" : s.index >= SATURATED_AT ? "flag" : s.index >= 0.3 ? "partial" : "full",
+      level: s?.category == null ? "na" : SATURATION_LEVEL[s.category],
       detail:
         s == null
-          ? "Not computable: needs five models, a declared score scale and a recorded test-set size."
-          : `Index ${pct(s.index)} (${s.category.replace("_", " ")}) over the top 5 models, n = ${s.testSetSize.toLocaleString()}${s.sizeSource === "card" ? " (from the benchmark card)" : ""}. Higher means the top models are harder to tell apart.`,
+          ? SATURATION_NOT_PUBLISHED
+          : s.index == null || s.category == null
+            ? saturationReasonText(s)
+            : `Index ${pct(s.index)} (${SATURATION_CATEGORY_LABEL[s.category].toLowerCase()}) over the top ${s.top_n} models` +
+              (s.test_set_size != null
+                ? `, n = ${s.test_set_size.toLocaleString()}${s.test_set_size_source === "card" ? " (from the benchmark card)" : ""}`
+                : "") +
+              ". Higher means the top models are harder to tell apart.",
     },
     {
       glyph: "P",

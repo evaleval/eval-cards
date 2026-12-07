@@ -299,11 +299,9 @@ const statRows = [
 ].filter(([, v]) => v != null);
 statsEl.innerHTML = statRows.map(([k, v]) => "<span><b>" + v + "</b>" + k + "</span>").join("");
 
-// Categories on a parent (family / composite) are the simple union of its
-// children's curated tags. cleanHierarchy already does this union via
-// decorateHierarchyDerivedTags, so reading derivedTags directly gives us
-// the full set. Fall back to the legacy category field only when the
-// node has no derivedTags at all.
+// A node's categories are the derivedTags hierarchy.json publishes for
+// it. Fall back to the legacy category field only when the node has no
+// derivedTags at all.
 function nodeCategories(node) {
   if (Array.isArray(node?.derivedTags) && node.derivedTags.length > 0) {
     return node.derivedTags.slice();

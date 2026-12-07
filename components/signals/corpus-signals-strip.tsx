@@ -2,7 +2,7 @@ import Link from "next/link"
 import { ArrowUpRight } from "lucide-react"
 
 import type { CorpusAggregates } from "@/lib/backend-artifacts"
-import { isSaturated, SATURATED_AT, type BenchmarkIndexEntry } from "@/lib/benchmark-index"
+import { SATURATION_NOT_PUBLISHED } from "@/lib/saturation-display"
 import { setupItemLabel } from "@/lib/setup-items"
 
 export const CEILING_THRESHOLD = 0.85
@@ -37,30 +37,21 @@ export interface CorpusSaturationRollup {
   ceilingTotal: number
   /** Median remaining headroom in percentage points: (1 - medianTopScore) * 100. */
   medianHeadroomPts: number | null
-  /** Benchmarks with statistical saturation index >= SATURATED_AT (0.7). */
-  statisticalSaturated: number
-  /** Benchmarks where statistical saturation index is computable. */
-  statisticalTotal: number
 }
 
 /**
- * Compute the corpus-wide saturation rollup from the benchmark index entries
- * and per-benchmark 0–1 score spreads (top score per comparable benchmark).
+ * Compute the corpus-wide top-score ceiling rollup from the benchmark index
+ * entries and per-benchmark 0–1 score spreads (top score per comparable
+ * benchmark). The saturation index counts come from `headline.json`.
  */
 export function computeCorpusSaturationRollup(
-  entries: readonly Pick<BenchmarkIndexEntry, "id" | "signals">[],
+  entries: readonly { id: string }[],
   spreads: ReadonlyMap<string, { max: number }>,
 ): CorpusSaturationRollup {
   const topScores: number[] = []
   let ceilingCount = 0
-  let statisticalTotal = 0
-  let statisticalSaturated = 0
 
   for (const entry of entries) {
-    if (entry.signals.saturation != null) {
-      statisticalTotal += 1
-      if (isSaturated(entry)) statisticalSaturated += 1
-    }
     const spread = spreads.get(entry.id)
     if (spread && Number.isFinite(spread.max) && spread.max >= 0 && spread.max <= 1) {
       topScores.push(spread.max)
@@ -83,8 +74,6 @@ export function computeCorpusSaturationRollup(
     ceilingCount,
     ceilingTotal: topScores.length,
     medianHeadroomPts,
-    statisticalSaturated,
-    statisticalTotal,
   }
 }
 
@@ -114,23 +103,33 @@ export function CorpusSignalsStrip({
   const reproDetail = topMissingFields(repro?.per_field_missingness ?? {}, 2)
 
   const ceilingRate = rate(saturation?.ceilingCount, saturation?.ceilingTotal)
-  const statisticalRate = rate(saturation?.statisticalSaturated, saturation?.statisticalTotal)
-  const saturationPrimaryRate = ceilingRate ?? statisticalRate
-  const saturationHeadline =
-    saturation && saturation.ceilingTotal > 0
-      ? `of ${saturation.ceilingTotal.toLocaleString()} comparable 0–1 benchmarks reach ≥85% top score` +
-        (saturation.medianHeadroomPts != null
-          ? ` (${saturation.medianHeadroomPts.toFixed(1)} pts median headroom).`
-          : ".")
-      : saturation && saturation.statisticalTotal > 0
-        ? `of ${saturation.statisticalTotal.toLocaleString()} benchmarks with disclosed test-set size are statistically saturated (S ≥ ${SATURATED_AT}).`
-        : "of comparable 0–1 benchmarks reach ≥85% top score."
+  const indexCounts = aggregates.saturation ?? null
+  // The index figures are the published counts, shown as counts.
+  const indexLine =
+    indexCounts == null
+      ? SATURATION_NOT_PUBLISHED
+      : indexCounts.computed_count > 0
+        ? `${indexCounts.saturated_count.toLocaleString()} of ${indexCounts.computed_count.toLocaleString()} benchmarks with a saturation index are saturated.`
+        : "No benchmark has a saturation index on this snapshot."
+  const showCeiling = ceilingRate != null && saturation != null && saturation.ceilingTotal > 0
+  const showIndexCount = !showCeiling && indexCounts != null && indexCounts.computed_count > 0
+  const saturationStat = showCeiling
+    ? pctNum(ceilingRate)
+    : showIndexCount
+      ? indexCounts.saturated_count.toLocaleString()
+      : "—"
+  const saturationHeadline = showCeiling
+    ? `of ${saturation.ceilingTotal.toLocaleString()} comparable 0–1 benchmarks reach ≥85% top score` +
+      (saturation.medianHeadroomPts != null
+        ? ` (${saturation.medianHeadroomPts.toFixed(1)} pts median headroom).`
+        : ".")
+    : showIndexCount
+      ? `of ${indexCounts.computed_count.toLocaleString()} benchmarks with a saturation index are saturated.`
+      : "of comparable 0–1 benchmarks reach ≥85% top score."
   const saturationDetail =
-    saturation && saturation.ceilingTotal > 0 && saturation.statisticalTotal > 0
-      ? `${saturation.ceilingCount.toLocaleString()} at ≥85% ceiling · ${saturation.statisticalSaturated.toLocaleString()} of ${saturation.statisticalTotal.toLocaleString()} (${formatPct(statisticalRate)}) statistically saturated (S ≥ ${SATURATED_AT}).`
-      : saturation && saturation.ceilingTotal > 0
-        ? `${saturation.ceilingCount.toLocaleString()} of ${saturation.ceilingTotal.toLocaleString()} benchmarks sit at or above 85% top score.`
-        : "Requires comparable 0–1 scores or a recorded test-set size."
+    saturation && saturation.ceilingTotal > 0
+      ? `${saturation.ceilingCount.toLocaleString()} at ≥85% ceiling · ${indexLine}`
+      : indexLine
 
   const totalReports = prov?.total_triples ?? 0
   const sourceDist = prov?.source_type_distribution
@@ -168,8 +167,8 @@ export function CorpusSignalsStrip({
       />
       <SignalTile
         id="saturation"
-        statValue={pctNum(saturationPrimaryRate)}
-        statUnit="%"
+        statValue={saturationStat}
+        statUnit={showCeiling ? "%" : ""}
         headline={saturationHeadline}
         detail={saturationDetail}
         asks="Can this benchmark still separate frontier models?"

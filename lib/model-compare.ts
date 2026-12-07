@@ -187,92 +187,29 @@ function extractBenchmarkDisplayName(ev: BenchmarkEvaluation): string {
   return ` ${tokens(name)} `.includes(` ${tokens(parent)} `) ? name : `${displayName(parent)} / ${name}`
 }
 
-/** A short stem counts only as a word of its own: "Decoding Trust", "Codec
- *  Reconstruction" and "TAR Revision" are not code or vision benchmarks. */
-const hasWord = (lower: string, word: string) => new RegExp(`(?<![a-z])${word}(?![a-z])`).test(lower)
+/** The section each published category is shown under. */
+const COMPARE_SECTION_BY_CATEGORY: Record<string, CompareSection> = {
+  general: "General",
+  knowledge: "General",
+  linguistic_core: "General",
+  natural_sciences: "General",
+  humanities_and_social_sciences: "General",
+  mathematics: "Reasoning",
+  logical_reasoning: "Reasoning",
+  commonsense_reasoning: "Reasoning",
+  applied_reasoning: "Reasoning",
+  software_engineering: "Code",
+  agentic: "Agentic",
+  multimodal: "Multimodal",
+  safety: "Safety",
+  hallucination: "Safety",
+  robustness: "Safety",
+}
 
-function classifyCompareSection(benchmarkName: string, tags: readonly string[]): CompareSection {
-  const tagSet = new Set(tags.map((t) => t.toLowerCase().trim()))
-  const lower = benchmarkName.toLowerCase()
-
-  if (
-    tagSet.has("agentic") ||
-    lower.includes("tau") ||
-    lower.includes("swe-bench") ||
-    lower.includes("swebench") ||
-    lower.includes("browsecomp") ||
-    lower.includes("terminal-bench") ||
-    lower.includes("terminalbench") ||
-    lower.includes("osworld") ||
-    lower.includes("agent")
-  ) {
-    return "Agentic"
-  }
-
-  if (
-    tagSet.has("software_engineering") ||
-    lower.includes("livecodebench") ||
-    lower.includes("live code") ||
-    lower.includes("humaneval") ||
-    lower.includes("mbpp") ||
-    lower.includes("codeforces") ||
-    lower.includes("frontiercode") ||
-    lower.includes("bigcodebench") ||
-    hasWord(lower, "coding") ||
-    hasWord(lower, "code")
-  ) {
-    return "Code"
-  }
-
-  if (
-    tagSet.has("mathematics") ||
-    tagSet.has("logical_reasoning") ||
-    tagSet.has("applied_reasoning") ||
-    tagSet.has("commonsense_reasoning") ||
-    lower.includes("aime") ||
-    lower.includes("gpqa") ||
-    lower.includes("hmmt") ||
-    lower.includes("hle") ||
-    lower.includes("humanity's last exam") ||
-    lower.includes("arc-agi") ||
-    lower.includes("math") ||
-    lower.includes("reason")
-  ) {
-    return "Reasoning"
-  }
-
-  if (tagSet.has("multimodal") || lower.includes("mmmu") || hasWord(lower, "vision") || lower.includes("vqa")) {
-    return "Multimodal"
-  }
-
-  if (
-    tagSet.has("safety") ||
-    tagSet.has("hallucination") ||
-    tagSet.has("robustness") ||
-    lower.includes("safety") ||
-    lower.includes("omniscience") ||
-    lower.includes("truthful") ||
-    lower.includes("hallucin")
-  ) {
-    return "Safety"
-  }
-
-  if (
-    tagSet.has("general") ||
-    tagSet.has("knowledge") ||
-    tagSet.has("linguistic_core") ||
-    tagSet.has("natural_sciences") ||
-    tagSet.has("humanities_and_social_sciences") ||
-    lower.includes("mmlu") ||
-    lower.includes("ifeval") ||
-    lower.includes("arena") ||
-    lower.includes("mt-bench") ||
-    lower.includes("intelligence index")
-  ) {
-    return "General"
-  }
-
-  return "Other"
+/** A benchmark's compare section, from its published primary category.
+ *  A snapshot that publishes none files it under "General". */
+export function compareSectionOf(primaryCategory: string | null | undefined): CompareSection {
+  return COMPARE_SECTION_BY_CATEGORY[primaryCategory ?? "general"] ?? "Other"
 }
 
 export interface ScoreFormatInput {
@@ -471,7 +408,6 @@ interface RawCandidateReading {
   benchmarkName: string
   metricKey: string
   metricLabel: string
-  tags: string[]
   isLead: boolean
 }
 
@@ -664,7 +600,7 @@ export function buildModelComparisonData(
     benchmark: string
     metricKey: string
     metric: string
-    tags: Set<string>
+    category: string | undefined
     values: Record<string, CompareCellValue>
     firstSeenOrder: number
   }
@@ -713,7 +649,6 @@ export function buildModelComparisonData(
 
         const benchmarkKey = readingBenchmarkId(ev)
         const benchmarkName = extractBenchmarkDisplayName(ev)
-        const tags = Array.isArray(ev.derived_tags) ? ev.derived_tags : []
 
         coveredBenchmarkNames.add(benchmarkName)
 
@@ -734,7 +669,6 @@ export function buildModelComparisonData(
             benchmarkName,
             metricKey,
             metricLabel,
-            tags,
             isLead: isDefaultLeadReading(result, ev.primary_metric_id),
           })
         }
@@ -768,13 +702,11 @@ export function buildModelComparisonData(
             benchmark: cell.benchmark,
             metricKey: rep.metricKey,
             metric: cell.metric,
-            tags: new Set(rep.tags),
+            category: rep.evaluation.primary_category,
             values: {},
             firstSeenOrder: seenCounter++,
           }
           rowMap.set(bucketKey, row)
-        } else {
-          for (const tag of rep.tags) row.tags.add(tag)
         }
         row.values[model.id] = cell
       }
@@ -871,7 +803,7 @@ export function buildModelComparisonData(
       metric: row.metric,
       scaleLabel: deriveScaleLabel(resolvedScale ?? repCell?.scale ?? null, lowerIsBetter),
       lowerIsBetter,
-      section: classifyCompareSection(row.benchmark, Array.from(row.tags)),
+      section: compareSectionOf(row.category),
       values: row.values,
       coverageCount: entries.length,
       bestModelIds,
