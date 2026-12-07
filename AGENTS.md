@@ -11,7 +11,7 @@
 ## `[DECISION-01]` Backend-Published Categories & Saturation (PR #21)
 
 - **Files:** `lib/benchmark-tags.ts`, `lib/saturation-display.ts`, `lib/benchmark-index.ts`, `lib/view-data.ts`, `components/benchmark-table.tsx`, `app/page.tsx`
-- **Decision:** Every surface reads the backend-published `derived_tags`, `primary_category`, `tags_basis`, and `saturation` struct directly from the warehouse snapshot (no frontend category inference table or frontend saturation computation). `app/page.tsx` excludes non-capability telemetry rows (`artificial-analysis-llms`) from `AreaShareChart`.
+- **Decision:** Every surface reads the backend-published `derived_tags`, `primary_category`, `tags_basis`, and `saturation` struct directly from the warehouse snapshot (no frontend category inference table or frontend saturation computation). `app/page.tsx` excludes non-capability telemetry rows (`artificial-analysis-llms`) from `AreaShareChart`. Headline `"Reported results"` counts on `/` (`app/page.tsx`) and the site OG card (`app/opengraph-image.tsx`) read `manifest.raw_verified_coverage.total_rows` (counting all benchmark slices and setups, ~365k, matching pre-`b6e2896` `metric_rows_scanned`), while signal percentage ratios keep their own `total_triples` denominators.
 - **Tests:** `tests/benchmark-categories-display.test.ts`, `tests/saturation-published-readers.test.ts`, `tests/benchmark-index.test.ts`.
 
 ---

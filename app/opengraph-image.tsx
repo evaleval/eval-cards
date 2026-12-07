@@ -35,7 +35,10 @@ export default async function OpenGraphImage() {
     ])
     benchmarksCount = aggregates?.total_benchmarks ?? null
     modelsCount = manifest?.model_count ?? null
-    resultsCount = aggregates?.provenance?.overall?.total_triples || null
+    resultsCount =
+      manifest?.raw_verified_coverage?.total_rows ||
+      aggregates?.provenance?.overall?.total_triples ||
+      null
   } catch {
     // Graceful static fallback.
   }

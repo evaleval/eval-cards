@@ -10,6 +10,10 @@ export interface BackendManifest {
   metric_eval_count?: number
   source_config_count?: number
   skipped_config_count?: number
+  /** Precomputed row-level coverage accounting (includes all slices and setups). */
+  raw_verified_coverage?: {
+    total_rows?: number
+  }
   summary_artifacts?: {
     corpus_aggregates?: string
     eval_hierarchy?: string
