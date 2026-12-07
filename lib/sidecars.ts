@@ -176,7 +176,10 @@ async function writeToDisk(path: string, payload: string): Promise<void> {
 }
 
 async function fetchRemoteSidecar(url: string): Promise<string> {
-  const response = await fetch(url, { next: { revalidate: CACHE_REFRESH_SECONDS } })
+  // Omit Next.js `next: { revalidate }` so multi-MB sidecars (benchmark_index.json,
+  // hierarchy.json, peer-ranks.json) bypass Next.js's 2 MB Data Cache limit;
+  // caching is handled by this module's in-memory + persistent disk cache.
+  const response = await fetch(url)
   if (!response.ok) {
     throw new Error(`Snapshot sidecar fetch failed: ${response.status} ${response.statusText} for ${url}`)
   }
