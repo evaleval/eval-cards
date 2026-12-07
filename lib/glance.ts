@@ -7,7 +7,22 @@ import "server-only"
 // a benchmark with no such readings gets a glance without scores.
 
 import { areaOf, type AreaId } from "@/lib/benchmark-areas"
-import { compareBenchmarks, isSaturated, type BenchmarkIndexEntry } from "@/lib/benchmark-index"
+import {
+  normalizeGlanceFieldPoints,
+  normalizeGlanceModelEntries,
+  normalizeGlanceModelName,
+} from "@/lib/benchmark-glance"
+import {
+  compareBenchmarks,
+  DEFAULT_BENCHMARK_SORT,
+  isSaturated,
+  type BenchmarkIndexEntry,
+} from "@/lib/benchmark-index"
+import {
+  findSupersedingPatch,
+  getPatchRevisionInfo,
+  type SupersededPatchNotice,
+} from "@/lib/benchmark-versions"
 import {
   getBenchmarkFields,
   getBenchmarkIndex,
@@ -38,8 +53,10 @@ export interface BenchmarkGlance {
   /** Related benchmarks (versions, sub-scores), this one included. */
   related: Array<{ id: string; label: string; href: string; models: number; current: boolean }>
   relatedLabel: string | null
+  /** Present when this benchmark is an older Type 1 patch revision or Type 3 rolling edition. */
+  supersededBy?: SupersededPatchNotice | null
   /** Best first, one per model; `key` is the model's route id. */
-  top: Array<{ key: string; model: string; developer: string | null; score: number; source: string }>
+  top: Array<{ key: string; model: string; baseKey?: string; developer: string | null; score: number; source: string }>
   /** Best score so far by month of model release, with who held it. */
   frontier: Array<{ month: string; best: number; model: string | null; record: boolean }>
   recordHolders: number
@@ -61,7 +78,12 @@ export async function getBenchmarkGlance(benchmarkId: string): Promise<Benchmark
   const related = entry.group
     ? index.entries
         .filter((e) => e.group?.key === entry.group!.key)
-        .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }))
+        .sort((a, b) => {
+          const ra = getPatchRevisionInfo(a.id, a.name)?.rank ?? -1
+          const rb = getPatchRevisionInfo(b.id, b.name)?.rank ?? -1
+          if (ra !== rb) return rb - ra
+          return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" })
+        })
         .map((e) => ({
           id: e.id,
           label: e.group?.memberLabel ?? e.name,
@@ -70,6 +92,7 @@ export async function getBenchmarkGlance(benchmarkId: string): Promise<Benchmark
           current: e.id === entry.id,
         }))
     : []
+  const supersededBy = findSupersedingPatch(entry, index.entries)
 
   const cells = insights.lifecycle
     .filter((l) => l.benchmark_id === benchmarkId)
@@ -82,7 +105,7 @@ export async function getBenchmarkGlance(benchmarkId: string): Promise<Benchmark
     const record = cell.best > running
     if (record) {
       running = cell.best
-      const model = cell.best_model ?? null
+      const model = cell.best_model ? normalizeGlanceModelName(cell.best_model, cell.best_developer) : null
       if (model !== leader) recordHolders += 1
       leader = model
     }
@@ -103,14 +126,17 @@ export async function getBenchmarkGlance(benchmarkId: string): Promise<Benchmark
     saturationIndex: entry.signals.saturation?.index ?? null,
     modelsCount: entry.modelsCount,
     sourcesCount: entry.sources.length,
-    newestModelName: entry.newestModelName,
+    newestModelName: entry.newestModelName ? normalizeGlanceModelName(entry.newestModelName) : null,
     newestModelDate: entry.newestModelDate,
     related: related.length > 1 ? related : [],
     relatedLabel: related.length > 1 ? (entry.group?.label ?? null) : null,
-    top: insights.topModels
-      .filter((t) => t.benchmark_id === benchmarkId)
-      .sort((a, b) => b.score - a.score)
-      .map((t) => ({ key: t.model_key, model: t.model, developer: t.developer, score: t.score, source: t.source })),
+    supersededBy,
+    top: normalizeGlanceModelEntries(
+      insights.topModels
+        .filter((t) => t.benchmark_id === benchmarkId)
+        .sort((a, b) => b.score - a.score)
+        .map((t) => ({ key: t.model_key, model: t.model, developer: t.developer, score: t.score, source: t.source })),
+    ),
     frontier,
     recordHolders,
     claims:
@@ -162,6 +188,7 @@ export interface ModelGlance {
     description: string | null
     sources: string[]
     modelsCount: number
+    knownDeveloperModelsCount?: number
     newestModelName: string | null
     newestModelDate: string | null
     activity: BenchmarkIndexEntry["activity"]
@@ -228,7 +255,7 @@ export async function getModelGlance(routeId: string): Promise<ModelGlance | nul
       .sort((a, b) => b.total - a.total),
     benchmarks: known
       .map((r) => ({ r, entry: byId.get(r.benchmark_id)! }))
-      .sort((a, b) => compareBenchmarks("recent")(a.entry, b.entry))
+      .sort((a, b) => compareBenchmarks(DEFAULT_BENCHMARK_SORT)(a.entry, b.entry))
       .map(({ r, entry }) => ({
         id: entry.id,
         name: entry.name,
@@ -244,7 +271,10 @@ export async function getModelGlance(routeId: string): Promise<ModelGlance | nul
         description: entry.description,
         sources: entry.sources.map((src) => src.name),
         modelsCount: entry.modelsCount,
-        newestModelName: entry.newestModelName,
+        ...(entry.knownDeveloperModelsCount != null
+          ? { knownDeveloperModelsCount: entry.knownDeveloperModelsCount }
+          : {}),
+        newestModelName: entry.newestModelName ? normalizeGlanceModelName(entry.newestModelName) : null,
         newestModelDate: entry.newestModelDate,
         activity: entry.activity,
         saturationIndex: entry.signals.saturation?.index ?? null,
@@ -297,7 +327,7 @@ export async function getBenchmarkField(
   if (!all) return null
   const density = scoreDensity(all.map((p) => p.score))
   if (all.length <= FIELD_MAX) {
-    return { total: all.length, sampled: false, points: all, density }
+    return { total: all.length, sampled: false, points: normalizeGlanceFieldPoints(all), density }
   }
   const kept = new Set<FieldPoint>(all.slice(0, FIELD_TOP))
   const rest = all.slice(FIELD_TOP)
@@ -317,7 +347,7 @@ export async function getBenchmarkField(
   return {
     total: all.length,
     sampled: true,
-    points: all.filter((p) => kept.has(p)),
+    points: normalizeGlanceFieldPoints(all.filter((p) => kept.has(p))),
     density,
   }
 }

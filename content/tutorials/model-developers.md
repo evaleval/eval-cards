@@ -115,4 +115,4 @@ Before your next model announcement, check that each headline benchmark claim sh
 
 Closing these is what moves your `Documented` percentage, and turns marketing numbers into claims that hold up.
 
-➡️ Related: [Evaluation researchers](evaluation-researchers.md) (how researchers will scrutinize your page) · [Journalists](journalists.md) (how reporters will source your claims) · [Quickstart](quickstart.md).
+➡️ Related: [Evaluation researchers](evaluation-researchers.md) (how researchers will scrutinize your page) · [Quickstart](quickstart.md).

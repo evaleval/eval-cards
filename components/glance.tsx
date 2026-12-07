@@ -289,7 +289,7 @@ export function BenchmarkGlanceBand({
         </div>
       </div>
 
-      {(showMetricSwitcher || g.related.length > 1) && (
+      {(showMetricSwitcher || g.related.length > 1 || Boolean(g.supersededBy)) && (
       <div className="glance-filters">
       {showMetricSwitcher && metricSwitcher && (
         <div
@@ -345,6 +345,25 @@ export function BenchmarkGlanceBand({
             ),
           )}
           {g.related.length > 14 && <span className="glance-more">+{g.related.length - 14} more</span>}
+        </div>
+      )}
+      {g.supersededBy && (
+        <div className="mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12.5px] leading-[1.5] text-[color:var(--fg-muted)]">
+          <span>
+            Viewing{" "}
+            <strong className="font-medium text-[color:var(--fg)]">
+              {g.supersededBy.currentVersion}
+            </strong>{" "}
+            — newer {g.supersededBy.kind === "edition" ? "edition" : "revision"}{" "}
+            <Link
+              href={g.supersededBy.latestHref}
+              prefetch={false}
+              className="font-medium text-[color:var(--accent)] underline underline-offset-2 hover:text-[color:var(--accent-hover)]"
+            >
+              {g.supersededBy.latestName} ({g.supersededBy.latestVersion})
+            </Link>{" "}
+            is available; scores are not directly comparable across versions.
+          </span>
         </div>
       )}
       </div>

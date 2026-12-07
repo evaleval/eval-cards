@@ -25,6 +25,7 @@ import {
 import { readingUnit } from "@/lib/headline-readings"
 import { buildBenchmarkIndex, largestEvalFirst, type BenchmarkIndexPayload } from "@/lib/benchmark-index"
 import type { TagsBasis } from "@/lib/benchmark-tags"
+import { OFFICIAL_DEVELOPER_NAMES } from "@/lib/known-developers"
 import { isExcludedSource } from "@/lib/excluded-sources"
 import {
   buildCollectionAttachment,
@@ -2989,8 +2990,29 @@ export async function getEvaluatorBenchmarkIndex(evaluator: string): Promise<Ben
     entries: own.entries.map((entry) => {
       const benchmark = byId.get(entry.id)
       if (!benchmark) return entry
-      const { name, group, href, description, tags, category, tagsBasis, agentic } = benchmark
-      return { ...entry, name, group, href, description, tags, category, tagsBasis, agentic }
+      const {
+        name,
+        group,
+        href,
+        description,
+        tags,
+        category,
+        tagsBasis,
+        agentic,
+        knownDeveloperModelsCount,
+      } = benchmark
+      return {
+        ...entry,
+        name,
+        group,
+        href,
+        description,
+        tags,
+        category,
+        tagsBasis,
+        agentic,
+        ...(knownDeveloperModelsCount != null ? { knownDeveloperModelsCount } : {}),
+      }
     }),
   }
 }
@@ -3068,9 +3090,14 @@ async function loadBenchmarkIndex(evaluator?: string): Promise<BenchmarkIndexPay
 
   // A slice's rows count toward its parent benchmark: the parent's entry
   // is where the reader finds them.
+  const officialDevSql = [...OFFICIAL_DEVELOPER_NAMES]
+    .map((name) => `'${name.replace(/'/g, "''")}'`)
+    .join(", ")
   const resultRows = await readRows<Row>(
     `SELECT COALESCE(r.parent_benchmark_id, r.benchmark_id) AS benchmark_id,
             COUNT(DISTINCT COALESCE(r.model_route_id, r.model_key)) AS models,
+            COUNT(DISTINCT COALESCE(r.model_route_id, r.model_key))
+              FILTER (WHERE trim(COALESCE(r.model_info.developer, '')) IN (${officialDevSql})) AS known_developer_models,
             COUNT(*) AS results,
             COUNT(DISTINCT r.metric_id) AS distinct_metrics,
             -- A cost is lower-is-better: a score published as higher-is-better
@@ -3256,6 +3283,7 @@ async function loadBenchmarkIndex(evaluator?: string): Promise<BenchmarkIndexPay
     results: resultRows.map((row) => ({
       benchmark_id: asString(row.benchmark_id),
       models: asNumber(row.models),
+      known_developer_models: asNumber(row.known_developer_models, 0),
       results: asNumber(row.results),
       newest_model_date: optionalString(row.newest_model_date) ?? null,
       newest_model_name: optionalString(row.newest_model_name) ?? null,

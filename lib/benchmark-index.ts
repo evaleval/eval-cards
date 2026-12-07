@@ -40,6 +40,14 @@ export const DORMANT_AFTER_MONTHS = 12
 export const DEFAULT_HIDE_DORMANT = false
 export const DEFAULT_HIDE_SATURATED = false
 
+/** Minimum distinct models from major/known developers (`OFFICIAL_DEVELOPER_NAMES`)
+ *  required for a benchmark to be considered high-signal by default. */
+export const LOW_SIGNAL_MIN_KNOWN_DEV_MODELS = 5
+
+/** Hide single-model and low-coverage benchmarks by default on /evals and
+ *  model detail pages; readers can uncheck the visible toggle at any time. */
+export const DEFAULT_HIDE_LOW_SIGNAL = true
+
 export type BenchmarkActivity = "active" | "dormant" | "unknown"
 
 export interface BenchmarkIndexSource {
@@ -100,6 +108,8 @@ export interface BenchmarkIndexEntry {
   evaluators: string[]
   verified: boolean
   modelsCount: number
+  /** Distinct models from known major developers (`OFFICIAL_DEVELOPER_NAMES`). */
+  knownDeveloperModelsCount?: number
   resultsCount: number
   slicesCount: number
   /** Display name of the metric the leaderboard leads with. */
@@ -195,6 +205,7 @@ export interface BenchmarkIndexMergedRow {
 export interface BenchmarkIndexResultRow {
   benchmark_id: string
   models: number
+  known_developer_models?: number
   results: number
   newest_model_date: string | null
   newest_model_name: string | null
@@ -238,6 +249,25 @@ export function activityFor(newestModelDate: string | null, asOf: string | null)
 
 export function isSaturated(entry: Pick<BenchmarkIndexEntry, "signals">): boolean {
   return isSaturatedRecord(entry.signals.saturation)
+}
+
+/**
+ * Low-signal benchmark filter (`[DECISION-04]`): a benchmark is low-signal if
+ * either it evaluates <= 1 model in total OR fewer than 5 distinct models from
+ * known major developers (`OFFICIAL_DEVELOPER_NAMES`).
+ */
+export function isLowSignal(entry: {
+  modelsCount?: number | null
+  knownDeveloperModelsCount?: number | null
+}): boolean {
+  if (typeof entry.modelsCount === "number" && entry.modelsCount <= 1) return true
+  if (
+    typeof entry.knownDeveloperModelsCount === "number" &&
+    entry.knownDeveloperModelsCount < LOW_SIGNAL_MIN_KNOWN_DEV_MODELS
+  ) {
+    return true
+  }
+  return false
 }
 
 /**
@@ -397,6 +427,9 @@ export function buildBenchmarkIndex(input: {
       evaluators,
       verified: rows.some((row) => row.verified_evaluator_names.length > 0),
       modelsCount,
+      ...(typeof agg?.known_developer_models === "number"
+        ? { knownDeveloperModelsCount: agg.known_developer_models }
+        : {}),
       resultsCount: mergedCounts?.results_count ?? agg?.results ?? sum((r) => r.prov_results),
       slicesCount: slicesByParent.get(id) ?? 0,
       metric: merged?.metric_name || lead.metric_name || null,
@@ -439,6 +472,36 @@ export function buildBenchmarkIndex(input: {
     entry.name = displayName(entry.name, lexicon)
   }
 
+  // Strip redundant trailing " Overall" on standalone benchmarks that have no
+  // subtask siblings sharing the same prefix (e.g. "Vibe Code v1.1.1 Overall" ->
+  // "Vibe Code v1.1.1", "VCB-1-100 v1.1 Overall" -> "VCB-1-100 v1.1"), while
+  // preserving "Overall" on multi-subtask suite heads ("Legal Index Overall",
+  // "FAB v2.1 Overall").
+  const nonOverallPrefixes = new Set<string>()
+  for (const entry of entries) {
+    const lower = entry.name.toLowerCase()
+    if (!/\boverall$/i.test(lower)) {
+      const words = lower.split(/\s+/).filter(Boolean)
+      for (let k = 1; k < words.length; k++) {
+        nonOverallPrefixes.add(words.slice(0, k).join(" "))
+      }
+    }
+  }
+  for (const entry of entries) {
+    if (/\s+overall$/i.test(entry.name)) {
+      const stem = entry.name.replace(/\s+overall$/i, "").trim()
+      if (stem && !nonOverallPrefixes.has(stem.toLowerCase())) {
+        entry.name = stem
+        if (entry.group?.memberLabel && /\s+overall$/i.test(entry.group.memberLabel)) {
+          entry.group = {
+            ...entry.group,
+            memberLabel: entry.group.memberLabel.replace(/\s+overall$/i, "").trim() || stem,
+          }
+        }
+      }
+    }
+  }
+
   entries.sort((a, b) => b.relevance - a.relevance || a.name.localeCompare(b.name))
   return { asOf: input.asOf, entries }
 }
@@ -449,12 +512,12 @@ export function buildBenchmarkIndex(input: {
 
 export type BenchmarkSort = "relevance" | "models" | "sources" | "recent" | "name"
 
-/** What /evals opens on: benchmarks the newest models are being run on. */
-export const DEFAULT_BENCHMARK_SORT: BenchmarkSort = "recent"
+/** What /evals opens on: broadest coverage & recency (`Most relevant`). */
+export const DEFAULT_BENCHMARK_SORT: BenchmarkSort = "relevance"
 
 export const BENCHMARK_SORTS: Array<{ id: BenchmarkSort; label: string; hint: string }> = [
-  { id: "recent", label: "Newest models", hint: "Release date of the newest model reported on it; ties by number of models" },
   { id: "relevance", label: "Most relevant", hint: "Breadth of models and sources, discounted for dormant or saturated benchmarks" },
+  { id: "recent", label: "Newest models", hint: "Release date of the newest model reported on it; ties by number of models" },
   { id: "models", label: "Most models", hint: "Popularity: how many models have a result on it" },
   { id: "sources", label: "Most sources", hint: "How many independent sources report it" },
   { id: "name", label: "A–Z", hint: "Alphabetical" },

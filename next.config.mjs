@@ -17,6 +17,14 @@ const nextConfig = {
     return [
       { source: "/help", destination: "/about", permanent: true },
       { source: "/feedback", destination: "/about#feedback", permanent: true },
+      {
+        source: "/help/cross-post-to-hugging-face",
+        destination: "https://huggingface.co/blog/eee-community-evals",
+        permanent: false,
+      },
+      { source: "/help/policymakers", destination: "/about#guides", permanent: false },
+      { source: "/help/general-public", destination: "/about#guides", permanent: false },
+      { source: "/help/journalists", destination: "/about#guides", permanent: false },
     ]
   },
   experimental: {

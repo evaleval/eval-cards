@@ -23,3 +23,30 @@ export const EXCLUDED_SOURCES: readonly string[] =
 export function isExcludedSource(slug: string | null | undefined): boolean {
   return slug != null && EXCLUDED_SOURCES.includes(slug)
 }
+
+// Non-benchmark entries (e.g. private lab-internal evaluations scraped from
+// model cards via aggregators) withheld from the site until removed upstream.
+const DEFAULT_EXCLUDED_BENCHMARKS = [
+  "internal-research-debugging-evaluation",
+  "internal-api-instruction-following-hard",
+  "meta-internal-coding-bench",
+]
+
+export const EXCLUDED_BENCHMARKS: readonly string[] =
+  process.env.EXCLUDED_BENCHMARKS != null
+    ? process.env.EXCLUDED_BENCHMARKS.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean)
+    : DEFAULT_EXCLUDED_BENCHMARKS
+
+const EXCLUDED_BENCHMARK_SET = new Set(EXCLUDED_BENCHMARKS.map((s) => s.toLowerCase()))
+
+export function isExcludedBenchmark(id: string | null | undefined): boolean {
+  if (!id) return false
+  const raw = id.trim().toLowerCase()
+  if (EXCLUDED_BENCHMARK_SET.has(raw)) return true
+  const tail = raw.includes("%2f")
+    ? raw.slice(raw.lastIndexOf("%2f") + 3)
+    : raw.includes("/")
+      ? raw.slice(raw.lastIndexOf("/") + 1)
+      : raw
+  return EXCLUDED_BENCHMARK_SET.has(tail)
+}

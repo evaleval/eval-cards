@@ -8,6 +8,21 @@ import { ModelComparisonBarGrid, type ModelComparisonCardItem } from "@/componen
 import { LabLogo } from "@/components/lab-logo"
 import { useOrgMetadata } from "@/components/org-metadata-provider"
 import { areaColor, areaOf } from "@/lib/benchmark-areas"
+import { displayName } from "@/lib/benchmark-names"
+import {
+  DEFAULT_HIDE_LOW_SIGNAL,
+  isLowSignal,
+  LOW_SIGNAL_MIN_KNOWN_DEV_MODELS,
+} from "@/lib/benchmark-index"
+import {
+  foldOlderBenchmarkVersions,
+  formatOlderVersionsPillLabel,
+  getCompanionClusterKey,
+  getPatchRevisionInfo,
+  sortWithCompanionAdjacency,
+  type CompanionClusterPosition,
+  type FoldedOlderVersions,
+} from "@/lib/benchmark-versions"
 import { resolveOrgLogoSrc } from "@/lib/evaluator-logo"
 import type { OrgMetaMap } from "@/lib/evaluators"
 import { labLogoSrc } from "@/lib/lab-logos"
@@ -3083,6 +3098,7 @@ export function BenchmarkDetail({
   }, [standingsRouteId])
   const searchParams = useSearchParams()
   const [benchmarkSearch, setBenchmarkSearch] = useState("")
+  const [hideLowSignalBenchmarks, setHideLowSignalBenchmarks] = useState(DEFAULT_HIDE_LOW_SIGNAL)
   // Sort dropdown was removed — ordering is driven by the source/category
   // grouping itself, not a user-selected sort.
   const [selectedCategories, setSelectedCategories] = useState<EvalTag[]>([])
@@ -6258,6 +6274,19 @@ export function BenchmarkDetail({
 
           <div className="grow" />
 
+          <label
+            className="inline-flex h-[34px] shrink-0 cursor-pointer select-none items-center gap-2 rounded-[5px] border border-[color:var(--border-soft)] bg-[color:var(--bg-surface)] px-2.5 text-[12.5px] font-medium text-[color:var(--fg)] transition-colors hover:border-[color:var(--border-strong)]"
+            title={`Hide benchmarks with only 1 model or fewer than ${LOW_SIGNAL_MIN_KNOWN_DEV_MODELS} models from known developers`}
+          >
+            <input
+              type="checkbox"
+              checked={hideLowSignalBenchmarks}
+              onChange={(e) => setHideLowSignalBenchmarks(e.target.checked)}
+              className="h-3.5 w-3.5 cursor-pointer accent-[color:var(--accent)]"
+            />
+            <span className="whitespace-nowrap">Hide low-signal benchmarks</span>
+          </label>
+
           {/* Grid/list toggle lives here so it can be hidden in Overlaps
               mode without yanking layout in the section header above. */}
           {LEGACY_PLOT_CONTROLS && groupingMode !== "overlaps" && (
@@ -6441,7 +6470,8 @@ export function BenchmarkDetail({
             "general"
           const groupOf = (r: (typeof visibleOverlapsRows)[number]) =>
             infoOf(r)?.groupKey ?? lookupWithNorm(relatedGroupById, relatedGroupNorm, r) ?? null
-          const nameOf = (r: (typeof visibleOverlapsRows)[number]) => infoOf(r)?.name ?? r.canonicalDisplayName
+          const nameOf = (r: (typeof visibleOverlapsRows)[number]) =>
+            infoOf(r)?.name ?? displayName(r.canonicalDisplayName)
           // The registry benchmark of a row whose evaluations all report on one; null for a row
           // the benchmark index fills from several (its "gpqa" entry holds a GPQA Diamond run).
           const oneBenchmarkOf = (r: (typeof visibleOverlapsRows)[number]) => {
@@ -6707,7 +6737,114 @@ export function BenchmarkDetail({
             }
           })
 
-          const allSuites = groupModelRowsIntoSuites(rowInputs)
+          const isRowLowSignal = (r: OverlapRow): boolean => {
+            const info = infoOf(r)
+            if (info) {
+              return isLowSignal({
+                modelsCount: info.modelsCount,
+                knownDeveloperModelsCount: info.knownDeveloperModelsCount,
+              })
+            }
+            const rankTotal = rankOf(r)?.total
+            if (rankTotal != null) {
+              return rankTotal <= 1
+            }
+            return false
+          }
+
+          const allSuitesUnfiltered = groupModelRowsIntoSuites(rowInputs)
+          const isSuiteLowSignal = (suite: ModelSuiteGroup<OverlapRow>): boolean => {
+            const allRows: OverlapRow[] = [
+              ...(suite.officialAggregateRaw ? [suite.officialAggregateRaw] : []),
+              ...suite.subtasks
+                .map((sub) => sub.raw)
+                .filter((r): r is OverlapRow => r != null),
+            ]
+            return allRows.length > 0 && allRows.every(isRowLowSignal)
+          }
+          const lowSignalSuiteCount = allSuitesUnfiltered.filter(isSuiteLowSignal).length
+          const signalFilteredSuites = hideLowSignalBenchmarks
+            ? allSuitesUnfiltered.filter((s) => !isSuiteLowSignal(s))
+            : allSuitesUnfiltered
+
+          // Fold Type 1 patch revisions (+N earlier version) and Type 3 rolling
+          // editions (+N older edition) under their newest version/edition.
+          // Never averages scores across versions — earlier runs sit inside the
+          // lead row's expandable drawer with their own score, rank, and link.
+          const suiteRevisionInfo = (suite: ModelSuiteGroup<OverlapRow>) => {
+            const raw = suite.officialAggregateRaw ?? suite.singleRaw
+            const info = raw ? infoOf(raw) : null
+            return getPatchRevisionInfo(info?.id ?? raw?.canonicalKey ?? suite.suiteKey, info?.name ?? suite.displayName)
+          }
+          const { visible: allSuites, olderByLeadKey: olderVersionsBySuiteKey } =
+            foldOlderBenchmarkVersions(
+              signalFilteredSuites,
+              (suite) => suite.suiteKey,
+              suiteRevisionInfo,
+            )
+
+          const renderOlderVersionsSection = (folded: FoldedOlderVersions<ModelSuiteGroup<OverlapRow>>) => (
+            <div className="mt-3 border-t border-[color:var(--border-soft)] pt-2.5">
+              <div className="mb-1.5 flex flex-wrap items-baseline justify-between gap-2">
+                <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.1em] text-[color:var(--fg-subtle)]">
+                  {folded.kind === "edition" ? "Older editions" : "Earlier versions"}
+                </span>
+                <span className="text-[11px] text-[color:var(--fg-subtle)]">
+                  {folded.kind === "edition"
+                    ? "Separate problem sets — scores are not directly comparable across editions."
+                    : "Earlier revisions — scores are not directly comparable across versions."}
+                </span>
+              </div>
+              <div className="divide-y divide-[color:var(--border-soft)] rounded-[4px] border border-[color:var(--border-soft)] bg-[color:var(--bg-surface)]">
+                {folded.items.map(({ item: olderSuite, versionLabel }) => {
+                  const olderRaw = olderSuite.officialAggregateRaw ?? olderSuite.singleRaw
+                  const olderInfo = olderRaw ? infoOf(olderRaw) : null
+                  const olderHref =
+                    olderInfo?.href ??
+                    olderSuite.officialAggregate?.evalHref ??
+                    (olderRaw
+                      ? `/evals/${routeIdToPath(olderRaw.appearances[0]?.evalSummaryId ?? olderRaw.canonicalKey)}`
+                      : "/evals")
+                  const olderScoreText = olderRaw && Number.isFinite(leadScore(olderRaw))
+                    ? fmtRowScore(olderRaw, leadScore(olderRaw))
+                    : olderSuite.officialAggregate?.displayValue ?? "—"
+                  const olderRank = olderRaw ? rankOf(olderRaw) : olderSuite.officialAggregate?.rank ?? null
+                  const olderSource = olderSuite.sources[0]?.name ?? olderRaw?.appearances[0]?.familyName ?? null
+                  return (
+                    <div
+                      key={olderSuite.suiteKey}
+                      className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-3 py-2 text-[12.5px]"
+                    >
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span className="inline-flex shrink-0 items-center rounded-[3px] border border-[color:var(--border-soft)] bg-[color:var(--bg-warm)] px-1.5 py-0.5 font-mono text-[10px] leading-none text-[color:var(--fg-muted)]">
+                          {versionLabel}
+                        </span>
+                        <Link
+                          href={olderHref}
+                          prefetch={false}
+                          className="truncate font-medium text-[color:var(--fg)] hover:text-[color:var(--accent)] hover:underline"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {olderInfo?.name ?? olderSuite.displayName}
+                        </Link>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-3 font-mono text-[11.5px] tabular-nums">
+                        <span className="font-semibold text-[color:var(--fg)]">{olderScoreText}</span>
+                        {olderRank && (
+                          <span className="text-[color:var(--fg-subtle)]">
+                            #{olderRank.position}/{olderRank.total}
+                          </span>
+                        )}
+                        {olderSource && (
+                          <span className="text-[10.5px] text-[color:var(--fg-muted)]">{olderSource}</span>
+                        )}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          )
 
           const suiteCategoryCounts = new Map<string, number>()
           for (const s of allSuites) {
@@ -6716,17 +6853,42 @@ export function BenchmarkDetail({
           const categoryRank = (c: string) =>
             c === "general" ? Number.MAX_SAFE_INTEGER : -(suiteCategoryCounts.get(c) ?? 0)
 
-          const sortedAllSuites = [...allSuites].sort(
-            (a, b) =>
-              categoryRank(a.category) - categoryRank(b.category) ||
-              a.category.localeCompare(b.category) ||
-              a.orderIndex - b.orderIndex ||
-              a.displayName.localeCompare(b.displayName, undefined, { numeric: true, sensitivity: "base" }),
-          )
-
           const orderedCategories = Array.from(suiteCategoryCounts.entries()).sort(
             ([ca], [cb]) => categoryRank(ca) - categoryRank(cb) || ca.localeCompare(cb),
           )
+
+          const suitesByCategory = new Map<string, ModelSuiteGroup<OverlapRow>[]>()
+          for (const s of allSuites) {
+            const list = suitesByCategory.get(s.category) ?? []
+            list.push(s)
+            suitesByCategory.set(s.category, list)
+          }
+
+          const sortedAllSuites: ModelSuiteGroup<OverlapRow>[] = []
+          const companionPositionBySuiteKey = new Map<string, CompanionClusterPosition>()
+          for (const [cat] of orderedCategories) {
+            const catSuites = suitesByCategory.get(cat) ?? []
+            const clustered = sortWithCompanionAdjacency(catSuites, {
+              getOrderIndex: (s) => s.orderIndex,
+              getDisplayName: (s) => {
+                const raw = s.officialAggregateRaw ?? s.singleRaw
+                return (raw ? infoOf(raw)?.name : null) ?? s.displayName
+              },
+              getClusterKey: (s) => {
+                const raw = s.officialAggregateRaw ?? s.singleRaw
+                const info = raw ? infoOf(raw) : null
+                return getCompanionClusterKey({
+                  id: info?.id ?? raw?.canonicalKey ?? s.suiteKey,
+                  name: info?.name ?? s.displayName,
+                  relatedGroupKey: raw ? groupOf(raw) : null,
+                })
+              },
+            })
+            for (const entry of clustered) {
+              sortedAllSuites.push(entry.item)
+              companionPositionBySuiteKey.set(entry.item.suiteKey, entry.position)
+            }
+          }
 
           const visibleSuites = selectedOverlapCategory
             ? sortedAllSuites.filter((s) => s.category === selectedOverlapCategory)
@@ -6753,6 +6915,17 @@ export function BenchmarkDetail({
                       ? "No benchmarks with multiple sources. Switch to All to see single-source results."
                       : "No benchmark results found for this model"}
               </div>
+              {hideLowSignalBenchmarks && lowSignalSuiteCount > 0 && (
+                <div className="mt-4">
+                  <button
+                    type="button"
+                    onClick={() => setHideLowSignalBenchmarks(false)}
+                    className="btn-ec outline"
+                  >
+                    Show low-signal benchmarks ({lowSignalSuiteCount})
+                  </button>
+                </div>
+              )}
               {selectedOverlapCategory && (
                 <div className="mt-4">
                   <button
@@ -7020,6 +7193,20 @@ export function BenchmarkDetail({
                     expandedOverlapRows.has(rowToggleKey) ||
                     expandedOverlapRows.has(suite.openSlug) ||
                     expandedOverlapRows.has(suite.suiteKey)
+                  const olderVersions = olderVersionsBySuiteKey.get(suite.suiteKey)
+                  const companionPos = companionPositionBySuiteKey.get(suite.suiteKey) ?? "solo"
+                  const isCompanionFollowOn = companionPos === "middle" || companionPos === "end"
+                  const isCompanionInnerDivider = companionPos === "start" || companionPos === "middle"
+                  const companionClass =
+                    companionPos === "solo"
+                      ? ""
+                      : ` is-companion-${companionPos}`
+                  const companionBorderBottom =
+                    isLast && !isOpen
+                      ? "none"
+                      : isCompanionInnerDivider && !isOpen
+                        ? "1px dashed color-mix(in srgb, var(--border-soft) 72%, transparent)"
+                        : "1px solid var(--border-soft)"
                   const metricLinkSuffix = effectiveMetricKey
                     ? `&metric=${encodeURIComponent(effectiveMetricKey)}`
                     : ""
@@ -7072,15 +7259,21 @@ export function BenchmarkDetail({
                           }}
                           aria-expanded={isOpen}
                           data-suite-row={suite.openSlug}
-                          className={`grid w-full ${listGrid} model-row-compact is-suite gap-3 text-left transition-colors hover:bg-[color:var(--bg-warm)]`}
+                          data-companion={companionPos !== "solo" ? companionPos : undefined}
+                          className={`grid w-full ${listGrid} model-row-compact is-suite${companionClass} gap-3 text-left transition-colors hover:bg-[color:var(--bg-warm)]`}
                           style={{
                             ["--suite-area" as string]: areaHex,
-                            borderBottom: isLast && !isOpen ? "none" : "1px solid var(--border-soft)",
+                            borderBottom: companionBorderBottom,
                           }}
                         >
                           {/* Col 1: Flush-left Normalized Suite Name + Subtasks Expand Pill + Operational Strip */}
                           <div className="min-w-0">
                             <div className="suite-title-line">
+                              {isCompanionFollowOn && (
+                                <span className="companion-branch-mark" aria-hidden="true">
+                                  ↳
+                                </span>
+                              )}
                               {suite.officialAggregate ? (
                                 <Link
                                   href={suite.officialAggregate.evalHref}
@@ -7113,6 +7306,18 @@ export function BenchmarkDetail({
                                   <ChevronDown className="h-3 w-3 -rotate-90" />
                                 </span>
                               </button>
+                              {olderVersions && (
+                                <button
+                                  type="button"
+                                  className="inline-flex shrink-0 cursor-pointer items-center rounded-[3px] border border-[color:var(--border-soft)] bg-[color:var(--bg-warm)] px-1.5 py-0.5 font-mono text-[10px] leading-none text-[color:var(--fg-muted)] transition-colors hover:border-[color:var(--border-strong)] hover:text-[color:var(--fg)]"
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    toggleOverlapRow(suite.openSlug)
+                                  }}
+                                >
+                                  {formatOlderVersionsPillLabel(olderVersions)}
+                                </button>
+                              )}
                             </div>
                             {suite.operational.length > 0 && (
                               <div className="suite-op-strip">
@@ -7563,6 +7768,7 @@ export function BenchmarkDetail({
                                 </table>
                               </div>
                             )}
+                            {olderVersions && renderOlderVersionsSection(olderVersions)}
                           </div>
                         )}
                       </Fragment>
@@ -7593,17 +7799,23 @@ export function BenchmarkDetail({
                           </div>
                         )}
                         <div
-                          className={`grid w-full ${listGrid} model-row-compact gap-3 text-left`}
+                          data-companion={companionPos !== "solo" ? companionPos : undefined}
+                          className={`grid w-full ${listGrid} model-row-compact${companionClass} gap-3 text-left`}
                           style={{
-                            borderBottom: isLast ? "none" : "1px solid var(--border-soft)",
+                            borderBottom: companionBorderBottom,
                           }}
                         >
                           <div className="min-w-0">
-                            <div className="truncate text-[13px] font-semibold text-[color:var(--fg)]">
+                            <div className="flex min-w-0 items-center gap-1.5 truncate text-[13px] font-semibold text-[color:var(--fg)]">
+                              {isCompanionFollowOn && (
+                                <span className="companion-branch-mark" aria-hidden="true">
+                                  ↳
+                                </span>
+                              )}
                               <Link
                                 href={fallbackHref}
                                 prefetch={false}
-                                className="model-bench-name text-[color:var(--fg)]"
+                                className="model-bench-name truncate text-[color:var(--fg)]"
                               >
                                 {suite.displayName}
                               </Link>
@@ -7689,21 +7901,26 @@ export function BenchmarkDetail({
                           }
                         }}
                         aria-expanded={isOpen}
-                        className={`grid w-full ${listGrid} model-row-compact gap-3 text-left transition-colors hover:bg-[color:var(--bg-warm)]`}
+                        data-companion={companionPos !== "solo" ? companionPos : undefined}
+                        className={`grid w-full ${listGrid} model-row-compact${companionClass} gap-3 text-left transition-colors hover:bg-[color:var(--bg-warm)]`}
                         style={{
-                          borderBottom:
-                            isLast && !isOpen ? "none" : "1px solid var(--border-soft)",
+                          borderBottom: companionBorderBottom,
                         }}
                       >
                         <div className="min-w-0">
-                          <div className="truncate text-[13px] font-semibold text-[color:var(--fg)]">
+                          <div className="flex min-w-0 items-center gap-2 text-[13px] font-semibold text-[color:var(--fg)]">
+                            {isCompanionFollowOn && (
+                              <span className="companion-branch-mark" aria-hidden="true">
+                                ↳
+                              </span>
+                            )}
                             {(() => {
                               const href = info?.href ?? `/evals/${routeIdToPath(row.appearances[0]?.evalSummaryId ?? row.canonicalKey)}`
                               const link = (
                                 <Link
                                   href={href}
                                   prefetch={false}
-                                  className="model-bench-name text-[color:var(--fg)]"
+                                  className="model-bench-name truncate text-[color:var(--fg)]"
                                   onClick={(e) => e.stopPropagation()}
                                 >
                                   {info?.name ?? suite.displayName}
@@ -7717,6 +7934,18 @@ export function BenchmarkDetail({
                                 link
                               )
                             })()}
+                            {olderVersions && (
+                              <button
+                                type="button"
+                                className="inline-flex shrink-0 cursor-pointer items-center rounded-[3px] border border-[color:var(--border-soft)] bg-[color:var(--bg-warm)] px-1.5 py-0.5 font-mono text-[10px] font-normal leading-none text-[color:var(--fg-muted)] transition-colors hover:border-[color:var(--border-strong)] hover:text-[color:var(--fg)]"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  toggleOverlapRow(row.rowKey)
+                                }}
+                              >
+                                {formatOlderVersionsPillLabel(olderVersions)}
+                              </button>
+                            )}
                           </div>
                           {suite.operational.length > 0 && (
                             <div className="suite-op-strip">
@@ -7952,6 +8181,7 @@ export function BenchmarkDetail({
                                 <InlineField benchmark={info} modelKey={fieldModelKey} styleMode="beeswarm" />
                               </div>
                             )}
+                            {olderVersions && renderOlderVersionsSection(olderVersions)}
                             {drawerReadings.map(({ member, app }, appIdx) => {
                               const fmt = (v: number) => fmtRowScore(member, v)
                               const evalObj = app.evalSummaryId ? evaluationById.get(app.evalSummaryId) : undefined

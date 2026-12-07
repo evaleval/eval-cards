@@ -147,7 +147,13 @@ export default async function HomePage() {
     .sort((a, b) => b.benchmarks - a.benchmarks)
 
   // ---- Over time: where evaluation effort goes, by model generation ------
-  const areaById = new Map(entries.map((e) => [e.id, areaOf(e.category)]))
+  // Exclude non-capability telemetry rows (e.g. pricing/speed/latency table).
+  const NON_CAPABILITY_BENCHMARKS = new Set(["artificial-analysis-llms"])
+  const areaById = new Map(
+    entries
+      .filter((e) => !NON_CAPABILITY_BENCHMARKS.has(e.id))
+      .map((e) => [e.id, areaOf(e.category)]),
+  )
   const periodMap = new Map<string, AreaSharePeriod>()
   for (const row of byPeriod) {
     const area = areaById.get(row.benchmark_id)

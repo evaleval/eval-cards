@@ -1,4 +1,4 @@
-import { EXCLUDED_SOURCES } from "@/lib/excluded-sources"
+import { EXCLUDED_BENCHMARKS, EXCLUDED_SOURCES } from "@/lib/excluded-sources"
 import "server-only"
 
 import { DuckDBConnection } from "@duckdb/node-api"
@@ -231,27 +231,47 @@ async function loadComparisonTables(
  * are corrected where they are read (lib/view-data).
  */
 async function dropExcludedSources(connection: DuckDBConnection): Promise<void> {
-  if (EXCLUDED_SOURCES.length === 0) return
-  const slugs = EXCLUDED_SOURCES.map(sqlString).join(", ")
-  await connection.run(`DELETE FROM evals_view WHERE composite_slug IN (${slugs})`)
-  await connection.run(`DELETE FROM eval_results_view WHERE composite_slug IN (${slugs})`)
+  if (EXCLUDED_SOURCES.length > 0) {
+    const slugs = EXCLUDED_SOURCES.map(sqlString).join(", ")
+    await connection.run(`DELETE FROM evals_view WHERE composite_slug IN (${slugs})`)
+    await connection.run(`DELETE FROM eval_results_view WHERE composite_slug IN (${slugs})`)
 
-  const optional: string[] = [
-    // Only a merged benchmark every one of whose sources is withheld.
-    `DELETE FROM merged_evals_view
-     WHERE len(aggregate_sources) > 0
-       AND len(list_filter(aggregate_sources, s -> s.composite_slug NOT IN (${slugs}))) = 0`,
-    ...Object.keys(COMPARISON_TABLES).flatMap((tableName) =>
-      EXCLUDED_SOURCES.map(
-        (slug) =>
-          `DELETE FROM ${tableName} WHERE starts_with(evaluation_id, ${sqlString(`${slug}%2F`)})`,
+    const optional: string[] = [
+      // Only a merged benchmark every one of whose sources is withheld.
+      `DELETE FROM merged_evals_view
+       WHERE len(aggregate_sources) > 0
+         AND len(list_filter(aggregate_sources, s -> s.composite_slug NOT IN (${slugs}))) = 0`,
+      ...Object.keys(COMPARISON_TABLES).flatMap((tableName) =>
+        EXCLUDED_SOURCES.map(
+          (slug) =>
+            `DELETE FROM ${tableName} WHERE starts_with(evaluation_id, ${sqlString(`${slug}%2F`)})`,
+        ),
       ),
-    ),
-  ]
-  for (const statement of optional) {
-    // These tables are optional artifacts; one being absent, or keyed
-    // differently on an older snapshot, is not a reason to fail startup.
-    await connection.run(statement).catch(() => {})
+    ]
+    for (const statement of optional) {
+      // These tables are optional artifacts; one being absent, or keyed
+      // differently on an older snapshot, is not a reason to fail startup.
+      await connection.run(statement).catch(() => {})
+    }
+  }
+
+  if (EXCLUDED_BENCHMARKS.length > 0) {
+    const benchIds = EXCLUDED_BENCHMARKS.map((b) => sqlString(b.toLowerCase())).join(", ")
+    await connection.run(`DELETE FROM evals_view WHERE lower(benchmark_id) IN (${benchIds})`)
+    await connection.run(`DELETE FROM eval_results_view WHERE lower(benchmark_id) IN (${benchIds})`)
+
+    const optionalBench: string[] = [
+      `DELETE FROM merged_evals_view WHERE lower(benchmark_id) IN (${benchIds})`,
+      ...Object.keys(COMPARISON_TABLES).flatMap((tableName) =>
+        EXCLUDED_BENCHMARKS.map(
+          (b) =>
+            `DELETE FROM ${tableName} WHERE lower(evaluation_id) = ${sqlString(b.toLowerCase())} OR ends_with(lower(evaluation_id), ${sqlString(`%2f${b.toLowerCase()}`)})`,
+        ),
+      ),
+    ]
+    for (const statement of optionalBench) {
+      await connection.run(statement).catch(() => {})
+    }
   }
 }
 

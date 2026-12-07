@@ -102,19 +102,19 @@ export function BenchmarkTable({
         <colgroup>
           <col className="bench-col-name" />
           <col className="bench-col-category hidden md:table-column" />
-          <col className="bench-col-sources" />
+          <col className="bench-col-sources hidden sm:table-column" />
           <col className="bench-col-models" />
           <col className="bench-col-newest hidden lg:table-column" />
-          <col className="bench-col-signals" />
+          <col className="bench-col-signals hidden sm:table-column" />
         </colgroup>
         <thead>
           <tr>
             <th>Benchmark</th>
             <th className="hidden md:table-cell">Category</th>
-            <th>Sources</th>
+            <th className="hidden sm:table-cell">Sources</th>
             <th className="num">Models</th>
             <th className="hidden lg:table-cell">Newest model</th>
-            <th>
+            <th className="hidden sm:table-cell">
               <SignalSquaresHeader glyphs={GLYPHS} />
             </th>
           </tr>
@@ -354,6 +354,30 @@ function BenchmarkRowView({
             </span>
           )}
         </div>
+
+        {/* Compact mobile metadata strip (category · source count · R·S·P·C·X) */}
+        <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 sm:hidden">
+          <span
+            className="inline-flex items-center gap-1 text-[11px] font-medium text-[color:var(--fg-muted)]"
+          >
+            {primaryTag !== "general" && (
+              <span
+                className="area-dot shrink-0"
+                style={{ width: 6, height: 6, background: areaColor(primaryTagArea) }}
+                aria-hidden
+              />
+            )}
+            <span className="truncate max-w-[130px]">{categoryLabel(primaryTag)}</span>
+          </span>
+          {entry.sources.length > 0 && (
+            <span className="font-mono text-[10.5px] text-[color:var(--fg-subtle)] truncate max-w-[130px]">
+              · {entry.sources.length === 1 ? entry.sources[0].name : `${entry.sources.length} sources`}
+            </span>
+          )}
+          <span className="ml-auto shrink-0">
+            <SignalSquares readings={readings} />
+          </span>
+        </div>
       </td>
 
       <td className="hidden md:table-cell min-w-0">
@@ -404,7 +428,7 @@ function BenchmarkRowView({
         </div>
       </td>
 
-      <td className="min-w-0">
+      <td className="hidden sm:table-cell min-w-0">
         <div className="bench-sources">
           {entry.sources.slice(0, SOURCES_INLINE).map((source) => (
             <span
@@ -505,7 +529,7 @@ function BenchmarkRowView({
         )}
       </td>
 
-      <td>
+      <td className="hidden sm:table-cell">
         <SignalSquares readings={readings} />
       </td>
     </tr>

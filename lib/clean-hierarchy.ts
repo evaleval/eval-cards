@@ -6,6 +6,7 @@ import type {
   HierarchyComposite,
   HierarchyFamily,
 } from "@/lib/backend-artifacts"
+import { isExcludedBenchmark } from "@/lib/excluded-sources"
 
 const CLEANED_MARKER = "_evalCardCleaned" as const
 
@@ -212,6 +213,7 @@ export function cleanHierarchy(
   dedupValsAiAliasedBenches(h)
   flattenSplitFamilies(h)
   dropGroupingLeaderboardRollups(h)
+  dropExcludedBenchmarks(h)
   if (comparisonIndex) {
     dedupAggregatorBenchesByScore(h, comparisonIndex)
   }
@@ -1656,6 +1658,26 @@ function dropGroupingLeaderboardRollups(h: CleanableHierarchy) {
   }
 }
 
+function dropExcludedBenchmarks(h: CleanableHierarchy) {
+  const isExcludedBench = (b: HierarchyBenchmark): boolean => {
+    const ids = b.constituent_evaluation_ids ?? []
+    return (
+      isExcludedBenchmark(b.key) ||
+      (ids.length > 0 && ids.every((id) => isExcludedBenchmark(id)))
+    )
+  }
+
+  for (const fam of h.families ?? []) {
+    for (const c of fam.composites ?? []) {
+      if (c.benchmarks) c.benchmarks = c.benchmarks.filter((b) => !isExcludedBench(b))
+    }
+    if (fam.benchmarks) fam.benchmarks = fam.benchmarks.filter((b) => !isExcludedBench(b))
+    if (fam.standalone_benchmarks) {
+      fam.standalone_benchmarks = fam.standalone_benchmarks.filter((b) => !isExcludedBench(b))
+    }
+  }
+}
+
 export function isHierarchyCleaned(h: EvalHierarchy | null | undefined): boolean {
   return Boolean((h as CleanableHierarchy | null | undefined)?.[CLEANED_MARKER])
 }
@@ -1666,6 +1688,7 @@ function filterBenchmarkIndex(
 ): BenchmarkIndexEntry[] {
   const out: BenchmarkIndexEntry[] = []
   for (const entry of entries) {
+    if (isExcludedBenchmark(entry.key)) continue
     const distinctBenchKeys = new Set<string>()
     for (const app of entry.appearances ?? []) {
       if (app.benchmark_key) distinctBenchKeys.add(app.benchmark_key)
@@ -1681,8 +1704,10 @@ function filterBenchmarkIndex(
     const cleanedApps: BenchmarkIndexAppearance[] = []
     for (const app of entry.appearances ?? []) {
       if (!survivingFamilyKeys.has(app.family_key)) continue
+      if (isExcludedBenchmark(app.benchmark_key)) continue
       const newIds: string[] = []
       for (const id of app.constituent_evaluation_ids ?? []) {
+        if (isExcludedBenchmark(id)) continue
         const pair = `${app.family_key}::${id}`
         if (seenPair.has(pair)) continue
         seenPair.add(pair)
