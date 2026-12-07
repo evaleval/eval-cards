@@ -663,28 +663,20 @@ export default function ModelsPage() {
                 })}
               </div>
 
-              {/* Grouped / Flat variant toggle + Popular / All developers toggle */}
-              <div className="inline-flex flex-wrap items-center gap-1.5 ml-auto">
-                <div className="ec-chip-group" role="group" aria-label="Variant grouping">
-                  <button
-                    type="button"
-                    aria-pressed={groupVariants}
-                    className={`ec-chip-btn${groupVariants ? " on" : ""}`}
-                    onClick={() => setGroupVariants(true)}
-                    title="Group inference/scaffold/effort flavors under each base model"
-                  >
-                    Grouped
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={!groupVariants}
-                    className={`ec-chip-btn${!groupVariants ? " on" : ""}`}
-                    onClick={() => setGroupVariants(false)}
-                    title="Show every model configuration as its own row"
-                  >
-                    Flat
-                  </button>
-                </div>
+              {/* Combine model config checkbox + Popular / All developers toggle */}
+              <div className="inline-flex flex-wrap items-center gap-2 ml-auto">
+                <label
+                  className="inline-flex h-[32px] shrink-0 cursor-pointer select-none items-center gap-2 rounded-[5px] border border-[color:var(--border-soft)] bg-[color:var(--bg-surface)] px-2.5 text-[12px] font-medium text-[color:var(--fg)] transition-colors hover:border-[color:var(--border-strong)]"
+                  title="Combine inference, scaffold, and reasoning effort variants under each base model"
+                >
+                  <input
+                    type="checkbox"
+                    checked={groupVariants}
+                    onChange={(event) => setGroupVariants(event.target.checked)}
+                    className="h-3.5 w-3.5 cursor-pointer accent-[color:var(--accent)]"
+                  />
+                  <span className="whitespace-nowrap">Combine model config</span>
+                </label>
                 <div className="ec-chip-group" role="group" aria-label="Developer filter">
                   <button
                     type="button"

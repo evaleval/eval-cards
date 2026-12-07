@@ -21,7 +21,7 @@
 - **Files:** `lib/model-variant-parser.ts`, `components/eval-detail.tsx`, `app/models/page.tsx`, `components/model-table.tsx`, `lib/benchmark-glance.ts`, `lib/glance.ts`, `app/api/og/evals/[...id]/route.tsx`
 - **Decision:**
   1. **Merged leaderboards (`/evals/[id]`):** One row per model (PR #21) with each source reading and secondary arm tucked beneath it; headline readings drive counts, ranks, scale, and charts, and mean/best modes never combine readings with differing stated conditions.
-  2. **Models index (`/models`):** `groupModelVariants` groups inference/scaffold flavors under each base model by default (`Grouped` active, with a `Flat` toggle and expandable `+N configs` rows + modifier pills).
+  2. **Models index (`/models`):** `groupModelVariants` groups inference/scaffold flavors under each base model by default (controlled by a visible checked-by-default `"Combine model config"` checkbox with expandable `+N configs` rows + modifier pills).
   3. **Glance headlines & OG cards:** `selectGlanceHeadline` skips duplicate base-model variants when picking the #2 runner-up, scoped by `(developer, baseKey)` so distinct developers with overlapping model names never collide.
 - **Non-negotiable guardrails (preserve these!):**
   - Keep `lib/model-display-name.ts` safe-digit behavior (e.g. `LFM2 1.2B` must stay `LFM2 1.2B`, never `Lfm2.1 2B`).
