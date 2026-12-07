@@ -294,46 +294,55 @@ async function buildTradeoffMeta(): Promise<TradeoffMetaPayload> {
       seenLabs.add(labKey)
       seenModelNames.add(nameKey)
       selectedLabModels.push(candidate)
-      if (selectedLabModels.length >= 35) break
+      if (selectedLabModels.length >= 45) break
     }
   }
 
   // 4b. Measure coverage of every non-slice benchmark across the selected lab models
   //     so we pick the densest, genuinely frontier-relevant benchmarks per area.
-  const labCovByBenchmark = new Map<string, { cov20: number; cov35: number }>()
+  const labCovByBenchmark = new Map<string, { cov10: number; cov20: number; cov45: number }>()
   if (selectedLabModels.length > 0) {
-    const id35Sql = selectedLabModels
+    const id45Sql = selectedLabModels
       .map((m) => `'${m.modelId.replace(/'/g, "''")}'`)
       .join(", ")
     const id20Sql = selectedLabModels
       .slice(0, 20)
       .map((m) => `'${m.modelId.replace(/'/g, "''")}'`)
       .join(", ")
+    const id10Sql = selectedLabModels
+      .slice(0, 10)
+      .map((m) => `'${m.modelId.replace(/'/g, "''")}'`)
+      .join(", ")
     const covRows = await queryRows(`
       SELECT
         r.benchmark_id,
-        COUNT(DISTINCT COALESCE(r.model_route_id, r.model_key)) AS cov35,
+        COUNT(DISTINCT COALESCE(r.model_route_id, r.model_key)) AS cov45,
         COUNT(DISTINCT COALESCE(r.model_route_id, r.model_key))
-          FILTER (WHERE COALESCE(r.model_route_id, r.model_key) IN (${id20Sql})) AS cov20
+          FILTER (WHERE COALESCE(r.model_route_id, r.model_key) IN (${id20Sql})) AS cov20,
+        COUNT(DISTINCT COALESCE(r.model_route_id, r.model_key))
+          FILTER (WHERE COALESCE(r.model_route_id, r.model_key) IN (${id10Sql})) AS cov10
       FROM eval_results_view r
       WHERE NOT COALESCE(r.is_slice, FALSE)
         AND r.score IS NOT NULL
         ${headlineClause}
-        AND COALESCE(r.model_route_id, r.model_key) IN (${id35Sql})
+        AND COALESCE(r.model_route_id, r.model_key) IN (${id45Sql})
       GROUP BY 1
     `).catch(() => [] as Row[])
     for (const row of covRows) {
       const bId = asOptStr(row.benchmark_id)
       if (!bId) continue
       labCovByBenchmark.set(bId, {
+        cov10: asNum(row.cov10) ?? 0,
         cov20: asNum(row.cov20) ?? 0,
-        cov35: asNum(row.cov35) ?? 0,
+        cov45: asNum(row.cov45) ?? 0,
       })
     }
   }
 
-  // 4c. Select 4 distinct non-subtask benchmarks per capability area, ordered by
-  //     coverage across the top 20 / 35 lab models (falling back to relevance / modelsCount).
+  // 4c. Preload up to 8 distinct non-subtask benchmarks per capability area, ordered by
+  //     density across the top 10 / 20 / 45 lab models (falling back to relevance / modelsCount).
+  //     The UI defaults to 3 per area (21 columns) and lets readers expand up to 8/area
+  //     instantly or add any benchmark from the full corpus via /api/coverage-matrix-expand.
   const areaOrder = new Map<AreaId, number>(AREAS.map((a, idx) => [a.id, idx]))
   const MATRIX_EXCLUDED_IDS = new Set([
     "artificial-analysis-llms",
@@ -369,10 +378,12 @@ async function buildTradeoffMeta(): Promise<TradeoffMetaPayload> {
     .sort((a, b) => {
       const ca = labCovByBenchmark.get(a.id)
       const cb = labCovByBenchmark.get(b.id)
+      const diff10 = (cb?.cov10 ?? 0) - (ca?.cov10 ?? 0)
+      if (diff10 !== 0) return diff10
       const diff20 = (cb?.cov20 ?? 0) - (ca?.cov20 ?? 0)
       if (diff20 !== 0) return diff20
-      const diff35 = (cb?.cov35 ?? 0) - (ca?.cov35 ?? 0)
-      if (diff35 !== 0) return diff35
+      const diff45 = (cb?.cov45 ?? 0) - (ca?.cov45 ?? 0)
+      if (diff45 !== 0) return diff45
       return (b.relevance ?? 0) - (a.relevance ?? 0) || b.modelsCount - a.modelsCount
     })
 
@@ -390,7 +401,7 @@ async function buildTradeoffMeta(): Promise<TradeoffMetaPayload> {
       if (groupKey) seenGroupsInArea.add(groupKey)
       pickedBenchmarks.push(entry)
       countInArea += 1
-      if (countInArea >= 4) break
+      if (countInArea >= 8) break
     }
   }
 
@@ -401,8 +412,9 @@ async function buildTradeoffMeta(): Promise<TradeoffMetaPayload> {
     const ca = labCovByBenchmark.get(a.id)
     const cb = labCovByBenchmark.get(b.id)
     return (
+      (cb?.cov10 ?? 0) - (ca?.cov10 ?? 0) ||
       (cb?.cov20 ?? 0) - (ca?.cov20 ?? 0) ||
-      (cb?.cov35 ?? 0) - (ca?.cov35 ?? 0) ||
+      (cb?.cov45 ?? 0) - (ca?.cov45 ?? 0) ||
       b.modelsCount - a.modelsCount
     )
   })

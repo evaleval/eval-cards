@@ -88,7 +88,11 @@ function EmbedCoverageMatrixInner() {
   }, [searchParams])
 
   const topRaw = Number(searchParams.get("top"))
-  const initialTop = Number.isFinite(topRaw) && topRaw >= 5 ? Math.min(35, Math.round(topRaw)) : 20
+  const initialTop = Number.isFinite(topRaw) && topRaw >= 5 ? Math.min(45, Math.round(topRaw)) : 10
+
+  const perAreaRaw = Number(searchParams.get("perArea"))
+  const initialPerArea =
+    Number.isFinite(perAreaRaw) && perAreaRaw >= 1 ? Math.min(8, Math.round(perAreaRaw)) : 3
 
   const provRaw = searchParams.get("provenance")?.trim().toLowerCase()
   const initialProvenance: MatrixProvenanceFilter =
@@ -155,6 +159,7 @@ function EmbedCoverageMatrixInner() {
         <CoverageBlindSpotMatrix
           data={data}
           initialTop={initialTop}
+          initialPerArea={initialPerArea}
           pinnedModels={pinnedModels}
           initialAreas={initialAreas}
           initialBenchmarks={initialBenchmarks}
