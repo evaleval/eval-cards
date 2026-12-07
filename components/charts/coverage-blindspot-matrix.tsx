@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react"
 
 import { EmbedButton } from "@/components/embed-button"
+import { LabLogo } from "@/components/lab-logo"
 import { AREAS, areaColor, areaLabel, type AreaId } from "@/lib/benchmark-areas"
 import type {
   CoverageMatrixBenchmarkCol,
@@ -202,12 +203,12 @@ export function CoverageBlindSpotMatrix({
               : "Coverage & Provenance Matrix"}
           </div>
           <h3 className="m-0 mt-0.5 text-base font-semibold" style={{ color: "var(--fg)" }}>
-            Top {visibleModels.length} frontier models × {visibleBenchmarks.length} flagship
-            benchmarks
+            Top {visibleModels.length} labs × {visibleBenchmarks.length} flagship benchmarks
           </h3>
           <p className="m-0 mt-1 font-mono" style={{ fontSize: 11, color: "var(--fg-muted)" }}>
-            View coverage: <strong>{viewStats.densityPct}%</strong> ({viewStats.observed}/
-            {viewStats.total} cells · {viewStats.blindSpots} blind spots ·{" "}
+            Best model per lab ranked by Artificial Analysis Intelligence Index · top 4 active
+            benchmarks per capability area · View coverage: <strong>{viewStats.densityPct}%</strong>{" "}
+            ({viewStats.observed}/{viewStats.total} cells · {viewStats.blindSpots} blind spots ·{" "}
             {viewStats.independentPct}% of filled cells from 3rd parties) · Corpus density:{" "}
             <strong>{data.globalDensityPct}%</strong> across{" "}
             {data.totalCorpusModels.toLocaleString()} models ×{" "}
@@ -329,7 +330,11 @@ export function CoverageBlindSpotMatrix({
       >
         {hoverCell ? (
           <div>
-            <strong>{hoverCell.model.name}</strong> ({hoverCell.model.developer}) on{" "}
+            <strong>{hoverCell.model.name}</strong> ({hoverCell.model.developer}
+            {hoverCell.model.aaIntelligenceIndex != null
+              ? ` · AA Index ${hoverCell.model.aaIntelligenceIndex.toFixed(1)}`
+              : ""}
+            ) on{" "}
             <strong>{hoverCell.benchmark.name}</strong>:{" "}
             {hoverCell.cell ? (
               <>
@@ -369,10 +374,10 @@ export function CoverageBlindSpotMatrix({
                   fontSize: 9,
                   letterSpacing: "0.12em",
                   color: "var(--fg-subtle)",
-                  minWidth: 190,
+                  minWidth: 230,
                 }}
               >
-                Model
+                Model (by AA Index)
               </th>
               <th
                 className="border-b border-r px-2 py-1.5 text-right uppercase"
@@ -494,19 +499,27 @@ export function CoverageBlindSpotMatrix({
                     }}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <a
-                        href={`/models/${routeIdToPath(m.modelId)}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="truncate font-sans font-medium hover:underline"
-                        style={{ color: "var(--fg)", maxWidth: 145, fontSize: 11.5 }}
-                        title={`${m.name} (${m.developer})`}
-                      >
-                        {m.name}
-                      </a>
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <LabLogo developer={m.developer} size={15} className="shrink-0" />
+                        <a
+                          href={`/models/${routeIdToPath(m.modelId)}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="truncate font-sans font-medium hover:underline"
+                          style={{ color: "var(--fg)", maxWidth: 145, fontSize: 11.5 }}
+                          title={`${m.name} (${m.developer})${m.aaIntelligenceIndex != null ? ` · AA Intelligence Index ${m.aaIntelligenceIndex.toFixed(1)}` : ""}`}
+                        >
+                          {m.name}
+                        </a>
+                      </div>
                       <span
                         className="shrink-0"
                         style={{ fontSize: 9, color: "var(--fg-subtle)" }}
+                        title={
+                          m.aaIntelligenceIndex != null
+                            ? `${m.developer} · AA Intelligence Index ${m.aaIntelligenceIndex.toFixed(1)}`
+                            : m.developer
+                        }
                       >
                         {m.developer.slice(0, 10)}
                       </span>

@@ -2,6 +2,8 @@ import { AREAS, areaOf, type AreaId } from "@/lib/benchmark-areas"
 import { cachedGzipJson } from "@/lib/cached-json-response"
 import { getBenchmarkIndex } from "@/lib/data-backend"
 import { getConnection, serialized } from "@/lib/duckdb"
+import { isOfficialDeveloper } from "@/lib/known-developers"
+import { cleanModelDisplayName } from "@/lib/model-display-name"
 import { resolveOpenModelParamsBillions } from "@/lib/model-params"
 import { fetchHeadline } from "@/lib/sidecars"
 import {
@@ -366,51 +368,121 @@ async function buildTradeoffMeta(): Promise<TradeoffMetaPayload> {
 
   const finalBenchIdSet = new Set(matrixBenchmarks.map((b) => b.id))
 
-  // Pick top 35 active frontier models by coverage on flagship benchmarks + recency
-  const matrixModelRows: CoverageMatrixModelRow[] = [...cellsByModel.entries()]
-    .map(([modelId, cells]) => {
-      const meta = modelOrderMeta.get(modelId)
-      let evaluatedCount = 0
-      let independentCount = 0
-      const filteredCells: Record<string, CoverageMatrixCell> = {}
-      for (const [bId, cell] of Object.entries(cells)) {
-        if (!finalBenchIdSet.has(bId)) continue
-        filteredCells[bId] = cell
-        evaluatedCount += 1
-        if (cell.provenance === "third_party") independentCount += 1
-      }
-      const coveragePct =
-        matrixBenchmarks.length > 0
-          ? Math.round((evaluatedCount / matrixBenchmarks.length) * 100)
-          : 0
-      const independentPct =
-        evaluatedCount > 0 ? Math.round((independentCount / evaluatedCount) * 100) : 0
-      return {
-        modelId,
-        name: meta?.name ?? modelId,
-        developer: meta?.developer ?? "Unknown",
-        openWeights: meta?.openWeights ?? null,
-        releaseDate: meta?.releaseDate ?? null,
-        paramsBillions: meta?.paramsBillions ?? null,
-        coveragePct,
-        evaluatedCount,
-        independentPct,
-        cells: filteredCells,
-      }
-    })
-    .filter((m) => m.evaluatedCount >= 3)
-    .sort((a, b) => {
-      const aRecent = a.releaseDate && a.releaseDate >= "2024-06" ? 1 : 0
-      const bRecent = b.releaseDate && b.releaseDate >= "2024-06" ? 1 : 0
-      return (
-        bRecent - aRecent ||
-        b.evaluatedCount - a.evaluatedCount ||
-        (b.releaseDate ?? "").localeCompare(a.releaseDate ?? "") ||
-        a.name.localeCompare(b.name) ||
-        a.modelId.localeCompare(b.modelId)
-      )
-    })
-    .slice(0, 35)
+  // Query Artificial Analysis Intelligence Index headline scores to select the
+  // top flagship model per official lab for the Coverage & Blind-Spot Matrix.
+  const aaIndexRows = await queryRows(`
+    SELECT
+      COALESCE(r.model_route_id, r.model_key) AS model_id,
+      any_value(r.model_info.name) AS model_name,
+      any_value(r.model_info.developer) AS developer,
+      any_value(r.model_info.release_date) AS release_date,
+      MAX(${scoreExpr}) AS aa_score
+    FROM eval_results_view r
+    WHERE r.benchmark_id = 'artificial-analysis-intelligence-index'
+      AND r.score IS NOT NULL
+      ${headlineClause}
+    GROUP BY 1
+  `).catch(() => [] as Row[])
+
+  const buildMatrixModelRow = (
+    modelId: string,
+    aaScore: number | null,
+    fallback?: { name?: string | null; developer?: string | null; releaseDate?: string | null },
+  ): CoverageMatrixModelRow => {
+    const meta = modelOrderMeta.get(modelId)
+    const cells = cellsByModel.get(modelId) ?? {}
+    let evaluatedCount = 0
+    let independentCount = 0
+    const filteredCells: Record<string, CoverageMatrixCell> = {}
+    for (const [bId, cell] of Object.entries(cells)) {
+      if (!finalBenchIdSet.has(bId)) continue
+      filteredCells[bId] = cell
+      evaluatedCount += 1
+      if (cell.provenance === "third_party") independentCount += 1
+    }
+    const coveragePct =
+      matrixBenchmarks.length > 0
+        ? Math.round((evaluatedCount / matrixBenchmarks.length) * 100)
+        : 0
+    const independentPct =
+      evaluatedCount > 0 ? Math.round((independentCount / evaluatedCount) * 100) : 0
+    const rawName = meta?.name ?? fallback?.name ?? modelId
+    const developer = meta?.developer ?? fallback?.developer ?? "Unknown"
+    return {
+      modelId,
+      name: cleanModelDisplayName(rawName, developer),
+      developer,
+      openWeights: meta?.openWeights ?? null,
+      releaseDate: meta?.releaseDate ?? fallback?.releaseDate ?? null,
+      paramsBillions: meta?.paramsBillions ?? null,
+      coveragePct,
+      evaluatedCount,
+      independentPct,
+      aaIntelligenceIndex: aaScore,
+      cells: filteredCells,
+    }
+  }
+
+  // Pick the best model per official lab ranked by Artificial Analysis Intelligence Index
+  // (deduplicating identical cross-org model aliases such as k2-horizon-375b-a23b).
+  // Falls back to coverage + recency only on snapshots without AA Intelligence Index rows.
+  let matrixModelRows: CoverageMatrixModelRow[] = []
+  if (aaIndexRows.length > 0) {
+    const candidates = aaIndexRows
+      .map((row) => {
+        const modelId = asOptStr(row.model_id)
+        const aaScore = asNum(row.aa_score)
+        if (!modelId || aaScore == null) return null
+        const meta = modelOrderMeta.get(modelId)
+        const developer = meta?.developer ?? asOptStr(row.developer) ?? "Unknown"
+        if (!isOfficialDeveloper(developer)) return null
+        return buildMatrixModelRow(modelId, Number(aaScore.toFixed(1)), {
+          name: asOptStr(row.model_name),
+          developer,
+          releaseDate: asOptStr(row.release_date),
+        })
+      })
+      .filter((row): row is CoverageMatrixModelRow => row !== null)
+      .sort((a, b) => {
+        const scoreDiff = (b.aaIntelligenceIndex ?? -1) - (a.aaIntelligenceIndex ?? -1)
+        if (scoreDiff !== 0) return scoreDiff
+        return (
+          b.evaluatedCount - a.evaluatedCount ||
+          (b.releaseDate ?? "").localeCompare(a.releaseDate ?? "") ||
+          a.name.localeCompare(b.name)
+        )
+      })
+
+    const seenLabs = new Set<string>()
+    const seenModelNames = new Set<string>()
+    for (const candidate of candidates) {
+      const labKey = candidate.developer.trim().toLowerCase()
+      const nameKey = candidate.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "")
+      if (seenLabs.has(labKey) || seenModelNames.has(nameKey)) continue
+      seenLabs.add(labKey)
+      seenModelNames.add(nameKey)
+      matrixModelRows.push(candidate)
+      if (matrixModelRows.length >= 35) break
+    }
+  }
+
+  if (matrixModelRows.length === 0) {
+    matrixModelRows = [...cellsByModel.keys()]
+      .map((modelId) => buildMatrixModelRow(modelId, null))
+      .filter((m) => m.evaluatedCount >= 3)
+      .sort((a, b) => {
+        const aRecent = a.releaseDate && a.releaseDate >= "2024-06" ? 1 : 0
+        const bRecent = b.releaseDate && b.releaseDate >= "2024-06" ? 1 : 0
+        return (
+          bRecent - aRecent ||
+          b.evaluatedCount - a.evaluatedCount ||
+          (b.releaseDate ?? "").localeCompare(a.releaseDate ?? "") ||
+          a.name.localeCompare(b.name) ||
+          a.modelId.localeCompare(b.modelId)
+        )
+      })
+      .slice(0, 35)
+  }
 
   // 5. Cost-Adjusted Frontier data (top high-coverage frontier benchmarks with AA blended pricing)
   const frontierCandidates = index.entries
