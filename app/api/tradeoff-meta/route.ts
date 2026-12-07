@@ -228,30 +228,183 @@ async function buildTradeoffMeta(): Promise<TradeoffMetaPayload> {
       ? Number(((observedPairs / (totalCorpusModels * totalCorpusBenchmarks)) * 100).toFixed(2))
       : 0
 
-  // 4. Coverage & Blind-Spot Matrix: select flagship benchmarks across the 7 areas
-  const areaOrder = new Map<AreaId, number>(AREAS.map((a, idx) => [a.id, idx]))
-  const activeEntries = index.entries
-    .filter((e) => e.activity === "active" && e.modelsCount >= 25)
-    .sort((a, b) => b.modelsCount - a.modelsCount)
+  // 4. Coverage & Blind-Spot Matrix
+  // 4a. Pick the best model per official lab ranked by Artificial Analysis Intelligence Index
+  //     (deduplicating identical cross-org model aliases such as k2-horizon-375b-a23b).
+  const aaIndexRows = await queryRows(`
+    SELECT
+      COALESCE(r.model_route_id, r.model_key) AS model_id,
+      any_value(r.model_info.name) AS model_name,
+      any_value(r.model_info.developer) AS developer,
+      any_value(r.model_info.release_date) AS release_date,
+      MAX(${scoreExpr}) AS aa_score
+    FROM eval_results_view r
+    WHERE r.benchmark_id = 'artificial-analysis-intelligence-index'
+      AND r.score IS NOT NULL
+      ${headlineClause}
+    GROUP BY 1
+  `).catch(() => [] as Row[])
 
-  const pickedBenchmarks: typeof activeEntries = []
+  interface SelectedLabCandidate {
+    modelId: string
+    name: string
+    developer: string
+    releaseDate: string | null
+    aaIntelligenceIndex: number
+    benchmarksCount: number
+  }
+
+  const selectedLabModels: SelectedLabCandidate[] = []
+  if (aaIndexRows.length > 0) {
+    const candidates: SelectedLabCandidate[] = aaIndexRows
+      .map((row) => {
+        const modelId = asOptStr(row.model_id)
+        const aaScore = asNum(row.aa_score)
+        if (!modelId || aaScore == null) return null
+        const meta = modelOrderMeta.get(modelId)
+        const developer = meta?.developer ?? asOptStr(row.developer) ?? "Unknown"
+        if (!isOfficialDeveloper(developer)) return null
+        const rawName = meta?.name ?? asOptStr(row.model_name) ?? modelId
+        return {
+          modelId,
+          name: cleanModelDisplayName(rawName, developer),
+          developer,
+          releaseDate: meta?.releaseDate ?? asOptStr(row.release_date) ?? null,
+          aaIntelligenceIndex: Number(aaScore.toFixed(1)),
+          benchmarksCount: meta?.benchmarksCount ?? 0,
+        }
+      })
+      .filter((row): row is SelectedLabCandidate => row !== null)
+      .sort((a, b) => {
+        const scoreDiff = b.aaIntelligenceIndex - a.aaIntelligenceIndex
+        if (scoreDiff !== 0) return scoreDiff
+        return (
+          b.benchmarksCount - a.benchmarksCount ||
+          (b.releaseDate ?? "").localeCompare(a.releaseDate ?? "") ||
+          a.name.localeCompare(b.name)
+        )
+      })
+
+    const seenLabs = new Set<string>()
+    const seenModelNames = new Set<string>()
+    for (const candidate of candidates) {
+      const labKey = candidate.developer.trim().toLowerCase()
+      const nameKey = candidate.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "")
+      if (seenLabs.has(labKey) || seenModelNames.has(nameKey)) continue
+      seenLabs.add(labKey)
+      seenModelNames.add(nameKey)
+      selectedLabModels.push(candidate)
+      if (selectedLabModels.length >= 35) break
+    }
+  }
+
+  // 4b. Measure coverage of every non-slice benchmark across the selected lab models
+  //     so we pick the densest, genuinely frontier-relevant benchmarks per area.
+  const labCovByBenchmark = new Map<string, { cov20: number; cov35: number }>()
+  if (selectedLabModels.length > 0) {
+    const id35Sql = selectedLabModels
+      .map((m) => `'${m.modelId.replace(/'/g, "''")}'`)
+      .join(", ")
+    const id20Sql = selectedLabModels
+      .slice(0, 20)
+      .map((m) => `'${m.modelId.replace(/'/g, "''")}'`)
+      .join(", ")
+    const covRows = await queryRows(`
+      SELECT
+        r.benchmark_id,
+        COUNT(DISTINCT COALESCE(r.model_route_id, r.model_key)) AS cov35,
+        COUNT(DISTINCT COALESCE(r.model_route_id, r.model_key))
+          FILTER (WHERE COALESCE(r.model_route_id, r.model_key) IN (${id20Sql})) AS cov20
+      FROM eval_results_view r
+      WHERE NOT COALESCE(r.is_slice, FALSE)
+        AND r.score IS NOT NULL
+        ${headlineClause}
+        AND COALESCE(r.model_route_id, r.model_key) IN (${id35Sql})
+      GROUP BY 1
+    `).catch(() => [] as Row[])
+    for (const row of covRows) {
+      const bId = asOptStr(row.benchmark_id)
+      if (!bId) continue
+      labCovByBenchmark.set(bId, {
+        cov20: asNum(row.cov20) ?? 0,
+        cov35: asNum(row.cov35) ?? 0,
+      })
+    }
+  }
+
+  // 4c. Select 4 distinct non-subtask benchmarks per capability area, ordered by
+  //     coverage across the top 20 / 35 lab models (falling back to relevance / modelsCount).
+  const areaOrder = new Map<AreaId, number>(AREAS.map((a, idx) => [a.id, idx]))
+  const MATRIX_EXCLUDED_IDS = new Set([
+    "artificial-analysis-llms",
+    "artificial-analysis-intelligence-index",
+  ])
+  const COMPOSITE_SUBCOMPONENT_RE =
+    /^(?:vals[\s-]+(?:multimodal[\s-]+|router[\s-]+)?index[\s-]+v?\d|inference[\s-]+provider[\s-]+)/i
+
+  const overallStems = new Set<string>()
+  for (const e of index.entries) {
+    if (/\s+overall$/i.test(e.id)) {
+      overallStems.add(e.id.replace(/\s+overall$/i, "").toLowerCase())
+    }
+  }
+  const isFlatSubtaskOrSubcomponent = (id: string): boolean => {
+    const lower = id.toLowerCase()
+    if (COMPOSITE_SUBCOMPONENT_RE.test(lower)) return true
+    if (/\s+overall$/i.test(lower)) return false
+    for (const stem of overallStems) {
+      if (lower.startsWith(`${stem} `)) return true
+    }
+    return false
+  }
+
+  const candidateEntries = index.entries
+    .filter(
+      (e) =>
+        e.activity === "active" &&
+        e.modelsCount >= 10 &&
+        !MATRIX_EXCLUDED_IDS.has(e.id) &&
+        !isFlatSubtaskOrSubcomponent(e.id),
+    )
+    .sort((a, b) => {
+      const ca = labCovByBenchmark.get(a.id)
+      const cb = labCovByBenchmark.get(b.id)
+      const diff20 = (cb?.cov20 ?? 0) - (ca?.cov20 ?? 0)
+      if (diff20 !== 0) return diff20
+      const diff35 = (cb?.cov35 ?? 0) - (ca?.cov35 ?? 0)
+      if (diff35 !== 0) return diff35
+      return (b.relevance ?? 0) - (a.relevance ?? 0) || b.modelsCount - a.modelsCount
+    })
+
+  const pickedBenchmarks: typeof candidateEntries = []
   const pickedIds = new Set<string>()
   for (const area of AREAS) {
-    const inArea = activeEntries
-      .filter((e) => areaOf(e.category) === area.id && e.id !== "artificial-analysis-llms")
-      .slice(0, 4)
+    const inArea = candidateEntries.filter((e) => areaOf(e.category) === area.id)
+    const seenGroupsInArea = new Set<string>()
+    let countInArea = 0
     for (const entry of inArea) {
-      if (!pickedIds.has(entry.id)) {
-        pickedIds.add(entry.id)
-        pickedBenchmarks.push(entry)
-      }
+      if (pickedIds.has(entry.id)) continue
+      const groupKey = entry.group?.key?.toLowerCase() ?? null
+      if (groupKey && seenGroupsInArea.has(groupKey)) continue
+      pickedIds.add(entry.id)
+      if (groupKey) seenGroupsInArea.add(groupKey)
+      pickedBenchmarks.push(entry)
+      countInArea += 1
+      if (countInArea >= 4) break
     }
   }
 
   pickedBenchmarks.sort((a, b) => {
     const ao = areaOrder.get(areaOf(a.category)) ?? 99
     const bo = areaOrder.get(areaOf(b.category)) ?? 99
-    return ao - bo || b.modelsCount - a.modelsCount
+    if (ao !== bo) return ao - bo
+    const ca = labCovByBenchmark.get(a.id)
+    const cb = labCovByBenchmark.get(b.id)
+    return (
+      (cb?.cov20 ?? 0) - (ca?.cov20 ?? 0) ||
+      (cb?.cov35 ?? 0) - (ca?.cov35 ?? 0) ||
+      b.modelsCount - a.modelsCount
+    )
   })
 
   const matrixBenchIds = pickedBenchmarks.map((b) => b.id)
@@ -368,22 +521,6 @@ async function buildTradeoffMeta(): Promise<TradeoffMetaPayload> {
 
   const finalBenchIdSet = new Set(matrixBenchmarks.map((b) => b.id))
 
-  // Query Artificial Analysis Intelligence Index headline scores to select the
-  // top flagship model per official lab for the Coverage & Blind-Spot Matrix.
-  const aaIndexRows = await queryRows(`
-    SELECT
-      COALESCE(r.model_route_id, r.model_key) AS model_id,
-      any_value(r.model_info.name) AS model_name,
-      any_value(r.model_info.developer) AS developer,
-      any_value(r.model_info.release_date) AS release_date,
-      MAX(${scoreExpr}) AS aa_score
-    FROM eval_results_view r
-    WHERE r.benchmark_id = 'artificial-analysis-intelligence-index'
-      AND r.score IS NOT NULL
-      ${headlineClause}
-    GROUP BY 1
-  `).catch(() => [] as Row[])
-
   const buildMatrixModelRow = (
     modelId: string,
     aaScore: number | null,
@@ -423,48 +560,13 @@ async function buildTradeoffMeta(): Promise<TradeoffMetaPayload> {
     }
   }
 
-  // Pick the best model per official lab ranked by Artificial Analysis Intelligence Index
-  // (deduplicating identical cross-org model aliases such as k2-horizon-375b-a23b).
-  // Falls back to coverage + recency only on snapshots without AA Intelligence Index rows.
-  let matrixModelRows: CoverageMatrixModelRow[] = []
-  if (aaIndexRows.length > 0) {
-    const candidates = aaIndexRows
-      .map((row) => {
-        const modelId = asOptStr(row.model_id)
-        const aaScore = asNum(row.aa_score)
-        if (!modelId || aaScore == null) return null
-        const meta = modelOrderMeta.get(modelId)
-        const developer = meta?.developer ?? asOptStr(row.developer) ?? "Unknown"
-        if (!isOfficialDeveloper(developer)) return null
-        return buildMatrixModelRow(modelId, Number(aaScore.toFixed(1)), {
-          name: asOptStr(row.model_name),
-          developer,
-          releaseDate: asOptStr(row.release_date),
-        })
-      })
-      .filter((row): row is CoverageMatrixModelRow => row !== null)
-      .sort((a, b) => {
-        const scoreDiff = (b.aaIntelligenceIndex ?? -1) - (a.aaIntelligenceIndex ?? -1)
-        if (scoreDiff !== 0) return scoreDiff
-        return (
-          b.evaluatedCount - a.evaluatedCount ||
-          (b.releaseDate ?? "").localeCompare(a.releaseDate ?? "") ||
-          a.name.localeCompare(b.name)
-        )
-      })
-
-    const seenLabs = new Set<string>()
-    const seenModelNames = new Set<string>()
-    for (const candidate of candidates) {
-      const labKey = candidate.developer.trim().toLowerCase()
-      const nameKey = candidate.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "")
-      if (seenLabs.has(labKey) || seenModelNames.has(nameKey)) continue
-      seenLabs.add(labKey)
-      seenModelNames.add(nameKey)
-      matrixModelRows.push(candidate)
-      if (matrixModelRows.length >= 35) break
-    }
-  }
+  let matrixModelRows: CoverageMatrixModelRow[] = selectedLabModels.map((candidate) =>
+    buildMatrixModelRow(candidate.modelId, candidate.aaIntelligenceIndex, {
+      name: candidate.name,
+      developer: candidate.developer,
+      releaseDate: candidate.releaseDate,
+    }),
+  )
 
   if (matrixModelRows.length === 0) {
     matrixModelRows = [...cellsByModel.keys()]

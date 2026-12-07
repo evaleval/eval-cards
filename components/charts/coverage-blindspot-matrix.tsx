@@ -203,14 +203,14 @@ export function CoverageBlindSpotMatrix({
               : "Coverage & Provenance Matrix"}
           </div>
           <h3 className="m-0 mt-0.5 text-base font-semibold" style={{ color: "var(--fg)" }}>
-            Top {visibleModels.length} labs × {visibleBenchmarks.length} flagship benchmarks
+            Top {visibleModels.length} labs × {visibleBenchmarks.length} selected benchmarks
           </h3>
           <p className="m-0 mt-1 font-mono" style={{ fontSize: 11, color: "var(--fg-muted)" }}>
-            Best model per lab ranked by Artificial Analysis Intelligence Index · top 4 active
-            benchmarks per capability area · View coverage: <strong>{viewStats.densityPct}%</strong>{" "}
-            ({viewStats.observed}/{viewStats.total} cells · {viewStats.blindSpots} blind spots ·{" "}
-            {viewStats.independentPct}% of filled cells from 3rd parties) · Corpus density:{" "}
-            <strong>{data.globalDensityPct}%</strong> across{" "}
+            Best model per lab ranked by Artificial Analysis Intelligence Index · 4 most-covered
+            active benchmarks per capability area · View coverage:{" "}
+            <strong>{viewStats.densityPct}%</strong> ({viewStats.observed}/{viewStats.total} cells ·{" "}
+            {viewStats.blindSpots} blind spots · {viewStats.independentPct}% of filled cells from
+            3rd parties) · Corpus density: <strong>{data.globalDensityPct}%</strong> across{" "}
             {data.totalCorpusModels.toLocaleString()} models ×{" "}
             {data.totalCorpusBenchmarks.toLocaleString()} benchmarks
           </p>
