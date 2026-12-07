@@ -136,6 +136,5 @@ describe("BenchmarkSignalsStrip — headline-only aggregates", () => {
     // The headline row discloses decoding and output length and leaves
     // harness, harness version and test set undisclosed.
     expect(withJudges).toContain("2 of 5 setup items that apply are disclosed.")
-    expect(withJudges).not.toContain("of 3 triples")
   })
 })

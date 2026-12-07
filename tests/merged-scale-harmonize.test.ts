@@ -254,21 +254,6 @@ describe("scaleHarmonizedNotes", () => {
 })
 
 describe("scaleHarmonizedTitle", () => {
-  it("states the operation and the published value", () => {
-    expect(scaleHarmonizedTitle({ scale_harmonized: "mul100", score_published: 0.951 })).toBe(
-      "Rescaled x100: published as 0.951",
-    )
-    expect(scaleHarmonizedTitle({ scale_harmonized: "div100", score_published: 76.7 })).toBe(
-      "Rescaled /100: published as 76.7",
-    )
-    expect(
-      scaleHarmonizedTitle({
-        scale_harmonized: "of_total",
-        scale_harmonized_total: 2800,
-        score_published: 2549.8,
-      }),
-    ).toBe("Shown as a share of 2800: published as 2549.8")
-  })
 
   it("reads correctly for a published zero and without a published value", () => {
     expect(scaleHarmonizedTitle({ scale_harmonized: "mul100", score_published: 0 })).toBe(

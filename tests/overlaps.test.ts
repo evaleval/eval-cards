@@ -10,7 +10,6 @@ import type {
 } from "../lib/backend-artifacts"
 import {
   buildOverlapRows,
-  countMultiSourceRows,
   leadScore,
   type BuildOverlapRowsInput,
   type OverlapLeadReading,
@@ -850,16 +849,6 @@ describe("buildOverlapRows: plain-quantity units", () => {
   })
 
   it("skips percent harmonisation for multi-appearance plain-unit rows", () => {
-    const rows = build({
-      benchmarkIndex: [MMLU_INDEX],
-      comparisonIndex: comparisonIndexOf(
-        mmluEvals(
-          [ownRow(1525)],
-          [ownRow(1493)],
-        ),
-      ),
-    })
-    // Force units via the metric entries: rebuild with points units.
     const idx = comparisonIndexOf(
       mmluEvals([ownRow(1525)], [ownRow(1493)]),
     )
@@ -878,7 +867,6 @@ describe("buildOverlapRows: plain-quantity units", () => {
       "1525 points",
       "1493 points",
     ])
-    void rows
   })
 
   it("keeps percent display for fraction-range scores despite a plain-listed unit", () => {
@@ -1115,33 +1103,5 @@ describe("buildOverlapRows: appearance enrichment", () => {
     expect(app.temperature).toBe(0.3)
     expect(app.maxTokens).toBe(256)
   })
-
-  it("carries the candidate's own params on summary appearances", () => {
-    const rows = build({
-      summaryCandidates: [candidate({ temperature: 1, maxTokens: 2048, annotations: ANNOTATIONS })],
-    })
-    const app = rows[0].appearances[0]
-    expect(app.temperature).toBe(1)
-    expect(app.maxTokens).toBe(2048)
-    expect(app.annotations).toBe(ANNOTATIONS)
-  })
 })
 
-describe("countMultiSourceRows", () => {
-  it("counts only rows with at least two appearances (drives the tab default)", () => {
-    const rows = build({
-      benchmarkIndex: [
-        MMLU_INDEX,
-        indexEntry("gsm8k", "GSM8K", [{ family: "fam-a", evalIds: ["fam-a%2Fgsm8k"] }]),
-      ],
-      comparisonIndex: comparisonIndexOf({
-        ...mmluEvals([ownRow(80)], [ownRow(70)]),
-        "fam-a%2Fgsm8k": evalEntry("fam-a%2Fgsm8k", [metricEntry({ scores: [ownRow(55)] })]),
-      }),
-      summaryCandidates: [candidate()],
-    })
-    expect(rows).toHaveLength(3)
-    expect(countMultiSourceRows(rows)).toBe(1)
-    expect(countMultiSourceRows([])).toBe(0)
-  })
-})

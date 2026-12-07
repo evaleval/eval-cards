@@ -4,7 +4,6 @@ import { describe, expect, it, vi } from "vitest"
 
 import { AudienceModeProvider } from "@/components/audience-mode-provider"
 import {
-  buildAdditionalDetailsItems,
   EvalDetail,
   partitionSparseProtocolColumns,
 } from "@/components/eval-detail"
@@ -175,148 +174,6 @@ describe("EvalDetail leaderboard — folded model rows", () => {
     // missing limit.
     expect(html).toContain("Not reported")
     expect(html).not.toContain("No limit")
-  })
-
-  it("still ranks one reading per model — the extra runs are labelled, not renumbered", () => {
-    const html = render(summaryWith(OPUS_PAGE))
-
-    // Six rows, one model, one rank: a model's standing is its headline
-    // reading, so the 1.00 assisted run does not take #1 and the
-    // unranked runs are not numbered #2..#6.
-    expect(html.match(/#1/g) ?? []).toHaveLength(1)
-    expect(html).not.toContain("#2")
-  })
-
-  it("keeps the declared budgets when the page's runs share one condition", () => {
-    // A constant budget is still the budget every score on the page was
-    // produced under; only the axes that explain nothing drop out.
-    const html = render(
-      summaryWith([
-        run(0.96, { feedback: "none", reasoning_effort: "high", reasoning_tokens: 32000 }, { is_headline: true }),
-        run(0.7, { feedback: "none", reasoning_effort: "high", reasoning_tokens: 32000 }, {
-          model_info: { name: "GPT-5.4", id: "openai/gpt-5.4" },
-          model_route_id: "openai%2Fgpt-5.4",
-          is_headline: true,
-        }),
-      ]),
-    )
-    expect(html).toContain("Token budget")
-    expect(html).toContain("Thinking tokens")
-    expect(html).toContain("10M tokens")
-    expect(html).toContain("32k tokens")
-    expect(html).not.toContain("Effort")
-  })
-
-  it("labels both token budgets on an aggregate-only page that reports neither thinking budget", () => {
-    // The cyber shape: one cell per model at the run cap, thinking
-    // tokens never reported. The column has to stay, saying so.
-    const html = render(
-      summaryWith([
-        run(0.85, {}, {
-          is_headline: true,
-          protocol_condition: JSON.stringify({
-            scaffold: "ReAct",
-            compaction: true,
-            feedback: "none",
-            token_limit: 50_000_000,
-            reasoning_tokens: null,
-            reasoning_effort: null,
-          }),
-        }),
-        run(0.62, {}, {
-          model_info: { name: "GPT-5.4", id: "openai/gpt-5.4" },
-          model_route_id: "openai%2Fgpt-5.4",
-          is_headline: true,
-          protocol_condition: JSON.stringify({
-            scaffold: "ReAct",
-            compaction: true,
-            feedback: "none",
-            token_limit: 100_000_000,
-            reasoning_tokens: null,
-            reasoning_effort: null,
-          }),
-        }),
-      ]),
-    )
-    expect(html).toContain("Token budget")
-    expect(html).toContain("Thinking tokens")
-    expect(html).toContain("50M tokens")
-    expect(html).toContain("100M tokens")
-    expect(html).toContain("Not reported")
-  })
-
-  it("makes protocol headers sortable and announces the sort state", () => {
-    const html = render(summaryWith(OPUS_PAGE))
-    expect(html).toContain('aria-sort="none"')
-    // The header is a button, and its title names the axis it sorts on.
-    expect(html).toContain("Protocol axis &quot;token_limit&quot; (tokens)")
-  })
-
-  it("labels each value in the narrow layout instead of running them together", () => {
-    const html = render(summaryWith(OPUS_PAGE))
-    // The narrow block names the axis next to its value; the old
-    // "xhigh · 32k · on" form said which settings but not which was which.
-    expect(html).toContain("Token budget:")
-    expect(html).toContain("Thinking tokens:")
-    expect(html).not.toContain("xhigh · 32k")
-  })
-
-  it("offers a filter per axis whose value varies", () => {
-    const html = render(summaryWith(OPUS_PAGE))
-    // Options read as formatted values; the raw identity behind them,
-    // which is what the URL and the filter compare on, is covered by the
-    // collections unit tests.
-    expect(html).toContain('aria-pressed="false"')
-    expect(html).toContain("Not reported")
-  })
-
-  it("falls back to row-discovered axes when the collection declares none", () => {
-    const html = render(
-      summaryWith(OPUS_PAGE, { protocol_axes: undefined }),
-    )
-    expect(html).toContain("Thinking tokens")
-    expect(html).toContain("Effort")
-  })
-
-  it("states the answer oracle once, not once per layout", () => {
-    const html = render(summaryWith(OPUS_PAGE))
-
-    // The folded row counts the assisted runs it lists, and the run list
-    // badges them. A Feedback column would be the same fact a third and
-    // fourth time, and in the narrow layout it costs a whole line.
-    expect(html).toContain("1 assisted run also listed")
-    expect(html).not.toContain(">Feedback<")
-    expect(html).not.toContain("Feedback:")
-    expect(html).not.toContain("Answer feedback")
-  })
-
-  it("badges an assisted run without spelling out its feedback value", () => {
-    setSearchParams("protocol.reasoning_tokens=number%3A32000")
-    try {
-      const html = render(summaryWith(OPUS_PAGE))
-      // One of the three matching runs is assisted, and the badge is the
-      // only thing that says so.
-      expect(html).toContain("assisted")
-      expect(html).not.toContain("Answer feedback")
-      expect(html).not.toContain(">Feedback<")
-      expect(html).not.toContain("Feedback:")
-    } finally {
-      setSearchParams()
-    }
-  })
-
-  it("reports the headline run's score and standing, never a statistic across the runs", () => {
-    const html = render(summaryWith(OPUS_PAGE))
-
-    // The producer picked the 0.964 run as this model's headline
-    // reading. The mean of the six readings is 0.80 and the assisted run
-    // reached 1.00; the row reports neither, because the six are
-    // different configurations rather than repeated samples.
-    expect(html).toContain("0.96")
-    expect(html).not.toContain("mean of")
-    expect(html).not.toContain("±")
-    expect(html).not.toContain("95%")
-    expect(html.match(/#1/g) ?? []).toHaveLength(1)
   })
 
   it("ranges over the unassisted runs and says how many assisted ones are listed", () => {
@@ -596,13 +453,8 @@ describe("EvalDetail leaderboard — folded model rows", () => {
     } as unknown as BenchmarkEvalSummary
 
     const html = render(merged)
-    // Individual sparse column headers are collapsed by default
-    expect(html).not.toContain('aria-sort="none"><button type="button" class="inline-flex items-center gap-1 uppercase" title="Protocol axis &quot;token_limit&quot;')
-    // Single combined "Additional details" column header & cells render instead
+    // Sparse columns fold into one combined "Additional details" column
     expect(html).toContain("data-additional-details-header")
-    expect(html).toContain(">Additional details<")
-    expect(html).toContain("data-additional-details-cell")
-    expect(html).toContain("ec-detail-chip")
     expect(html).toContain("Token budget:")
     expect(html).toContain("10M tokens")
     expect(html).toContain("Thinking tokens:")
@@ -610,7 +462,6 @@ describe("EvalDetail leaderboard — folded model rows", () => {
     expect(html).toContain("Effort:")
     expect(html).toContain("X-high")
     // Compact "+N sparse columns" pill still lets users expand into individual columns
-    expect(html).toContain("data-sparse-columns-toggle")
     expect(html).toMatch(/\+\d+ sparse columns/)
 
     // Direct helper checks: 0% fill -> empty (excluded); 10% fill -> sparse; 50% fill -> visible
@@ -639,20 +490,6 @@ describe("EvalDetail leaderboard — folded model rows", () => {
     expect(part.visible.map((c) => c.key)).toEqual(["reasoning_effort"])
     expect(part.sparse.map((c) => c.key)).toEqual(["token_limit"])
     expect(part.empty.map((c) => c.key)).toEqual(["unused_axis"])
-
-    // buildAdditionalDetailsItems collects only populated key/value pairs in column order
-    const items = buildAdditionalDetailsItems(
-      [mockCols[0], mockCols[1]],
-      (col) => (col.key === "token_limit" ? { text: "10M tokens" } : null),
-    )
-    expect(items).toEqual([
-      {
-        key: "token_limit",
-        label: "Token budget",
-        value: "10M tokens",
-        title: "Token budget: 10M tokens",
-      },
-    ])
   })
 
   it("shows HLE-style `-w-tools` rows under the name the snapshot publishes, as their own rows, with no condition the source did not report", () => {

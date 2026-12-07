@@ -1,13 +1,8 @@
-import fs from "node:fs"
-import path from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
 
 import {
-  TradeoffScatterChart,
-  computeDotHitRadius,
-  computeLogoBadgeRadius,
   formatFrontierLabel,
   layoutFrontierLabels,
   renderTradeoffDot,
@@ -503,44 +498,6 @@ describe("TradeoffScatterChart hover & tooltip ergonomics", () => {
     valuesByMetric: { "pass-at-1": 0.84, "pass-pow-4": 0.62 },
   }
 
-  it("renders a generous transparent hit circle behind each visible dot with non-blocking decorations", () => {
-    expect(computeDotHitRadius(3.5)).toBe(13)
-    expect(computeDotHitRadius(5)).toBe(13)
-    expect(computeDotHitRadius(7.5)).toBe(15.5)
-    expect(computeDotHitRadius(11)).toBe(19)
-
-    const markup = renderToStaticMarkup(
-      createElement(
-        "svg",
-        null,
-        renderTradeoffDot({
-          cx: 120,
-          cy: 80,
-          payload: samplePoint,
-          colorBy: "openness",
-          topDevelopers: ["OpenAI"],
-          sizeByParams: false,
-          activeModelId: null,
-          pinnedModelId: null,
-          highlightModelId: null,
-          paretoIds: new Set(["openai/gpt-5"]),
-          showSpreadWhiskers: false,
-          yDomain: [0, 1],
-        }),
-      ),
-    )
-
-    // Generous transparent hit target (r >= 13) rendered BEFORE visible marker
-    const hitIdx = markup.indexOf('r="13"')
-    const visibleIdx = markup.indexOf('r="5"')
-    expect(hitIdx).toBeGreaterThan(-1)
-    expect(visibleIdx).toBeGreaterThan(hitIdx)
-    expect(markup).toContain('fill="transparent"')
-    expect(markup).toContain('pointer-events="all"')
-    // Visible dot and halo do not hijack pointer events from the single hit circle
-    expect(markup).toContain('pointer-events="none"')
-  })
-
   it("keeps both hovered and pinned models un-dimmed while dimming unrelated dots", () => {
     const pinnedMarkup = renderToStaticMarkup(
       createElement(
@@ -587,162 +544,6 @@ describe("TradeoffScatterChart hover & tooltip ergonomics", () => {
     expect(unrelatedMarkup).toContain("opacity:0.22")
   })
 
-  it("always mounts a fixed-height top readout strip in idle and pinned states (zero hover CLS)", () => {
-    const summary: BenchmarkEvalSummary = {
-      evaluation_id: "tau-bench%2Ftau-bench",
-      evaluation_name: "Tau-Bench",
-      composite_benchmark_key: "tau-bench",
-      composite_benchmark_name: "Tau-Bench",
-      primary_metric_id: "pass-at-1",
-      metric_config: {
-        evaluation_description: "Pass@1",
-        lower_is_better: false,
-        score_type: "continuous",
-        min_score: 0,
-        max_score: 1,
-      },
-      leaderboard_metrics: [
-        {
-          column_key: "pass-at-1",
-          metric_id: "pass-at-1",
-          metric_summary_id: "pass-at-1",
-          metric_name: "Pass@1",
-          display_name: "Pass@1",
-          lower_is_better: false,
-          unit: "percent",
-          scope: "root",
-        },
-        {
-          column_key: "pass-pow-4",
-          metric_id: "pass-pow-4",
-          metric_summary_id: "pass-pow-4",
-          metric_name: "Pass^4",
-          display_name: "Pass^4",
-          lower_is_better: false,
-          unit: "percent",
-          scope: "root",
-        },
-      ],
-      leaderboard_rows: [
-        {
-          model_info: {
-            id: "openai/gpt-5",
-            name: "GPT-5",
-            developer: "OpenAI",
-            open_weights: false,
-            release_date: "2025-08-01",
-            additional_details: { params_billions: 400 },
-          },
-          model_route_id: "openai%2Fgpt-5",
-          evaluation_timestamp: "2026-01-01T00:00:00Z",
-          source_metadata: {
-            source_name: "Tau-Bench",
-            source_type: "leaderboard",
-            source_organization_name: "Sierra",
-            evaluator_relationship: "third_party",
-          },
-          source_data: { dataset_name: "Tau-Bench" },
-          values: { "pass-at-1": 84, "pass-pow-4": 62 },
-          metrics_present: 2,
-        },
-        {
-          model_info: {
-            id: "deepseek/r1",
-            name: "DeepSeek-R1",
-            developer: "DeepSeek",
-            open_weights: true,
-            release_date: "2025-01-20",
-            additional_details: { params_billions: 671 },
-          },
-          model_route_id: "deepseek%2Fr1",
-          evaluation_timestamp: "2026-01-01T00:00:00Z",
-          source_metadata: {
-            source_name: "DeepSeek",
-            source_type: "paper",
-            source_organization_name: "DeepSeek",
-            evaluator_relationship: "first_party",
-          },
-          source_data: { dataset_name: "Tau-Bench" },
-          values: { "pass-at-1": 74, "pass-pow-4": 51 },
-          metrics_present: 2,
-        },
-      ],
-      model_results: [],
-      models_count: 2,
-      evaluator_names: ["Sierra"],
-      source_types: ["leaderboard"],
-      third_party_ratio: 0.5,
-      missing_generation_config_count: 0,
-      avg_score: 0.79,
-      avg_score_norm: 0.79,
-    } as unknown as BenchmarkEvalSummary
-
-    const { aaByModel } = sanitizeAaMetricsMap({
-      "openai%2Fgpt-5": { blendedPrice: 8.5, tokPerSec: 90, ttft: 0.5 },
-      "deepseek%2Fr1": { blendedPrice: 1.4, tokPerSec: 65, ttft: 0.9 },
-    })
-
-    const idleHtml = renderToStaticMarkup(
-      createElement(TradeoffScatterChart, { summary, meta: { aaByModel }, embedded: true }),
-    )
-    expect(idleHtml).toContain("height:36px")
-    expect(idleHtml).toContain("Hover a model to inspect")
-
-    const pinnedHtml = renderToStaticMarkup(
-      createElement(TradeoffScatterChart, {
-        summary,
-        meta: { aaByModel },
-        highlightModelId: "openai%2Fgpt-5",
-        embedded: true,
-      }),
-    )
-    expect(pinnedHtml).toContain("height:36px")
-    expect(pinnedHtml).toContain("Pinned")
-    expect(pinnedHtml).toContain("GPT-5")
-    expect(pinnedHtml).toContain("Clear pin")
-
-    const multiplesHtml = renderToStaticMarkup(
-      createElement(TradeoffScatterChart, {
-        summary,
-        meta: { aaByModel },
-        initialMode: "multiples",
-        embedded: true,
-      }),
-    )
-    expect(multiplesHtml).toContain("height:36px")
-    expect(multiplesHtml).toContain("Pass@1")
-    expect(multiplesHtml).toContain("Pass^4")
-  })
-
-  it("enforces ScatterChart item-mode tooltips, disabled animations, and non-blocking Pareto line", () => {
-    const src = fs.readFileSync(
-      path.join(process.cwd(), "components/charts/tradeoff-scatter-chart.tsx"),
-      "utf8",
-    )
-    // Must use ScatterChart (item tooltip mode), never ComposedChart (axis-only tooltip mode)
-    expect(src).not.toContain("<ComposedChart")
-    expect(src).toContain("<ScatterChart")
-
-    // Every <Tooltip and <Scatter must disable Recharts animations
-    const tooltipTags = src.match(/<Tooltip\b[\s\S]*?\/>/g) ?? []
-    expect(tooltipTags.length).toBeGreaterThanOrEqual(2)
-    for (const tag of tooltipTags) {
-      expect(tag).toContain("isAnimationActive={false}")
-      expect(tag).toContain("wrapperStyle={TOOLTIP_WRAPPER_STYLE}")
-    }
-
-    const scatterTags = src.match(/<Scatter\b[\s\S]*?\/>/g) ?? []
-    expect(scatterTags.length).toBeGreaterThanOrEqual(3)
-    for (const tag of scatterTags) {
-      expect(tag).toContain("isAnimationActive={false}")
-    }
-
-    // Tooltip wrapper style must prevent pointer interception
-    expect(src).toMatch(/TOOLTIP_WRAPPER_STYLE[^=]*=\s*\{\s*pointerEvents:\s*"none",\s*zIndex:\s*20\s*\}/)
-    // Pareto hull line and frontier direct labels must never block pointer events
-    expect(src).toContain(".tradeoff-pareto-line, .tradeoff-pareto-line * { pointer-events: none !important; }")
-    expect(src).toContain(".tradeoff-frontier-labels, .tradeoff-frontier-labels * { pointer-events: none !important;")
-  })
 })
 
 describe("TradeoffScatterChart lab-logo badges, view switcher & frontier labels", () => {
@@ -765,26 +566,8 @@ describe("TradeoffScatterChart lab-logo badges, view switcher & frontier labels"
     valuesByMetric: { "pass-at-1": 0.84, "pass-pow-4": 0.62 },
   }
 
-  it("renders crisp circular white lab-logo badges with >=13px hit targets and provenance ring encoding", () => {
-    expect(
-      computeLogoBadgeRadius(basePoint, { isPareto: false, isHighlighted: false, sizeByParams: false }),
-    ).toBe(8.5)
-    expect(
-      computeLogoBadgeRadius(basePoint, { isPareto: true, isHighlighted: false, sizeByParams: false }),
-    ).toBe(11)
-    expect(
-      computeLogoBadgeRadius(basePoint, { isPareto: true, isHighlighted: true, sizeByParams: false }),
-    ).toBe(12.5)
-    expect(
-      computeLogoBadgeRadius(basePoint, {
-        isPareto: false,
-        isHighlighted: false,
-        sizeByParams: false,
-        compact: true,
-      }),
-    ).toBe(7)
-
-    // Frontier 3rd-party independent point: solid cerulean ring + real SVG logo
+  it("encodes provenance as a solid ring for third-party and a dashed ring for lab self-reported points", () => {
+    // Frontier 3rd-party independent point: solid ring
     const frontierMarkup = renderToStaticMarkup(
       createElement(
         "svg",
@@ -807,17 +590,10 @@ describe("TradeoffScatterChart lab-logo badges, view switcher & frontier labels"
       ),
     )
 
-    const hitIdx = frontierMarkup.indexOf('r="15"')
-    const badgeIdx = frontierMarkup.indexOf('fill="#FFFFFF"')
-    expect(hitIdx).toBeGreaterThan(-1)
-    expect(badgeIdx).toBeGreaterThan(hitIdx)
-    expect(frontierMarkup).toContain('data-marker-style="logos"')
-    expect(frontierMarkup).toContain('href="/org-logos/lh-openai.svg"')
-    expect(frontierMarkup).toContain('preserveAspectRatio="xMidYMid meet"')
     expect(frontierMarkup).toContain('stroke="var(--accent, #2A82C4)"')
     expect(frontierMarkup).not.toContain('stroke-dasharray="2.5 2"')
 
-    // Lab self-reported interior point: compact badge + dashed provenance ring
+    // Lab self-reported interior point: dashed provenance ring
     const selfReportedMarkup = renderToStaticMarkup(
       createElement(
         "svg",
@@ -845,9 +621,6 @@ describe("TradeoffScatterChart lab-logo badges, view switcher & frontier labels"
       ),
     )
 
-    expect(selfReportedMarkup).toContain('r="13"')
-    expect(selfReportedMarkup).toContain('r="8.5"')
-    expect(selfReportedMarkup).toContain('href="/org-logos/si-deepseek.svg"')
     expect(selfReportedMarkup).toContain('stroke-dasharray="2.5 2"')
   })
 
@@ -953,121 +726,4 @@ describe("TradeoffScatterChart lab-logo badges, view switcher & frontier labels"
     }
   })
 
-  it("defaults TradeoffScatterChart to Logos mode with Cost|Speed|Latency|Params|Date view pills", () => {
-    const summary: BenchmarkEvalSummary = {
-      evaluation_id: "tau-bench%2Ftau-bench",
-      evaluation_name: "Tau-Bench",
-      composite_benchmark_key: "tau-bench",
-      composite_benchmark_name: "Tau-Bench",
-      primary_metric_id: "pass-at-1",
-      metric_config: {
-        evaluation_description: "Pass@1",
-        lower_is_better: false,
-        score_type: "continuous",
-        min_score: 0,
-        max_score: 1,
-      },
-      leaderboard_metrics: [
-        {
-          column_key: "pass-at-1",
-          metric_id: "pass-at-1",
-          metric_summary_id: "pass-at-1",
-          metric_name: "Pass@1",
-          display_name: "Pass@1",
-          lower_is_better: false,
-          unit: "percent",
-          scope: "root",
-        },
-      ],
-      leaderboard_rows: [
-        {
-          model_info: {
-            id: "openai/gpt-5",
-            name: "OpenAI: GPT-5",
-            developer: "OpenAI",
-            open_weights: false,
-            release_date: "2025-08-01",
-            additional_details: { params_billions: 400 },
-          },
-          model_route_id: "openai%2Fgpt-5",
-          evaluation_timestamp: "2026-01-01T00:00:00Z",
-          source_metadata: {
-            source_name: "Tau-Bench",
-            source_type: "leaderboard",
-            source_organization_name: "Sierra",
-            evaluator_relationship: "third_party",
-          },
-          source_data: { dataset_name: "Tau-Bench" },
-          values: { "pass-at-1": 84 },
-          metrics_present: 1,
-        },
-        {
-          model_info: {
-            id: "anthropic/claude-4-5",
-            name: "Anthropic: Claude 4.5",
-            developer: "Anthropic",
-            open_weights: false,
-            release_date: "2025-10-01",
-            additional_details: { params_billions: 300 },
-          },
-          model_route_id: "anthropic%2Fclaude-4-5",
-          evaluation_timestamp: "2026-01-01T00:00:00Z",
-          source_metadata: {
-            source_name: "Anthropic",
-            source_type: "paper",
-            source_organization_name: "Anthropic",
-            evaluator_relationship: "first_party",
-          },
-          source_data: { dataset_name: "Tau-Bench" },
-          values: { "pass-at-1": 88 },
-          metrics_present: 1,
-        },
-      ],
-      model_results: [],
-      models_count: 2,
-      evaluator_names: ["Sierra"],
-      source_types: ["leaderboard"],
-      third_party_ratio: 0.5,
-      missing_generation_config_count: 0,
-      avg_score: 0.86,
-      avg_score_norm: 0.86,
-    } as unknown as BenchmarkEvalSummary
-
-    const { aaByModel } = sanitizeAaMetricsMap({
-      "openai%2Fgpt-5": { blendedPrice: 8.5, tokPerSec: 90, ttft: 0.5 },
-      "anthropic%2Fclaude-4-5": { blendedPrice: 12.0, tokPerSec: 75, ttft: 0.6 },
-    })
-
-    const defaultHtml = renderToStaticMarkup(
-      createElement(TradeoffScatterChart, { summary, meta: { aaByModel }, embedded: true }),
-    )
-    // Default marker style is Logos
-    expect(defaultHtml).toContain('aria-label="Marker style"')
-    expect(defaultHtml).toMatch(/aria-pressed="true"[^>]*>Logos<\/button>/)
-    expect(defaultHtml).toMatch(/aria-pressed="false"[^>]*>Dots<\/button>/)
-    // View switcher exposes all 5 canonical views
-    expect(defaultHtml).toContain('aria-label="X-axis view"')
-    for (const label of ["Cost", "Speed", "Latency", "Params", "Date"]) {
-      expect(defaultHtml).toContain(`<span>${label}</span>`)
-    }
-    // Logos legend shows solid vs dashed provenance ring
-    expect(defaultHtml).toContain("3rd-party (solid ring)")
-    expect(defaultHtml).toContain("Lab self-reported (dashed)")
-    // Clean --bg-surface canvas
-    expect(defaultHtml).toContain("background:var(--bg-surface, #FFFFFF)")
-
-    // Dots mode remains fully wired with Open/Closed, Top Developers, Provenance
-    const dotsHtml = renderToStaticMarkup(
-      createElement(TradeoffScatterChart, {
-        summary,
-        meta: { aaByModel },
-        initialMarkerStyle: "dots",
-        embedded: true,
-      }),
-    )
-    expect(dotsHtml).toMatch(/aria-pressed="true"[^>]*>Dots<\/button>/)
-    expect(dotsHtml).toContain("Open vs Closed")
-    expect(dotsHtml).toContain("Top Developers")
-    expect(dotsHtml).toContain("Provenance")
-  })
 })

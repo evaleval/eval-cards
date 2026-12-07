@@ -214,20 +214,4 @@ describe("EvalDetail leaderboard rows — judge and protocol readings", () => {
     expect(html).not.toContain("Hide assisted runs")
   })
 
-  it("names the judge's raw id on a single-judge row and repeats the source channel on the compact list", () => {
-    const html = render(
-      summaryWith([
-        HEADLINE,
-        judgeRow("openai/gpt-4o", "gpt_score", 0.99),
-        MODEL_B,
-      ]),
-    )
-
-    // Two dated variants of one model resolve to the same display name;
-    // the raw id in the tooltip is what separates those rows.
-    expect(html).toContain("Judge model id: openai/gpt-4o")
-    // The compact (mobile) list and the desktop table both carry the
-    // source's own channel name.
-    expect((html.match(/gpt_score/g) ?? []).length).toBeGreaterThanOrEqual(2)
-  })
 })

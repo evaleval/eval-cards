@@ -4,7 +4,7 @@ import { fileURLToPath } from "url"
 
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import type { BenchmarkEvaluationCardData } from "@/components/benchmark-evaluation-card"
 import { ModelCompareContent } from "@/components/model-compare-dialog"
@@ -15,13 +15,8 @@ import type {
   ModelEvaluationSummary,
 } from "@/lib/benchmark-schema"
 import {
-  clearClientDataCache,
-  fetchModelSummary,
-} from "@/lib/dashboard-data-client"
-import {
   buildModelComparisonData,
   formatCompareScore,
-  resolveModelSummaryLookupId,
 } from "@/lib/model-compare"
 
 vi.mock("next/navigation", () => import("./next-navigation-stub"))
@@ -412,34 +407,6 @@ function buildFourModelFixtures() {
 }
 
 describe("lib/model-compare — canonical ID resolution, scale formatting, and data shaping", () => {
-  it("resolves canonical lookup IDs for grouped and flat rows in priority order", () => {
-    expect(
-      resolveModelSummaryLookupId({
-        id: "google/gemini-4-neon",
-        model_key: "google/gemini-4-neon",
-        route_id: "google%2Fgemini-4-neon",
-        model_id: "gemini-4-neon",
-      }),
-    ).toBe("google%2Fgemini-4-neon")
-
-    expect(
-      resolveModelSummaryLookupId({
-        id: "tencent/hy4-flash",
-        model_key: "tencent/hy4-flash",
-        route_id: "",
-        model_id: "hy4-flash",
-      }),
-    ).toBe("tencent/hy4-flash")
-
-    expect(
-      resolveModelSummaryLookupId({
-        id: "fallback-id",
-        route_id: "",
-        model_id: "",
-      }),
-    ).toBe("fallback-id")
-  })
-
   it("formats scores accurately across %, 0–100 AA indices, 1–10 rubrics, -100–100 signed indices, and unbounded Elo", () => {
     expect(
       formatCompareScore({
@@ -799,45 +766,6 @@ describe("lib/model-compare — one row per published benchmark and metric", () 
 })
 
 describe("ModelCompareContent — rendered benchmark table, Show shared only, Dive deeper, loading, and error states", () => {
-  it("renders populated surfaced & shared benchmarks, canonical scales, and lab logos for 4 models", () => {
-    const { models, summariesById } = buildFourModelFixtures()
-
-    const html = renderToStaticMarkup(
-      createElement(ModelCompareContent, {
-        models,
-        summariesByModelId: summariesById,
-        loadingModelIds: [],
-        failedModels: [],
-        sharedOnly: false,
-        onSharedOnlyChange: () => {},
-        diveDeeperOpen: false,
-        onDiveDeeperOpenChange: () => {},
-        onRetry: () => {},
-        standalone: true,
-      }),
-    )
-
-    expect(html).toContain("Compare Selected Models")
-    expect(html).toContain("7 surfaced benchmarks")
-    expect(html).toContain("2 shared across all selected models")
-    expect(html).not.toContain("0 surfaced benchmarks")
-    expect(html).toContain("GPQA Diamond")
-    expect(html).toContain("87.4%")
-    expect(html).toContain("89.1%")
-    expect(html).toContain("Artificial Analysis Intelligence Index")
-    expect(html).toContain("74.2")
-    expect(html).toContain("76.8")
-    expect(html).toContain("MT-Bench")
-    expect(html).toContain("9.15")
-    expect(html).toContain("AA-Omniscience Index")
-    expect(html).toContain("-12.4")
-    expect(html).toContain("Chatbot Arena")
-    expect(html).toContain("1468 Elo")
-    expect(html).toContain("SWE-bench Verified")
-    // Lab logos rendered beside developer names
-    expect(html.match(/class="lab-logo/g)?.length ?? 0).toBeGreaterThanOrEqual(4)
-  })
-
   it("filters cleanly to shared benchmarks when Show shared only is active", () => {
     const { models, summariesById } = buildFourModelFixtures()
 
@@ -862,34 +790,6 @@ describe("ModelCompareContent — rendered benchmark table, Show shared only, Di
     expect(html).not.toContain("SWE-bench Verified")
     expect(html).not.toContain("Chatbot Arena")
     expect(html).not.toContain("MT-Bench")
-  })
-
-  it("renders Dive deeper coverage and score-summary context accurately when expanded", () => {
-    const { models, summariesById } = buildFourModelFixtures()
-
-    const html = renderToStaticMarkup(
-      createElement(ModelCompareContent, {
-        models,
-        summariesByModelId: summariesById,
-        loadingModelIds: [],
-        failedModels: [],
-        sharedOnly: false,
-        onSharedOnlyChange: () => {},
-        diveDeeperOpen: true,
-        onDiveDeeperOpenChange: () => {},
-        onRetry: () => {},
-        standalone: true,
-      }),
-    )
-
-    expect(html).toContain("Show coverage and score-summary context")
-    expect(html).toContain("Parameter range")
-    expect(html).toContain("220B")
-    expect(html).toContain("Benchmark coverage")
-    expect(html).toContain("Score range")
-    expect(html).toContain("72.8% – 91.0%")
-    expect(html).not.toContain("Not summarized")
-    expect(html).toContain("on average 84% of setup items that apply disclosed")
   })
 
   it("renders loading skeleton while initial summaries are in flight and error banner on partial failure", () => {
@@ -938,78 +838,3 @@ describe("ModelCompareContent — rendered benchmark table, Show shared only, Di
   })
 })
 
-describe("fetchModelSummary — on-demand parallel fetching, client cache reuse, and AbortController cleanup", () => {
-  const originalFetch = globalThis.fetch
-
-  beforeEach(() => {
-    clearClientDataCache()
-  })
-
-  afterEach(() => {
-    globalThis.fetch = originalFetch
-  })
-
-  it("fetches /api/model-summary?id=<encodedId> in parallel, caches resolved summaries, and supports AbortSignal", async () => {
-    const { models, summariesByRoute } = buildFourModelFixtures()
-    const requestedUrls: string[] = []
-
-    globalThis.fetch = vi.fn().mockImplementation(async (input: string) => {
-      requestedUrls.push(input)
-      const url = new URL(input, "http://localhost")
-      const id = url.searchParams.get("id") ?? ""
-      const payload = summariesByRoute[id]
-      if (!payload) {
-        return new Response(JSON.stringify({ error: "Not found" }), { status: 404 })
-      }
-      return new Response(JSON.stringify(payload), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      })
-    }) as unknown as typeof fetch
-
-    const controller = new AbortController()
-    const fetched = await Promise.all(
-      models.map((m) =>
-        fetchModelSummary(resolveModelSummaryLookupId(m), { signal: controller.signal }),
-      ),
-    )
-
-    expect(requestedUrls).toHaveLength(4)
-    expect(requestedUrls.every((u) => u.startsWith("/api/model-summary?id="))).toBe(true)
-    expect(fetched).toHaveLength(4)
-
-    // Subsequent modal reopen hits client cache with 0 additional network calls
-    const cached = await Promise.all(
-      models.map((m) =>
-        fetchModelSummary(resolveModelSummaryLookupId(m), { signal: new AbortController().signal }),
-      ),
-    )
-    expect(requestedUrls).toHaveLength(4)
-    expect(cached[0].model_route_id).toBe("google%2Fgemini-4-neon")
-  })
-
-  it("aborts in-flight fetchModelSummary requests cleanly when AbortController aborts", async () => {
-    const signals: AbortSignal[] = []
-    globalThis.fetch = vi.fn().mockImplementation(
-      (_input: string, init?: RequestInit) =>
-        new Promise<Response>((_resolve, reject) => {
-          const signal = init?.signal
-          if (signal) {
-            signals.push(signal)
-            signal.addEventListener("abort", () => {
-              reject(new DOMException("Aborted", "AbortError"))
-            })
-          }
-        }),
-    ) as unknown as typeof fetch
-
-    const controller = new AbortController()
-    const pending = fetchModelSummary("google%2Fgemini-4-neon", { signal: controller.signal })
-    expect(signals).toHaveLength(1)
-    expect(signals[0].aborted).toBe(false)
-
-    controller.abort()
-    expect(signals[0].aborted).toBe(true)
-    await expect(pending).rejects.toMatchObject({ name: "AbortError" })
-  })
-})

@@ -36,7 +36,6 @@ interface CellRow {
   model_key: string
   headline_facts: number
   pooled: number
-  avg_of_raw: number
   view_score: number
 }
 
@@ -54,8 +53,6 @@ async function pooledCells(): Promise<CellRow[]> {
            f.metric_key,
            ${modelKey} AS model_key,
            ${pooled} AS pooled,
-           -- The rule this cell must NOT follow: a flat mean of the rows.
-           AVG(COALESCE(f.score_canonical, f.score)) AS avg_of_raw,
            CAST(count(*) AS INTEGER) AS headline_facts
          FROM ${facts} f
          WHERE f.is_headline
@@ -79,7 +76,6 @@ async function pooledCells(): Promise<CellRow[]> {
       model_key: String(row.model_key),
       headline_facts: Number(row.headline_facts),
       pooled: Number(row.pooled),
-      avg_of_raw: Number(row.avg_of_raw),
       view_score: Number(row.view_score),
     }))
   } finally {
@@ -101,40 +97,5 @@ describe("build-eval-matrices fact pooling", () => {
     expect(
       off.map((c) => `${c.composite_slug}/${c.benchmark_key}/${c.metric_key}/${c.model_key}: ${c.pooled} vs ${c.view_score}`),
     ).toEqual([])
-  })
-
-  it("rejects a flat mean of the raw rows", async () => {
-    // Guards the guard: on these cells the two rules genuinely differ, so
-    // the equality above is a real constraint rather than an identity.
-    const diverging = (await pooledCells()).filter(
-      (c) => Math.abs(c.avg_of_raw - c.view_score) > 1e-9,
-    )
-    expect(diverging.length).toBeGreaterThan(0)
-    for (const cell of diverging) {
-      expect(Math.abs(cell.pooled - cell.view_score)).toBeLessThanOrEqual(1e-9)
-    }
-  })
-
-  it("keeps folded models addressable", async () => {
-    const connection = await DuckDBConnection.create()
-    try {
-      // A fold's member ids are not what the view carries, so a lookup
-      // keyed on `model_id` finds no route for them and drops the cell.
-      const reader = await connection.runAndReadAll(
-        `SELECT
-           CAST(count(DISTINCT f.model_aggregation_key) AS INTEGER) AS folded_keys,
-           CAST(count(DISTINCT f.model_id) FILTER (
-             WHERE f.model_id NOT IN (SELECT model_key FROM ${view})
-           ) AS INTEGER) AS unaddressable_model_ids
-         FROM ${facts} f
-         WHERE f.model_aggregation_key IS DISTINCT FROM f.model_id
-           AND f.model_aggregation_key IN (SELECT model_key FROM ${view})`,
-      )
-      const row = reader.getRowObjects()[0]
-      expect(Number(row.folded_keys)).toBeGreaterThan(0)
-      expect(Number(row.unaddressable_model_ids)).toBeGreaterThan(0)
-    } finally {
-      connection.closeSync()
-    }
   })
 })

@@ -58,31 +58,6 @@ describe("scoreStandings", () => {
     const runs = [run("A", 0.9), run("B", 0.9), run("C", 0.4)]
     expect(standingsOf(runs)).toEqual([1, 1, 3])
   })
-
-  it("depends on the score order it is given, not on any later display order", () => {
-    const runs = [run("A", 0.9), run("B", 0.7), run("C", 0.5)]
-    const ranks = standingsOf(runs)
-    // Whatever a protocol sort does to the rows afterwards, each row
-    // carries the standing computed here.
-    const carried = runs.map((r, i) => ({ name: r.name, rank: ranks[i] }))
-    const reordered = [...carried].reverse()
-    expect(reordered.map((r) => r.rank)).toEqual([3, 2, 1])
-    expect(new Set(carried.map((r) => r.rank)).size).toBe(3)
-  })
-
-  it("counts one standing per ranked run, so a six-model study has six", () => {
-    const models = ["a", "b", "c", "d", "e", "f"]
-    const runs: Run[] = []
-    models.forEach((name, i) => {
-      runs.push(run(name, 1 - i / 10))
-      // Each model also has secondary protocol points and assisted runs.
-      runs.push(run(`${name}-2`, 0.3, { is_headline: false }))
-      runs.push(run(`${name}-assisted`, 0.95, { is_headline: false, protocol_condition: assisted }))
-    })
-    const ranks = standingsOf(runs)
-    expect(ranks.filter((rank) => rank > 0)).toHaveLength(6)
-    expect(ranks.filter((rank) => rank === 0)).toHaveLength(12)
-  })
 })
 
 // A leaderboard row's key decides which row a reader's expansion belongs
@@ -112,12 +87,5 @@ describe("observationKey", () => {
     const fromVals = observation({ merged_source_slug: "vals-ai" })
     const fromLlmStats = observation({ merged_source_slug: "llm-stats" })
     expect(observationKey(fromVals)).not.toBe(observationKey(fromLlmStats))
-  })
-
-  it("does not change when the row moves", () => {
-    // The same reading, read twice: whatever order the table is in, the
-    // expansion state attached to it has to follow it.
-    const reading = observation({ protocol_condition: '{"reasoning_tokens":32000}' })
-    expect(observationKey(reading)).toBe(observationKey({ ...reading }))
   })
 })

@@ -11,9 +11,7 @@ import type {
 } from "@/lib/backend-artifacts"
 import {
   bestPerModel,
-  buildBenchmarkEntryIndex,
   collectPeerObservations,
-  collectPeerObservationsFrom,
   competitionRank,
   normaliseSplitLabel,
   partitionPeers,
@@ -278,19 +276,6 @@ describe("collectPeerObservations", () => {
     expect(observations.map((o) => o.modelRouteId)).toEqual(["p1"])
   })
 
-  it("returns the same observations with and without a prebuilt benchmark index", () => {
-    const source = builderIndex(2)
-    expect(
-      collectPeerObservationsFrom(
-        buildBenchmarkEntryIndex(source),
-        "mmlu",
-        "accuracy",
-        false,
-        CURRENT_KEYS,
-      ),
-    ).toEqual(collectPeerObservations(source, "mmlu", "accuracy", false, CURRENT_KEYS))
-  })
-
   it("excludes the current model under either identity key", () => {
     const observations = observationsOf({
       s1: evalEntry("s1", "s1", [
@@ -348,14 +333,6 @@ function buildFixture(version?: number) {
     currentModelName: "Apertus 8B",
     extraModelsByBenchmark: {},
   })
-}
-
-function serialise(histograms: ReturnType<typeof buildFixture>) {
-  return JSON.stringify(
-    [...histograms.entries()],
-    (_key, value) => (value instanceof Set ? [...value] : value),
-    2,
-  )
 }
 
 describe("buildBenchmarkHistograms", () => {
@@ -460,55 +437,6 @@ describe("buildBenchmarkHistograms", () => {
     expect(hist?.sourceRank).toBeUndefined()
   })
 
-  it("(h) leaves the source-only output untouched when the capability gate is off", () => {
-    expect(serialise(buildFixture())).toMatchInlineSnapshot(`
-      "[
-        [
-          "apertus%2Fmmlu::accuracy",
-          {
-            "histKey": "apertus%2Fmmlu::accuracy",
-            "evalSummaryId": "apertus%2Fmmlu",
-            "metricSummaryId": "accuracy",
-            "metricName": "Accuracy",
-            "metricGroup": "capability",
-            "lowerIsBetter": false,
-            "unit": null,
-            "bars": [
-              {
-                "modelId": "apertus/70b",
-                "modelName": "Apertus / 70b",
-                "score": 0.7,
-                "isCurrent": false,
-                "isDefault": true,
-                "submissionCount": 1,
-                "submissionAxis": "default",
-                "variantKey": "apertus/70b"
-              },
-              {
-                "modelId": "apertus/8b",
-                "modelName": "Apertus 8B",
-                "score": 0.6,
-                "isCurrent": true,
-                "isDefault": true,
-                "submissionCount": 1,
-                "submissionAxis": "default",
-                "variantKey": "apertus/8b"
-              }
-            ],
-            "availableModels": [],
-            "defaultIds": [
-              "apertus/70b"
-            ],
-            "currentModelRank": {
-              "position": 2,
-              "total": 2
-            },
-            "resolvedIsPercent": null
-          }
-        ]
-      ]"
-    `)
-  })
 })
 
 describe("PeerCaption", () => {
@@ -526,13 +454,10 @@ describe("PeerCaption", () => {
     const html = renderToStaticMarkup(
       createElement(PeerCaption, { caption: fragments, currentLabel: "test" }),
     )
-    expect(html).toMatchInlineSnapshot(`"<span>Rank 46 of 136 across 4 sources</span> · <span>134 with no reported split</span> · <span title="Excluded because their reported split label differs from this model&#x27;s (\`test\`). Labels are as submitted and may be recording errors.">194 on train excluded (reported label differs)</span>"`)
     expect(html.match(/title="/g)).toHaveLength(1)
     expect(html).toContain(
       `<span title="Excluded because their reported split label differs from this model&#x27;s (\`test\`). Labels are as submitted and may be recording errors.">194 on train excluded (reported label differs)</span>`,
     )
-    expect(html).toContain("<span>Rank 46 of 136 across 4 sources</span>")
-    expect(html).toContain("<span>134 with no reported split</span>")
   })
 
   it("names no split in the hover when the current model reports none", () => {

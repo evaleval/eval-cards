@@ -1,11 +1,9 @@
-import { readFileSync } from "node:fs"
-import path from "node:path"
-import { fileURLToPath } from "node:url"
-import { createElement } from "react"
-import { renderToStaticMarkup } from "react-dom/server"
+import { readFileSync } from "fs"
+import path from "path"
+import { fileURLToPath } from "url"
+
 import { describe, expect, it } from "vitest"
 
-import { RawDataButton } from "@/components/raw-data-button"
 import type {
   BenchmarkEvaluation,
   ModelEvaluationSummary,
@@ -30,12 +28,8 @@ import type {
   BenchmarkEvalSummary,
   MergedBenchmarkSummary,
 } from "@/lib/eval-processing"
-import type { HFEvalDetail, HFModelDetail } from "@/lib/hf-data"
+import type { HFEvalDetail } from "@/lib/hf-data"
 import { mergedSummaryToEvalSummary } from "@/lib/merged-adapter"
-import { loadFixture } from "./fixtures/loader"
-
-const TESTS_DIR = path.dirname(fileURLToPath(import.meta.url))
-const REPO_ROOT = path.resolve(TESTS_DIR, "..")
 
 function assertEveryLinkValidAndUnique(collection: RawDataCollection) {
   const seen = new Set<string>()
@@ -343,41 +337,6 @@ describe("collectModelRawDataLinks", () => {
     expect(eeeGroup.links.some((l) => l.url === EEE_DATASTORE_URL && l.kind === "eee_datastore")).toBe(
       true,
     )
-  })
-
-  it("extracts valid deduplicated links from a real model fixture (bytedance__seed-2-0-lite)", () => {
-    const fixture = loadFixture<HFModelDetail>("models", "bytedance__seed-2-0-lite")
-    const evalsByTag: Record<string, BenchmarkEvaluation[]> = {}
-    for (const [cat, list] of Object.entries(fixture.evaluations_by_category ?? {})) {
-      evalsByTag[cat] = list as unknown as BenchmarkEvaluation[]
-    }
-
-    const summary: ModelEvaluationSummary = {
-      model_info: fixture.model_info,
-      model_group_id: fixture.model_group_id,
-      model_route_id: fixture.model_route_id,
-      model_family_name: fixture.model_family_name ?? fixture.model_info.name,
-      raw_model_ids: fixture.raw_model_ids ?? [fixture.model_info.id],
-      variants: [],
-      evaluations_by_tag: evalsByTag,
-      total_evaluations: fixture.total_evaluations ?? 0,
-      last_updated: fixture.last_updated ?? "",
-      tags_covered: Object.keys(evalsByTag),
-    }
-
-    const result = collectModelRawDataLinks(summary)
-    assertEveryLinkValidAndUnique(result)
-    expect(result.eeeFileCount).toBeGreaterThan(0)
-    expect(
-      result.groups
-        .find((g) => g.id === "eee")!
-        .links.some((l) => l.url.includes("huggingface.co/datasets/evaleval/card_backend/")),
-    ).toBe(true)
-    expect(
-      result.groups
-        .find((g) => g.id === "upstream")!
-        .links.some((l) => l.url.includes("llm-stats.com")),
-    ).toBe(true)
   })
 
   it("filters and formats 60+ EEE files cleanly for search and Copy all URLs", () => {
@@ -952,7 +911,9 @@ describe("collectEvalRawDataLinks", () => {
   })
 
   it("extracts real record, dataset, card, and paper links from the apex_v1 eval fixture", () => {
-    const fixture = loadFixture<HFEvalDetail>("evals", "apex_v1")
+    const fixture = JSON.parse(
+      readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures", "evals", "apex_v1.json"), "utf8"),
+    ) as HFEvalDetail
     const primaryMetric = fixture.metrics[0]
     const summary: BenchmarkEvalSummary = {
       evaluation_id: fixture.eval_summary_id,
@@ -1017,67 +978,5 @@ describe("collectEvalRawDataLinks", () => {
         .find((g) => g.id === "upstream")!
         .links.some((l) => l.url === "https://arxiv.org/abs/2601.14242"),
     ).toBe(true)
-  })
-})
-
-describe("RawDataButton component", () => {
-  it("renders editorial trigger markup cleanly for both model and eval pages", () => {
-    const modelHtml = renderToStaticMarkup(
-      createElement(RawDataButton, {
-        modelSummary: makeModelSummary({ general: [makeBaseEvaluation()] }),
-      }),
-    )
-    expect(modelHtml).toContain("View raw data")
-    expect(modelHtml).toContain("model-chip")
-    expect(modelHtml).toContain('data-raw-data-trigger="model"')
-
-    const evalHtml = renderToStaticMarkup(
-      createElement(RawDataButton, {
-        evalSummary: {
-          evaluation_id: "hle",
-          evaluation_name: "HLE",
-          composite_benchmark_key: "hle",
-          composite_benchmark_name: "HLE",
-          metric_config: {
-            evaluation_description: "Accuracy",
-            lower_is_better: false,
-            score_type: "continuous",
-          },
-          model_results: [],
-          models_count: 0,
-          evaluator_names: [],
-          source_types: [],
-          third_party_ratio: 0,
-          missing_generation_config_count: 0,
-          best_model: null,
-          worst_model: null,
-          avg_score: 0,
-          avg_score_norm: null,
-        },
-      }),
-    )
-    expect(evalHtml).toContain("View raw data")
-    expect(evalHtml).toContain("eval-card-trigger")
-    expect(evalHtml).toContain('data-raw-data-trigger="eval"')
-  })
-
-  it("uses a portalized z-1000 modal with Escape/backdrop dismiss and zero raw localStorage calls", () => {
-    const files = [
-      path.join(REPO_ROOT, "lib", "eee-raw-data.ts"),
-      path.join(REPO_ROOT, "components", "raw-data-button.tsx"),
-    ]
-    for (const file of files) {
-      const src = readFileSync(file, "utf8")
-      expect(src).not.toMatch(/\b(localStorage|sessionStorage)\b/)
-    }
-
-    const buttonSrc = readFileSync(
-      path.join(REPO_ROOT, "components", "raw-data-button.tsx"),
-      "utf8",
-    )
-    expect(buttonSrc).toContain("createPortal")
-    expect(buttonSrc).toContain("zIndex: 1000")
-    expect(buttonSrc).toContain('e.key === "Escape"')
-    expect(buttonSrc).toContain("e.target === e.currentTarget")
   })
 })

@@ -284,7 +284,7 @@ describe("LifecycleChart compact leaderRuns deduplication", () => {
   })
 })
 
-describe("v2 view-data perf optimizations (lite models, developer aliases, evaluators, metadata, benchmark-index)", () => {
+describe("v2 view-data compact payloads (lite models, evaluators, metadata, benchmark-index)", () => {
   let snapshotDir: string
   const prevBackend = process.env.DATA_BACKEND
   const prevSnapshot = process.env.SNAPSHOT_URL
@@ -613,30 +613,6 @@ describe("v2 view-data perf optimizations (lite models, developer aliases, evalu
             evaluation_count: 5,
             popular_evals: [{ benchmark: "MMLU", model_count: 1 }],
           },
-          {
-            developer: "meta-llama",
-            route_id: "meta-llama",
-            model_count: 1,
-            benchmark_count: 1,
-            evaluation_count: 3,
-            popular_evals: [{ benchmark: "MMLU", model_count: 1 }],
-          },
-          {
-            developer: "Z.AI",
-            route_id: "Z.AI",
-            model_count: 10,
-            benchmark_count: 5,
-            evaluation_count: 40,
-            popular_evals: [],
-          },
-          {
-            developer: "zai-org",
-            route_id: "zai-org",
-            model_count: 4,
-            benchmark_count: 2,
-            evaluation_count: 12,
-            popular_evals: [],
-          },
         ],
       }),
     )
@@ -656,11 +632,9 @@ describe("v2 view-data perf optimizations (lite models, developer aliases, evalu
     await rm(snapshotDir, { recursive: true, force: true })
   })
 
-  it("slims getModelCardsLite(), merges developer aliases while preserving old slugs, computes evaluator rollups, metadata, and benchmark-index extras", async () => {
+  it("slims model cards, dictionary-encodes /v2 benchmark names, and computes metadata, index extras and evaluator rollups", async () => {
     const viewData = await import("@/lib/view-data")
     const evaluatorsRoute = await import("@/app/api/evaluators/route")
-    const developersRoute = await import("@/app/api/developers/route")
-    const modelSummaryRoute = await import("@/app/api/model-summary/route")
     const evalSummaryRoute = await import("@/app/api/eval-summary/route")
     const modelCardsLiteRoute = await import("@/app/api/model-cards-lite/route")
     const modelCardsLiteV2Route = await import("@/app/api/model-cards-lite/v2/route")
@@ -711,23 +685,7 @@ describe("v2 view-data perf optimizations (lite models, developer aliases, evalu
     ])
     expect(litePayload.models[0].benchmark_names).toBeUndefined()
 
-    // 2. Developers as published: each headline entry once, under its own
-    // name, its page listing the models published under that name.
-    const devs = await viewData.getDeveloperList()
-    expect(devs.map((d) => [d.developer, d.route_id, d.model_count])).toEqual([
-      ["Meta", "Meta", 1],
-      ["meta-llama", "meta-llama", 1],
-      ["Z.AI", "Z.AI", 10],
-      ["zai-org", "zai-org", 4],
-    ])
-    const meta = await viewData.getDeveloperSummaryById("Meta")
-    const metaLlama = await viewData.getDeveloperSummaryById("meta-llama")
-    expect(meta?.developer).toBe("Meta")
-    expect(meta?.models.map((m) => m.model_name)).toEqual(["Llama 4"])
-    expect(metaLlama?.developer).toBe("meta-llama")
-    expect(metaLlama?.models.map((m) => m.model_name)).toEqual(["Llama 3.3"])
-
-    // 3. Lightweight metadata-only queries
+    // 2. Lightweight metadata-only queries
     expect(await viewData.getModelMetadataById("meta%2Fllama-4")).toEqual({
       name: "Llama 4",
       developer: "Meta",
@@ -742,7 +700,7 @@ describe("v2 view-data perf optimizations (lite models, developer aliases, evalu
       modelsCount: 2,
     })
 
-    // 4. Benchmark index extras (metricsCount, hasCostMetric, hasLatencyMetric, topScore)
+    // 3. Benchmark index extras (metricsCount, hasCostMetric, hasLatencyMetric, topScore)
     const index = await viewData.getBenchmarkIndex()
     expect(index.entries).toHaveLength(1)
     expect(index.entries[0]).toMatchObject({
@@ -753,55 +711,16 @@ describe("v2 view-data perf optimizations (lite models, developer aliases, evalu
       topScore: 0.9,
     })
 
-    // 5. Gzipped API routes + ETag 304
-    const evalsRes = await evaluatorsRoute.GET(
-      new Request("http://localhost/api/evaluators", { headers: { "accept-encoding": "gzip" } }),
+    // 4. Evaluator rollups served by the route
+    const evalGroups = await decodeResponseJson<Array<{ name: string; evalCount: number; verifiedCount: number; isVerified: boolean }>>(
+      await evaluatorsRoute.GET(new Request("http://localhost/api/evaluators")),
     )
-    expect(evalsRes.status).toBe(200)
-    expect(evalsRes.headers.get("content-encoding")).toBe("gzip")
-    const evalGroups = await decodeResponseJson<Array<{ name: string; evalCount: number; verifiedCount: number; isVerified: boolean }>>(evalsRes)
     expect(evalGroups).toEqual([
       expect.objectContaining({ name: "Artificial Analysis", evalCount: 1, verifiedCount: 1, isVerified: false }),
       expect.objectContaining({ name: "Meta", evalCount: 1, verifiedCount: 1, isVerified: true }),
     ])
 
-    const devsRes = await developersRoute.GET(
-      new Request("http://localhost/api/developers", { headers: { "accept-encoding": "gzip" } }),
-    )
-    expect(devsRes.status).toBe(200)
-    expect(devsRes.headers.get("content-encoding")).toBe("gzip")
-    expect(devsRes.headers.get("etag")).toBeTruthy()
-
-    const modelRes = await modelSummaryRoute.GET(
-      new Request("http://localhost/api/model-summary?id=meta%252Fllama-4", {
-        headers: { "accept-encoding": "gzip" },
-      }),
-    )
-    expect(modelRes.status).toBe(200)
-    expect(modelRes.headers.get("content-encoding")).toBe("gzip")
-    const modelEtag = modelRes.headers.get("etag")!
-    const model304 = await modelSummaryRoute.GET(
-      new Request("http://localhost/api/model-summary?id=meta%252Fllama-4", {
-        headers: { "if-none-match": modelEtag, "accept-encoding": "gzip" },
-      }),
-    )
-    expect(model304.status).toBe(304)
-
-    const evalRes = await evalSummaryRoute.GET(
-      new Request("http://localhost/api/eval-summary?id=aa%252Fmmlu", {
-        headers: { "accept-encoding": "gzip" },
-      }),
-    )
-    expect(evalRes.status).toBe(200)
-    expect(evalRes.headers.get("content-encoding")).toBe("gzip")
-    const evalEtag = evalRes.headers.get("etag")!
-    const eval304 = await evalSummaryRoute.GET(
-      new Request("http://localhost/api/eval-summary?id=aa%252Fmmlu", {
-        headers: { "if-none-match": evalEtag, "accept-encoding": "gzip" },
-      }),
-    )
-    expect(eval304.status).toBe(304)
-
+    // 5. A missing eval is a 404, not a cached empty 200
     const missingEvalRes = await evalSummaryRoute.GET(
       new Request("http://localhost/api/eval-summary?id=does%252Fnot-exist"),
     )

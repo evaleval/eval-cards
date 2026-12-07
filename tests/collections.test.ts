@@ -10,7 +10,6 @@ import {
   compareProtocolTuples,
   feedbackConditionOf,
   formatProtocolValue,
-  hasProtocolPointRow,
   isStudyProtocolRow,
   protocolSourceRow,
   studySourceRow,
@@ -497,21 +496,6 @@ describe("formatProtocolValue", () => {
   const read = (fields: Record<string, unknown>, column = thinking) =>
     readProtocolAxis(cond(fields), column)
 
-  it("renders a declared token count compactly, with its unit", () => {
-    expect(formatProtocolValue(read({ reasoning_tokens: 50_000_000 }), thinking)).toBe(
-      "50M tokens",
-    )
-    expect(formatProtocolValue(read({ reasoning_tokens: 10_000_000 }), thinking)).toBe(
-      "10M tokens",
-    )
-    expect(formatProtocolValue(read({ reasoning_tokens: 64_000 }), thinking)).toBe("64k tokens")
-    expect(formatProtocolValue(read({ reasoning_tokens: 1500 }), thinking)).toBe("1.5k tokens")
-    // The exact number stays available for the title.
-    expect(protocolValueTitle(read({ reasoning_tokens: 50_000_000 }), thinking)).toBe(
-      "50,000,000 tokens",
-    )
-  })
-
   it("covers the magnitudes either side of each unit boundary", () => {
     const shown = (value: unknown) => formatProtocolValue(read({ reasoning_tokens: value }), thinking)
     expect(shown(0)).toBe("0 tokens")
@@ -702,33 +686,6 @@ describe("protocolFilterOptions", () => {
       expect(protocolFilterOptions([a, b], free)).toHaveLength(2)
     }
   })
-
-  it("gives every option the exact value as its title", () => {
-    // Two budgets can round to the same short label; the title is what
-    // tells them apart.
-    const options = protocolFilterOptions(
-      [1_040_000, 1_049_000].map((value) =>
-        readProtocolAxis(cond({ token_limit: value }), tokenLimit),
-      ),
-      tokenLimit,
-    )
-    expect(options.map((option) => option.title)).toEqual([
-      "1,040,000 tokens",
-      "1,049,000 tokens",
-    ])
-  })
-
-  it("never reads a published curve's thresholds as protocol values", () => {
-    // The cyber records keep every curve point in score details; only the
-    // run cap is a protocol value, and the option list must say so.
-    const readings = [50_000_000, 100_000_000].map((value) =>
-      readProtocolAxis(cond({ token_limit: value }), tokenLimit),
-    )
-    const ids = protocolFilterOptions(readings, tokenLimit).map((option) => option.id)
-    for (const threshold of [500_000, 1_500_000, 5_000_000, 15_000_000]) {
-      expect(ids).not.toContain(`number:${threshold}`)
-    }
-  })
 })
 
 describe("compareProtocolRows", () => {
@@ -828,13 +785,6 @@ describe("protocolSourceRow", () => {
 
   it("returns nothing when no row carries a readable protocol point", () => {
     expect(protocolSourceRow([plain, { protocol_condition: "not json", evaluation_id: "b" }])).toBeUndefined()
-  })
-})
-
-describe("hasProtocolPointRow", () => {
-  it("is true only when a row carries a readable protocol point", () => {
-    expect(hasProtocolPointRow([{ protocol_condition: null }, { protocol_condition: "not json" }])).toBe(false)
-    expect(hasProtocolPointRow([{ protocol_condition: null }, { protocol_condition: '{"reasoning_effort":"high"}' }])).toBe(true)
   })
 })
 

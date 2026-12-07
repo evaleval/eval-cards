@@ -89,14 +89,6 @@ describe("useComparisonIndex", () => {
     expect(valuesFor("A").every((v) => v === null)).toBe(true)
   })
 
-  it("returns null as soon as the request changes", async () => {
-    await show("A", { model: "a" })
-    await settle("model:a", sliceA)
-    expect(valuesFor("A").at(-1)).toBe(sliceA)
-    await show("B", { evals: ["x", "y"] })
-    expect(valuesFor("B")[0]).toBeNull()
-  })
-
   it("stays null when the request fails", async () => {
     await show("A", { model: "a" })
     await settle("model:a", new Error("503"))

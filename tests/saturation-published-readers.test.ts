@@ -102,7 +102,6 @@ describe("home corpus strip: saturation counts from headline.json", () => {
       }),
     )
     expect(html).toContain(">64<")
-    expect(html).toContain("of 140 benchmarks with a saturation index are saturated.")
     expect(html).toContain("64 of 140 benchmarks with a saturation index are saturated.")
     expect(html).not.toContain("46")
     expect(html).not.toContain("S ≥")

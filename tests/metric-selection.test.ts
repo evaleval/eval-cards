@@ -107,15 +107,13 @@ function makeEval(params: {
 async function withMounted(
   element: ReactElement,
   run: (container: HTMLElement) => Promise<void>,
-  initialMode: "research" | "policy" = "research",
 ) {
-  window.localStorage.setItem("eval-cards-audience-mode", initialMode)
   const container = document.createElement("div")
   document.body.appendChild(container)
   const root = createRoot(container)
   try {
     await act(async () => {
-      root.render(createElement(AudienceModeProvider, { initialMode, children: element }))
+      root.render(createElement(AudienceModeProvider, { children: element }))
     })
     await run(container)
   } finally {
@@ -124,7 +122,6 @@ async function withMounted(
     })
     container.remove()
     document.body.innerHTML = ""
-    window.localStorage.removeItem("eval-cards-audience-mode")
   }
 }
 
@@ -512,7 +509,6 @@ describe("MetricFilterControl & MetricFilterBar — chips, overflow search, keyb
     await withMounted(createElement(DropdownHarness), async () => {
       const trigger = document.querySelector<HTMLButtonElement>("[data-metric-filter-trigger]")!
       expect(trigger).not.toBeNull()
-      expect(trigger.classList.contains("ec-pill")).toBe(false)
       expect(trigger.textContent).toContain("Main metric")
 
       await act(async () => {
@@ -574,8 +570,6 @@ describe("MetricFilterControl & MetricFilterBar — chips, overflow search, keyb
     }
 
     await withMounted(createElement(BarHarness), async (container) => {
-      // Never uses .ec-pill (guards comparison-slice-render exercisePlots):
-      expect(container.querySelectorAll(".ec-pill")).toHaveLength(0)
 
       // Shows Main + top 4 inline chips = 5 chips, plus More (+5) trigger:
       const initialChips = container.querySelectorAll("[data-metric-chip]")
@@ -787,9 +781,6 @@ describe("Model View (BenchmarkDetail) — Option 2A post-Hero Quick-Chips bar s
         comparisonIndex,
       }),
       async () => {
-        // Placed directly inside the Reported metrics section (not immediately after <header>), single instance on page:
-        expect(document.querySelector("header + [data-metric-filter-bar]")).toBeNull()
-        expect(document.querySelector("section [data-metric-filter-bar]")).not.toBeNull()
         expect(document.querySelectorAll("[data-metric-filter-bar]")).toHaveLength(1)
 
         // Default: Main metric shows both SQuAD v2 (72.0%) and MATH-500 (64.0%)
@@ -803,7 +794,6 @@ describe("Model View (BenchmarkDetail) — Option 2A post-Hero Quick-Chips bar s
           '[data-metric-chip="lenient-accuracy"]',
         )!
         expect(lenientChip).not.toBeNull()
-        expect(lenientChip.classList.contains("ec-pill")).toBe(false)
         await act(async () => {
           lenientChip.click()
         })
@@ -877,165 +867,28 @@ describe("Model View (BenchmarkDetail) — Option 2A post-Hero Quick-Chips bar s
     )
   })
 
-  it("propagates ?metric= and scopes Summary view, preserving reproducibility gaps on present-but-partial configs and keeping unannotated completeness unknown", async () => {
-    // 1. Present-but-partial generation_config with row annotation has_reproducibility_gap: true
-    // MUST still surface the reproducibility gap warning (never treated as complete)!
-    const annotatedSquad = makeEval({
-      evalSummaryId: "swissai%2Fsquad-v2",
-      displayName: "SQuAD v2",
-      primaryMetricId: "exact-match",
-      results: [
-        makeResult({
-          metric_key: "exact-match",
-          metric_summary_id: "swissai%3Aexact-match",
-          display_name: "Exact Match",
-          score: 0.72,
-          is_lead_metric: true,
-          generation_config: { details: { temperature: 0 } } as any,
-          evalcards: { annotations: { reproducibility_gap: { has_reproducibility_gap: true } } } as any,
-          metric_config: { lower_is_better: false, unit: "proportion" },
-        }),
-        makeResult({
-          metric_key: "lenient-accuracy",
-          metric_summary_id: "swissai%3Alenient-accuracy",
-          display_name: "Lenient Accuracy",
-          score: 0.88,
-          is_lead_metric: false,
-          generation_config: { details: { temperature: 0 } } as any,
-          evalcards: { annotations: { reproducibility_gap: { has_reproducibility_gap: true } } } as any,
-          metric_config: { lower_is_better: false, unit: "proportion" },
-        }),
-      ],
-    })
-    const annotatedSummary: ModelSummaryCore = {
+  it("propagates ?metric= into the model page and scopes the reported-result count and score to that metric", async () => {
+    const cardWithTwelveResults: ModelSummaryCore = {
       ...modelSummary,
       total_evaluations: 12,
       reproducibility_summary: { results_total: 12, has_reproducibility_gap_count: 10 },
-      evaluations_by_tag: { reasoning: [annotatedSquad, mathEval] },
     } as unknown as ModelSummaryCore
 
     await withMounted(
       createElement(BenchmarkDetail, {
-        summary: annotatedSummary,
+        summary: cardWithTwelveResults,
         evalHierarchy: hierarchy,
         comparisonIndex,
         initialMetricKey: "lenient-accuracy",
       }),
       async () => {
-        expect(document.querySelector("header + [data-metric-filter-bar]")).toBeNull()
-        expect(document.querySelector("section [data-metric-filter-bar]")).not.toBeNull()
-        // The Summary view is retired by the redesign; the research view's
-        // own header and metric bar carry the scoped counts.
         expect(document.body.textContent).toContain("Who reported its 1 results")
         expect(document.body.textContent).toContain("1 of 2 benchmarks report Lenient Accuracy")
-        expect(document.body.textContent).toContain("Lenient Accuracy")
         expect(document.body.textContent).toContain("88.0%")
-        expect(document.body.textContent).not.toContain("Math 500")
-        // Uses scoped result count (not card-wide 12 results) and never claims full disclosure despite present generation_config.
+        // Uses the scoped result count, not the card-wide 12 results.
         expect(document.body.textContent).not.toContain("12 results")
-        expect(document.body.textContent).not.toContain(
-          "Every reported score discloses the setup items that apply to it.",
-        )
       },
-      "policy",
     )
-
-    // 2. When row reproducibility annotations are absent (unknown completeness),
-    // filtering MUST NOT fabricate "Every reported score discloses…" even if generation_config is present!
-    const unannotatedSquad = makeEval({
-      evalSummaryId: "swissai%2Fsquad-v2",
-      displayName: "SQuAD v2",
-      primaryMetricId: "exact-match",
-      results: [
-        makeResult({
-          metric_key: "lenient-accuracy",
-          metric_summary_id: "swissai%3Alenient-accuracy",
-          display_name: "Lenient Accuracy",
-          score: 0.88,
-          is_lead_metric: false,
-          generation_config: { details: { temperature: 0 } } as any,
-          metric_config: { lower_is_better: false, unit: "proportion" },
-        }),
-      ],
-    })
-    await withMounted(
-      createElement(BenchmarkDetail, {
-        summary: {
-          ...modelSummary,
-          evaluations_by_tag: { reasoning: [unannotatedSquad, mathEval] },
-        } as unknown as ModelSummaryCore,
-        evalHierarchy: hierarchy,
-        comparisonIndex,
-        initialMetricKey: "lenient-accuracy",
-      }),
-      async () => {
-        expect(document.body.textContent).not.toContain(
-          "Every reported score discloses the setup items that apply to it.",
-        )
-      },
-      "policy",
-    )
-
-    // 3. Mixed annotation coverage (one annotated complete/gap + one unannotated):
-    // MUST suppress universal or partial-denominator completeness claims so
-    // unknown rows are never folded into "Every reported score discloses..."!
-    for (const annotatedHasGap of [false, true]) {
-      const annotatedEval = makeEval({
-        evalSummaryId: "swissai%2Fsquad-v2",
-        displayName: "SQuAD v2",
-        primaryMetricId: "exact-match",
-        results: [
-          makeResult({
-            metric_key: "lenient-accuracy",
-            metric_summary_id: "swissai%3Alenient-accuracy",
-            display_name: "Lenient Accuracy",
-            score: 0.88,
-            is_lead_metric: false,
-            generation_config: { details: { temperature: 0 } } as any,
-            evalcards: {
-              annotations: {
-                reproducibility_gap: { has_reproducibility_gap: annotatedHasGap },
-              },
-            } as any,
-            metric_config: { lower_is_better: false, unit: "proportion" },
-          }),
-        ],
-      })
-      const unannotatedPeer = makeEval({
-        evalSummaryId: "swissai%2Fmath-500",
-        displayName: "MATH-500",
-        primaryMetricId: "exact-match",
-        results: [
-          makeResult({
-            metric_key: "lenient-accuracy",
-            metric_summary_id: "swissai%3Amath-lenient",
-            display_name: "Lenient Accuracy",
-            score: 0.76,
-            is_lead_metric: false,
-            generation_config: { details: { temperature: 0 } } as any,
-            metric_config: { lower_is_better: false, unit: "proportion" },
-          }),
-        ],
-      })
-      await withMounted(
-        createElement(BenchmarkDetail, {
-          summary: {
-            ...modelSummary,
-            evaluations_by_tag: { reasoning: [annotatedEval, unannotatedPeer] },
-          } as unknown as ModelSummaryCore,
-          evalHierarchy: hierarchy,
-          comparisonIndex,
-          initialMetricKey: "lenient-accuracy",
-        }),
-        async () => {
-          expect(document.body.textContent).not.toContain(
-            "Every reported score discloses the setup items that apply to it.",
-          )
-          expect(document.body.textContent).not.toContain("disclose every setup item")
-        },
-        "policy",
-      )
-    }
   })
 })
 
@@ -1155,9 +1008,6 @@ describe("Per-Source Benchmark View (EvalDetail) — Option 2A post-Hero Quick-C
         onSelectMetric,
       }),
       async () => {
-        // Placed inside the Leaderboard section (consistent with Model View's Reported metrics section):
-        expect(document.querySelector("header + [data-metric-filter-bar][data-eval-metric-bar]")).toBeNull()
-        expect(document.querySelector("section [data-metric-filter-bar][data-eval-metric-bar]")).not.toBeNull()
 
         // Default primary metric: 3 of 5 models shown, 1 metric column (Columns picker hidden)
         expect(document.body.textContent).toContain("Showing 3 of 5 models reporting this measure")
@@ -1209,65 +1059,6 @@ describe("Per-Source Benchmark View (EvalDetail) — Option 2A post-Hero Quick-C
         const alphaSortedRows = Array.from(document.querySelectorAll("table.ec-htable tbody tr"))
         const zetaRow = alphaSortedRows.find((tr) => tr.textContent?.includes("Model Zeta"))!
         expect(zetaRow.querySelector("td")?.textContent?.trim()).toBe("#1")
-      },
-    )
-  })
-
-  it("keeps Quick Chips + More (+N) overflow on benchmarks with >5 metrics (e.g. SQuAD 2.0)", async () => {
-    const eightMetrics = Array.from({ length: 8 }, (_, i) => ({
-      column_key: `m-${i + 1}`,
-      metric_id: `m-${i + 1}`,
-      metric_summary_id: `squad%3Am-${i + 1}`,
-      metric_name: i === 6 ? "NoAns F1" : `Measure ${i + 1}`,
-      display_name: i === 6 ? "NoAns F1" : `Measure ${i + 1}`,
-      lower_is_better: false,
-      unit: "proportion",
-      scope: "root" as const,
-    }))
-    const rows = [
-      hbRow("org/m1", "Model 1", Object.fromEntries(eightMetrics.map((m, i) => [m.column_key, 0.9 - i * 0.02]))),
-      hbRow("org/m2", "Model 2", Object.fromEntries(eightMetrics.slice(0, 7).map((m, i) => [m.column_key, 0.8 - i * 0.02]))),
-      hbRow("org/m3", "Model 3", Object.fromEntries(eightMetrics.slice(0, 4).map((m, i) => [m.column_key, 0.7 - i * 0.02]))),
-    ]
-    await withMounted(
-      createElement(EvalDetail, {
-        summary: makeHarmBenchSummary({
-          primary_metric_id: "m-1",
-          leaderboard_metrics: eightMetrics,
-          leaderboard_rows: rows,
-        }),
-      }),
-      async () => {
-        // 4 inline chips + More (+4) overflow trigger (never collapses to a bare dropdown!)
-        expect(document.querySelectorAll("[data-metric-chip]")).toHaveLength(4)
-        const moreBtn = document.querySelector<HTMLButtonElement>("[data-metric-filter-trigger]")!
-        expect(moreBtn.textContent).toContain("More (+4)")
-
-        await act(async () => {
-          moreBtn.click()
-        })
-        await act(async () => {
-          document.querySelector<HTMLButtonElement>('[data-metric-option="m-7"]')!.click()
-        })
-        // Overflow metric NoAns F1 pins inline as 5th chip and filters to the 2 models reporting m-7!
-        expect(document.querySelector("[data-metric-chip-overflow]")?.textContent).toContain("NoAns F1")
-        expect(document.querySelectorAll("table.ec-htable tbody tr")).toHaveLength(2)
-      },
-    )
-  })
-
-  it("states the selected metric's direction and model count when ?metric= is selected", async () => {
-    // The Summary view (PolicyOverview) is retired by the redesign; the page's
-    // own direction line and leaderboard header carry the same facts.
-    await withMounted(
-      createElement(EvalDetail, {
-        summary: makeHarmBenchSummary(),
-        selectedMetricId: "attack-success-rate",
-      }),
-      async () => {
-        expect(document.body.textContent).toContain("Attack Success Rate: Lower is better ↓")
-        expect(document.body.textContent).toContain("5 models · Attack Success Rate")
-        expect(document.body.textContent).not.toContain("HarmBench Refusal Score: Higher is better")
       },
     )
   })

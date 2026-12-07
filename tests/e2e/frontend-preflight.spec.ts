@@ -1,18 +1,19 @@
 import { DuckDBConnection } from "@duckdb/node-api"
-import { expect, test, type Browser } from "@playwright/test"
+import { expect, test } from "@playwright/test"
 
 // Frontend correctness e2e — the layer naive "page returns 200" checks miss.
 // Opt-in via `SNAPSHOT_URL=<warehouse> pnpm test:e2e`; self-skips otherwise.
 // Verifies, against the live server + the snapshot's comparison tables as ground truth:
 //  - model/eval/developer pages render (incl. folded-id + encoded-name regressions),
 //  - 100% of folded model ids resolve (the raw_model_ids fallback),
-//  - comparison charts render real PEER bars (not just the current model), 0 "Unknown Model".
-// Full bug taxonomy + known limitations: tests/PREFLIGHT.md.
+//  - each model's comparison slice (/api/comparison-index) carries exactly the own
+//    evals, peer families and peer routes the snapshot's comparison tables hold.
+// How to run: "Snapshot checks" under Testing in README.md.
 
 const BASE = `http://localhost:${process.env.PORT || 3211}`
 const SNAPSHOT = (process.env.SNAPSHOT_URL || "").replace(/\/+$/, "")
 const SAMPLE = 30
-const CHART_MODELS = 16
+const SLICE_MODELS = 16
 
 test.describe.configure({ mode: "serial" })
 test.skip(!SNAPSHOT, "set SNAPSHOT_URL to run the frontend preflight e2e")
@@ -27,18 +28,6 @@ const ERROR_MARKERS = [
   "Benchmark not found", "Failed to load", "Application error",
   "Something went wrong", "This page could not be found",
 ]
-
-// The first-visit onboarding tour (components/quick-start.tsx) overlays the
-// page and intercepts pointer events; every Playwright page is a fresh
-// profile, so seed its seen-flag before any page script runs. Without this
-// the chart test's click into the plots view times out behind the overlay.
-const newPreppedPage = async (browser: Browser) => {
-  const page = await browser.newPage()
-  await page.addInitScript(() => {
-    try { localStorage.setItem("eval-cards-onboarding-seen", "1") } catch { /* privacy mode */ }
-  })
-  return page
-}
 
 const enc = (s: unknown) => encodeURIComponent(String(s))
 const norm = (s: unknown) => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "")
@@ -156,10 +145,10 @@ test.beforeAll(async () => {
   con = await DuckDBConnection.create()
   await con.run("INSTALL httpfs; LOAD httpfs;")
 
-  // Comparison-index is the chart ground truth — unavailable must be a HARD fail,
-  // not a silent skip (else the whole chart layer disables itself).
+  // Comparison-index unavailable must be a HARD fail, not a silent skip
+  // (else the slice check below disables itself).
   const probe = await getJsonT(`/api/comparison-index?model=${enc(enc(models[0].model_id || models[0].id || models[0].model_key))}`)
-  expect(probe?.by_model && probe?.evals, "comparison-index unavailable — chart check cannot run").toBeTruthy()
+  expect(probe?.by_model && probe?.evals, "comparison-index unavailable — slice check cannot run").toBeTruthy()
 
   // Discover folded ids exhaustively from the warehouse (not a tiny stride).
   const rows = (await con.runAndReadAll(
@@ -197,7 +186,7 @@ test("model / eval / developer pages render (incl. regression sets)", async ({ b
   for (const d of sample(devs, 20)) if (d.route_id) add("developer", devUrl(d.route_id))
 
   const results = await mapLimit(targets, 6, async (t) => {
-    const page = await newPreppedPage(browser)
+    const page = await browser.newPage()
     const errs: string[] = []
     page.on("console", (m) => { if (m.type() === "error") errs.push(m.text().slice(0, 120)) })
     page.on("pageerror", (e) => errs.push(String(e).slice(0, 120)))
@@ -216,8 +205,8 @@ test("model / eval / developer pages render (incl. regression sets)", async ({ b
   expect(broken, `${broken.length} broken pages:\n  ${broken.slice(0, 15).join("\n  ")}`).toEqual([])
 })
 
-test("comparison charts render real peer bars (not only the current model)", async ({ browser }) => {
-  const sampled = sample(models, CHART_MODELS).map((m) => enc(m.model_id || m.id || m.model_key))
+test("comparison slices match the snapshot's comparison tables", async () => {
+  const sampled = sample(models, SLICE_MODELS).map((m) => enc(m.model_id || m.id || m.model_key))
   const expectedByRoute = await expectedFromTables(sampled)
 
   // The served slice must carry exactly what the tables say: same own evals,
@@ -238,45 +227,4 @@ test("comparison charts render real peer bars (not only the current model)", asy
     return out
   })).flat()
   expect(sliceProblems, `comparison slices disagree with the snapshot tables:\n  ${sliceProblems.slice(0, 15).join("\n  ")}`).toEqual([])
-
-  const candidates = sampled.filter((routeId) => expectedByRoute.get(routeId)!.familyPeers.size > 0)
-  const per = await mapLimit(candidates, 6, async (routeId) => {
-    const want = expectedByRoute.get(routeId)!
-    const expected = [...want.familyPeers]
-    const page = await newPreppedPage(browser)
-    const problems: string[] = []
-    let bars: { id: string | null; cur: boolean }[] = []
-    try {
-      await page.goto(`${BASE}/models/${routeId}`, { waitUntil: "networkidle", timeout: 45_000 })
-      await page.waitForTimeout(1000)
-      // The researcher view defaults to the Scores TABLE; the comparison
-      // plotboxes render only in the plots views. A page expected to have
-      // peers but missing the toggle is itself a failure.
-      const plotsToggle = page.getByRole("button", { name: "Plots by source" }).first()
-      const toggled = await plotsToggle.click({ timeout: 10_000 }).then(() => true).catch(() => false)
-      if (!toggled) problems.push(`${routeId}: "Plots by source" toggle not found/clickable — charts unreachable`)
-      await page.waitForTimeout(1200)
-      const unknown = ((await page.evaluate(() => document.body?.innerText || "")).match(/Unknown Model/g) || []).length
-      bars = await page.$$eval("[data-model-bar]", (els) =>
-        els.map((e) => ({ id: e.getAttribute("data-model-bar"), cur: e.getAttribute("data-bar-current") === "1" })))
-      const peerBars = bars.filter((b) => !b.cur)
-      const currentBars = bars.length - peerBars.length
-      // MULTIPLE charts rendered but NONE show a peer bar => the only-current-model bug.
-      if (currentBars >= 2 && peerBars.length === 0) problems.push(`${routeId}: ${expected.length} peers in index but 0 peer bars`)
-      if (peerBars.some((b) => b.id === routeId)) problems.push(`${routeId}: current model rendered as its own peer (double-count)`)
-      const strays = [...new Set(peerBars.map((b) => String(b.id)).filter((id) => id !== routeId && !want.peerRoutes.has(id)))]
-      if (strays.length) problems.push(`${routeId}: ${strays.length} peer bars not in the snapshot tables ${JSON.stringify(strays.slice(0, 3))}`)
-      if (unknown > 0) problems.push(`${routeId}: ${unknown} "Unknown Model" labels`)
-    } catch (e) { problems.push(`${routeId}: ${String(e).slice(0, 80)}`) }
-    await page.close()
-    return { bars: bars.length, problems }
-  })
-  const charted = candidates.length
-  const totalBars = per.reduce((n, r) => n + r.bars, 0)
-  const broken = per.flatMap((r) => r.problems)
-  expect(charted, "no sampled model had expected peers — chart check was vacuous").toBeGreaterThan(0)
-  // Suite-wide: peers expected but NO bars anywhere => the data-model-bar hook was
-  // dropped or charts don't render — the chart check silently disabled itself.
-  expect(totalBars, "0 chart bars across charted pages — data-model-bar hook missing or charts broken").toBeGreaterThan(0)
-  expect(broken, `chart problems:\n  ${broken.slice(0, 15).join("\n  ")}`).toEqual([])
 })

@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest"
 
 import { AudienceModeProvider } from "@/components/audience-mode-provider"
 import { ResearcherReproducibilityCard } from "@/components/researcher-reproducibility-card"
-import { BenchmarkSignalsStrip, deriveComparability } from "@/components/signals/benchmark-signals-strip"
+import { deriveComparability } from "@/components/signals/benchmark-signals-strip"
 import { ComparabilityPanel } from "@/components/signals/comparability-panel"
 import type {
   BenchmarkEvalSummary,
@@ -175,11 +175,6 @@ describe("Comparability (X) signal strip & dialog — not assessable verdicts", 
         detail: "Not assessable — no declared bounds",
       }),
     ])
-
-    const html = renderToStaticMarkup(
-      createElement(AudienceModeProvider, null, createElement(BenchmarkSignalsStrip, { summary })),
-    )
-    expect(html).toContain("2 of 3 metrics not assessable.")
   })
 
   it("reports single-metric no_bounds pages cleanly", () => {

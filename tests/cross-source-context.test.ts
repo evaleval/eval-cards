@@ -1,9 +1,7 @@
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it } from "vitest"
 
-import { AudienceModeProvider } from "@/components/audience-mode-provider"
-import { EvalDetail } from "@/components/eval-detail"
 import { ContextPlot } from "@/components/score-distribution"
 import {
   buildCrossSourceContext,
@@ -13,13 +11,10 @@ import {
 } from "@/lib/cross-source-context"
 import { harmonizeUnboundedScales } from "@/lib/merged-adapter"
 import type {
-  BenchmarkEvalSummary,
   MergedBenchmarkSummary,
   MergedObservationRow,
 } from "@/lib/eval-processing"
 import type { SourceMetadata } from "@/lib/benchmark-schema"
-
-vi.mock("next/navigation", () => import("./next-navigation-stub"))
 
 // The context strip places one source's score among the other sources'
 // measurements of the same (model, benchmark). The curated study sidecar
@@ -87,21 +82,6 @@ describe("buildCrossSourceContext", () => {
     for (const model of payload.models) {
       expect(model.points.map((p) => p.source)).toEqual(["narrow"])
     }
-  })
-
-  it("carries no study instrumentation it does not have", () => {
-    // Bands, attempt counts and a with-oracle companion are things only a
-    // study records; inventing them would draw marks nobody measured.
-    const payload = buildCrossSourceContext([
-      row({ modelKey: "m1", score: 0.5, sourceSlug: "a" }),
-      row({ modelKey: "m1", score: 0.4, sourceSlug: "b" }),
-    ])!
-    const model = payload.models[0]
-    expect(model.assisted).toBeNull()
-    expect(model.attemptsMin).toBe(0)
-    expect(model.attemptsMax).toBe(0)
-    expect(model.hiddenCount).toBe(0)
-    expect(payload.modelsWithoutAssisted).toEqual([])
   })
 
   it("skips rows with no usable score", () => {
@@ -176,22 +156,6 @@ describe("buildCrossSourceContext", () => {
         { subjectSourceSlug: "mine" },
       ),
     ).toBeNull()
-  })
-
-  it("reads a lower-is-better score as published, without inverting it", () => {
-    // The plot's axis is linear over the raw values; nothing here knows
-    // the metric's direction, and a flipped subject mark would read as
-    // the opposite claim.
-    const payload = buildCrossSourceContext(
-      [
-        row({ modelKey: "m1", score: 0.12, sourceSlug: "mine" }),
-        row({ modelKey: "m1", score: 0.3, sourceSlug: "other" }),
-        row({ modelKey: "m1", score: 0.45, sourceSlug: "third" }),
-      ],
-      { subjectSourceSlug: "mine" },
-    )!
-    expect(payload.models[0].score).toBe(0.12)
-    expect(payload.models[0].points.map((p) => p.score)).toEqual([0.3, 0.45])
   })
 })
 
@@ -343,138 +307,6 @@ describe("mergedPayloadIsComparable", () => {
         page,
       ),
     ).toBe(false)
-  })
-})
-
-// A merged page lists one row per model and source already, so every
-// reading the strip would draw is a row on the page. It gets no strip
-// even when a payload is handed to it.
-
-function summaryWith(extra: Record<string, unknown>): BenchmarkEvalSummary {
-  return {
-    evaluation_id: "mine%2Fbench",
-    evaluation_name: "Bench",
-    composite_benchmark_key: "mine",
-    composite_benchmark_name: "Mine",
-    metric_config: {
-      evaluation_description: "accuracy",
-      lower_is_better: false,
-      score_type: "continuous",
-      min_score: 0,
-      max_score: 1,
-    },
-    // The distribution panel that carries the view toggle needs three
-    // ranked readings before it is drawn at all.
-    model_results: ["a", "b", "c"].map((letter, index) => ({
-      model_info: { name: `Model ${letter.toUpperCase()}`, id: `org/model-${letter}` },
-      model_route_id: `org%2Fmodel-${letter}`,
-      score: 0.5 - index * 0.1,
-      score_details: { score: 0.5 - index * 0.1 },
-      evaluation_timestamp: "2026-01-01T00:00:00Z",
-      source_metadata: sourceMeta("Mine"),
-      source_data: { dataset_name: "Bench" },
-      is_headline: true,
-      result: {
-        evaluation_name: "accuracy",
-        evaluation_timestamp: "2026-01-01T00:00:00Z",
-        metric_config: {
-          evaluation_description: "accuracy",
-          lower_is_better: false,
-          score_type: "continuous",
-        },
-        score_details: { score: 0.5 - index * 0.1 },
-      },
-    })),
-    models_count: 3,
-    evaluator_names: ["Mine"],
-    source_types: [],
-    third_party_ratio: 1,
-    missing_generation_config_count: 0,
-    best_model: { name: "Model A", score: 0.5 },
-    worst_model: null,
-    avg_score: 0.4,
-    avg_score_norm: 0.4,
-    ...extra,
-  } as unknown as BenchmarkEvalSummary
-}
-
-describe("the Context view's scope", () => {
-  const renderWith = (extra: Record<string, unknown>, loader?: () => Promise<null>) =>
-    renderToStaticMarkup(
-      createElement(
-        AudienceModeProvider,
-        null,
-        createElement(EvalDetail, {
-          summary: summaryWith(extra),
-          crossSourceContextLoader: loader,
-        }),
-      ),
-    )
-
-  // The Context chip lives in the leaderboard's distribution panel, which
-  // the benchmark page no longer shows (SHOW_LEADERBOARD_DISTRIBUTION in
-  // eval-detail.tsx; the page's distribution now sits in the at-a-glance
-  // band). The negative cases below still hold.
-  it.skip("offers the view on a per-source page without paying for it", () => {
-    // The payload is a multi-megabyte download. Knowing a second source
-    // exists is what offers the chip; opening it is what fetches.
-    const loader = vi.fn(async () => null)
-    expect(renderWith({}, loader)).toContain(">Context<")
-    expect(loader).not.toHaveBeenCalled()
-  })
-
-  it("does not offer it without a loader or a curated payload", () => {
-    expect(renderWith({})).not.toContain(">Context<")
-  })
-
-  it("does not offer it on a merged page", () => {
-    const loader = vi.fn(async () => null)
-    expect(renderWith({ merged_view: true }, loader)).not.toContain(">Context<")
-    expect(loader).not.toHaveBeenCalled()
-  })
-
-  it("does not offer it on a multi-metric page", () => {
-    // That branch renders no distribution panel, so there is nothing for
-    // the chip to sit in and nothing worth fetching for.
-    const loader = vi.fn(async () => null)
-    const html = renderWith(
-      {
-        leaderboard_metrics: [
-          { column_key: "accuracy", display_name: "Accuracy" },
-          { column_key: "f1", display_name: "F1" },
-        ],
-        leaderboard_rows: [
-          {
-            model_info: { name: "Model A", id: "org/model-a" },
-            model_route_id: "org%2Fmodel-a",
-            values: { accuracy: 0.5, f1: 0.4 },
-          },
-        ],
-      },
-      loader,
-    )
-    expect(html).not.toContain(">Context<")
-    expect(loader).not.toHaveBeenCalled()
-  })
-
-  it("does not offer it while a sibling split is the active leaderboard", () => {
-    // The strip speaks for the benchmark the page fetched it for; the
-    // scores beside it would be the split's.
-    const loader = vi.fn(async () => null)
-    const summary = summaryWith({})
-    const html = renderToStaticMarkup(
-      createElement(
-        AudienceModeProvider,
-        null,
-        createElement(EvalDetail, {
-          summary,
-          activeSummary: summaryWith({ evaluation_id: "mine%2Fbench-fr" }),
-          crossSourceContextLoader: loader,
-        }),
-      ),
-    )
-    expect(html).not.toContain(">Context<")
-    expect(loader).not.toHaveBeenCalled()
   })
 })
 

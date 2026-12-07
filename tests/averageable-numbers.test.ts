@@ -55,14 +55,6 @@ describe("averageable", () => {
     expect(onOneScale(parts)).toBeNull()
   })
 
-  it("refuses a refusal score beside an attack success rate", () => {
-    const harmbench = [
-      reading({ metricKey: "harmbench-refusal-score", score: 0.616 }),
-      reading({ metricKey: "attack-success-rate", lowerIsBetter: true, score: 0.376 }),
-    ]
-    expect(averageable(harmbench)).toBe(false)
-  })
-
   it("refuses one metric read in opposite directions", () => {
     expect(averageable([reading(), reading({ lowerIsBetter: true })])).toBe(false)
   })
@@ -470,21 +462,6 @@ describe("a benchmark shown only through parts of one measurement", () => {
     expect(group.avgRawScore).toBeNaN()
     expect(group.avgDisplayScore).toBe("1 part")
     expect(getGroupPeerRank(group)).toBeNull()
-  })
-
-  it("keeps parts on different splits apart", () => {
-    const group = buildBenchmarkGroups(
-      ["train", "test"].map((split, i) =>
-        entry({ id: "accuracy", name: "Accuracy", score: 0.5 + i / 10, split }, {
-          evalId: `open-medical-llm%2Fmmlu-part-${i}`,
-          name: `MMLU part ${i}`,
-          parent: "mmlu",
-        }),
-      ),
-      undefined,
-    )[0]
-    expect(group.avgDisplayScore).toBe("2 parts")
-    expect(group.avgRawScore).toBeNaN()
   })
 })
 

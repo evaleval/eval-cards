@@ -7,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { AudienceModeProvider } from "@/components/audience-mode-provider"
 import { AutoBenchmarkCardsInfo } from "@/components/auto-benchmarkcards-info"
 import { EvalDetail } from "@/components/eval-detail"
-import { PolicyOverview } from "@/components/policy-overview"
 import type { BenchmarkCard } from "@/lib/benchmark-schema"
 import type { BenchmarkEvalSummary } from "@/lib/eval-processing"
 
@@ -57,7 +56,6 @@ let container: HTMLDivElement
 let root: Root
 
 beforeEach(() => {
-  window.localStorage.clear()
   container = document.createElement("div")
   document.body.appendChild(container)
   root = createRoot(container)
@@ -66,7 +64,6 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount())
   container.remove()
-  window.localStorage.clear()
 })
 
 async function render(element: ReactElement) {
@@ -118,11 +115,9 @@ describe("Auto-BenchmarkCards feedback", () => {
     await click(trigger)
     const popover = document.querySelector<HTMLElement>(POPOVER)!
     expect(trigger.getAttribute("aria-expanded")).toBe("true")
-    expect(popover.textContent).toContain("This metadata is generated via Auto-BenchmarkCards.Spotted an error?")
     expect(document.getElementById(popover.getAttribute("aria-describedby")!)).not.toBeNull()
     const links = [...popover.querySelectorAll("a")]
     expect(links.map((link) => link.href)).toEqual([DATASET_URL])
-    expect(links[0].textContent).toBe("Suggest corrections")
     for (const link of links) {
       expect(link.target).toBe("_blank")
       expect(link.rel).toBe("noopener noreferrer")
@@ -147,28 +142,14 @@ describe("Auto-BenchmarkCards feedback", () => {
     expect(document.querySelector(POPOVER)).toBeNull()
   })
 
-  it("labels policy metadata but leaves fallback descriptions unattributed", async () => {
-    await render(createElement(PolicyOverview, { summary: summary(card, "cards/aa-lcr.json") }))
-    expect(container.querySelector(TRIGGER)).not.toBeNull()
-    await click(container.querySelector<HTMLButtonElement>(TRIGGER)!)
-    expect(document.querySelector<HTMLAnchorElement>(`${POPOVER} a`)?.href)
-      .toBe(`${DATASET_URL}/blob/main/cards/aa-lcr.json`)
-    await render(createElement(PolicyOverview, { summary: summary() }))
-    expect(container.textContent).toContain("Reported accuracy.")
-    expect(container.querySelector(TRIGGER)).toBeNull()
-  })
-
   it("does not attribute fallback-only content to an empty metadata card", async () => {
     const fallback = { ...summary(emptyCard), source_data: { dataset_name: "Reported dataset" } }
-    await render(createElement(PolicyOverview, { summary: fallback }))
-    expect(container.querySelector(TRIGGER)).toBeNull()
     await render(createElement(EvalDetail, { summary: fallback }))
     expect(container.textContent).toContain("Reported dataset")
     expect(container.querySelector(TRIGGER)).toBeNull()
   })
 
-  it("labels card quality badges in policy mode even when the prose is missing", async () => {
-    window.localStorage.setItem("eval-cards-audience-mode", "policy")
+  it("labels card quality badges even when the prose is missing", async () => {
     const qualityOnly = {
       ...summary({ ...emptyCard, missing_fields: ["methodology.validation"] }),
       source_data: { dataset_name: "Reported dataset" },
@@ -207,22 +188,4 @@ describe("Auto-BenchmarkCards feedback", () => {
     expect(sectionToggle.getAttribute("aria-expanded")).toBe("false")
     expect(container.querySelector(TRIGGER)).toBeNull()
   })
-
-  it("names every toggle on the benchmark card bar, even with no section links", async () => {
-    // A goal alone repeats the masthead description, so the card would add
-    // nothing and is not offered; a limitation is content of its own.
-    const limitationOnly = {
-      ...emptyCard,
-      purpose_and_intended_users: { ...emptyCard.purpose_and_intended_users, limitations: "English only." },
-    }
-    await render(createElement(EvalDetail, { summary: summary(limitationOnly, "cards/aa-lcr.json") }))
-    await openCard()
-    const bar = container.querySelector<HTMLButtonElement>(TRIGGER)!.closest(".ec-card")!
-    const buttons = [...bar.querySelectorAll<HTMLButtonElement>("button")]
-    expect(buttons.filter((button) => button.hasAttribute("aria-expanded"))).toHaveLength(3)
-    for (const button of buttons) {
-      expect(button.getAttribute("aria-label") || button.textContent?.trim()).toBeTruthy()
-    }
-  })
-
 })
