@@ -12,9 +12,7 @@
 //   - merged_evals_view (per grain): saturation, saturation_by_metric,
 //     preferred_metric_id, metrics[].metric_id and slices[].slice_id;
 //   - benchmark_index.json: benchmarks[id].saturation, plus the first two
-//     entries that carry saturation_by_evaluator (two evaluators each);
-// and headline.json `saturation` with the counts of the benchmark_index
-// entries it summarises.
+//     entries that carry saturation_by_evaluator (two evaluators each).
 
 import fs from "node:fs"
 import path from "node:path"
@@ -68,14 +66,11 @@ const merged = (
 ).map((row) => json(row, "metric_ids", "slice_ids", "saturation", "saturation_by_metric"))
 
 const index = JSON.parse(fs.readFileSync(source("benchmark_index.json"), "utf8"))
-const headline = JSON.parse(fs.readFileSync(source("headline.json"), "utf8"))
-if (!headline.saturation) throw new Error(`${snapshotDir} headline.json carries no saturation`)
 
 const ids = Object.keys(index.benchmarks).sort()
 const outcome = (s) => s?.reason ?? s?.category ?? "absent"
 const perOutcome = new Map()
 const byEvaluator = []
-const counts = { benchmarks_count: 0, computed_count: 0, saturated_count: 0, by_category: {}, by_reason: {} }
 for (const id of ids) {
   const entry = index.benchmarks[id]
   const s = entry.saturation
@@ -91,12 +86,6 @@ for (const id of ids) {
       ),
     })
   }
-  if (entry.is_slice) continue
-  counts.benchmarks_count += 1
-  if (s?.index != null) counts.computed_count += 1
-  if (s?.is_saturated === true) counts.saturated_count += 1
-  if (s?.category) counts.by_category[s.category] = (counts.by_category[s.category] ?? 0) + 1
-  if (s?.reason) counts.by_reason[s.reason] = (counts.by_reason[s.reason] ?? 0) + 1
 }
 
 fs.mkdirSync(OUT, { recursive: true })
@@ -108,8 +97,6 @@ fs.writeFileSync(
       merged,
       benchmark_index: [...perOutcome.values()].flat(),
       benchmark_index_by_evaluator: byEvaluator,
-      headline: headline.saturation,
-      benchmark_index_counts: counts,
     },
     null,
     1,

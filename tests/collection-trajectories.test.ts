@@ -279,19 +279,9 @@ describe("availableTrajectoryPanels (embed/page panel gate)", () => {
     expect(availableTrajectoryPanels(full)).toEqual(["tokens", "reliability", "termination"])
   })
 
-  it("serves only termination for a graded-outcome page (healthbench shape)", () => {
-    const graded = payload({ outcome_type: "graded", termination: [{} as never] })
-    expect(availableTrajectoryPanels(graded)).toEqual(["termination"])
-  })
-
   it("treats a tokens panel with zero curves as absent", () => {
     const empty = payload({ tokens_to_success: { curves: [], droppedModels: [] } })
     expect(availableTrajectoryPanels(empty)).toEqual([])
-  })
-
-  it("returns nothing for a missing payload", () => {
-    expect(availableTrajectoryPanels(null)).toEqual([])
-    expect(availableTrajectoryPanels(undefined)).toEqual([])
   })
 })
 

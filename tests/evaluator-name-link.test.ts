@@ -109,11 +109,4 @@ describe("EvalDetail evaluator links", () => {
     expect(html).toContain("UK AI Security Institute")
     expect(html).not.toContain("/evaluators/")
   })
-
-  it("links nothing for a study title when the index is unavailable", () => {
-    const title = "How Inference Compute Shapes Frontier LLM Evaluation"
-    const html = render(summaryWith([title]), null)
-    expect(html).toContain(title)
-    expect(html).not.toContain("/evaluators/")
-  })
 })

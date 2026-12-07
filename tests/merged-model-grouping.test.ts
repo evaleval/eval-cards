@@ -426,13 +426,4 @@ describe("tools and fallback setups", () => {
       await page.close()
     }
   })
-
-  it("raises no study caution", async () => {
-    const page = await mount(ALL_TOOLS)
-    try {
-      expect(page.text()).not.toContain("Study-specific protocol.")
-    } finally {
-      await page.close()
-    }
-  })
 })

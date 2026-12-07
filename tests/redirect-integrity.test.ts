@@ -4,21 +4,22 @@ import { fileURLToPath } from "url"
 import { DuckDBConnection } from "@duckdb/node-api"
 import { beforeAll, describe, expect, it } from "vitest"
 
+import { MODEL_URL_REDIRECTS } from "@/lib/model-url-redirects"
+
 // Server-FREE data-contract checks for the model URL redirect map + resolver
 // fallback invariants, asserted against a Stage-J warehouse snapshot. Opt-in via
 // `SNAPSHOT_URL=<warehouse> pnpm test:integrity` — self-skips in the default
-// `pnpm test` run (mirrors the RUN_DRIFT pattern in upstream-drift.test.ts) so it
-// never blocks a dev or a deploy. The server-BOUND checks (page rendering, chart
-// content, redirect-preservation) live in the Playwright e2e suite + PREFLIGHT.md.
+// `pnpm test` run so it never blocks a dev or a deploy (CI runs it as a
+// non-blocking job). The server-BOUND checks (page rendering, chart content,
+// redirect-preservation) live in the Playwright e2e suite; see "Snapshot checks"
+// under Testing in README.md.
 //
 // Why this exists: "the page returns 200" != "correct". The redirect map and the
 // raw_model_ids fallback have invariants that, if violated, silently break model
-// pages (folded ids 404, an inverted map 301s working URLs to dead leaves). See
-// tests/PREFLIGHT.md for the full bug taxonomy.
+// pages (folded ids 404, an inverted map 301s working URLs to dead leaves).
 
 const SNAPSHOT = (process.env.SNAPSHOT_URL || "").replace(/\/+$/, "")
 const shouldRun = !!SNAPSHOT
-const MAP_PATH = fileURLToPath(new URL("../lib/model-url-redirects.ts", import.meta.url))
 // Keys of the map at main 7fb016b, less five whose page was already gone there
 // (alibaba/qwen3.5-397b, baidu/ernie-5.1, bytedance/doubao-seed-2.1-pro,
 // mistral/mistral-medium-3.5-128b, open-thoughts/openthinker2-32b).
@@ -34,8 +35,8 @@ const listItems = (v: unknown): string[] =>
       : []
 
 describe.skipIf(!shouldRun)("redirect-map + fallback integrity (vs SNAPSHOT_URL)", () => {
-  let map: [string, string][] = []
-  let keys: Set<string>
+  const map: [string, string][] = [...MODEL_URL_REDIRECTS]
+  const keys = new Set(map.map(([k]) => k))
   const addressable = new Set<string>() // decoded route forms that resolve to a page
   const rawOwners = new Map<string, Set<string>>() // raw spelling -> owning group(s)
   const rawLower = new Set<string>() // the page's case-insensitive raw_model_ids fallback
@@ -43,8 +44,6 @@ describe.skipIf(!shouldRun)("redirect-map + fallback integrity (vs SNAPSHOT_URL)
   let rowCount = 0
 
   beforeAll(async () => {
-    map = [...readFileSync(MAP_PATH, "utf8").matchAll(/\["([^"]+)",\s*"([^"]+)"\]/g)].map((m) => [m[1], m[2]])
-    keys = new Set(map.map(([k]) => k))
     const con = await DuckDBConnection.create()
     await con.run("INSTALL httpfs; LOAD httpfs;")
     const rows = (await con.runAndReadAll(

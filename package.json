@@ -1,5 +1,5 @@
 {
-  "name": "my-v0-project",
+  "name": "eval-cards",
   "version": "0.1.0",
   "private": true,
   "packageManager": "pnpm@10.25.0",
@@ -11,13 +11,9 @@
     "build-eval-matrices": "node scripts/build-eval-matrices.mjs",
     "start": "next start",
     "test": "vitest",
-    "test:drift": "RUN_DRIFT=1 vitest --run tests/upstream-drift.test.ts",
     "test:integrity": "vitest --run tests/redirect-integrity.test.ts",
     "test:e2e": "playwright test",
-    "compare-data-backends": "node scripts/compare-data-backends.mjs",
-    "refresh-fixtures": "node scripts/refresh-fixtures.mjs",
-    "capture-guide-screenshots": "node scripts/capture-guide-screenshots.mjs",
-    "audit-adapters": "tsx scripts/audit-adapters.mjs"
+    "capture-guide-screenshots": "node scripts/capture-guide-screenshots.mjs"
   },
   "dependencies": {
     "@duckdb/node-api": "1.5.3-r.2",
@@ -88,7 +84,6 @@
     "happy-dom": "^15.11.7",
     "playwright": "^1.60.0",
     "postcss": "^8.5",
-    "puppeteer-core": "^24.42.0",
     "tailwindcss": "^4.1.9",
     "tsx": "^4.21.0",
     "tw-animate-css": "1.3.3",

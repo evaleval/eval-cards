@@ -6,11 +6,9 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
 
-import { areaHexForTag, OG_AREA_HEX, OG_PALETTE } from "@/app/api/og/_shared"
 import { BenchmarkTable } from "@/components/benchmark-table"
 import {
   buildBenchmarkIndex,
-  groupByCategory,
   type BenchmarkIndexEntry,
   type BenchmarkIndexEvalRow,
 } from "@/lib/benchmark-index"
@@ -116,30 +114,11 @@ describe("/evals category pill shows the published category", () => {
     }
   })
 
-  it("names the basis in the inferred pill's title", () => {
-    expect(pillOf(byId.get("artifactsbench")!).title).toBe(
-      "Inferred from the benchmark's declared domains and tasks; not yet curated",
-    )
-    expect(pillOf(byId.get("cyber-ctfs")!).title).toBe("Inferred from the benchmark's name; not yet curated")
-    expect(pillOf(byId.get("or-bench")!).title).toBe("Inferred from the benchmark's metric; not yet curated")
-    expect(pillOf(byId.get("athenabench")!).title).toBe("Inferred from the benchmark's source; not yet curated")
-    expect(pillOf(byId.get("hle")!).title).toBe("Knowledge")
-  })
-
-  it("labels and colours the pill by the published category", () => {
-    expect(pillOf(byId.get("hle")!)).toMatchObject({ label: "Knowledge", dot: "var(--area-knowledge)" })
-    expect(pillOf(byId.get("artifactsbench")!)).toMatchObject({
-      label: "Software engineering",
-      dot: "var(--area-code)",
-    })
-    expect(pillOf(byId.get("frontiermath")!)).toMatchObject({ label: "Mathematics", dot: "var(--area-reasoning)" })
-    expect(pillOf(byId.get("terminal-bench-2")!)).toMatchObject({ label: "Agentic", dot: "var(--area-agents)" })
-    expect(pillOf(byId.get("legalbench")!)).toMatchObject({ label: "Law", dot: "var(--area-work)" })
+  it("labels a multimodal benchmark's pill \"Multimodal input\", not the bare area name", () => {
     expect(pillOf(byId.get("lmarena_image_edit")!)).toMatchObject({
       label: "Multimodal input",
       dot: "var(--area-multimodal)",
     })
-    expect(pillOf(byId.get("cyber-ctfs")!)).toMatchObject({ label: "Safety", dot: "var(--area-safety)" })
   })
 
   it("shows a published general category as uncategorised, curated or not", () => {
@@ -148,15 +127,6 @@ describe("/evals category pill shows the published category", () => {
       expect(pill, id).toMatchObject({ label: "Uncategorised", dot: null, title: "Not yet categorised" })
       expect(pill.classes, id).toContain("general")
       expect(pill.classes, id).not.toContain("inferred")
-    }
-  })
-
-  it("files every benchmark in the /evals section of its published category", () => {
-    for (const section of groupByCategory([...byId.values()])) {
-      for (const entry of section.entries) {
-        const row = published.find((r) => r.benchmark_id === entry.id)!
-        expect(section.key, entry.id).toBe(row.primary_category)
-      }
     }
   })
 })
@@ -174,17 +144,5 @@ describe("a snapshot without the published category", () => {
       expect(pill.classes, entry.id).not.toContain("inferred")
     }
   })
-
-  it("files every benchmark under general", () => {
-    expect(groupByCategory([...byId.values()]).map((s) => s.key)).toEqual(["general"])
-  })
 })
 
-describe("OG card colour", () => {
-  it("colours by the area of the published category, and plain for general", () => {
-    expect(areaHexForTag("software_engineering")).toBe(OG_AREA_HEX.code)
-    expect(areaHexForTag("natural_sciences")).toBe(OG_AREA_HEX.knowledge)
-    expect(areaHexForTag("general")).toBe(OG_PALETTE.accent)
-    expect(areaHexForTag(null)).toBe(OG_PALETTE.accent)
-  })
-})

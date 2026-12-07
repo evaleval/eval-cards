@@ -10,8 +10,6 @@
 //     first benchmark row of each primary_category, and the first general
 //     benchmark row of each tags_basis, with the columns the frontend reads
 //     for tags and categories.
-//   - hierarchy: the first two nodes of each level of hierarchy.json, with
-//     their derivedTags.
 
 import fs from "node:fs"
 import path from "node:path"
@@ -48,30 +46,9 @@ for (const basis of ["curated", "parent", "none"]) {
   if (!bases.has(basis)) throw new Error(`${snapshotDir} evals_view has no row with tags_basis ${basis}`)
 }
 
-const hierarchy = JSON.parse(fs.readFileSync(source("hierarchy.json"), "utf8"))
-const nodes = { family: [], composite: [], benchmark: [], slice: [] }
-const keep = (level, nodePath, node) => {
-  if (nodes[level].length < 2) nodes[level].push({ level, path: nodePath, derivedTags: node.derivedTags ?? null })
-}
-for (const family of hierarchy.families ?? []) {
-  keep("family", [family.key], family)
-  const benchmarks = [
-    ...(family.standalone_benchmarks ?? []).map((b) => [[family.key, b.key], b]),
-    ...(family.benchmarks ?? []).map((b) => [[family.key, b.key], b]),
-  ]
-  for (const composite of family.composites ?? []) {
-    keep("composite", [family.key, composite.key], composite)
-    for (const b of composite.benchmarks ?? []) benchmarks.push([[family.key, composite.key, b.key], b])
-  }
-  for (const [benchmarkPath, benchmark] of benchmarks) {
-    keep("benchmark", benchmarkPath, benchmark)
-    for (const slice of benchmark.slices ?? []) keep("slice", [...benchmarkPath, slice.key], slice)
-  }
-}
-
 fs.mkdirSync(path.dirname(OUT), { recursive: true })
 fs.writeFileSync(
   OUT,
-  JSON.stringify({ evals_view: evals, hierarchy: Object.values(nodes).flat() }, null, 1) + "\n",
+  JSON.stringify({ evals_view: evals }, null, 1) + "\n",
 )
-console.log(`wrote ${OUT}: ${evals.length} evals_view rows, ${Object.values(nodes).flat().length} hierarchy nodes`)
+console.log(`wrote ${OUT}: ${evals.length} evals_view rows`)

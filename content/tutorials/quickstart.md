@@ -109,4 +109,4 @@ Evaluation Cards is a community effort from the EvalEval Coalition, and it gets 
 
 ---
 
-➡️ **Next:** pick the guide for your role: [Evaluation researchers](evaluation-researchers.md) · [Model developers](model-developers.md).
+➡️ **Next:** pick the guide for your role: [Technical researchers](technical-researchers.md) · [Policy analysts](policy-analysts.md).

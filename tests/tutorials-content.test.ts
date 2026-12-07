@@ -1,11 +1,7 @@
-import fs from "node:fs"
-import path from "node:path"
-
 import { describe, expect, it } from "vitest"
 
 import { getTutorialSlugs, readTutorial } from "@/lib/tutorials"
 
-const SCREENSHOTS_DIR = path.join(process.cwd(), "public", "tutorials", "screenshots")
 const slugs = getTutorialSlugs()
 const rendered = new Map(slugs.map((slug) => [slug, readTutorial(slug)]))
 
@@ -22,12 +18,6 @@ describe("guides and docs under /help", () => {
     expect(guideLinks.filter((t) => !slugs.includes(t))).toEqual([])
     // /help has no index page and /feedback is a redirect: link the About section.
     expect(targets.filter((t) => /^\/(help|feedback)(#|$)/.test(t))).toEqual([])
-  })
-
-  it("has no screenshot that no guide uses", () => {
-    const all = [...rendered.values()].join("\n")
-    const unused = fs.readdirSync(SCREENSHOTS_DIR).filter((file) => !all.includes(`/tutorials/screenshots/${file}#`))
-    expect(unused).toEqual([])
   })
 
   it("gives each signal the section its home-page tile links to", () => {

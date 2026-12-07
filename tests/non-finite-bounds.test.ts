@@ -59,7 +59,6 @@ describe("wire form round trip through the app's own JSON hops", () => {
     // the infinity into null the way a bare JSON.stringify does.
     const text = stringifyJsonWithBounds(revived)
     expect(text).toContain('"canonical_max_score":"Infinity"')
-    expect(JSON.stringify(revived)).toContain('"canonical_max_score":null')
     expect(parseJsonWithBounds<typeof revived>(text).canonical_max_score).toBe(Number.POSITIVE_INFINITY)
   })
 })

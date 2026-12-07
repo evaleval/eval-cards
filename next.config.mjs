@@ -22,7 +22,17 @@ const nextConfig = {
         destination: "https://huggingface.co/blog/eee-community-evals",
         permanent: false,
       },
-      { source: "/help/policymakers", destination: "/about#guides", permanent: false },
+      {
+        source: "/help/evaluation-researchers",
+        destination: "/help/technical-researchers",
+        permanent: false,
+      },
+      {
+        source: "/help/model-developers",
+        destination: "/help/technical-researchers",
+        permanent: false,
+      },
+      { source: "/help/policymakers", destination: "/help/policy-analysts", permanent: false },
       { source: "/help/general-public", destination: "/about#guides", permanent: false },
       { source: "/help/journalists", destination: "/about#guides", permanent: false },
     ]

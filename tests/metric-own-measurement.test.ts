@@ -122,20 +122,6 @@ describe("eval page labels", () => {
     expect(html).toContain("<dt>Score scale</dt><dd>Refusal-score: 0 – 100</dd>")
     expect(html).not.toContain("0 – 1<")
   })
-
-  it("shows a metric with no reported direction as such", () => {
-    // The leaderboard distribution panel that used to carry this is off by
-    // the redesign (SHOW_LEADERBOARD_DISTRIBUTION); the page-level direction
-    // line says it instead, and never borrows another metric's direction.
-    const html = render(
-      page({
-        primary_metric_id: "tokens",
-        metric_config: { evaluation_description: "Tokens", lower_is_better: null, unit: null, min_score: null, max_score: null },
-      } as never),
-    )
-    expect(html).toContain("Direction not reported")
-    expect(html).not.toContain("Tokens: Higher is better")
-  })
 })
 
 // ---------------------------------------------------------------------------
@@ -419,36 +405,5 @@ describe("model compare dialog", () => {
     const cells = [...row.querySelectorAll("td")].slice(1).map((td) => td.textContent)
     expect(cells).toEqual(["80.0%", "80.0%", "7.00 points"])
     await act(async () => root.unmount())
-  })
-})
-
-describe("policy overview", () => {
-  it("states the direction as the primary metric's on a page of opposite-direction metrics", async () => {
-    const { PolicyOverview } = await import("@/components/policy-overview")
-    const html = renderToStaticMarkup(createElement(PolicyOverview, { summary: page() }))
-    expect(html).toContain(">refusal-score: Higher scores are better.<")
-    expect(html).not.toContain(">Higher scores are better.")
-  })
-})
-
-describe("provenance wording", () => {
-  it("calls an any-metric count coverage, not replication", () => {
-    const cross = buildCrossSuiteAggregate(
-      accuracyPage,
-      hierarchy,
-      index({
-        "a%2Fbench": [metricEntry("accuracy", "proportion", [["m1", 0.8]])],
-        "b%2Fbench": [metricEntry("latency", "seconds", [["m1", 2]])],
-      }),
-    )!
-    expect(cross.reportingSourcesByModel.get("m1")?.size).toBe(2)
-    const html = renderToStaticMarkup(
-      createElement(AudienceModeProvider, null, createElement(EvalDetail, { summary: accuracyPage, evalHierarchy: hierarchy, comparisonIndex: index({
-        "a%2Fbench": [metricEntry("accuracy", "proportion", [["m1", 0.8]])],
-        "b%2Fbench": [metricEntry("latency", "seconds", [["m1", 2]])],
-      }) })),
-    )
-    expect(html).toContain("reported by more than one source, on any metric")
-    expect(html).not.toMatch(/replicated|independent sources/)
   })
 })

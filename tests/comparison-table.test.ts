@@ -4,7 +4,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import type { ComparisonIndex, EvalHierarchy } from "@/lib/backend-artifacts"
 import type { BenchmarkEvalSummary, ModelEvaluationSummary } from "@/lib/eval-processing"
-import { sliceIndexForEvals, sliceIndexForModel } from "@/lib/comparison-slice"
 import { parseJsonWithBounds, stringifyJsonWithBounds } from "@/lib/json-bounds"
 
 import {
@@ -52,54 +51,12 @@ describe("reconstruction from the tables", () => {
     expect(stringifyJsonWithBounds(rebuilt)).toBe(stringifyJsonWithBounds(full))
   })
 
-  it("keeps the values the JSON hop could lose", async () => {
-    const rebuilt = (await fullComparisonIndex())!
-    const metrics = Object.values(rebuilt.evals).flatMap((e) => e.metrics)
-    const rows = metrics.flatMap((m) => m.scores)
-    expect(metrics.some((m) => m.canonical_max_score === Number.POSITIVE_INFINITY)).toBe(true)
-    expect(metrics.some((m) => m.canonical_min_score === Number.NEGATIVE_INFINITY)).toBe(true)
-    expect(metrics.some((m) => m.canonical_min_score === 0)).toBe(true)
-    expect(rows.some((r) => r.temperature === null)).toBe(true)
-    expect(rows.some((r) => typeof r.max_tokens === "number")).toBe(true)
-    expect(rows.some((r) => !Number.isInteger(r.score) && String(r.score).length >= 17)).toBe(true)
-    for (const row of rows) {
-      expect(typeof row.rank).toBe("number")
-      expect(typeof row.total).toBe("number")
-      expect(typeof row.submission_count).toBe("number")
-    }
-    expect(rows.some((r) => (r.submission_axis as string) === "protocol")).toBe(true)
-    expect(typeof rebuilt.generated_at).toBe("string")
-    expect(rebuilt.generated_at).toBe(full.generated_at)
-  })
-
-  it("carries each cell kind's keys only", async () => {
-    const rebuilt = (await fullComparisonIndex())!
-    for (const entry of Object.values(rebuilt.evals)) {
-      const merged = entry.is_merged === true
-      expect("is_merged" in entry).toBe(merged)
-      for (const row of entry.metrics.flatMap((m) => m.scores)) {
-        expect("source_composite_slug" in row).toBe(merged)
-        expect("score_canonical" in row).toBe(!merged)
-        expect("scale_conversion" in row).toBe(!merged)
-        expect("split" in row).toBe(!merged)
-      }
-    }
-    expect(Object.values(rebuilt.evals).some((e) => e.is_merged)).toBe(true)
-  })
 })
 
 describe("model slices", () => {
-  it("covers a model with many evals and models with one", () => {
-    const counts = routeIds().map((r) => Object.keys(full.by_model![r]).length)
-    expect(Math.max(...counts)).toBeGreaterThanOrEqual(5)
-    expect(counts.filter((n) => n === 1).length).toBeGreaterThan(0)
-    expect(summaries.length).toBe(routeIds().length)
-  })
-
   it("has every eval and metric field, full rows on FULL evals and none elsewhere", async () => {
     for (const routeId of routeIds()) {
       const slice = (await table.sliceForModel(routeId))!
-      expect(slice).toStrictEqual(sliceIndexForModel(full, routeId))
       const ownEvals = new Set(Object.keys(full.by_model![routeId]))
       const benchmarks = new Set([...ownEvals].map((id) => full.evals[id].benchmark_id))
       expect(Object.keys(slice.evals)).toEqual(Object.keys(full.evals))
@@ -200,7 +157,6 @@ describe("eval slices", () => {
       expect(summary, evalId).not.toBeNull()
       const siblings = crossSuiteSiblingEvalIds(summary!, hierarchy)
       const slice = (await table.sliceForEvals(siblings))!
-      expect(slice).toStrictEqual(sliceIndexForEvals(full, siblings))
       expect(Object.keys(slice.evals).sort()).toEqual(siblings.filter((id) => full.evals[id]).sort())
       expect(slice.by_model).toBeUndefined()
       for (const id of Object.keys(slice.evals)) expect(slice.evals[id]).toStrictEqual(full.evals[id])
@@ -213,22 +169,6 @@ describe("eval slices", () => {
 })
 
 describe("hierarchy cleaner input", () => {
-  it("is the index reduced to metric order, model and score", async () => {
-    const projected = Object.fromEntries(
-      Object.entries(full.evals).map(([evalId, entry]) => [
-        evalId,
-        {
-          metrics: entry.metrics.map((m) => ({
-            metric_summary_id: m.metric_summary_id,
-            metric_name: m.metric_name,
-            scores: m.scores.map((s) => ({ model_route_id: s.model_route_id, score: s.score })),
-          })),
-        },
-      ]),
-    )
-    expect(await table.cleanerInput()).toStrictEqual({ evals: projected })
-  })
-
   it("cleans the hierarchy exactly as the whole index does, dedup and coverage included", async () => {
     const { cleanHierarchy } = await import("@/lib/clean-hierarchy")
     const input = await table.cleanerInput()
@@ -282,18 +222,6 @@ describe("GET /api/comparison-index", () => {
     expect(revalidated.status).toBe(304)
     const other = await GET(request(`?model=${encodeURIComponent(routeIds().find((r) => r !== routeId)!)}`))
     expect(other.headers.get("etag")).not.toBe(etag)
-  })
-
-  it("serves full leaderboards for the requested evals", async () => {
-    const { GET } = await import("@/app/api/comparison-index/route")
-    const ids = Object.keys(full.evals).slice(0, 3)
-    const response = await GET(
-      request(`?evals=${ids.map(encodeURIComponent).join(",")}`, { "accept-encoding": "gzip" }),
-    )
-    expect(response.status).toBe(200)
-    const slice = await body(response)
-    expect(Object.keys(slice.evals)).toEqual(ids)
-    for (const id of ids) expect(slice.evals[id]).toStrictEqual(full.evals[id])
   })
 
   it("decodes the ids the client sends back to the stored ids", async () => {

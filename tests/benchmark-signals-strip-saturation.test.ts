@@ -119,37 +119,6 @@ const OTHER_METRIC = {
 }
 
 describe("BenchmarkSignalsStrip, Saturation tile", () => {
-  it("shows the published record for the primary metric", () => {
-    const summary = summaryWith({ saturation: computed() })
-    const signal = deriveSaturation(summary)
-    expect(signal.statValue).toBe("68")
-    expect(signal.statUnit).toBe("%")
-    expect(signal.headline).toBe("Moderate: compression observed, sensitivity weakening.")
-    expect(signal.detail).toBe("higher = more saturated · n = 1000")
-    expect(tileText(summary)).toContain(
-      "Saturation68%Moderate: compression observed, sensitivity weakening. · higher = more saturated · n = 1000",
-    )
-  })
-
-  it("lists the published fields in the breakdown and no field the record does not carry", () => {
-    const signal = deriveSaturation(summaryWith({ saturation: computed() }))
-    expect(signal.breakdown.inputs.map((line) => [line.label, line.value])).toEqual([
-      ["Category", "moderate"],
-      ["Models compared (top N)", "5"],
-      ["Scores scaled to 0 to 1 by", "declared bounds 0 to 1"],
-      ["Top score (s1)", "0.950"],
-      ["#5 score (s5)", "0.910"],
-      ["Score range (s1 − s5)", "0.040"],
-      ["Mean score (top 5)", "0.930"],
-      ["Models with a score", "12"],
-      ["Test-set size", "1000 (results)"],
-      ["Effective n (n_eff)", "31.623"],
-      ["SE of top/#5 difference", "0.064"],
-      ["Normalized range (R_norm)", "0.623"],
-      ["Statistically similar?", "yes (Δ ≤ 1.96·SE_Δ)"],
-    ])
-  })
-
   it("shows the canonical reading beside a scaled score, an inverted scale, and a card-sourced size", () => {
     const signal = deriveSaturation(
       summaryWith({

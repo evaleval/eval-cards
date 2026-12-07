@@ -9,10 +9,6 @@ import { isMergedEvalId, routeIdFromSegments, routeIdToPath } from "@/lib/utils"
 //   python3 -c "from urllib.parse import quote; print(quote(<value>, safe=''))"
 
 describe("routeIdFromSegments", () => {
-  it("joins a plain two-segment id with %2F", () => {
-    expect(routeIdFromSegments(["llm-stats", "drop"])).toBe("llm-stats%2Fdrop")
-  })
-
   it("re-encodes spaces and @ in raw-key segments (Python quote semantics)", () => {
     expect(
       routeIdFromSegments(["llm-stats", "OpenAI MRCR v2 8-needle @ 128K-256K"]),

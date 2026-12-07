@@ -29,8 +29,6 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 .cache/
-pipeline_revised.py
-.local-data/
 
 # Local data dumps. The runtime reads from .cache/hf-data/duckdb parquets;
 # anything under /data/ is leftover from offline scripts and should not
@@ -43,12 +41,8 @@ pipeline_revised.py
 !/data/benchmarks/
 /data/benchmarks/*
 !/data/benchmarks/name-spellings.json
-mock_design/
-shoot.mjs
-whisker-render.mjs
 output/
 public/peer-ranks.json
-**/* (1).tsx
 
 # private working notes / design specs / migration plans — not for publishing
 notes/
@@ -58,3 +52,5 @@ docs/INTERPRETIVE_SIGNALS.md
 test-results/
 playwright-report/
 
+# Claude Code runtime lock file
+.claude/scheduled_tasks.lock

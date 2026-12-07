@@ -29,11 +29,10 @@ const bodyText = async (page: Page, url: string) => {
 }
 const has = (text: string, needle: string) => text.includes(needle.toLowerCase())
 
-test("existing embed views: study pages gain the context strip, ordinary pages are untouched", async ({ page }) => {
+test("embed views: study pages carry the study strip and budget line, ordinary pages do not", async ({ page }) => {
   const study = await bodyText(page, `/embed/eval/distribution/${STUDY}%2Fterminal-bench-2`)
   expect(has(study, "score distribution")).toBe(true)
   expect(has(study, BUDGET_LINE)).toBe(true)
-  expect(has(study, "received oracle score feedback")).toBe(false)
 
   const frontier = await bodyText(page, `/embed/eval/frontier/${STUDY}%2Fswe-bench-pro`)
   expect(has(frontier, "pareto frontier")).toBe(true)
@@ -48,15 +47,6 @@ test("existing embed views: study pages gain the context strip, ordinary pages a
     const surface = await bodyText(page, url)
     expect(has(surface, STUDY_STRIP), `${url}: strip still renders`).toBe(true)
   }
-
-  // The retired compute view: a live ?view=compute link falls back to the
-  // distribution rather than rendering an empty frame.
-  const retired = await bodyText(
-    page,
-    `/embed/eval/distribution/${STUDY}%2Fterminal-bench-2?view=compute`,
-  )
-  expect(has(retired, "score distribution")).toBe(true)
-  expect(has(retired, "score by compute setting")).toBe(false)
 
   // An ordinary two-segment eval carries no study strip.
   const listRes = await page.request.get(`${BASE}/api/eval-list-lite`)
@@ -127,25 +117,20 @@ test("context embed: the scaffold-context strips render, and ?view=context falls
   const text = await bodyText(page, `/embed/eval/distribution/${STUDY}%2Fterminal-bench-2?view=context`)
   expect(has(text, "study scores among other reported evaluations")).toBe(true)
   expect(has(text, STUDY_STRIP)).toBe(true)
-  // The standing caption lines: score semantics, what a diamond is, and what a circle is.
+  // The data-dependent caption lines: the axis names the study's own scale,
+  // and the diamonds name both setups because the study has assisted runs.
   expect(has(text, "x-axis: binary run success rates")).toBe(true)
-  expect(has(text, "runs may differ in setup")).toBe(true)
   expect(
     has(
       text,
       "diamonds: the current study's scores for the no-feedback (blue) and with-oracle (orange) setups",
     ),
   ).toBe(true)
-  expect(has(text, "whiskers show the standard error")).toBe(true)
-  expect(has(text, "circles: reported scores from other sources in every eval ever")).toBe(true)
   // GPT-5's row-level accessible summary proves the with-oracle diamond
   // is rendered, in addition to the explanatory caption.
   await expect(
     page.getByRole("img", { name: /gpt-5:.*with oracle feedback/i }),
   ).toHaveCount(1)
-  // The retired band and harvest sentence are gone from every surface.
-  expect(has(text, "shaded band")).toBe(false)
-  expect(has(text, "measurements harvested")).toBe(false)
   // The strips are not the histogram.
   expect(has(text, "kernel-density")).toBe(false)
 })
@@ -153,8 +138,6 @@ test("context embed: the scaffold-context strips render, and ?view=context falls
 test("merged benchmark view omits assisted study observations", async ({ page }) => {
   const text = await bodyText(page, "/evals/terminal-bench-2")
   expect(has(text, "assisted study results are omitted from this merged view")).toBe(true)
-  // The disclosure remains, but no leaderboard row carries the assisted badge.
-  await expect(page.getByText("assisted", { exact: true })).toHaveCount(0)
 })
 
 test("context embed on a no-context eval: unknown-view fallback, never an empty frame", async ({

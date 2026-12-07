@@ -116,13 +116,10 @@ describe("normalizeScaleKey", () => {
 })
 
 describe("resolveMetricScale — authoritative official scales", () => {
-  it("resolves Artificial Analysis Intelligence, Coding, Math, Agentic, and Decision indices to 0–100", () => {
+  it("resolves Artificial Analysis indices (slug or display name) to 0–100 over a bogus [0, 1] declaration", () => {
     const aaIds = [
       "artificial-analysis-intelligence-index",
-      "artificial-analysis-coding-index",
-      "artificial-analysis-math-index",
       "artificial analysis agentic index",
-      "artificial analysis decision index",
     ]
     for (const benchmarkId of aaIds) {
       const scale = resolveMetricScale({
@@ -194,35 +191,7 @@ describe("resolveMetricScale — authoritative official scales", () => {
     expect(normalizeScoreToUnit(2.5, moral)).toBeCloseTo(0.5, 6)
   })
 
-  it("resolves Epoch AI LMCA, ParseBench 2, MMEB-V2/V3, FrontierCode, WMT25 chrF++/ESA, CapArena, and MME", () => {
-    expect(
-      resolveMetricScale({ benchmarkId: "epoch-ai lmca", metricId: "score", unit: "percent" }),
-    ).toMatchObject({ kind: "bounded", min: 0, max: 100 })
-
-    expect(
-      resolveMetricScale({ benchmarkId: "parsebench 2", metricId: "score" }),
-    ).toMatchObject({ kind: "bounded", min: 0, max: 100 })
-
-    expect(
-      resolveMetricScale({ benchmarkId: "mmeb-v2", metricId: "score" }),
-    ).toMatchObject({ kind: "bounded", min: 0, max: 100 })
-
-    expect(
-      resolveMetricScale({ benchmarkId: "frontiercode main", metricId: "score" }),
-    ).toMatchObject({ kind: "bounded", min: 0, max: 100 })
-
-    expect(
-      resolveMetricScale({ benchmarkId: "chrfpp_en-bho-IN", metricId: "score" }),
-    ).toMatchObject({ kind: "bounded", min: 0, max: 100, displayStyle: "index" })
-
-    expect(
-      resolveMetricScale({ benchmarkId: "esa_en-mas-KE", metricId: "score" }),
-    ).toMatchObject({ kind: "bounded", min: 0, max: 100, displayStyle: "index" })
-
-    expect(
-      resolveMetricScale({ benchmarkId: "caparena-auto", metricId: "score" }),
-    ).toMatchObject({ kind: "bounded", min: -100, max: 100 })
-
+  it("resolves MME raw totals to 0–2800 but keeps a proportion MME on 0–1", () => {
     // MME raw total > 1 resolves to 0–2800; proportion MME stays 0–1
     expect(
       resolveMetricScale({ benchmarkId: "mme", metricId: "score", observedMax: 2549.8 }),

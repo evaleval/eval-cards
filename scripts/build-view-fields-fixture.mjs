@@ -1,17 +1,14 @@
 #!/usr/bin/env node
-// Export the committed fixture for two view-layer fields from a real warehouse snapshot.
+// Export the committed fixture for a view-layer field from a real warehouse snapshot.
 //
 // Usage:
 //   node scripts/build-view-fields-fixture.mjs <snapshot-dir>
 //
-// Writes tests/fixtures/view-fields/:
-//   - headline-developers.json: every `headline.developers` route_id, and
-//     developer, route_id and aliases of each entry that has aliases.
-//   - aggregate-components.json: eval_results_view rows whose
-//     aggregate_components pool more than one reading, the first two (in
-//     table order) of each kind the page treats differently: readings of more
-//     than one model, readings of one model other than the row's, readings
-//     with a stated platform, readings all of the row's model, and suite parts.
+// Writes tests/fixtures/view-fields/aggregate-components.json: eval_results_view
+// rows whose aggregate_components pool more than one reading, the first two (in
+// table order) of each kind the page treats differently: readings of more than
+// one model, readings of one model other than the row's, readings with a stated
+// platform, readings all of the row's model, and suite parts.
 
 import fs from "node:fs"
 import path from "node:path"
@@ -27,12 +24,6 @@ if (!snapshotDir) {
 }
 const source = (name) => path.join(path.resolve(snapshotDir), name)
 const sql = (value) => `'${String(value).replace(/'/g, "''")}'`
-
-const headline = JSON.parse(fs.readFileSync(source("headline.json"), "utf8"))
-const developers = headline.developers ?? []
-if (!developers.some((d) => Array.isArray(d.aliases))) {
-  throw new Error(`${snapshotDir} headline.developers carries no aliases`)
-}
 
 const connection = await DuckDBConnection.create()
 const model = "coalesce(x.model_id, x.model_raw)"
@@ -78,20 +69,6 @@ for (const kind of ["several_models", "one_other_model", "stated_platform", "row
   if (!kinds.has(kind)) throw new Error(`${snapshotDir} has no pooled row of kind ${kind}`)
 }
 
-fs.rmSync(OUT, { recursive: true, force: true })
 fs.mkdirSync(OUT, { recursive: true })
-fs.writeFileSync(
-  path.join(OUT, "headline-developers.json"),
-  JSON.stringify(
-    {
-      route_ids: developers.map((d) => d.route_id),
-      with_aliases: developers
-        .filter((d) => (d.aliases ?? []).length > 0)
-        .map(({ developer, route_id, aliases }) => ({ developer, route_id, aliases })),
-    },
-    null,
-    1,
-  ) + "\n",
-)
 fs.writeFileSync(path.join(OUT, "aggregate-components.json"), JSON.stringify(rows, null, 1) + "\n")
-console.log(`wrote ${OUT}: ${developers.length} route ids, ${rows.length} pooled rows`)
+console.log(`wrote ${OUT}: ${rows.length} pooled rows`)

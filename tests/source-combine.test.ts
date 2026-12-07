@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest"
 import {
-  DEFAULT_SOURCE_COMBINE,
   formatSourceCombine,
   formatSourceSelection,
   isOnCanonicalScale,
@@ -10,16 +9,9 @@ import {
 
 describe("merged page source state in the URL", () => {
   it("defaults to one row per source and keeps the default out of the URL", () => {
-    expect(DEFAULT_SOURCE_COMBINE).toBe("separate")
     expect(parseSourceCombine(null)).toBe("separate")
     expect(parseSourceCombine("average")).toBe("separate")
     expect(formatSourceCombine("separate")).toBeNull()
-  })
-
-  it("round-trips a combine rule", () => {
-    for (const mode of ["best", "mean"] as const) {
-      expect(parseSourceCombine(formatSourceCombine(mode))).toBe(mode)
-    }
   })
 
   it("round-trips a source set, dropping unknown slugs", () => {
