@@ -501,6 +501,8 @@ export interface CoverageMatrixModelRow {
   coveragePct: number
   evaluatedCount: number
   independentPct: number
+  /** Artificial Analysis Intelligence Index headline score used to rank lab flagships, when available. */
+  aaIntelligenceIndex?: number | null
   cells: Record<string, CoverageMatrixCell>
 }
 

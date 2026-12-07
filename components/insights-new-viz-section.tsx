@@ -139,8 +139,8 @@ export function InsightsNewVizSection({ initialData = null }: InsightsNewVizSect
         </div>
         <p className="ins-note">
           Leaderboards show scores that exist; they hide the empty cells. Each hatched square marks
-          a flagship benchmark where a frontier model has no published result, while solid vs hollow
-          dots distinguish independent third-party runs from lab self-reports.
+          a selected benchmark where a lab&apos;s top model has no published result, while solid vs
+          hollow dots distinguish independent third-party runs from lab self-reports.
         </p>
         <CoverageBlindSpotMatrix data={data?.coverageMatrix ?? null} />
       </section>
