@@ -24,7 +24,7 @@ export const CROSS_POST_HF_URL = "https://huggingface.co/blog/eee-community-eval
 
 /**
  * Ordered guide catalogue. Quickstart is listed first, followed by the
- * role-specific guides for evaluation researchers and model developers.
+ * role-specific guides for technical researchers and policy analysts.
  */
 export const TUTORIALS: TutorialMeta[] = [
   {
@@ -36,20 +36,20 @@ export const TUTORIALS: TutorialMeta[] = [
       "The five signals and your first five minutes on the site.",
   },
   {
-    slug: "evaluation-researchers",
-    title: "Evaluation researchers",
+    slug: "technical-researchers",
+    title: "Technical researchers",
     category: "guide",
-    audience: "Researchers auditing or comparing evaluations",
+    audience: "Evaluation researchers & model developers",
     blurb:
-      "A per-section card walkthrough, rigorous signal reading, and comparability caveats.",
+      "Auditing model and benchmark cards, reading the five signals rigorously, and closing reporting gaps.",
   },
   {
-    slug: "model-developers",
-    title: "Model developers",
+    slug: "policy-analysts",
+    title: "Policy analysts",
     category: "guide",
-    audience: "Teams publishing models",
+    audience: "Governance, oversight & risk analysis",
     blurb:
-      "How your model is carded, what's documented versus missing, and a checklist to raise your signals.",
+      "Assessing evaluation evidence, checking third-party independence and coverage blind spots, and citing findings accurately.",
   },
 ]
 
