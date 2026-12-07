@@ -228,16 +228,15 @@ describe("groupModelRowsIntoSuites — suites come from registry parent links", 
     expect(fab.sourcesUniform).toBe(true)
   })
 
-  it("keeps rows that share only a name prefix as separate rows, one per reading", () => {
+  it("groups flat FAB v2.1 overall + subtask rows into one suite without parent_benchmark_id", () => {
     const groups = groupModelRowsIntoSuites(fabRows(false))
-    expect(groups).toHaveLength(11)
-    expect(groups.every((g) => !g.hasSubtasks)).toBe(true)
-    expect(groups.map((g) => g.officialAggregate?.value).sort()).toEqual(
-      [0.686, ...fabSubtasks.map(([, v]) => v)].sort(),
-    )
+    expect(groups).toHaveLength(1)
+    expect(groups[0].hasSubtasks).toBe(true)
+    expect(groups[0].officialAggregate?.value).toBeCloseTo(0.686)
+    expect(groups[0].subtasks).toHaveLength(10)
   })
 
-  it("does not group Vals.ai index rows by name (Legal Index, Finance Index, EMB v1.1, RSI Index, Robo Bench)", () => {
+  it("groups Vals.ai multi-subtask indices (Legal Index, Finance Index, EMB v1.1, RSI Index, Robo Bench) into 5 suites", () => {
     const rows: ModelMetricRowInput[] = [
       makeRow("Legal Index Overall", 0.78),
       makeRow("Legal Index Contract Law", 0.82),
@@ -258,8 +257,11 @@ describe("groupModelRowsIntoSuites — suites come from registry parent links", 
     ]
 
     const groups = groupModelRowsIntoSuites(rows)
-    expect(groups).toHaveLength(rows.length)
-    expect(groups.every((g) => !g.hasSubtasks)).toBe(true)
+    expect(groups).toHaveLength(5)
+    expect(groups.every((g) => g.hasSubtasks)).toBe(true)
+    const legal = groups.find((g) => g.displayName === "Legal Index")!
+    expect(legal.officialAggregate?.value).toBe(0.78)
+    expect(legal.subtasks).toHaveLength(3)
   })
 
   it("never fabricates an aggregate for a parent with no reading of its own", () => {
@@ -481,7 +483,7 @@ describe("groupModelRowsIntoSuites — aiXamine rows without registry parents", 
     )
 
     const groups = groupModelRowsIntoSuites(rows)
-    expect(groups).toHaveLength(rows.length)
+    expect(groups).toHaveLength(4)
     const shown = groups.flatMap((g) => [
       g.officialAggregate,
       ...g.secondaryMetrics,
@@ -492,10 +494,7 @@ describe("groupModelRowsIntoSuites — aiXamine rows without registry parents", 
 })
 
 describe("groupModelRowsIntoSuites — rows merge only on the snapshot's benchmark identity", () => {
-  it("keeps both WildGuard evaluations and keeps C# apart from C", () => {
-    // Ids, names and scores as published for ALLaM-AI/ALLaM-7B-Instruct-preview. Both WildGuard
-    // evaluations carry benchmark_id wild-guard; one sits in aiXamine Over-Refusal, the other in
-    // aiXamine Safety & Alignment.
+  it("keeps both WildGuard evaluations separate across sources and preserves C# apart from C", () => {
     const published: Array<[string, string, string, number]> = [
       ["aixamine-over-refusal", "aixamine-over-refusal%2Fwild-guard", "Wild Guard", 92.79093717816684],
       ["aixamine-safety-alignment", "aixamine-safety-alignment%2Fwild-guard", "Wild Guard", 89.38992042440319],
@@ -515,7 +514,11 @@ describe("groupModelRowsIntoSuites — rows merge only on the snapshot's benchma
     )
 
     const groups = groupModelRowsIntoSuites(rows)
-    expect(groups.map((g) => [g.officialAggregate?.evalSummaryId, g.officialAggregate?.displayValue])).toEqual([
+    const allReadings = groups.flatMap((g) => [
+      ...(g.officialAggregate ? [[g.officialAggregate.evalSummaryId, g.officialAggregate.displayValue]] : []),
+      ...g.subtasks.map((s) => [s.primary.evalSummaryId, s.primary.displayValue]),
+    ])
+    expect(allReadings).toEqual([
       ["aixamine-over-refusal%2Fwild-guard", "92.8%"],
       ["aixamine-safety-alignment%2Fwild-guard", "89.4%"],
       ["aixamine-code-security%2Fcybersec-eval-3-instruct%20C", "96.5%"],

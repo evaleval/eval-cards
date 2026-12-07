@@ -89,4 +89,4 @@ The category chips narrow the list to one category (math, safety, agentic, …).
 3. **The corpus reflects what was reported, not all that exists.** Undisclosed evaluations are absent by definition.
 4. **Pin a date.** Cite `<dev>/<model>` identifiers plus the date so your analysis is reproducible.
 
-➡️ Related: [Policymakers](policymakers.md) (governance framing) · [Quickstart](quickstart.md).
+➡️ Related: [Model developers](model-developers.md) · [Quickstart](quickstart.md).

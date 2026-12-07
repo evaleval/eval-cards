@@ -84,6 +84,10 @@ export default async function HomePage() {
   // ---- Provenance split (for "Who runs evaluations" ratio bar) -----------
   const prov = aggregates?.provenance?.overall ?? null
   const totalTriples = prov?.total_triples ?? 0
+  // Headline "Reported results" count includes all slices and setups (matching
+  // pre-b6e2896 `metric_rows_scanned`, ~365k), while signal percentages keep
+  // their own triple denominators.
+  const totalReportedResults = manifest?.raw_verified_coverage?.total_rows || totalTriples
   const thirdPartyTriples = prov?.source_type_distribution?.third_party ?? 0
   const firstPartyTriples = prov?.source_type_distribution?.first_party ?? 0
   const otherTriples = Math.max(0, totalTriples - thirdPartyTriples - firstPartyTriples)
@@ -147,7 +151,13 @@ export default async function HomePage() {
     .sort((a, b) => b.benchmarks - a.benchmarks)
 
   // ---- Over time: where evaluation effort goes, by model generation ------
-  const areaById = new Map(entries.map((e) => [e.id, areaOf(e.category)]))
+  // Exclude non-capability telemetry rows (e.g. pricing/speed/latency table).
+  const NON_CAPABILITY_BENCHMARKS = new Set(["artificial-analysis-llms"])
+  const areaById = new Map(
+    entries
+      .filter((e) => !NON_CAPABILITY_BENCHMARKS.has(e.id))
+      .map((e) => [e.id, areaOf(e.category)]),
+  )
   const periodMap = new Map<string, AreaSharePeriod>()
   for (const row of byPeriod) {
     const area = areaById.get(row.benchmark_id)
@@ -272,7 +282,7 @@ export default async function HomePage() {
                   <div className="hp-kpi-sub">from {n(developers.length)} developers</div>
                 </Link>
                 <div className="hp-kpi">
-                  <div className="hp-kpi-val">{n(totalTriples || null)}</div>
+                  <div className="hp-kpi-val">{n(totalReportedResults || null)}</div>
                   <div className="hp-kpi-label">Reported results</div>
                   <div className="hp-kpi-sub">
                     {n(aggregates?.reporting_org_count ?? orgRollup.totalOrgs)} reporting orgs

@@ -22,10 +22,11 @@ const ACRONYMS = new Set([
   "cad", "fgvc", "gdpval", "cli", "gui", "pdf", "svg", "cpp", "js", "ts", "wer", "cer", "hpe",
   "rl", "ml", "cv", "nlp", "ui", "os", "mcq", "bbh", "bbeh", "mbpp", "paws", "piqa", "siqa",
   "copa", "xcopa", "beir", "mnist", "svhn", "dtd", "gqa", "clevr", "lfw", "ijb", "s3dis", "vtab",
-  "gtsrb", "cxr", "hlab", "emb", "rsi", "sre", "lcb", "dcf", "lbo", "esg", "a2j", "cua", "mcp",
+  "gtsrb", "cxr", "hlab", "emb", "fab", "rsi", "sre", "lcb", "dcf", "lbo", "esg", "a2j", "cua", "mcp",
   "mle", "pmc", "wmdp", "lsat", "coraal", "sifo", "crux", "erqa", "mlqa", "mlvu", "mtvqa", "vcr",
   "vatex", "udpos", "cnmo", "cluewsc", "milu", "nejm", "rct", "mmmu", "mme", "mmau",
   "echr", "php", "scpn", "ascii", "rot13", "mmvu",
+  "lmca", "vpct", "ebr", "gso", "otis", "balrog", "metr",
 ])
 
 /** Names with a spelling of their own that title-casing would get wrong. */
@@ -33,7 +34,13 @@ const PROPER: Record<string, string> = {
   openai: "OpenAI", lmarena: "LMArena", osworld: "OSWorld", webarena: "WebArena",
   imagenet: "ImageNet", librispeech: "LibriSpeech", browsecomp: "BrowseComp",
   livebench: "LiveBench", livecodebench: "LiveCodeBench", healthbench: "HealthBench",
-  frontiermath: "FrontierMath", frontierswe: "FrontierSWE", gsm8k: "GSM8K",
+  frontiermath: "FrontierMath", frontierswe: "FrontierSWE", frontiercode: "FrontierCode",
+  mirrorcode: "MirrorCode", posttrainbench: "PosttrainBench", dtbench: "DTBench",
+  weirdml: "WeirdML", spireclimb: "SpireClimb", cadeval: "CADEval", clbench: "CL-Bench",
+  proofbench: "ProofBench", exploitbench: "ExploitBench", simplebench: "SimpleBench",
+  gsm8k: "GSM8K",
+  nyuv2: "NYUv2", bench2drive: "Bench2Drive", co3dv2: "CO3Dv2", div2k: "DIV2K",
+  robotwin: "RoboTwin",
   covost2: "CoVoST 2", fleurs: "FLEURS", youtube: "YouTube", libero: "LIBERO",
   factqa: "FactQA", trustllm: "TrustLLM", cybersec: "CyberSec", seccodeplt: "SecCodePLT",
   cyberseceval: "CyberSecEval", graphwalks: "GraphWalks", humaneval: "HumanEval",
@@ -116,7 +123,7 @@ const SHOUTED_WORDS = new Set([
   "sea", "van", "tiger", "sorry", "salad", "ruler",
   "pope", "blink", "nova", "mega", "augment", "checklist", "stresstest",
   "lifestyle", "ideology", "workhours", "worktype", "tweet", "python", "java", "javascript",
-  "php", "csharp", "shake", "pie", "elo",
+  "php", "csharp", "shake", "pie", "elo", "vibe",
 ])
 const isStyledWord = (word: string) =>
   capitalCount(word) > 0 &&
@@ -222,31 +229,72 @@ function styleToken(token: string, lexicon?: NameLexicon, fromTitleCase = false)
  */
 /** Words after which two spaced digits are NOT a decimal version (e.g. "Level 1 2"). */
 const NON_VERSION_PRECEDERS = new Set([
-  "level", "part", "turn", "shot", "pass", "top", "step", "tier", "grade",
-  "phase", "round", "stage", "guard", "eval", "combination",
+  "level", "part", "turn", "shot", "pass", "top", "step", "tier", "tiers", "grade",
+  "phase", "round", "stage", "guard", "eval", "combination", "split", "class",
 ])
 
-/** Collapse spaced decimal versions like `"OmniDocBench v1 5"` → `"OmniDocBench v1.5"`
- *  and `"OmniDocBench 1 5"` → `"OmniDocBench 1.5"` without touching years or counts. */
+/** Collapse spaced/hyphenated decimal versions like `"VIBE Code v1 1 1"` → `"VIBE Code v1.1.1"`,
+ *  `"VCB-1-100-v1-1"` → `"VCB-1-100 v1.1"`, `"FABv2 1"` → `"FAB v2.1"`, `"OmniDocBench v1 5"` → `"OmniDocBench v1.5"`,
+ *  and `"RoboTwin 2 0 Easy"` → `"RoboTwin 2.0 Easy"` without touching years, dates, ranges, or counts. */
 export function normalizeSpacedDecimalVersion(text: string, counts?: ReadonlySet<string>): string {
-  // Explicit v-prefixed major minor: `v1 5` → `v1.5`, `v2 1` → `v2.1`
+  // 1. Attached acronym + v-version: `FABv2-1` / `FABv2 1` → `FAB v2.1`, `EMBv1-1` → `EMB v1.1`
+  let out = text.replace(
+    /\b([A-Za-z]{2,})(v)(\d{1,2})[\s_-]+(\d)(?:[\s_-]+(\d))?(?![-_][A-Za-z])(?![\s_-]*\d)(?=$|[\s\-_/])/g,
+    (full, stem: string, v: string, major: string, minor: string, patch?: string) => {
+      // Only split when stem is an acronym or known uppercase/lowercase prefix (e.g. FAB, EMB),
+      // never a normal English word ending in "v".
+      if (stem.length > 5 && stem !== stem.toUpperCase()) return full
+      return patch != null ? `${stem} ${v.toLowerCase()}${major}.${minor}.${patch}` : `${stem} ${v.toLowerCase()}${major}.${minor}`
+    },
+  )
+
+  // 2. Explicit 3-part v-prefixed semver: `v1 1 1` / `v1-1-1` → `v1.1.1`, `v0 0 3` → `v0.0.3`.
+  // Single-digit minor & patch with no trailing digit avoids dates like `v5 24 12 25 2`.
+  out = out.replace(
+    /(^|[\s\-_/])(v)(\d{1,2})[\s_-]+(\d)[\s_-]+(\d)(?![-_][A-Za-z])(?![\s_-]*\d)(?=$|[\s\-_/])/gi,
+    (_full, sep: string, v: string, major: string, minor: string, patch: string) =>
+      `${sep === "-" || sep === "_" ? " " : sep}${v.toLowerCase()}${major}.${minor}.${patch}`,
+  )
+
+  // 3. Explicit 2-part v-prefixed major minor: `v1 5` → `v1.5`, `v2-1` → `v2.1`.
   // The minor must stand alone: "v2 8-needle" is version 2 with 8 needles
   // (also when written "v2 8 needle", if any name in the corpus joins the
   // count to its noun) and "v5 24 12 25 2" is a date window, so neither is
   // a dotted version.
-  let out = text.replace(
-    /\b(v)(\d{1,2})[\s_-]+(\d{1,2})(?![-_][A-Za-z])(?![\s_-]+\d)(?=$|[\s\-_/])(?=[\s_-]*([A-Za-z]+)?)/gi,
-    (full, v: string, major: string, minor: string, next?: string) =>
-      next && counts?.has(`${minor}-${next.toLowerCase()}`) ? full : `${v}${major}.${minor}`,
+  out = out.replace(
+    /(^|[\s\-_/])(v)(\d{1,2})[\s_-]+(\d{1,2})(?![-_][A-Za-z])(?![\s_-]+\d)(?=$|[\s\-_/])(?=[\s_-]*([A-Za-z]+)?)/gi,
+    (full, sep: string, v: string, major: string, minor: string, next?: string) => {
+      if (next && counts?.has(`${minor}-${next.toLowerCase()}`)) return full
+      return `${sep === "-" || sep === "_" ? " " : sep}${v.toLowerCase()}${major}.${minor}`
+    },
   )
-  // Trailing bare single-digit major minor after a benchmark word: `OmniDocBench 1 5` → `OmniDocBench 1.5`
+
+  // 4. Separate hyphen-glued `-v1.1` / `-v1.1.1` / `-v2` from preceding token:
+  //    `EMB-v1.1` → `EMB v1.1`, `VCB-1-100-v1.1` → `VCB-1-100 v1.1`, `MMEB-V2` → `MMEB v2`.
+  out = out.replace(
+    /([A-Za-z0-9])-(v\d+(?:\.\d+)*)(?=$|[\s\-_/])/gi,
+    (_full, pre: string, ver: string) => `${pre} ${ver.toLowerCase()}`,
+  )
+
+  // 5. Bare single-digit major minor after a benchmark word:
+  //    trailing (`OmniDocBench 1 5` → `OmniDocBench 1.5`) or mid-string before a label
+  //    (`RoboTwin 2 0 Easy 50 Tasks` → `RoboTwin 2.0 Easy 50 Tasks`, `OSWorld 2 1 Offline` → `OSWorld 2.1 Offline`).
+  out = out.replace(
+    /\b([A-Za-z][A-Za-z0-9]{2,})[\s_-]+(\d)[\s_-]+(\d)(?=$|[\s\-_/]+[A-Za-z])/g,
+    (full, prevWord: string, major: string, minor: string) => {
+      if (NON_VERSION_PRECEDERS.has(prevWord.toLowerCase()) || /^v\d+$/i.test(prevWord)) return full
+      // Only treat as bare decimal version when minor <= 5 and major >= 1 (avoids arbitrary numeric pairs).
+      if (Number(major) < 1 || Number(minor) > 5) return full
+      return `${prevWord} ${major}.${minor}`
+    },
+  )
+
+  // 6. Trailing bare single-digit major minor with earlier echo in same name
+  //    ("radiology s last exam 2 0 radle 2 0" → "... 2.0 radle 2.0").
   out = out.replace(
     /^((?:.*[\s_-])?([A-Za-z][A-Za-z0-9]*))[\s_-]+(\d)[\s_-]+(\d)$/,
     (full, prefix: string, prevWord: string, major: string, minor: string) => {
-      // "v0 0 3" is not "v0 0.3": a version word already started the number.
       if (NON_VERSION_PRECEDERS.has(prevWord.toLowerCase()) || /^v\d+$/i.test(prevWord)) return full
-      // The same number written earlier in the name is the same version
-      // ("radiology s last exam 2 0 radle 2 0").
       const earlier = prefix.replace(
         new RegExp(`(?<=[A-Za-z][\\s_-]+)${major}[\\s_-]+${minor}(?=[\\s_-]+[A-Za-z])`, "g"),
         `${major}.${minor}`,
@@ -279,14 +327,41 @@ function joinSlugParts(parts: string[]): string[] {
 
 const MINOR_WORDS = new Set(["a", "an", "and", "as", "at", "by", "for", "in", "of", "on", "or", "the", "to", "vs", "with"])
 
+/**
+ * Strip redundant evaluator/source prefixes baked into benchmark slugs when the
+ * evaluator is already displayed in the Source column (e.g. "Epoch AI PosttrainBench"
+ * -> "PosttrainBench", "vals-finance-agent-v2" -> "Finance Agent v2"). Preserves
+ * creator names that are part of the benchmark's own title ("Vals Index",
+ * "OpenAI MRCR", "HELM", "Artificial Analysis Intelligence Index").
+ */
+export function stripRedundantSourcePrefix(name: string): string {
+  const trimmed = name.replace(/\s+/g, " ").trim()
+  if (!trimmed) return trimmed
+  const withoutEpoch = trimmed.replace(/^epoch[\s-]+ai[\s_-]+(?=\S)/i, "")
+  if (withoutEpoch !== trimmed && withoutEpoch.length >= 2) {
+    return withoutEpoch
+  }
+  const withoutVals = trimmed.replace(
+    /^vals(?:[\s.-]*ai)?[\s_-]+(?=(?:finance[\s_-]+agent|science[\s_-]+index)\b)/i,
+    "",
+  )
+  if (withoutVals !== trimmed && withoutVals.length >= 2) {
+    return withoutVals
+  }
+  return trimmed
+}
+
 export function displayName(name: string, lexicon?: NameLexicon): string {
+  // Strip redundant source prefixes ("Epoch AI ...", "vals-finance-agent-v2")
+  // before styling so the benchmark title does not duplicate the Source column.
+  const withoutSource = stripRedundantSourcePrefix(name)
   // Versions are read on the name as written, before styling turns
   // separators into spaces and loses which word a number belonged to.
-  const trimmed = normalizeSpacedDecimalVersion(name.replace(/\s+/g, " ").trim(), lexicon?.counts)
+  const trimmed = normalizeSpacedDecimalVersion(withoutSource, lexicon?.counts)
   const words = trimmed.split(" ")
   if (trimmed === trimmed.toLowerCase()) {
     const known = lexicon?.names.get(tightKey(trimmed))
-    if (known) return known
+    if (known) return normalizeSpacedDecimalVersion(known, lexicon?.counts)
   }
   // Title case keeps short joining words lower case inside a name ("Theory
   // of Mind", "Text to Image") where the source wrote them so.
@@ -554,7 +629,7 @@ const GENERIC_SINGLE_TOKEN_STEMS = new Set([
   "english", "general", "simple", "public", "private", "local", "national", "clinical",
   "natural", "social", "large", "small", "fast", "auto", "self", "free", "high", "low",
   "hard", "easy", "fine", "full", "best", "next", "last", "first", "model", "data", "task",
-  "base", "chat", "common", "standard", "basic", "smart", "clean", "blind", "short",
+  "base", "chat", "common", "standard", "basic", "smart", "clean", "blind", "short", "vibe",
 ])
 
 /** Second tokens that unambiguously denote a version, split, month, or size edition

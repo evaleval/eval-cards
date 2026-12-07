@@ -1,5 +1,4 @@
 import fs from "node:fs"
-import { createRequire } from "node:module"
 import path from "node:path"
 
 import { areaOf, type AreaId } from "@/lib/benchmark-areas"
@@ -44,7 +43,6 @@ export const OG_AREA_HEX: Readonly<Record<AreaId, string>> = {
 }
 
 const PUBLIC_DIR = path.join(process.cwd(), "public")
-const nodeRequire = createRequire(import.meta.url)
 
 export interface OgFontSpec {
   name: string
@@ -62,8 +60,7 @@ function tryLoadFont(relPath: string): Buffer | null {
   try {
     const direct = path.join(process.cwd(), "node_modules", relPath)
     if (fs.existsSync(direct)) return fs.readFileSync(direct)
-    const resolved = nodeRequire.resolve(relPath)
-    return fs.readFileSync(resolved)
+    return null
   } catch {
     return null
   }

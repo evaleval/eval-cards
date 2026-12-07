@@ -17,11 +17,14 @@ import {
   DEFAULT_BENCHMARK_SORT,
   compareBenchmarks,
   DEFAULT_HIDE_DORMANT,
+  DEFAULT_HIDE_LOW_SIGNAL,
   DEFAULT_HIDE_SATURATED,
   DORMANT_AFTER_MONTHS,
   groupByCategory,
   groupByInitial,
+  isLowSignal,
   isSaturated,
+  LOW_SIGNAL_MIN_KNOWN_DEV_MODELS,
   matchesBenchmarkQuery,
   type BenchmarkIndexEntry,
   type BenchmarkSort,
@@ -65,6 +68,7 @@ function filtersFromUrl(params: { get(name: string): string | null }) {
     sort: SORT_IDS.has(params.get("sort") ?? "") ? (params.get("sort") as BenchmarkSort) : DEFAULT_BENCHMARK_SORT,
     hideDormant: flag(params.get("hideDormant"), DEFAULT_HIDE_DORMANT),
     hideSaturated: flag(params.get("hideSaturated"), DEFAULT_HIDE_SATURATED),
+    hideLowSignal: flag(params.get("hideLowSignal"), DEFAULT_HIDE_LOW_SIGNAL),
     multiSourceOnly: flag(params.get("multi"), false),
     groupVersions: flag(params.get("versions"), true),
     verifiedOnly: flag(params.get("verified"), false),
@@ -128,6 +132,7 @@ function EvalsPageInner() {
   const [sort, setSort] = useState<BenchmarkSort>(initial.sort)
   const [hideDormant, setHideDormant] = useState(initial.hideDormant)
   const [hideSaturated, setHideSaturated] = useState(initial.hideSaturated)
+  const [hideLowSignal, setHideLowSignal] = useState(initial.hideLowSignal)
   const [multiSourceOnly, setMultiSourceOnly] = useState(initial.multiSourceOnly)
   const [groupVersions, setGroupVersions] = useState(initial.groupVersions)
   const [verifiedOnly, setVerifiedOnly] = useState(initial.verifiedOnly)
@@ -187,6 +192,7 @@ function EvalsPageInner() {
     setSort(next.sort)
     setHideDormant(next.hideDormant)
     setHideSaturated(next.hideSaturated)
+    setHideLowSignal(next.hideLowSignal)
     setMultiSourceOnly(next.multiSourceOnly)
     setGroupVersions(next.groupVersions)
     setVerifiedOnly(next.verifiedOnly)
@@ -205,6 +211,7 @@ function EvalsPageInner() {
     if (sort !== DEFAULT_BENCHMARK_SORT) params.set("sort", sort)
     if (hideDormant !== DEFAULT_HIDE_DORMANT) params.set("hideDormant", hideDormant ? "1" : "0")
     if (hideSaturated !== DEFAULT_HIDE_SATURATED) params.set("hideSaturated", hideSaturated ? "1" : "0")
+    if (hideLowSignal !== DEFAULT_HIDE_LOW_SIGNAL) params.set("hideLowSignal", hideLowSignal ? "1" : "0")
     if (multiSourceOnly) params.set("multi", "1")
     if (!groupVersions) params.set("versions", "0")
     if (verifiedOnly) params.set("verified", "1")
@@ -213,14 +220,19 @@ function EvalsPageInner() {
     router.replace(qs ? `/evals?${qs}` : "/evals", { scroll: false })
   }, [
     router, tab, deferredQuery, selectedArea, categories, source, agentMode, groupBy, sort,
-    hideDormant, hideSaturated, multiSourceOnly, groupVersions, verifiedOnly,
+    hideDormant, hideSaturated, hideLowSignal, multiSourceOnly, groupVersions, verifiedOnly,
   ])
 
   const all = useMemo(() => entries ?? [], [entries])
 
+  const areaBase = useMemo(
+    () => (hideLowSignal ? all.filter((entry) => !isLowSignal(entry)) : all),
+    [all, hideLowSignal],
+  )
+
   const areaCounts = useMemo(() => {
     const counts = new Map<AreaId, number>()
-    for (const entry of all) {
+    for (const entry of areaBase) {
       const seen = new Set<AreaId>()
       const primary = areaOf(entry.category)
       if (primary !== "other") seen.add(primary)
@@ -231,7 +243,7 @@ function EvalsPageInner() {
       for (const a of seen) counts.set(a, (counts.get(a) ?? 0) + 1)
     }
     return counts
-  }, [all])
+  }, [areaBase])
 
   const categoryOptions = useMemo(() => {
     const counts = new Map<string, number>()
@@ -292,14 +304,16 @@ function EvalsPageInner() {
 
   const dormantCount = useMemo(() => scoped.filter((e) => e.activity === "dormant").length, [scoped])
   const saturatedCount = useMemo(() => scoped.filter(isSaturated).length, [scoped])
+  const lowSignalCount = useMemo(() => scoped.filter(isLowSignal).length, [scoped])
 
   const filtered = useMemo(
     () =>
       scoped
+        .filter((e) => !(hideLowSignal && isLowSignal(e)))
         .filter((e) => !(hideDormant && e.activity === "dormant"))
         .filter((e) => !(hideSaturated && isSaturated(e)))
         .sort(compareBenchmarks(groupBy === "az" ? "name" : sort)),
-    [scoped, hideDormant, hideSaturated, sort, groupBy],
+    [scoped, hideLowSignal, hideDormant, hideSaturated, sort, groupBy],
   )
 
   const groups = useMemo(() => {
@@ -368,7 +382,7 @@ function EvalsPageInner() {
     setVisibleCount(PAGE_SIZE)
   }, [
     tab, deferredQuery, selectedArea, categories, source, agentMode, groupBy, sort, hideDormant,
-    hideSaturated, multiSourceOnly, groupVersions, verifiedOnly, evaluatorSortCol, evaluatorSortDir,
+    hideSaturated, hideLowSignal, multiSourceOnly, groupVersions, verifiedOnly, evaluatorSortCol, evaluatorSortDir,
   ])
 
   const totalRows = tab === "evaluators" ? filteredEvaluators.length : rowCount
@@ -387,7 +401,8 @@ function EvalsPageInner() {
     verifiedOnly ||
     !groupVersions ||
     hideDormant !== DEFAULT_HIDE_DORMANT ||
-    hideSaturated !== DEFAULT_HIDE_SATURATED
+    hideSaturated !== DEFAULT_HIDE_SATURATED ||
+    hideLowSignal !== DEFAULT_HIDE_LOW_SIGNAL
 
   const resetFilters = () => {
     setSearchQuery("")
@@ -400,6 +415,7 @@ function EvalsPageInner() {
     setVerifiedOnly(false)
     setHideDormant(DEFAULT_HIDE_DORMANT)
     setHideSaturated(DEFAULT_HIDE_SATURATED)
+    setHideLowSignal(DEFAULT_HIDE_LOW_SIGNAL)
   }
 
   const loading = tab === "evaluators" ? evaluatorGroups == null : entries == null && !loadError
@@ -496,7 +512,7 @@ function EvalsPageInner() {
               onClick={() => setSelectedArea(null)}
             >
               <span>All areas</span>
-              {entries && <span className="n">{entries.length.toLocaleString()}</span>}
+              {entries && <span className="n">{areaBase.length.toLocaleString()}</span>}
             </button>
             {AREAS.map((area) => {
               const active = selectedArea === area.id
@@ -521,7 +537,7 @@ function EvalsPageInner() {
 
         {/* STICKY SOLID FILTER BAR ---------------------------------- */}
         <div className="ec-dir-toolbar">
-          <div className="relative min-w-[200px] flex-1 sm:max-w-[300px]">
+          <div className="relative w-full sm:w-auto sm:min-w-[200px] sm:flex-1 sm:max-w-[300px]">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[color:var(--fg-subtle)]" />
             <input
               className="ec-input"
@@ -705,6 +721,24 @@ function EvalsPageInner() {
                 </FilterMenu>
               )}
 
+              <label
+                className="inline-flex h-[34px] shrink-0 cursor-pointer select-none items-center gap-2 rounded-[5px] border border-[color:var(--border-soft)] bg-[color:var(--bg-surface)] px-2.5 text-[12.5px] font-medium text-[color:var(--fg)] transition-colors hover:border-[color:var(--border-strong)]"
+                title={`Hide benchmarks with only 1 model or fewer than ${LOW_SIGNAL_MIN_KNOWN_DEV_MODELS} models from known developers`}
+              >
+                <input
+                  type="checkbox"
+                  checked={hideLowSignal}
+                  onChange={(e) => setHideLowSignal(e.target.checked)}
+                  className="h-3.5 w-3.5 cursor-pointer accent-[color:var(--accent)]"
+                />
+                <span className="whitespace-nowrap">Hide low-signal benchmarks</span>
+                {lowSignalCount > 0 && (
+                  <span className="font-mono text-[11px] tabular-nums text-[color:var(--fg-subtle)]">
+                    {lowSignalCount.toLocaleString()}
+                  </span>
+                )}
+              </label>
+
               {filtersActive && (
                 <button
                   type="button"
@@ -752,9 +786,20 @@ function EvalsPageInner() {
                 ? "No evaluators match your filters."
                 : "No benchmarks match your filters."}
             </p>
-            <button type="button" className="btn-ec outline" onClick={resetFilters}>
-              Reset filters
-            </button>
+            <div className="flex flex-wrap items-center justify-center gap-2.5">
+              {tab === "benchmarks" && hideLowSignal && lowSignalCount > 0 && (
+                <button
+                  type="button"
+                  className="btn-ec outline"
+                  onClick={() => setHideLowSignal(false)}
+                >
+                  Show low-signal benchmarks ({lowSignalCount.toLocaleString()})
+                </button>
+              )}
+              <button type="button" className="btn-ec outline" onClick={resetFilters}>
+                Reset filters
+              </button>
+            </div>
           </div>
         ) : tab === "evaluators" ? (
           <EvaluatorTable

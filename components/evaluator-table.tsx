@@ -71,14 +71,10 @@ export function EvaluatorTable({ rows, sortCol, sortDir, onSort, verifiedOnly }:
       <table className="ec-htable">
         <thead>
           <tr>
-            <SortTh col="name" style={{ width: "55%" }}>Evaluator</SortTh>
-            <SortTh col="evals" className="num">Evaluations reported</SortTh>
-            {/* In verified-only mode every (eval, org) membership is already
-                verified, so verifiedCount === evalCount for every row — the
-                two columns are identical. Drop the redundant Verified column
-                there and keep it only when the counts can differ. */}
-            {!verifiedOnly && <SortTh col="verified" className="num">Verified</SortTh>}
-            <th style={{ width: 90 }} />
+            <SortTh col="name">Evaluator</SortTh>
+            <SortTh col="evals" className="num">Evals</SortTh>
+            {!verifiedOnly && <SortTh col="verified" className="num hidden sm:table-cell">Verified</SortTh>}
+            <th className="hidden sm:table-cell" style={{ width: 90 }} />
           </tr>
         </thead>
         <tbody>
@@ -117,7 +113,7 @@ export function EvaluatorTable({ rows, sortCol, sortDir, onSort, verifiedOnly }:
                 )}
               </td>
               {!verifiedOnly && (
-                <td className="num font-mono text-[13px]">
+                <td className="num hidden sm:table-cell font-mono text-[13px]">
                   {row.verifiedCount > 0 ? (
                     <span
                       className="inline-flex items-center gap-1"
@@ -136,7 +132,7 @@ export function EvaluatorTable({ rows, sortCol, sortDir, onSort, verifiedOnly }:
                   )}
                 </td>
               )}
-              <td>
+              <td className="hidden sm:table-cell">
                 <Link
                   href={hrefFor(row.slug)}
                   className="font-mono text-[10px] tracking-[0.12em] uppercase text-[color:var(--accent)] hover:text-[color:var(--accent-hover)] inline-flex items-center gap-1"

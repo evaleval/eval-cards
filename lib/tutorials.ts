@@ -16,19 +16,22 @@ export interface TutorialMeta {
   audience: string
   /** One-sentence description of the focus. */
   blurb: string
+  /** External URL when this entry links directly off-site instead of /help/<slug>. */
+  externalHref?: string
 }
 
+export const CROSS_POST_HF_URL = "https://huggingface.co/blog/eee-community-evals"
+
 /**
- * Ordered guide catalogue. Quickstart is stakeholder-agnostic and listed
- * first; the rest are the per-stakeholder guides. Copy mirrors the table in
- * the source tutorials README so the hub reads consistently with the guides.
+ * Ordered guide catalogue. Quickstart is listed first, followed by the
+ * role-specific guides for evaluation researchers and model developers.
  */
 export const TUTORIALS: TutorialMeta[] = [
   {
     slug: "quickstart",
     title: "Quickstart",
     category: "guide",
-    audience: "Stakeholder-agnostic · ~6 min",
+    audience: "Everyone · ~6 min",
     blurb:
       "The five signals and your first five minutes on the site.",
   },
@@ -41,34 +44,12 @@ export const TUTORIALS: TutorialMeta[] = [
       "A per-section card walkthrough, rigorous signal reading, and comparability caveats.",
   },
   {
-    slug: "policymakers",
-    title: "Policymakers",
-    category: "guide",
-    audience: "Governance & policy",
-    blurb:
-      "What the evidence supports versus what it doesn't, independence checks, and responsible claims.",
-  },
-  {
     slug: "model-developers",
     title: "Model developers",
     category: "guide",
     audience: "Teams publishing models",
     blurb:
       "How your model is carded, what's documented versus missing, and a checklist to raise your signals.",
-  },
-  {
-    slug: "general-public",
-    title: "General public",
-    category: "guide",
-    audience: "Everyone",
-    blurb: "Plain-language: what a benchmark score means and how to read a card.",
-  },
-  {
-    slug: "journalists",
-    title: "Journalists",
-    category: "guide",
-    audience: "Reporters",
-    blurb: "The three-minute fact-check, sourcing, citation, and overclaiming traps.",
   },
 ]
 
@@ -83,7 +64,7 @@ export const DOCS: TutorialMeta[] = [
     category: "doc",
     audience: "Data sources & structure",
     blurb:
-      "The infrastructure behind the corpus: Auto-BenchmarkCards, Every Eval Ever, IBM Risk Atlas, and the five-level hierarchy.",
+      "The infrastructure behind the corpus: Auto-BenchmarkCards, Every Eval Ever, IBM Risk Atlas, and the evaluation taxonomy.",
   },
   {
     slug: "how-signals-are-computed",
@@ -100,6 +81,7 @@ export const DOCS: TutorialMeta[] = [
     audience: "Contributing evaluation data",
     blurb:
       "Send your Every Eval Ever results to Hugging Face Community Evals: the YAML schema, the converter, and the backlink to the full EEE record.",
+    externalHref: CROSS_POST_HF_URL,
   },
   {
     slug: "get-verified",
@@ -114,7 +96,7 @@ export const DOCS: TutorialMeta[] = [
 const ALL_ENTRIES = [...TUTORIALS, ...DOCS]
 
 export function getTutorialSlugs(): string[] {
-  return ALL_ENTRIES.map((t) => t.slug)
+  return ALL_ENTRIES.filter((t) => !t.externalHref).map((t) => t.slug)
 }
 
 export function getTutorialMeta(slug: string): TutorialMeta | undefined {

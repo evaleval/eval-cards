@@ -1,176 +1,128 @@
 import Link from "next/link"
 
-const linkCls = "text-[color:var(--fg)] underline underline-offset-2 hover:opacity-80"
+const linkCls = "text-[color:var(--fg)] underline underline-offset-2 hover:text-[color:var(--accent)]"
 const EEE_SITE = "https://evalevalai.com/every_eval_ever/"
 const EEE_ISSUES = "https://github.com/evaleval/every_eval_ever/issues"
 const GH_ISSUES = "https://github.com/evaleval/eval-cards/issues"
 const ROADMAP = "https://changemap.co/evaleval/evalcards/"
 
 /**
- * The "How to contribute" body — per-stakeholder ways to help, plus the general
- * channels. Shared by the Help and About pages so it stays in one place.
+ * The "How to contribute" body — concise, borderless two-column list by role.
  */
 export function ContributeSection() {
   return (
-    <>
-      <p className="ins-note">
-        Evaluation Cards is a living, community artifact. Its coverage and usefulness grow as
-        people report, upload, use, and cite it. Here&apos;s what helps most, depending on who you are.
-      </p>
-      <div className="grid gap-4 sm:grid-cols-2">
-        {/* MODEL DEVELOPERS */}
-        <div className="ee-card">
-          <div className="ee-card-kicker">Model developers</div>
-          <ul className="m-0 list-disc space-y-2 pl-4 text-[13.5px] leading-[1.6] text-[color:var(--fg-muted)] marker:text-[color:var(--fg-subtle)]">
-            <li>
-              Report your model's results to{" "}
-              <a href={EEE_SITE} target="_blank" rel="noreferrer" className={linkCls}>
-                Every Eval Ever
-              </a>{" "}
-              so they show up here in context.
-            </li>
-            <li>
-              Already on EEE?{" "}
-              <Link href="/help/cross-post-to-hugging-face" className={linkCls}>
-                Cross-post them to Hugging Face
-              </Link>{" "}
-              so your scores appear on the model page with a backlink.
-            </li>
-            <li>
-              Disclose the setup items that raise your reproducibility signal: decoding, reasoning
-              budget, output length, harness and its version, context handling, test set, and attempts.
-            </li>
-            <li>
-              See a wrong or missing number for your model? Flag it in the{" "}
-              <a href={GH_ISSUES} target="_blank" rel="noreferrer" className={linkCls}>
-                Eval Cards issue tracker
-              </a>{" "}
-              or via each record's correction path.
-            </li>
-          </ul>
-        </div>
-
-        {/* EVALUATION DEVELOPERS */}
-        <div className="ee-card">
-          <div className="ee-card-kicker">Evaluation developers</div>
-          <ul className="m-0 list-disc space-y-2 pl-4 text-[13.5px] leading-[1.6] text-[color:var(--fg-muted)] marker:text-[color:var(--fg-subtle)]">
-            <li>
-              Upload your benchmark's results to{" "}
-              <a href={EEE_SITE} target="_blank" rel="noreferrer" className={linkCls}>
-                Every Eval Ever
-              </a>{" "}
-              so others can find, run, and reuse them.
-            </li>
-            <li>
-              Fill in your benchmark's metadata (goals, construct, scoring rubric, intended uses,
-              and limitations) to raise its{" "}
-              <Link href="/help/how-signals-are-computed" className={linkCls}>
-                completeness score
-              </Link>
-              .
-            </li>
-            <li>
-              Report schema gaps or data issues on the{" "}
-              <a href={EEE_ISSUES} target="_blank" rel="noreferrer" className={linkCls}>
-                EEE issue tracker
-              </a>
-              .
-            </li>
-          </ul>
-        </div>
-
-        {/* RESEARCHERS */}
-        <div className="ee-card">
-          <div className="ee-card-kicker">Researchers</div>
-          <ul className="m-0 list-disc space-y-2 pl-4 text-[13.5px] leading-[1.6] text-[color:var(--fg-muted)] marker:text-[color:var(--fg-subtle)]">
-            <li>
-              Use Evaluation Cards in your model-, evaluation-, or field-level analysis, and{" "}
-              <Link href="/about#how-to-cite" className={linkCls}>
-                cite the paper
-              </Link>{" "}
-              when you build on it.
-            </li>
-            <li>
-              Report third-party results you've run to{" "}
-              <a href={EEE_SITE} target="_blank" rel="noreferrer" className={linkCls}>
-                Every Eval Ever
-              </a>
-              . Independent numbers are first-class here.
-            </li>
-            <li>
-              Flag discrepancies or suggest methodology improvements on the{" "}
-              <a href={EEE_ISSUES} target="_blank" rel="noreferrer" className={linkCls}>
-                EEE issue tracker
-              </a>{" "}
-              or the{" "}
-              <a href={GH_ISSUES} target="_blank" rel="noreferrer" className={linkCls}>
-                Eval Cards issue tracker
-              </a>
-              .
-            </li>
-            <li>Spread the word: share it with collaborators and on socials.</li>
-          </ul>
-        </div>
-
-        {/* POLICYMAKERS */}
-        <div className="ee-card">
-          <div className="ee-card-kicker">Policymakers</div>
-          <ul className="m-0 list-disc space-y-2 pl-4 text-[13.5px] leading-[1.6] text-[color:var(--fg-muted)] marker:text-[color:var(--fg-subtle)]">
-            <li>
-              Consult Evaluation Cards as an evidence base: what's documented, who reported it, and
-              how comparable it is.
-            </li>
-            <li>
-              <Link href="/about#how-to-cite" className={linkCls}>
-                Cite the paper
-              </Link>{" "}
-              in reports and briefings, and point colleagues to the site.
-            </li>
-            <li>
-              Tell us what evidence you need for decisions. Suggest features on the{" "}
-              <a href={ROADMAP} target="_blank" rel="noreferrer" className={linkCls}>
-                public roadmap
-              </a>{" "}
-              or via the{" "}
-              <Link href="/about#feedback" className={linkCls}>
-                feedback form
-              </Link>
-              .
-            </li>
-            <li>Spread the word so more of the field reports legibly.</li>
-          </ul>
-        </div>
+    <div className="grid gap-x-10 gap-y-7 border-t border-[color:var(--border-soft)] pt-5 sm:grid-cols-2">
+      <div>
+        <h3 className="mb-2.5 font-mono text-[11px] font-semibold uppercase tracking-[0.1em] text-[color:var(--fg-subtle)]">
+          Model developers
+        </h3>
+        <ul className="m-0 list-disc space-y-2 pl-4 text-[13.5px] leading-[1.6] text-[color:var(--fg-muted)] marker:text-[color:var(--fg-subtle)]">
+          <li>
+            Submit evaluation results to{" "}
+            <a href={EEE_SITE} target="_blank" rel="noreferrer" className={linkCls}>
+              Every Eval Ever
+            </a>{" "}
+            or{" "}
+            <a
+              href="https://huggingface.co/blog/eee-community-evals"
+              target="_blank"
+              rel="noreferrer"
+              className={linkCls}
+            >
+              cross-post to Hugging Face
+            </a>
+            .
+          </li>
+          <li>
+            Include decoding, output length, harness version, and reasoning/tool settings to raise
+            reproducibility.
+          </li>
+          <li>
+            Flag wrong or missing scores in the{" "}
+            <a href={GH_ISSUES} target="_blank" rel="noreferrer" className={linkCls}>
+              Eval Cards issue tracker
+            </a>
+            .
+          </li>
+        </ul>
       </div>
 
-      <p className="mt-5 text-[14px] leading-[1.7] text-[color:var(--fg-muted)]">
-        <strong className="font-semibold text-[color:var(--fg)]">Spotted an error?</strong> A wrong
-        or missing number anywhere in the corpus can be flagged through the{" "}
-        <Link href="/about#feedback" className={linkCls}>
-          feedback form
-        </Link>{" "}
-        with a source. Corrections are versioned, and coverage improves as developers and third
-        parties publish.
-      </p>
+      <div>
+        <h3 className="mb-2.5 font-mono text-[11px] font-semibold uppercase tracking-[0.1em] text-[color:var(--fg-subtle)]">
+          Benchmark &amp; eval authors
+        </h3>
+        <ul className="m-0 list-disc space-y-2 pl-4 text-[13.5px] leading-[1.6] text-[color:var(--fg-muted)] marker:text-[color:var(--fg-subtle)]">
+          <li>
+            Upload benchmark results to{" "}
+            <a href={EEE_SITE} target="_blank" rel="noreferrer" className={linkCls}>
+              Every Eval Ever
+            </a>{" "}
+            and{" "}
+            <Link href="/help/get-verified" className={linkCls}>
+              get verified
+            </Link>{" "}
+            as a submitter.
+          </li>
+          <li>
+            Document goals, scoring rubrics, and limitations to improve{" "}
+            <Link href="/help/how-signals-are-computed" className={linkCls}>
+              completeness
+            </Link>
+            .
+          </li>
+          <li>
+            Report schema or data issues on the{" "}
+            <a href={EEE_ISSUES} target="_blank" rel="noreferrer" className={linkCls}>
+              EEE issue tracker
+            </a>
+            .
+          </li>
+        </ul>
+      </div>
 
-      <p className="mt-3 text-[14px] leading-[1.7] text-[color:var(--fg-muted)]">
-        Not sure where something fits? The{" "}
-        <a href={ROADMAP} target="_blank" rel="noreferrer" className={linkCls}>
-          public roadmap
-        </a>
-        , the{" "}
-        <Link href="/about#feedback" className={linkCls}>
-          feedback form
-        </Link>
-        , the{" "}
-        <a href={EEE_ISSUES} target="_blank" rel="noreferrer" className={linkCls}>
-          EEE issue tracker
-        </a>
-        , and the{" "}
-        <a href={GH_ISSUES} target="_blank" rel="noreferrer" className={linkCls}>
-          Eval Cards issue tracker
-        </a>{" "}
-        are always open.
-      </p>
-    </>
+      <div>
+        <h3 className="mb-2.5 font-mono text-[11px] font-semibold uppercase tracking-[0.1em] text-[color:var(--fg-subtle)]">
+          Researchers
+        </h3>
+        <ul className="m-0 list-disc space-y-2 pl-4 text-[13.5px] leading-[1.6] text-[color:var(--fg-muted)] marker:text-[color:var(--fg-subtle)]">
+          <li>
+            Contribute independent third-party runs to{" "}
+            <a href={EEE_SITE} target="_blank" rel="noreferrer" className={linkCls}>
+              Every Eval Ever
+            </a>
+            .
+          </li>
+          <li>
+            Flag discrepancies or methodology issues on GitHub, and{" "}
+            <Link href="/about#how-to-cite" className={linkCls}>
+              cite the paper
+            </Link>{" "}
+            when using the data.
+          </li>
+        </ul>
+      </div>
+
+      <div>
+        <h3 className="mb-2.5 font-mono text-[11px] font-semibold uppercase tracking-[0.1em] text-[color:var(--fg-subtle)]">
+          Policy &amp; reporting
+        </h3>
+        <ul className="m-0 list-disc space-y-2 pl-4 text-[13.5px] leading-[1.6] text-[color:var(--fg-muted)] marker:text-[color:var(--fg-subtle)]">
+          <li>
+            Check provenance, saturation, and setup disclosure before quoting headline scores.
+          </li>
+          <li>
+            Request missing coverage or views on the{" "}
+            <a href={ROADMAP} target="_blank" rel="noreferrer" className={linkCls}>
+              public roadmap
+            </a>{" "}
+            or{" "}
+            <Link href="/about#feedback" className={linkCls}>
+              feedback form
+            </Link>
+            .
+          </li>
+        </ul>
+      </div>
+    </div>
   )
 }

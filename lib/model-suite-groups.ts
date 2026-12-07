@@ -751,6 +751,71 @@ export function groupModelRowsIntoSuites<TRaw = unknown>(
             ? row.benchmarkId
             : null
 
+  // Step 1b: Group flat multi-subtask suites (e.g. Vals.ai `Legal Index`, `FAB v2.1`,
+  // `EMB v1.1`, `Finance Index`, `Robo Bench`, aiXamine suites, and `<prefix> overall` +
+  // `<prefix> <subtask>` from the same source) that the snapshot ships without parent_benchmark_id.
+  // Distinct benchmarks (e.g. SWE-Bench Pro, Terminal-Bench 2.0/2.1) never match.
+  const flatSuiteAssignment = new Map<
+    ModelMetricRowInput<TRaw>,
+    { key: string; displayName: string }
+  >()
+  const unparentedRows = rows.filter((r) => !parentOf(r))
+
+  // Rule B: curated KNOWN_SUITE_PATTERNS (require >=2 distinct rows).
+  const byKnownStem = new Map<
+    string,
+    { displayName: string; rows: ModelMetricRowInput<TRaw>[] }
+  >()
+  for (const row of unparentedRows) {
+    const match =
+      matchKnownSuitePattern(row.displayName) ??
+      matchKnownSuitePattern(row.canonicalKey)
+    if (!match) continue
+    const stemBucket = match.scopeBySource
+      ? `suite::${match.stemKey}::${row.sourceKey}`
+      : `suite::${match.stemKey}`
+    const existing = byKnownStem.get(stemBucket)
+    if (existing) existing.rows.push(row)
+    else byKnownStem.set(stemBucket, { displayName: match.displayName, rows: [row] })
+  }
+  for (const [key, entry] of byKnownStem) {
+    const distinctKeys = new Set(entry.rows.map((r) => r.canonicalKey.toLowerCase()))
+    if (distinctKeys.size < 2) continue
+    for (const row of entry.rows) {
+      flatSuiteAssignment.set(row, { key, displayName: entry.displayName })
+    }
+  }
+
+  // Rule C: explicit `<prefix> overall` + `<prefix> <subtask>` from the same source.
+  const remainingUnparented = unparentedRows.filter((r) => !flatSuiteAssignment.has(r))
+  const overallAnchors = remainingUnparented
+    .map((row) => {
+      const cleanName = row.displayName.replace(/[_]+/g, " ").replace(/\s+/g, " ").trim()
+      const m = cleanName.match(/^(.+?)\s+overall$/i)
+      if (!m) return null
+      const prefix = m[1].trim()
+      if (prefix.length < 3) return null
+      return { row, prefix, prefixLower: prefix.toLowerCase() }
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null)
+    .sort((a, b) => b.prefix.length - a.prefix.length)
+
+  for (const anchor of overallAnchors) {
+    if (flatSuiteAssignment.has(anchor.row)) continue
+    const members = remainingUnparented.filter((r) => {
+      if (flatSuiteAssignment.has(r)) return false
+      if (r.sourceKey !== anchor.row.sourceKey) return false
+      const cleanName = r.displayName.replace(/[_]+/g, " ").replace(/\s+/g, " ").trim().toLowerCase()
+      return cleanName === `${anchor.prefixLower} overall` || cleanName.startsWith(`${anchor.prefixLower} `)
+    })
+    if (members.length < 2) continue
+    const suiteKey = `overall-suite::${anchor.row.sourceKey}::${anchor.prefixLower}`
+    const suiteName = normalizeSuiteDisplayName(anchor.prefix)
+    for (const member of members) {
+      flatSuiteAssignment.set(member, { key: suiteKey, displayName: suiteName })
+    }
+  }
+
   // Rows outside a suite that share an index key or a registry benchmark are one benchmark.
   const root = new Map<string, string>()
   const find = (k: string): string => {
@@ -764,18 +829,30 @@ export function groupModelRowsIntoSuites<TRaw = unknown>(
     if (ra !== rb) root.set(rb, ra)
   }
   for (const row of rows) {
-    if (parentOf(row)) continue
+    if (parentOf(row) || flatSuiteAssignment.has(row)) continue
     find(`canon::${row.canonicalKey}`)
     if (row.benchmarkId) join(`canon::${row.canonicalKey}`, `bench::${row.benchmarkId}`)
   }
 
-  const buckets = new Map<string, { parentId: string | null; rows: ModelMetricRowInput<TRaw>[] }>()
+  const buckets = new Map<
+    string,
+    {
+      parentId: string | null
+      flatSuiteName?: string
+      rows: ModelMetricRowInput<TRaw>[]
+    }
+  >()
   for (const row of rows) {
     const parentId = parentOf(row)
-    const bucketKey = parentId ? `parent::${parentId}` : find(`canon::${row.canonicalKey}`)
+    const flatSuite = flatSuiteAssignment.get(row)
+    const bucketKey = parentId
+      ? `parent::${parentId}`
+      : flatSuite
+        ? flatSuite.key
+        : find(`canon::${row.canonicalKey}`)
     const existing = buckets.get(bucketKey)
     if (existing) existing.rows.push(row)
-    else buckets.set(bucketKey, { parentId, rows: [row] })
+    else buckets.set(bucketKey, { parentId, flatSuiteName: flatSuite?.displayName, rows: [row] })
   }
 
   // The row an item leads with: the one leading with the model's merged-board cell, else
@@ -860,7 +937,7 @@ export function groupModelRowsIntoSuites<TRaw = unknown>(
     // Case 2: one benchmark reported as several measurements (rows the overlap builder could
     // not average: another metric, unit or scale). One item leads with one row; every row's
     // readings are listed in its drawer, and the other rows' numbers are offered as pivots.
-    if (!bucket.parentId && (bucketRows.length > 1 || singleRowParts.length === 0)) {
+    if (!bucket.parentId && !bucket.flatSuiteName && (bucketRows.length > 1 || singleRowParts.length === 0)) {
       const li = leadIndex(bucketRows)
       const lead = bucketRows[li]
       const ordered = [lead, ...bucketRows.filter((_, i) => i !== li)]
@@ -908,11 +985,13 @@ export function groupModelRowsIntoSuites<TRaw = unknown>(
 
     // Case 3: a parent suite (or one row reported through its parts).
     const parentRowName = bucketRows.find((r) => !isChild(r))?.displayName
-    const suiteDisplayName = bucket.parentId
-      ? parentNames.get(bucket.parentId) ??
-        (parentRowName ? normalizeSuiteDisplayName(parentRowName) : null) ??
-        normalizeSuiteDisplayName(bucket.parentId.split(/\/|%2F/).pop() ?? bucket.parentId)
-      : normalizeSuiteDisplayName(firstRow.displayName)
+    const suiteDisplayName = bucket.flatSuiteName
+      ? bucket.flatSuiteName
+      : bucket.parentId
+        ? parentNames.get(bucket.parentId) ??
+          (parentRowName ? normalizeSuiteDisplayName(parentRowName) : null) ??
+          normalizeSuiteDisplayName(bucket.parentId.split(/\/|%2F/).pop() ?? bucket.parentId)
+        : normalizeSuiteDisplayName(firstRow.displayName)
 
     let officialAggregate: MetricReading | null = null
     let officialAggregateRaw: TRaw | undefined = undefined
@@ -979,7 +1058,12 @@ export function groupModelRowsIntoSuites<TRaw = unknown>(
     } else {
       // The parent's own rows lead the suite (the first on the lead metric); every other row,
       // the parent's further measurements included, is one subtask line of its own.
-      const parentRows = bucketRows.filter((r) => !isChild(r))
+      const isFlatSuite = Boolean(bucket.flatSuiteName)
+      const isSuiteAggregateRow = (r: ModelMetricRowInput<TRaw>) =>
+        isFlatSuite
+          ? isOfficialAggregateLabel(stripSuitePrefix(r.displayName, suiteDisplayName), r.displayName, suiteDisplayName)
+          : !isChild(r)
+      const parentRows = bucketRows.filter(isSuiteAggregateRow)
       const aggregateRow = parentRows.length > 0 ? parentRows[leadIndex(parentRows)] : null
       if (aggregateRow) {
         officialAggregate = aggregateRow.primary
@@ -992,9 +1076,10 @@ export function groupModelRowsIntoSuites<TRaw = unknown>(
       for (const row of bucketRows) {
         if (row === aggregateRow) continue
         const extras = extrasOf(row, false)
+        const rowIsSubtask = isFlatSuite ? !isSuiteAggregateRow(row) : isChild(row)
         subtasks.push({
           subtaskKey: row.rowKey,
-          label: isChild(row)
+          label: rowIsSubtask
             ? stripSuitePrefix(row.displayName, suiteDisplayName)
             : `Overall · ${row.primary.label}`,
           fullName: row.displayName,

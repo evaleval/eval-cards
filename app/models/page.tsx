@@ -19,6 +19,7 @@ import {
   type DeveloperListItem,
 } from "@/lib/dashboard-data-client"
 import { ALL_DEVELOPERS_PARAM, allDevelopersFromUrl, isOfficialDeveloper } from "@/lib/known-developers"
+import { groupModelVariants } from "@/lib/model-variant-parser"
 import { replaceUrlQueryParam } from "@/lib/metric-selection"
 import {
   formatParamRangeLabel,
@@ -107,6 +108,7 @@ export default function ModelsPage() {
   const [developerSortBy, setDeveloperSortBy] = useState<DevSort>("models")
   const [developerSortDir, setDeveloperSortDir] = useState<SortDir>("desc")
   const [developerScope, setDeveloperScope] = useState<DevScope>("official")
+  const [groupVariants, setGroupVariants] = useState(true)
   const [popularDevelopersOnly, setPopularDevelopersOnlyState] = useState(true)
   useEffect(() => {
     if (allDevelopersFromUrl()) setPopularDevelopersOnlyState(false)
@@ -342,6 +344,16 @@ export default function ModelsPage() {
     popularDevelopersOnly,
   ])
 
+  const groupedEvaluations = useMemo(() => {
+    if (!groupVariants) return null
+    return groupModelVariants(sortedEvaluations, {
+      getModelName: (row) => row.model_name ?? "",
+      getDeveloper: (row) => row.developer ?? null,
+      getModelId: (row) => row.route_id ?? row.id,
+      getPriorityScore: (row) => row.evaluations_count ?? 0,
+    })
+  }, [groupVariants, sortedEvaluations])
+
   const opennessCounts = useMemo(() => {
     const query = deferredSearchQuery.trim().toLowerCase()
     const tally: Partial<Record<ModelOpenness, number>> = {}
@@ -421,6 +433,7 @@ export default function ModelsPage() {
     developerSortDir,
     developerScope,
     popularDevelopersOnly,
+    groupVariants,
     deferredSearchQuery,
     paramPreset,
     minParamStep,
@@ -429,10 +442,18 @@ export default function ModelsPage() {
     openness,
   ])
 
-  const totalCount = groupByDeveloper ? sortedDevelopers.length : sortedEvaluations.length
+  const totalCount = groupByDeveloper
+    ? sortedDevelopers.length
+    : groupedEvaluations
+      ? groupedEvaluations.length
+      : sortedEvaluations.length
   const visibleEvaluations = useMemo(
     () => sortedEvaluations.slice(0, visibleCount),
     [sortedEvaluations, visibleCount],
+  )
+  const visibleGroups = useMemo(
+    () => (groupedEvaluations ? groupedEvaluations.slice(0, visibleCount) : undefined),
+    [groupedEvaluations, visibleCount],
   )
   const visibleDevelopers = useMemo(
     () => sortedDevelopers.slice(0, visibleCount),
@@ -475,7 +496,8 @@ export default function ModelsPage() {
     paramPreset !== "all" ||
     !showUnknownSize ||
     openness.length !== MODEL_OPENNESS_ORDER.length ||
-    !popularDevelopersOnly
+    !popularDevelopersOnly ||
+    !groupVariants
 
   const resetFilters = useCallback(() => {
     setSearchQuery("")
@@ -485,6 +507,7 @@ export default function ModelsPage() {
     setShowUnknownSize(true)
     setOpenness([...MODEL_OPENNESS_ORDER])
     setPopularDevelopersOnly(true)
+    setGroupVariants(true)
     setModelSortBy("released")
     setModelSortDir("desc")
     setDeveloperSortBy("models")
@@ -640,8 +663,20 @@ export default function ModelsPage() {
                 })}
               </div>
 
-              {/* Popular / All developers toggle */}
-              <div className="inline-flex items-center gap-1.5 ml-auto">
+              {/* Combine model config checkbox + Popular / All developers toggle */}
+              <div className="inline-flex flex-wrap items-center gap-2 ml-auto">
+                <label
+                  className="inline-flex h-[32px] shrink-0 cursor-pointer select-none items-center gap-2 rounded-[5px] border border-[color:var(--border-soft)] bg-[color:var(--bg-surface)] px-2.5 text-[12px] font-medium text-[color:var(--fg)] transition-colors hover:border-[color:var(--border-strong)]"
+                  title="Combine inference, scaffold, and reasoning effort variants under each base model"
+                >
+                  <input
+                    type="checkbox"
+                    checked={groupVariants}
+                    onChange={(event) => setGroupVariants(event.target.checked)}
+                    className="h-3.5 w-3.5 cursor-pointer accent-[color:var(--accent)]"
+                  />
+                  <span className="whitespace-nowrap">Combine model config</span>
+                </label>
                 <div className="ec-chip-group" role="group" aria-label="Developer filter">
                   <button
                     type="button"
@@ -743,6 +778,7 @@ export default function ModelsPage() {
         ) : (
           <ModelTable
             rows={visibleEvaluations}
+            groups={visibleGroups}
             selectedIds={selectedModelIds}
             onToggleSelect={toggleModelSelection}
             maxCompare={MAX_COMPARE_MODELS}

@@ -65,13 +65,45 @@
 
 /* Compact 56-60px parent suite & standard metric rows */
 .model-row-compact {
-  min-height: 54px;
-  padding: 8px 12px !important;
+  min-height: 58px;
+  padding: 10px 12px !important;
   align-items: center !important;
 }
 
 .model-row-compact.is-suite {
-  min-height: 58px;
+  min-height: 60px;
+}
+
+/* Companion/sibling proximity rhythm: tighter spacing inside a cluster, wider gap outside */
+.model-row-compact.is-companion-start {
+  min-height: 50px;
+  padding-top: 11px !important;
+  padding-bottom: 5px !important;
+}
+
+.model-row-compact.is-companion-middle {
+  min-height: 44px;
+  padding-top: 5px !important;
+  padding-bottom: 5px !important;
+}
+
+.model-row-compact.is-companion-end {
+  min-height: 50px;
+  padding-top: 5px !important;
+  padding-bottom: 11px !important;
+}
+
+.companion-branch-mark {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  margin-left: 2px;
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--fg-subtle);
+  opacity: 0.72;
+  user-select: none;
 }
 
 .model-row-compact .mchart-plot.inline {

@@ -39,7 +39,7 @@ export function CiteBlock({ bibtex, label = "BibTeX" }: { bibtex: string; label?
           )}
         </button>
       </div>
-      <pre className="m-0 overflow-x-auto p-4 font-mono text-[12px] leading-[1.6] text-[color:var(--fg)]">
+      <pre className="m-0 whitespace-pre-wrap break-words p-4 font-mono text-[12px] leading-[1.6] text-[color:var(--fg)]">
         <code>{bibtex}</code>
       </pre>
     </div>

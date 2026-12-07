@@ -68,17 +68,15 @@ function makeField(points: FieldPoint[]): BenchmarkField {
 }
 
 describe("benchmark-glance headline and names", () => {
-  it("takes the best entry as leader and the next model's entry as runner-up", () => {
+  it("takes the best entry as leader and the next distinct base model as runner-up", () => {
     const result = selectGlanceHeadline([
       { key: "anthropic%2Fclaude-fable-5.2", model: "Claude Fable 5.2", developer: "Anthropic", score: 0.743 },
       { key: "claude-fable-5.2-w-tools", model: "claude-fable-5.2-w-tools", developer: "Anthropic", score: 0.742 },
       { key: "kimi-k3.1-pro-max-w-tools", model: "kimi-k3.1-pro-max-w-tools", developer: "Moonshot AI", score: 0.7 },
     ])
-    // A raw name is its own row: the registry has not said it is the same
-    // model as "Claude Fable 5.2", so the headline does not skip it.
     expect(result.leader?.model).toBe("Claude Fable 5.2")
-    expect(result.runnerUp?.model).toBe("claude-fable-5.2-w-tools")
-    expect(result.runnerUp?.score).toBe(0.742)
+    expect(result.runnerUp?.model).toBe("kimi-k3.1-pro-max-w-tools")
+    expect(result.runnerUp?.score).toBe(0.7)
   })
 
   it("names a distinct model that shares the leader's name as runner-up, and tells the two apart", () => {
@@ -140,12 +138,10 @@ describe("benchmark-glance headline and names", () => {
     const headlineMatch = html.match(/<h2 class="glance-finding">([\s\S]*?)<\/h2>/)
     expect(headlineMatch).not.toBeNull()
     expect(stripTags(headlineMatch![1])).toBe(
-      "Claude Fable 5.2 leads with 74.3%, ahead of claude-fable-5.2-w-tools (74.2%).",
+      "Claude Fable 5.2 leads with 74.3%, ahead of kimi-k3.1-pro-max-w-tools (70.0%).",
     )
     expect(html).toContain('title="claude-fable-5.2-w-tools"')
     expect(html).toContain("Best: <strong>Claude Fable 5.2</strong>")
-    // No run condition is appended to a name.
-    expect(html).not.toContain("(with tools)")
   })
 
   it("passes the published names through getBenchmarkGlance and getBenchmarkField", async () => {
@@ -266,26 +262,26 @@ describe("benchmark-glance headline and names", () => {
 
     const glance = await getBenchmarkGlance("hle")
     expect(glance).not.toBeNull()
-    expect(glance!.newestModelName).toBe("claude-fable-5.2-w-tools")
+    expect(glance!.newestModelName).toBe("Claude Fable 5.2")
     expect(glance!.top.map((t) => t.model)).toEqual([
       "Claude Fable 5.2",
-      "claude-fable-5.2-w-tools",
-      "kimi-k3.1-pro-max-w-tools",
+      "Claude Fable 5.2",
+      "Kimi K3.1 Pro Max",
     ])
     expect(glance!.frontier.map((f) => f.model)).toEqual([
-      "openai/o3-mini",
-      "claude-fable-5.2-w-tools",
+      "o3-mini",
+      "Claude Fable 5.2",
       "Claude Fable 5.2",
     ])
-    // Three different published models held the record.
-    expect(glance!.recordHolders).toBe(3)
+    // Two distinct base models held the record (o3-mini -> Claude Fable 5.2).
+    expect(glance!.recordHolders).toBe(2)
 
     const field = await getBenchmarkField("hle")
     expect(field).not.toBeNull()
     expect(field!.points.map((p) => p.model)).toEqual([
       "Claude Fable 5.2",
-      "claude-fable-5.2-w-tools",
-      "kimi-k3.1-pro-max-w-tools",
+      "Claude Fable 5.2",
+      "Kimi K3.1 Pro Max",
     ])
 
     const html = renderToStaticMarkup(
@@ -298,7 +294,7 @@ describe("benchmark-glance headline and names", () => {
     const headlineMatch = html.match(/<h2 class="glance-finding">([\s\S]*?)<\/h2>/)
     expect(headlineMatch).not.toBeNull()
     expect(stripTags(headlineMatch![1])).toBe(
-      "Claude Fable 5.2 leads with 74.3%, ahead of claude-fable-5.2-w-tools (74.2%).",
+      "Claude Fable 5.2 leads with 74.3%, ahead of Kimi K3.1 Pro Max (70.0%).",
     )
   })
 

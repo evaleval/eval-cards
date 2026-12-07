@@ -1,12 +1,16 @@
 import { describe, expect, it } from "vitest"
 
 import { assignGroups, buildLexicon, displayName, parseVersion } from "@/lib/benchmark-names"
+import { isExcludedBenchmark } from "@/lib/excluded-sources"
 import type { Saturation } from "@/lib/backend-artifacts"
 import {
   buildBenchmarkIndex,
   collapseRelated,
   compareBenchmarks,
+  DEFAULT_BENCHMARK_SORT,
+  DEFAULT_HIDE_LOW_SIGNAL,
   groupByCategory,
+  isLowSignal,
   isSaturated,
   signalReadings,
   type BenchmarkIndexEntry,
@@ -76,9 +80,14 @@ describe("displayName", () => {
     expect(displayName("Osworld-2.0")).toBe("OSWorld-2.0")
     expect(displayName("Webarena-Verified")).toBe("WebArena-Verified")
     expect(displayName("Longmemeval Llm-Judge")).toBe("LongMemEval LLM-Judge")
-    expect(displayName("Fabv2-1 Adjustments")).toBe("FABv2-1 Adjustments")
-    expect(displayName("Hlab-v1 Antitrust Competition")).toBe("HLAB-v1 Antitrust Competition")
-    expect(displayName("Emb-v1-1 Dcf")).toBe("EMB-v1.1 DCF")
+    expect(displayName("Fabv2-1 Adjustments")).toBe("FAB v2.1 Adjustments")
+    expect(displayName("Hlab-v1 Antitrust Competition")).toBe("HLAB v1 Antitrust Competition")
+    expect(displayName("Emb-v1-1 Dcf")).toBe("EMB v1.1 DCF")
+    expect(displayName("VIBE Code v1 1 1 Overall")).toBe("Vibe Code v1.1.1 Overall")
+    expect(displayName("VCB-1-100-v1-1 Overall")).toBe("VCB-1-100 v1.1 Overall")
+    expect(displayName("bench2drive v0 0 3")).toBe("Bench2Drive v0.0.3")
+    expect(displayName("robotwin 2 0 easy 50 tasks")).toBe("RoboTwin 2.0 Easy 50 Tasks")
+    expect(displayName("osworld 2 1 offline")).toBe("OSWorld 2.1 Offline")
     expect(displayName("Gdpval-Elo")).toBe("GDPval-Elo")
     expect(displayName("Cyberseceval-4")).toBe("CyberSecEval-4")
     expect(displayName("Swebench-Multimodal Prism")).toBe("SWE-bench-Multimodal Prism")
@@ -93,6 +102,29 @@ describe("displayName", () => {
     expect(displayName("xstest")).toBe("XSTest")
     expect(displayName("zerobench")).toBe("ZEROBench")
     expect(displayName("babyvision")).toBe("BabyVision")
+  })
+
+  it("strips redundant source prefixes (Epoch AI, vals-*) while keeping true creator-named benchmarks", () => {
+    expect(displayName("epoch-ai posttrainbench")).toBe("PosttrainBench")
+    expect(displayName("Epoch AI PosttrainBench")).toBe("PosttrainBench")
+    expect(displayName("Epoch-AI Dtbench")).toBe("DTBench")
+    expect(displayName("Epoch-AI Lmca")).toBe("LMCA")
+    expect(displayName("Epoch-AI Ebr-Bench")).toBe("EBR-Bench")
+    expect(displayName("epoch-ai otis-mock-aime-2024-2025")).toBe("OTIS Mock AIME 2024 2025")
+    expect(displayName("vals-finance-agent-v2")).toBe("Finance Agent v2")
+    expect(displayName("vals-science-index")).toBe("Science Index")
+    expect(displayName("vals-index")).toBe("Vals Index")
+    expect(displayName("openai-mrcr-2-needle-128k")).toBe("OpenAI MRCR 2 Needle 128k")
+    expect(displayName("artificial-analysis-intelligence-index")).toBe("Artificial Analysis Intelligence Index")
+  })
+
+  it("withholds non-benchmark internal evaluations via isExcludedBenchmark", () => {
+    expect(isExcludedBenchmark("internal-research-debugging-evaluation")).toBe(true)
+    expect(isExcludedBenchmark("llm-stats%2Finternal-research-debugging-evaluation")).toBe(true)
+    expect(isExcludedBenchmark("internal-api-instruction-following-hard")).toBe(true)
+    expect(isExcludedBenchmark("meta-internal-coding-bench")).toBe(true)
+    expect(isExcludedBenchmark("emb-v1-1 scratch")).toBe(false)
+    expect(isExcludedBenchmark("arc-agi-v2-private-eval")).toBe(false)
   })
 })
 
@@ -128,6 +160,9 @@ describe("assignGroups", () => {
   it("never groups on a short shared first word alone", () => {
     const key = groupOf(["Arc", "ARC-AGI", "ARC-AGI 2"])
     expect(key("Arc")).toBeNull()
+    const vibeKey = groupOf(["Vibe Code", "Vibe Eval", "Vibe Code v1.1.1"])
+    expect(vibeKey("Vibe Eval")).toBeNull()
+    expect(vibeKey("Vibe Code")).toBe(vibeKey("Vibe Code v1.1.1"))
   })
 
   it("never over-merges unrelated benchmarks behind an evaluator prefix", () => {
@@ -148,7 +183,7 @@ describe("assignGroups", () => {
       ["Epoch-AI Cl-Bench", "Epoch-AI Cl-Bench-Life"].map((name) => ({ id: name, name })),
     )
     expect(grouped.get("Epoch-AI Cl-Bench")?.key).toBe(grouped.get("Epoch-AI Cl-Bench-Life")?.key)
-    expect(grouped.get("Epoch-AI Cl-Bench")?.label).toBe("Epoch-AI Cl-Bench")
+    expect(grouped.get("Epoch-AI Cl-Bench")?.label).toBe("Cl-Bench")
   })
 
   it("unites compound/hyphenated variants, plus suffixes, attached versions, and overall suites", () => {
@@ -421,5 +456,16 @@ describe("published saturation on the index", () => {
       detail: "3 models have a score on this metric; the index needs 5.",
     })
     expect(sReading("absent")).toMatchObject({ level: "na", detail: SATURATION_NOT_PUBLISHED })
+  })
+})
+
+describe("isLowSignal & defaults", () => {
+  it("flags single-model or <5 known-developer-model benchmarks as low-signal and defaults to hiding them", () => {
+    expect(DEFAULT_HIDE_LOW_SIGNAL).toBe(true)
+    expect(DEFAULT_BENCHMARK_SORT).toBe("relevance")
+    expect(isLowSignal({ modelsCount: 1, knownDeveloperModelsCount: 1 })).toBe(true)
+    expect(isLowSignal({ modelsCount: 12, knownDeveloperModelsCount: 4 })).toBe(true)
+    expect(isLowSignal({ modelsCount: 5, knownDeveloperModelsCount: 5 })).toBe(false)
+    expect(isLowSignal({ modelsCount: 50, knownDeveloperModelsCount: 25 })).toBe(false)
   })
 })
