@@ -1292,3 +1292,302 @@ export function groupModelRowsIntoSuites<TRaw = unknown>(
 
   return groups
 }
+
+// ---------------------------------------------------------------------------
+// Aggregator duplicate deduplication (Papers with Code / LLM Stats)
+// ---------------------------------------------------------------------------
+//
+// Mega-aggregators (Papers with Code, LLM Stats) scrape overlapping benchmark
+// results under slightly different slugs, units, or scales (e.g. `GDPval AA 2.1`
+// 1319 points from LLM Stats vs `GDPval AA v2.1` 1319 Elo from Papers with Code,
+// or `0.856` vs `85.6` on 0–1 vs 0–100 scales). When at least one row comes
+// from an aggregator, the source sets are disjoint, the benchmark names refer
+// to the same benchmark without conflicting versions, and the numeric score
+// matches across all scales, we collapse them into a single row carrying both
+// source chips and both source records in the expandable drawer.
+
+const AGGREGATOR_SOURCE_KEYS = new Set([
+  "paperswithcode",
+  "papers-with-code",
+  "papers with code",
+  "pwc",
+  "llm-stats",
+  "llm_stats",
+  "llm stats",
+  "llmstats",
+])
+
+const GENERIC_PREFIX_STOPWORDS = new Set([
+  "ai",
+  "bench",
+  "benchmark",
+  "code",
+  "eval",
+  "evaluation",
+  "hard",
+  "index",
+  "lite",
+  "llm",
+  "math",
+  "mini",
+  "open",
+  "pro",
+  "safety",
+  "swe",
+  "test",
+  "vibe",
+])
+
+/** True when a source key or display name identifies a mega-aggregator scraper. */
+export function isAggregatorSource(key?: string | null, name?: string | null): boolean {
+  const k = (key ?? "").trim().toLowerCase()
+  const n = (name ?? "").trim().toLowerCase()
+  return AGGREGATOR_SOURCE_KEYS.has(k) || AGGREGATOR_SOURCE_KEYS.has(n)
+}
+
+function unitKind(reading: MetricReading): "currency" | "time" | "throughput" | "score" {
+  const raw = `${reading.plainUnit ?? ""} ${reading.unit ?? ""}`.toLowerCase().trim()
+  if (!raw) return "score"
+  if (/(\$|usd|cost)/.test(raw)) return "currency"
+  if (/(tok\/s|tokens?\/s|tps|\btokens?\b)/.test(raw)) return "throughput"
+  if (/(\bms\b|\bsec\b|\bseconds?\b|\bmin\b|\bs\b)/.test(raw)) return "time"
+  return "score"
+}
+
+/**
+ * Compare two primary metric readings across ALL scale representations:
+ *  - Identical raw numeric values (Elo, points, unbounded scores, or same-scale ratios)
+ *  - 0–1 ratio vs 0–100 percentage scale (`0.856` == `85.6`, `0.6994` == `69.9`)
+ *  - Canonical 0–1 normalized values when both are present
+ * Rejects mismatched operational/score roles or incompatible physical units (USD, time, tok/s).
+ */
+export function scoresMatchAcrossScales(a: MetricReading | null | undefined, b: MetricReading | null | undefined): boolean {
+  if (!a || !b) return false
+  if (!Number.isFinite(a.value) || !Number.isFinite(b.value)) return false
+  if ((a.role === "operational") !== (b.role === "operational")) return false
+  const uA = unitKind(a)
+  const uB = unitKind(b)
+  if (uA !== uB) return false
+
+  // 1. Canonical 0..1 values when both readings provide them
+  if (
+    typeof a.canonicalValue === "number" &&
+    Number.isFinite(a.canonicalValue) &&
+    typeof b.canonicalValue === "number" &&
+    Number.isFinite(b.canonicalValue)
+  ) {
+    if (Math.abs(a.canonicalValue - b.canonicalValue) <= 5e-4) return true
+  }
+
+  const va = a.value
+  const vb = b.value
+
+  // 2. Direct numeric equality (handles Elo, points, unbounded, same-scale percentages/ratios)
+  if (Math.abs(va - vb) <= 1e-3) return true
+  // Also handle 1-decimal percentage rounding when both are already on 0..100 scale (e.g. 69.94 vs 69.9)
+  if (va > 1 && va <= 100 && vb > 1 && vb <= 100 && Math.abs(va - vb) <= 0.05) return true
+
+  // 3. Cross-scale 0..1 ratio vs 0..100 percentage (e.g. 0.856 vs 85.6 or 0.6994 vs 69.9)
+  if (va >= 0 && va <= 1 && vb > 1 && vb <= 100 && Math.abs(va * 100 - vb) <= 0.05) return true
+  if (vb >= 0 && vb <= 1 && va > 1 && va <= 100 && Math.abs(vb * 100 - va) <= 0.05) return true
+
+  return false
+}
+
+function normBenchTokens(raw: string): string[] {
+  return raw
+    .toLowerCase()
+    .replace(/^(?:epoch[\s_-]*ai|vals[\s_-]*ai)[\s_-]+/, "")
+    .replace(/\bv(?=\d)/g, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+}
+
+function extractExplicitVersions(raw: string): string[] {
+  const low = raw.toLowerCase()
+  const out = new Set<string>()
+  for (const m of low.matchAll(/\b(202[0-9])\b/g)) {
+    out.add(`y:${m[1]}`)
+  }
+  // 2-digit year glued to a known rolling competition stem (e.g. hmmt25, aime24)
+  for (const m of low.matchAll(/\b(?:hmmt|aime)(2[0-9])\b/g)) {
+    out.add(`y:20${m[1]}`)
+  }
+  for (const m of low.matchAll(/(?:^|[\s_-])v?(\d+)[.\s_-](\d+)(?=$|[\s_-])/g)) {
+    if (Number(m[1]) < 20) out.add(`v:${m[1]}.${m[2]}`)
+  }
+  for (const m of low.matchAll(/(?:^|[\s_-])v(\d+)(?=$|[\s_-])/g)) {
+    out.add(`v:${m[1]}`)
+  }
+  // Standalone trailing single-digit generation number (e.g. "ARC-AGI 1" vs "ARC-AGI 2")
+  const trail = low.match(/(?:^|[\s_-])([1-9])$/)
+  if (trail && !out.size) {
+    out.add(`v:${trail[1]}`)
+  }
+  return Array.from(out)
+}
+
+/**
+ * True when two benchmark identifiers/display names refer to the same benchmark
+ * (ignoring aggregator slug punctuation, `v` prefixes, and trailing run-condition
+ * qualifiers), while rejecting conflicting explicit versions/years or unrelated stems.
+ */
+export function areAggregatorDuplicateNames(aNames: string[], bNames: string[]): boolean {
+  const cleanA = aNames.map((s) => s.trim()).filter(Boolean)
+  const cleanB = bNames.map((s) => s.trim()).filter(Boolean)
+  if (cleanA.length === 0 || cleanB.length === 0) return false
+
+  // Guard: never merge conflicting explicit versions/years (e.g. 1.0 vs 2.1, 2024 vs 2025, ARC-AGI 1 vs 2)
+  const vA = Array.from(new Set(cleanA.flatMap(extractExplicitVersions)))
+  const vB = Array.from(new Set(cleanB.flatMap(extractExplicitVersions)))
+  if (vA.length > 0 && vB.length > 0 && !vA.some((v) => vB.includes(v))) {
+    return false
+  }
+
+  for (const sa of cleanA) {
+    const tA = normBenchTokens(sa)
+    if (tA.length === 0) continue
+    const jA = tA.join("")
+    for (const sb of cleanB) {
+      const tB = normBenchTokens(sb)
+      if (tB.length === 0) continue
+      const jB = tB.join("")
+
+      // Exact normalized match (e.g. "GDPval AA 2.1" === "GDPval AA v2.1", "Job Bench" === "JobBench")
+      if (jA === jB) return true
+
+      // Token prefix match (e.g. "OfficeQA" ⊂ "OfficeQA Oracle Text", "ProgramBench" ⊂ "ProgramBench Golden 166...")
+      const [shorter, longer] = tA.length <= tB.length ? [tA, tB] : [tB, tA]
+      if (shorter.every((t, i) => longer[i] === t)) {
+        if (shorter.length >= 2) return true
+        if (shorter[0].length >= 4 && !GENERIC_PREFIX_STOPWORDS.has(shorter[0])) return true
+      }
+
+      // Joined alphanumeric prefix match (e.g. "infovqa" ⊂ "infovqatest", "vstar" ⊂ "vstarbench", "charxivr" ⊂ "charxivrq")
+      const [sJ, lJ] = jA.length <= jB.length ? [jA, jB] : [jB, jA]
+      if (sJ.length >= 5 && !GENERIC_PREFIX_STOPWORDS.has(sJ) && lJ.startsWith(sJ)) {
+        return true
+      }
+    }
+  }
+  return false
+}
+
+function suiteHasAggregator<TRaw>(suite: ModelSuiteGroup<TRaw>): boolean {
+  return suite.sources.some((s) => isAggregatorSource(s.key, s.name))
+}
+
+function suiteIsOnlyAggregator<TRaw>(suite: ModelSuiteGroup<TRaw>): boolean {
+  return suite.sources.length > 0 && suite.sources.every((s) => isAggregatorSource(s.key, s.name))
+}
+
+function suitePreferenceScore<TRaw>(suite: ModelSuiteGroup<TRaw>): number {
+  let score = 0
+  // Strongly prefer canonical non-aggregator source over mega-aggregators
+  if (!suiteIsOnlyAggregator(suite)) score += 100_000
+  // Prefer multi-subtask suite over standalone flat duplicate
+  if (suite.hasSubtasks) score += 10_000
+  // Prefer non-general category over uncategorized
+  if (suite.category && suite.category !== "general") score += 1_000
+  // Prefer larger peer denominator (e.g. #8/9 over #6/6)
+  const peerTotal = suite.officialAggregate?.rank?.total ?? 0
+  score += Math.min(peerTotal, 500)
+  // Prefer clean hyphenated slug over space-separated aggregator slug
+  if (!suite.suiteKey.includes(" ")) score += 50
+  return score
+}
+
+/**
+ * Deduplicate identical-score rows caused by mega-aggregators (Papers with Code,
+ * LLM Stats) scraping the same benchmark under a different slug, unit, or scale.
+ *
+ * Returns a new list with duplicates collapsed into their canonical row, carrying
+ * the deduplicated union of `sources` and `memberRaws` so both source chips show
+ * on the single row and both source records remain inspectable when expanded.
+ */
+export function dedupeAggregatorDuplicateSuites<TRaw>(
+  suites: ModelSuiteGroup<TRaw>[],
+  getBenchmarkId?: (suite: ModelSuiteGroup<TRaw>) => string | null | undefined,
+): ModelSuiteGroup<TRaw>[] {
+  if (suites.length <= 1) return suites
+
+  const result: ModelSuiteGroup<TRaw>[] = []
+  const absorbed = new Set<number>()
+
+  for (let i = 0; i < suites.length; i++) {
+    if (absorbed.has(i)) continue
+    let group: ModelSuiteGroup<TRaw>[] = [suites[i]]
+
+    const readingA = suites[i].officialAggregate
+    if (readingA && Number.isFinite(readingA.value)) {
+      const namesA = [suites[i].displayName, suites[i].suiteKey, getBenchmarkId?.(suites[i]) ?? ""]
+
+      for (let j = i + 1; j < suites.length; j++) {
+        if (absorbed.has(j)) continue
+        const readingB = suites[j].officialAggregate
+        if (!readingB || !Number.isFinite(readingB.value)) continue
+
+        // At least one side must involve an aggregator source
+        if (!suiteHasAggregator(suites[i]) && !suiteHasAggregator(suites[j])) continue
+
+        // Source sets must be disjoint (never collapse two benchmarks from the same source)
+        const srcKeysA = new Set(group.flatMap((g) => g.sources.map((s) => s.key.toLowerCase())))
+        const srcKeysB = suites[j].sources.map((s) => s.key.toLowerCase())
+        if (srcKeysB.some((k) => srcKeysA.has(k))) continue
+
+        // Metric value must match across all scales (0..1, 0..100, raw/Elo/points)
+        if (!scoresMatchAcrossScales(readingA, readingB)) continue
+
+        // Benchmark identity must refer to the same benchmark without conflicting versions
+        const namesB = [suites[j].displayName, suites[j].suiteKey, getBenchmarkId?.(suites[j]) ?? ""]
+        if (!areAggregatorDuplicateNames(namesA, namesB)) continue
+
+        group.push(suites[j])
+        absorbed.add(j)
+      }
+    }
+
+    if (group.length === 1) {
+      result.push(group[0])
+      continue
+    }
+
+    // Pick the best canonical lead row (non-aggregator > subtasks > higher peer count > lower orderIndex)
+    group = [...group].sort(
+      (a, b) => suitePreferenceScore(b) - suitePreferenceScore(a) || a.orderIndex - b.orderIndex,
+    )
+    const [winner, ...dups] = group
+
+    const mergedSources = dedupeSources([winner.sources, ...dups.map((d) => d.sources)])
+    const rawMembers: TRaw[] = []
+    const seenRaw = new Set<TRaw>()
+    for (const item of [winner, ...dups]) {
+      const list = item.memberRaws?.length
+        ? item.memberRaws
+        : item.singleRaw !== undefined
+          ? [item.singleRaw]
+          : item.officialAggregateRaw !== undefined
+            ? [item.officialAggregateRaw]
+            : []
+      for (const r of list) {
+        if (!seenRaw.has(r)) {
+          seenRaw.add(r)
+          rawMembers.push(r)
+        }
+      }
+    }
+
+    result.push({
+      ...winner,
+      sources: mergedSources,
+      sourcesUniform: false,
+      orderIndex: Math.min(...group.map((g) => g.orderIndex)),
+      rawRowCount: group.reduce((acc, g) => acc + g.rawRowCount, 0),
+      memberRaws: rawMembers.length > 0 ? rawMembers : winner.memberRaws,
+    })
+  }
+
+  return result
+}

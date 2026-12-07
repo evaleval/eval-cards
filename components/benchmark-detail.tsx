@@ -32,6 +32,7 @@ import { setupItemLabel } from "@/lib/setup-items"
 import { categoryLabel } from "@/lib/benchmark-tags"
 import {
   classifyMetricRole,
+  dedupeAggregatorDuplicateSuites,
   formatOperationalChip,
   groupModelRowsIntoSuites,
   type MetricReading,
@@ -6752,7 +6753,13 @@ export function BenchmarkDetail({
             return false
           }
 
-          const allSuitesUnfiltered = groupModelRowsIntoSuites(rowInputs)
+          const allSuitesUnfiltered = dedupeAggregatorDuplicateSuites(
+            groupModelRowsIntoSuites(rowInputs),
+            (suite) => {
+              const raw = suite.officialAggregateRaw ?? suite.singleRaw
+              return (raw ? infoOf(raw)?.id : null) ?? raw?.canonicalKey ?? suite.suiteKey
+            },
+          )
           const isSuiteLowSignal = (suite: ModelSuiteGroup<OverlapRow>): boolean => {
             const allRows: OverlapRow[] = [
               ...(suite.officialAggregateRaw ? [suite.officialAggregateRaw] : []),
