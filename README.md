@@ -87,7 +87,7 @@ pnpm test                                  # vitest in watch mode
 
 The parquet fixtures under `tests/fixtures/` are Git LFS objects. In a clone without `git lfs pull` they are pointer files and the tests that load them fail with "No magic bytes found". Screenshots and org logos under `public/` are LFS objects too.
 
-`next build` is configured to ignore type errors (`next.config.mjs`) and CI does not type-check, so run `pnpm exec tsc --noEmit` yourself.
+`next build` is configured to ignore type errors (`next.config.mjs`), so run `pnpm exec tsc --noEmit` separately (CI runs it alongside `vitest` and `scripts/check_code_hygiene.py`).
 
 ### Snapshot checks
 
@@ -106,9 +106,11 @@ pnpm test:e2e         # Playwright specs in tests/e2e/
 
 GitHub ([`evaleval/eval-cards`](https://github.com/evaleval/eval-cards)) is the source of truth; the Space is a mirror. Make changes on GitHub, not on the Space.
 
+`.github/workflows/ci.yml` runs on every pull request and push to `main`: `scripts/check_code_hygiene.py` on added lines, `pnpm exec tsc --noEmit` and `pnpm vitest --run` (with LFS checked out).
+
 On every push to `main` (and on manual `workflow_dispatch`), `.github/workflows/sync-to-hf-space.yml` runs three jobs:
 
-- `test`: `pnpm install --frozen-lockfile` and `pnpm vitest --run` on Node 24, with LFS checked out.
+- `test`: `pnpm install --frozen-lockfile`, `pnpm exec tsc --noEmit` and `pnpm vitest --run` on Node 24, with LFS checked out.
 - `integrity`: `pnpm test:integrity` against `warehouse/latest`. It may fail without blocking anything.
 - `sync`: runs only if `test` passes. It checks out with LFS and uploads the tree to the Space with `huggingface/hub-sync`, using the `HF_TOKEN` repository secret (a token with write access to the `evaleval` org). The Space then builds the root `Dockerfile`.
 
@@ -132,7 +134,7 @@ The build needs network access to Hugging Face. It uses `--build-arg SNAPSHOT_UR
 - `data/`: small checked-in data (`benchmarks/name-spellings.json`, `survey/eval-schema-fields.json`); everything else there is build output and gitignored.
 - `metadata/`: `benchmark_known_issues.json`, read by `lib/known-issues.ts`.
 - `public/`: static assets, organisation logos and tutorial screenshots.
-- `scripts/`: build steps, snapshot resolution, the model redirect generator, start-up warm-up, test fixture builders and screenshot capture.
+- `scripts/`: build steps, snapshot resolution, the model redirect generator, start-up warm-up, code-hygiene check, test fixture builders and screenshot capture.
 - `tests/`: Vitest suite, `tests/fixtures/` and the Playwright specs in `tests/e2e/`.
-- `.github/workflows/`: the test-and-sync workflow.
+- `.github/workflows/`: `ci.yml` (PR and `main` checks) and `sync-to-hf-space.yml` (deploy mirror).
 - `.agents/`, `.claude/`: coding-agent skills and settings.

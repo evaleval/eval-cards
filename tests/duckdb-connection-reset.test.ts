@@ -51,4 +51,19 @@ describe("getConnection() failure-reset (P1 / I6)", () => {
     expect(a).toBe(b)
     expect(create).toHaveBeenCalledTimes(1)
   })
+
+  it("rejects before opening a native DuckDBConnection when SNAPSHOT_URL is unset", async () => {
+    delete process.env.SNAPSHOT_URL
+    const conn = { run: vi.fn().mockResolvedValue(undefined) }
+    create.mockResolvedValue(conn)
+    const { getConnection } = await import("../lib/duckdb")
+
+    await expect(getConnection()).rejects.toThrow("SNAPSHOT_URL")
+    expect(create).not.toHaveBeenCalled()
+
+    await Promise.resolve()
+    process.env.SNAPSHOT_URL = "file:///tmp/snapshot"
+    await expect(getConnection()).resolves.toBe(conn)
+    expect(create).toHaveBeenCalledTimes(1)
+  })
 })

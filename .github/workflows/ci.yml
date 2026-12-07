@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A newer push to a pull request supersedes the running check; a push to
+# main always gets its own result.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # Full history so the hygiene gate can diff against the base branch;
+      # LFS enabled so the parquet test fixtures are materialised.
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          lfs: true
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      - name: Code hygiene on the pull request's added lines
+        if: github.event_name == 'pull_request'
+        run: python3 scripts/check_code_hygiene.py --diff origin/${{ github.base_ref || 'main' }}...HEAD
+
+      # `before` is all zeros when the push creates the branch; fall back to
+      # the last commit then.
+      - name: Code hygiene on the pushed commits' added lines
+        if: github.event_name == 'push'
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
+            range="HEAD~1...HEAD"
+          else
+            range="$BEFORE...${{ github.sha }}"
+          fi
+          python3 scripts/check_code_hygiene.py --diff "$range"
+
+      - name: Typecheck
+        run: pnpm exec tsc --noEmit
+
+      - name: Run unit tests
+        run: pnpm vitest --run

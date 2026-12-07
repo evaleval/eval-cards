@@ -11,7 +11,7 @@ Some grouping in `lib/` fills gaps the snapshot does not yet cover: benchmark ve
 - Use pnpm (version pinned in `package.json`). See `README.md` for setup, deployment and the full script list.
 - Run unit tests as CI does: `pnpm vitest --run`. Plain `pnpm test` starts watch mode in a terminal.
 - Parquet test fixtures, screenshots and org logos are Git LFS objects. Without `git lfs pull`, tests that read fixtures fail with a DuckDB "No magic bytes found" error; that is a missing checkout, not a code failure.
-- `next build` ignores type errors and CI does not type-check, so run `pnpm exec tsc --noEmit` yourself before finishing.
+- `next build` ignores type errors, so run `pnpm exec tsc --noEmit` (as CI does) before finishing. CI also runs `python3 scripts/check_code_hygiene.py --diff origin/main...HEAD` on added lines.
 - Lint is not set up: there is no ESLint dependency or config, and `pnpm lint` stops at an interactive setup prompt.
 - To run against data, set `DATA_BACKEND=v2` and `SNAPSHOT_URL` to a snapshot directory. `SNAPSHOT_URL` must be a `file://` URL or an `https://huggingface.co/.../resolve/...` URL; a bare filesystem path breaks the routes that read the snapshot's JSON sidecars. `node scripts/resolve-latest-snapshot.mjs` prints the URL of the newest published snapshot.
 - `next dev` compiles routes on first request and is not representative of production latency. Measure with `pnpm build && pnpm start`, then `node scripts/warm-startup-cache.mjs` to pre-load the heavy endpoints.
