@@ -1,8 +1,8 @@
 import { defineConfig } from "@playwright/test"
 
-// Frontend preflight e2e (opt-in): `SNAPSHOT_URL=<warehouse> pnpm test:e2e`.
-// NOT part of `pnpm test` and nothing gates deploy — it's a correctness check you
-// run before shipping a meaningful frontend change. See tests/PREFLIGHT.md.
+// Frontend e2e (opt-in): `SNAPSHOT_URL=<warehouse> pnpm test:e2e`.
+// Not part of `pnpm test` and not run by CI, so nothing gates deploy on it.
+// See "Snapshot checks" under Testing in README.md.
 //
 // The webServer block boots `pnpm dev` against the snapshot itself (and reuses an
 // already-running one), so there's no manual server dance. When SNAPSHOT_URL is

@@ -16,119 +16,123 @@ tags:
 
 # Eval Cards
 
-A Next.js application for **viewing** AI evaluations. It is the reader frontend of the
-Eval Cards platform: it does not author or store evaluation data itself — it renders a
-materialised warehouse **view layer** produced upstream by the `eval_card_backend`
-pipeline, and deploys to the Hugging Face Space `evaleval/general-eval-card` (Docker runtime).
+Eval Cards (<https://eval.cards>) is a Next.js site for browsing published AI evaluation results by model, benchmark, developer and evaluator. It does not author evaluation data. It reads snapshots that an upstream pipeline publishes to the Hugging Face dataset [`evaleval/card_backend`](https://huggingface.co/datasets/evaleval/card_backend), and it is served from the Hugging Face Space [`evaleval/general-eval-card`](https://huggingface.co/spaces/evaleval/general-eval-card).
 
-## Project Goals
+## How data flows
 
-The Eval Cards project aims to:
-- **Standardize AI evaluation reporting** across different AI systems and models
-- **Facilitate transparency** by providing detailed evaluation cards for AI systems
-- **Enable comparative analysis** of AI capabilities and risks
-- **Support research and policy** by consolidating evaluation data in an accessible format
-- **Promote responsible AI development** through comprehensive risk assessment
+1. **Snapshot.** Each snapshot is a directory `warehouse/<ISO-timestamp>/` on the dataset. It holds parquet views (`models_view`, `evals_view`, `eval_results_view`; optionally `merged_evals_view`, `collection_trajectories` and the `comparison_*` tables) and JSON sidecars (`manifest.json`, `headline.json`, `hierarchy.json`, `peer-ranks.json`, `benchmark_index.json`, `organizations.json`, `collections.json`, `snapshot_meta.json` and others). `SNAPSHOT_URL` points at one snapshot directory. `node scripts/resolve-latest-snapshot.mjs` prints the URL of the newest one.
+2. **Build.** `pnpm build` runs `scripts/cache-hf-data.mjs` (does nothing when `DATA_BACKEND=v2`), then `scripts/build-eval-matrices.mjs`, which reads `eval_results_view` from `SNAPSHOT_URL` and writes `data/eval-matrices.json` (gitignored), then `next build`, which prerenders pages against the same snapshot. If `data/eval-matrices.json` is missing at runtime, `lib/view-data.ts` computes the matrices live instead.
+3. **Runtime.** `lib/duckdb.ts` opens one in-process DuckDB connection, loads the parquet files into in-memory tables (downloading remote files first) and drops rows listed in `EXCLUDED_SOURCES` and `EXCLUDED_BENCHMARKS` (`lib/excluded-sources.ts`). `lib/sidecars.ts` reads the JSON sidecars and keeps remote ones in a disk cache.
+4. **Entry points.** Pages and API routes read through `lib/data-backend.ts`, which delegates to `lib/view-data.ts` (SQL and shaping) and `lib/sidecars.ts`. `lib/hf-data.ts` holds a few fetchers that go to the snapshot when `DATA_BACKEND=v2` and to the legacy JSON dataset otherwise. `lib/comparison-table.ts` serves comparison slices. `middleware.ts` 301-redirects old model URLs using the generated `lib/model-url-redirects.ts`.
 
-## Architecture
+**What is computed where.** Benchmark and model entity data, and data operations such as categories, saturation and the benchmark hierarchy, are produced upstream (`evaleval/eval-entity-registry` and `evaleval/eval_cards_backend_pipeline`) and read here as published. The frontend does not infer categories or compute saturation. It does do display-layer work on top of the snapshot: grouping model variants and multi-subtask suites, folding benchmark versions, merging per-source readings into one leaderboard row, ranking and some SQL aggregation. See `AGENTS.md` for the rules that govern this.
 
-This app is a **read-only consumer** of a snapshot. The producer (`eval_card_backend`)
-canonicalizes raw evaluation data into a typed Parquet warehouse plus a Stage J view
-layer (`*.parquet` view tables + JSON sidecars), and the frontend reads that snapshot at
-runtime via DuckDB — it performs no identity resolution or aggregation of its own. The
-view-layer column names match this app's TypeScript interfaces by contract (declared in
-`lib/view-data.ts`).
+## Running locally
 
-Data is selected by the `DATA_BACKEND` env var. The current path is `DATA_BACKEND=v2`,
-which reads a snapshot pointed at by `SNAPSHOT_URL` (a local `file://` path in dev, or an
-`https://huggingface.co/datasets/.../resolve/<rev>/warehouse/<snapshot_id>` URL in prod).
-
-## Run locally
-
-This repo uses **pnpm** (pinned via `packageManager: pnpm@10.25.0`).
+Use pnpm (the version is pinned in `package.json` under `packageManager`) and Node 24, which CI and the Docker image use.
 
 ```bash
 pnpm install
 ```
 
-Run the dev server against a local Stage J snapshot (produced by `eval_card_backend canonicalise`):
+Run the dev server against a snapshot. Download a snapshot directory from the dataset and point at it with a `file://` URL, or use an HF resolve URL directly:
 
 ```bash
 DATA_BACKEND=v2 SNAPSHOT_URL=file:///abs/path/to/warehouse/<snapshot_id> pnpm dev
+DATA_BACKEND=v2 SNAPSHOT_URL="$(node scripts/resolve-latest-snapshot.mjs)" pnpm dev
 ```
 
-Build for production and run:
+`SNAPSHOT_URL` must be a `file://` URL or an `https://huggingface.co/datasets/.../resolve/<rev>/warehouse/<snapshot_id>` URL. A bare filesystem path works for the parquet reads but breaks the sidecar reads, so `/api/eval-hierarchy`, `/api/backend-manifest` and the pages that use them fail.
+
+Build and run a production server (both steps need the same two variables):
 
 ```bash
-pnpm build          # runs scripts/cache-hf-data.mjs + scripts/build-eval-matrices.mjs, then next build
-DATA_BACKEND=v2 SNAPSHOT_URL=<file:// or HF resolve URL> pnpm start
+export DATA_BACKEND=v2 SNAPSHOT_URL=<file:// or HF resolve URL>
+pnpm build
+pnpm start
+node scripts/warm-startup-cache.mjs http://127.0.0.1:3000   # optional: pre-hit the heavy endpoints
 ```
 
-Run the test suite (Vitest):
+`next dev` compiles each route on first request, so use `pnpm build && pnpm start` when measuring speed.
+
+## Environment variables
+
+| Variable | Read in | Default | Purpose |
+| --- | --- | --- | --- |
+| `SNAPSHOT_URL` | `lib/duckdb.ts`, `lib/sidecars.ts`, `scripts/build-eval-matrices.mjs`, `scripts/generate-model-redirects.ts` | none; data reads throw if unset (the Docker image sets it, see Deploy) | Snapshot directory to read. |
+| `DATA_BACKEND` | `lib/hf-data.ts`, `scripts/cache-hf-data.mjs` | unset (legacy JSON); `v2` in the Docker image | Set to `v2` (alias `stage-j`). It switches the `lib/hf-data.ts` fetchers (manifest, headline, hierarchy, comparison slices, peer ranks, benchmark metadata) from the legacy JSON dataset to the snapshot, and makes `cache-hf-data.mjs` a no-op. It does not affect `lib/data-backend.ts`, which always reads the snapshot. |
+| `EXCLUDED_SOURCES` | `lib/excluded-sources.ts` | `benchpress` | Comma-separated source `composite_slug`s dropped at load. Empty string drops none. |
+| `EXCLUDED_BENCHMARKS` | `lib/excluded-sources.ts` | three internal non-benchmark evaluations (listed in the file) | Comma-separated benchmark ids dropped at load. |
+| `SIDECAR_CACHE_DIR` | `lib/sidecars.ts` | `/data/sidecars` if `/data` is writable, else `<tmpdir>/eval-card-sidecars` | Disk cache for sidecars. |
+| `SIDECAR_CACHE_REFRESH_SECONDS` (or `SIDECAR_CACHE_TTL_SECONDS`) | `lib/sidecars.ts` | `86400` | Age after which a cached sidecar is refreshed in the background. |
+| `SIDECAR_CACHE_PURGE` | `lib/sidecars.ts` | off | `1` empties the sidecar disk cache when the server process starts. |
+| `SIDECAR_BUILD_ID` | `lib/sidecars.ts` | `.next/BUILD_ID`, else `dev` | Build marker; the sidecar cache is purged when it changes. |
+| `NEXT_PUBLIC_SITE_URL` | `app/api/og/_shared.ts` | request origin | Origin used for the logo in OpenGraph images. |
+| `NEXT_PUBLIC_EMBED_SITE_URL` | `components/embed-button.tsx` | `https://evaleval-general-eval-card.hf.space` | Origin of generated embed iframes. Inlined at build time. |
+| `survey_key` (lowercase) | `app/api/survey-submit/route.ts` | none; the route returns 500 | Token the survey submission route uses. |
+| `STARTUP_WARMUP`, `STARTUP_WARMUP_TIMEOUT_MS` | `scripts/warm-startup-cache.mjs` | on, `120000` | `STARTUP_WARMUP=0` skips the warm-up the Docker entrypoint runs; the timeout is per request, in ms. |
+| `CARD_BACKEND_REPO`, `SNAPSHOT_BRANCH` | `scripts/resolve-latest-snapshot.mjs` | `evaleval/card_backend`, `main` | Where to look for the newest snapshot. |
+| `DEBUG_DUCKDB_SQL` | `lib/view-data.ts` | off | `1` logs `eval_results_view` queries. |
+| `PORT` | Docker entrypoint, `playwright.config.ts` | `3000` (Docker), `3211` (Playwright) | Server port. |
+
+Legacy: `HF_DATA_OFFLINE`, `HF_DATA_LOCAL_DIR`, `HF_DATA_CACHE_TTL_MS`, `HF_MANIFEST_CACHE_TTL_MS`, `HF_DATASET_REPO` and `HF_TOKEN` only affect the legacy JSON path in `lib/hf-data.ts` and `scripts/cache-hf-data.mjs`. That path is used when `DATA_BACKEND` is not `v2`, and always by `/api/eval-detail` and `/api/eval-row-config`, which have no snapshot implementation. The Docker image sets `HF_DATA_OFFLINE=1` with an empty local cache, so those two routes return no data there.
+
+## Testing
 
 ```bash
-pnpm test                  # full suite
-pnpm test -- tests/<file>.test.ts   # a single test
+pnpm vitest --run                          # the unit suite, as CI runs it
+pnpm vitest --run tests/<file>.test.ts     # one file
+pnpm test                                  # vitest in watch mode
 ```
 
-## Configuration
+The parquet fixtures under `tests/fixtures/` are Git LFS objects. In a clone without `git lfs pull` they are pointer files and the tests that load them fail with "No magic bytes found". Screenshots and org logos under `public/` are LFS objects too.
 
-| Env var | Purpose |
-| --- | --- |
-| `DATA_BACKEND` | Selects the data source. `v2` (a.k.a. `stage-j`) is the current view-layer backend. |
-| `SNAPSHOT_URL` | **Required when `DATA_BACKEND=v2`** — points at a Stage J snapshot directory (`file://…` locally, or an HF `…/resolve/<rev>/warehouse/<snapshot_id>` URL in prod). |
-| `SIDECAR_CACHE_DIR` / `SIDECAR_CACHE_TTL_SECONDS` / `SIDECAR_CACHE_PURGE` / `SIDECAR_BUILD_ID` | Tuning for the JSON-sidecar fetch cache. |
-| `HF_DATA_*` (`HF_DATA_LOCAL_DIR`, `HF_DATA_OFFLINE`, `HF_DATA_CACHE_TTL_MS`, …) | Knobs for the legacy v1 Hugging Face data path; not used by the v2 backend. |
+`next build` is configured to ignore type errors (`next.config.mjs`) and CI does not type-check, so run `pnpm exec tsc --noEmit` yourself.
 
-## Docker (recommended for Hugging Face Spaces)
+### Snapshot checks
 
-A `Dockerfile` is included for deploying this app as a dynamic service on Hugging Face Spaces (Docker runtime).
-
-Build the image locally:
+Two opt-in checks run against a real snapshot. Both self-skip when `SNAPSHOT_URL` is unset.
 
 ```bash
-docker build -t ai-eval-dashboard .
+export SNAPSHOT_URL=<file:// or HF resolve URL>
+pnpm test:integrity   # tests/redirect-integrity.test.ts
+pnpm test:e2e         # Playwright specs in tests/e2e/
 ```
 
-Run the container (expose port 3000):
+- `test:integrity` needs no server. It checks `lib/model-url-redirects.ts` against `models_view` (no self-redirects, chains or loops; every target is a live route; no live id is a redirect key; keys of an earlier map in `tests/fixtures/model-url-redirect-keys-main-7fb016b.txt` still reach a page; each `raw_model_id` belongs to one model) and checks that every collection in the views has an entry in `collections.json`. CI runs it against the latest snapshot as a non-blocking job.
+- `test:e2e` is not run by CI. Install a browser first (`pnpm exec playwright install chromium`). Playwright starts `pnpm dev` on `PORT` (default 3211) with `DATA_BACKEND=v2`, or reuses a server already on that port. `frontend-preflight.spec.ts` checks that model, eval and developer pages render (including folded model ids and percent-encoded developer names), that every folded model id resolves, and that the comparison slices the API serves match the snapshot's comparison tables. `collection-embeds.spec.ts` checks the collection-study embeds under `/embed/eval/*`.
+
+## Deploy
+
+GitHub ([`evaleval/eval-cards`](https://github.com/evaleval/eval-cards)) is the source of truth; the Space is a mirror. Make changes on GitHub, not on the Space.
+
+On every push to `main` (and on manual `workflow_dispatch`), `.github/workflows/sync-to-hf-space.yml` runs three jobs:
+
+- `test`: `pnpm install --frozen-lockfile` and `pnpm vitest --run` on Node 24, with LFS checked out.
+- `integrity`: `pnpm test:integrity` against `warehouse/latest`. It may fail without blocking anything.
+- `sync`: runs only if `test` passes. It checks out with LFS and uploads the tree to the Space with `huggingface/hub-sync`, using the `HF_TOKEN` repository secret (a token with write access to the `evaleval` org). The Space then builds the root `Dockerfile`.
+
+The Space reads `sdk: docker` and `app_port: 3000` from the front matter at the top of this file; keep that block.
+
+### Docker
 
 ```bash
-docker run -p 3000:3000 -e HF_TOKEN="$HF_TOKEN" \
-  -e DATA_BACKEND=v2 -e SNAPSHOT_URL="<HF resolve URL>" ai-eval-dashboard
+docker build -t eval-cards .
+docker run -p 3000:3000 eval-cards
 ```
 
-Visit `http://localhost:3000` to verify.
+The build needs network access to Hugging Face. It uses `--build-arg SNAPSHOT_URL=...` if given, otherwise the newest snapshot from `scripts/resolve-latest-snapshot.mjs`, builds against it with `DATA_BACKEND=v2`, and saves the URL to `.resolved-snapshot-url` in the image. At start the entrypoint uses a runtime `SNAPSHOT_URL` if one is set (otherwise the saved one), starts `next start` on `$PORT` (default 3000) and runs `scripts/warm-startup-cache.mjs` against it. Overriding `SNAPSHOT_URL` at runtime does not change pages that were prerendered at build time.
 
-### Deploy to Hugging Face Spaces
+## Repository layout
 
-**GitHub is the source of truth.** This repo lives at
-[`evaleval/eval-cards`](https://github.com/evaleval/eval-cards); the Space
-[`evaleval/general-eval-card`](https://huggingface.co/spaces/evaleval/general-eval-card)
-is a mirror of it. Every push to `main` runs
-[`.github/workflows/sync-to-hf-space.yml`](.github/workflows/sync-to-hf-space.yml), which
-uses [`huggingface/hub-sync`](https://github.com/huggingface/hub-sync) to upload the tree
-to the Space; the Space then rebuilds the Docker image and serves the app on port 3000.
-The workflow can also be run by hand from the Actions tab (`workflow_dispatch`).
-
-Consequences worth knowing:
-
-- **Do not commit directly to the Space.** The sync runs with `delete_removed: true`, so
-  anything on the Hub that is not in the GitHub tree is removed on the next push. Make
-  changes here and let them flow downstream.
-- The sync needs an `HF_TOKEN` repository secret — a Hugging Face token with **write**
-  access to the `evaleval` org.
-- `.github/` and root `.git*` files (including `.gitattributes`) are never uploaded, so
-  the Space keeps its own copy of those.
-- Binary assets under `public/` are tracked with Git LFS, which is why the workflow checks
-  out with `lfs: true`. Without it the Space would receive LFS pointer text instead of the
-  actual images.
-
-Notes:
-- If your build needs native dependencies (e.g. `sharp`), the Docker image may require extra apt packages; update the Dockerfile accordingly.
-
-## Background: evaluation framework
-
-The evaluation categories surfaced in the cards trace to established standards — risk
-categories from **NIST AI 600-1** (AI Risk Management Framework) and capability
-categories from the **OECD AI Classification Framework** — for consistency with
-international AI governance standards and interoperability with other evaluation systems.
+- `app/`: Next.js App Router pages, `app/api/*` JSON routes and `app/api/og/*` OpenGraph images.
+- `components/`: React components (`ui/` holds shadcn primitives).
+- `lib/`: data access (`duckdb.ts`, `view-data.ts`, `sidecars.ts`, `data-backend.ts`, `hf-data.ts`) and display logic.
+- `content/tutorials/`: Markdown guides served under `/help/<slug>`.
+- `data/`: small checked-in data (`benchmarks/name-spellings.json`, `survey/eval-schema-fields.json`); everything else there is build output and gitignored.
+- `metadata/`: `benchmark_known_issues.json`, read by `lib/known-issues.ts`.
+- `public/`: static assets, organisation logos and tutorial screenshots.
+- `scripts/`: build steps, snapshot resolution, the model redirect generator, start-up warm-up, test fixture builders and screenshot capture.
+- `tests/`: Vitest suite, `tests/fixtures/` and the Playwright specs in `tests/e2e/`.
+- `.github/workflows/`: the test-and-sync workflow.
+- `.agents/`, `.claude/`: coding-agent skills and settings.
