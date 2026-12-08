@@ -454,6 +454,10 @@ export const LOGO_FILES: Readonly<Record<string, string>> = {
   "la-leaderboard": "org-laleaderboard.svg",
   aider: "org-aider.svg",
   critpt: "org-critpt.svg",
+  "livecodebench pro": "org-livecodebenchpro.svg",
+  "livecodebench-pro": "org-livecodebenchpro.svg",
+  livecodebenchpro: "org-livecodebenchpro.svg",
+  "new york university, princeton university, university of california san diego, university of washington and canyon crest academy": "org-livecodebenchpro.svg",
 }
 
 /** Path of a developer or organization's mark, or null when none is on disk.
