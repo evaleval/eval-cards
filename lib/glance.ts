@@ -30,9 +30,12 @@ import {
   getBenchmarkSpreads,
   getInsights,
   getModelStandings,
+  getNativeBenchmarkField,
 } from "@/lib/data-backend"
 import { scoreDensity, type ScoreDensity } from "@/lib/score-density"
-import type { FieldPoint } from "@/lib/view-data"
+import type { BenchmarkFieldScale, FieldPoint } from "@/lib/view-data"
+
+export type { BenchmarkFieldScale }
 
 const SAME = 0.0005
 
@@ -303,6 +306,8 @@ export interface BenchmarkField {
   points: FieldPoint[]
   /** The spread of every model's score, not only the sampled ones. */
   density: ScoreDensity | null
+  /** Absent for standard 0–1 higher-is-better percent fields; present for native scales (e.g. 0–4 points, Elo, lower-is-better). */
+  scale?: BenchmarkFieldScale
 }
 
 /** A chart cannot usefully draw thousands of dots: beyond this, the top of
@@ -321,13 +326,35 @@ export async function getBenchmarkField(
   keep?: string | null,
   metric?: string | null,
 ): Promise<BenchmarkField | null> {
-  const all = metric
+  const comparable = metric
     ? await getBenchmarkMetricField(benchmarkId, metric)
     : (await getBenchmarkFields()).get(benchmarkId)
-  if (!all) return null
-  const density = scoreDensity(all.map((p) => p.score))
+
+  let all: FieldPoint[] | undefined = comparable
+  let scale: BenchmarkFieldScale | undefined
+  if (!all || all.length === 0) {
+    const native = typeof getNativeBenchmarkField === "function"
+      ? await getNativeBenchmarkField(benchmarkId, metric)
+      : null
+    if (!native || native.points.length === 0) return null
+    all = native.points
+    scale = native.scale
+  }
+
+  const density = scoreDensity(
+    all.map((p) => p.score),
+    96,
+    scale ? { min: scale.min, max: scale.max } : { min: 0, max: 1 },
+  )
+  const lowerIsBetter = Boolean(scale?.lowerIsBetter)
   if (all.length <= FIELD_MAX) {
-    return { total: all.length, sampled: false, points: normalizeGlanceFieldPoints(all), density }
+    return {
+      total: all.length,
+      sampled: false,
+      points: normalizeGlanceFieldPoints(all),
+      density,
+      ...(scale ? { scale } : {}),
+    }
   }
   const kept = new Set<FieldPoint>(all.slice(0, FIELD_TOP))
   const rest = all.slice(FIELD_TOP)
@@ -335,9 +362,12 @@ export async function getBenchmarkField(
   for (let i = 0; i < FIELD_MAX - FIELD_TOP; i++) kept.add(rest[Math.floor(i * step)])
   // Every model that held the best score in its day stays, so the
   // record line a chart draws from the sample is the true one.
-  let best = -1
-  for (const p of all.filter((q) => q.date).sort((a, b) => a.date!.localeCompare(b.date!) || b.score - a.score)) {
-    if (p.score > best) {
+  let best = lowerIsBetter ? Number.POSITIVE_INFINITY : Number.NEGATIVE_INFINITY
+  const byDate = all
+    .filter((q) => q.date)
+    .sort((a, b) => a.date!.localeCompare(b.date!) || (lowerIsBetter ? a.score - b.score : b.score - a.score))
+  for (const p of byDate) {
+    if (lowerIsBetter ? p.score < best : p.score > best) {
       best = p.score
       kept.add(p)
     }
@@ -349,5 +379,6 @@ export async function getBenchmarkField(
     sampled: true,
     points: normalizeGlanceFieldPoints(all.filter((p) => kept.has(p))),
     density,
+    ...(scale ? { scale } : {}),
   }
 }

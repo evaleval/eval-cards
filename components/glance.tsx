@@ -16,7 +16,7 @@ import { LabLogo } from "@/components/lab-logo"
 import { AREAS, areaColor, areaLabel, type AreaId } from "@/lib/benchmark-areas"
 import { glanceHeadlineName, selectGlanceHeadline } from "@/lib/benchmark-glance"
 import { categoryLabel } from "@/lib/benchmark-tags"
-import type { BenchmarkField, BenchmarkGlance, ModelGlance } from "@/lib/glance"
+import type { BenchmarkField, BenchmarkFieldScale, BenchmarkGlance, ModelGlance } from "@/lib/glance"
 import { routeIdToPath } from "@/lib/utils"
 
 function embedQuery(params: Record<string, string | null | undefined>): string {
@@ -28,6 +28,21 @@ function embedQuery(params: Record<string, string | null | undefined>): string {
 
 const pct = (v: number) => `${(v * 100).toFixed(1)}%`
 const pts = (v: number) => `${v >= 0 ? "+" : "−"}${Math.abs(v * 100).toFixed(1)}`
+
+export function formatFieldScore(v: number, scale?: BenchmarkFieldScale | null): string {
+  if (!scale || scale.isPercent) return pct(v)
+  const abs = Math.abs(v)
+  let num: string
+  if (abs >= 1000) num = Math.round(v).toLocaleString("en-US")
+  else if (abs >= 100) num = v.toFixed(1).replace(/\.0$/, "")
+  else num = v.toFixed(2).replace(/0+$/, "").replace(/\.$/, "")
+  const unit = scale.unit?.trim().toLowerCase()
+  if (unit === "percent" || unit === "%") return `${num}%`
+  if (unit === "ms" || unit === "milliseconds" || unit === "millisecond") return `${num} ms`
+  if (unit === "s" || unit === "sec" || unit === "seconds" || unit === "second") return `${num} s`
+  if (unit === "usd") return `$${num}`
+  return num
+}
 
 function monthLabel(value: string | null): string | null {
   if (!value) return null
@@ -250,7 +265,32 @@ export function BenchmarkGlanceBand({
       <section className="glance glance-pending" aria-busy="true" aria-label="At a glance" />
     ) : null
   }
-  const { leader, runnerUp } = selectGlanceHeadline(g.top)
+  const headlineScale = g.top.length > 0 ? null : (field.data?.scale ?? null)
+  const { leader, runnerUp } =
+    g.top.length > 0 ? selectGlanceHeadline(g.top) : selectGlanceHeadline(field.data?.points ?? [])
+  const fallbackRecords = (() => {
+    if (g.recordHolders > 0 || !field.data?.points.length) return null
+    const lowerIsBetter = Boolean(field.data.scale?.lowerIsBetter)
+    const dated = field.data.points
+      .filter((p) => p.date)
+      .slice()
+      .sort((a, b) => a.date!.localeCompare(b.date!) || (lowerIsBetter ? a.score - b.score : b.score - a.score))
+    let best = lowerIsBetter ? Number.POSITIVE_INFINITY : Number.NEGATIVE_INFINITY
+    let count = 0
+    let lastLeader: string | null = null
+    let firstMonth: string | null = null
+    for (const p of dated) {
+      if (lowerIsBetter ? p.score < best : p.score > best) {
+        best = p.score
+        if (!firstMonth) firstMonth = p.date!.slice(0, 7)
+        if (p.model !== lastLeader) count += 1
+        lastLeader = p.model
+      }
+    }
+    return count > 0 ? { count, firstMonth } : null
+  })()
+  const recordHoldersCount = g.recordHolders > 0 ? g.recordHolders : (fallbackRecords?.count ?? 0)
+  const firstRecordMonth = g.frontier[0]?.month ?? fallbackRecords?.firstMonth ?? null
   const newestModelName = g.newestModelName ?? undefined
   const color = areaColor(g.area)
 
@@ -263,8 +303,14 @@ export function BenchmarkGlanceBand({
           <div className="kicker mb-2">At a glance</div>
           {leader ? (
             <h2 className="glance-finding">
-              <strong>{leader.model}</strong> leads with <strong>{pct(leader.score)}</strong>
-              {runnerUp && <span>, ahead of {glanceHeadlineName(runnerUp, leader)} ({pct(runnerUp.score)})</span>}.
+              <strong>{leader.model}</strong> leads with{" "}
+              <strong>{formatFieldScore(leader.score, headlineScale)}</strong>
+              {runnerUp && (
+                <span>
+                  , ahead of {glanceHeadlineName(runnerUp, leader)} (
+                  {formatFieldScore(runnerUp.score, headlineScale)})
+                </span>
+              )}.
             </h2>
           ) : (
             <h2 className="glance-finding">
@@ -374,9 +420,9 @@ export function BenchmarkGlanceBand({
         <Tile value={String(g.sourcesCount)} label={g.sourcesCount === 1 ? "Source" : "Sources"} />
         <Tile value={monthLabel(g.newestModelDate) ?? "—"} label="Newest model" detail={newestModelName} />
         <Tile
-          value={g.recordHolders > 0 ? String(g.recordHolders) : "—"}
+          value={recordHoldersCount > 0 ? String(recordHoldersCount) : "—"}
           label="Record-holders"
-          detail={g.frontier[0] ? `since ${monthLabel(g.frontier[0].month)}` : undefined}
+          detail={firstRecordMonth ? `since ${monthLabel(firstRecordMonth)}` : undefined}
         />
       </div>
 
@@ -504,22 +550,43 @@ function FrontierChart({
 }) {
   const router = useRouter()
   const [hover, setHover] = useState<number | null>(null)
-  const points = useMemo(() => {
+  const scale = field?.scale ?? null
+  const isPercent = !scale || scale.isPercent
+  const lowerIsBetter = Boolean(scale?.lowerIsBetter)
+  const { points, yMin, yMax } = useMemo(() => {
     const dated = (field?.points ?? [])
       .filter((p) => p.date)
       .map((p) => ({ ...p, t: Date.parse(`${p.date}T00:00:00Z`) }))
       .filter((p) => Number.isFinite(p.t))
-      .sort((a, b) => a.t - b.t || b.score - a.score)
-    if (dated.length === 0) return []
+      .sort((a, b) => a.t - b.t || (lowerIsBetter ? a.score - b.score : b.score - a.score))
+    if (dated.length === 0) return { points: [], yMin: 0, yMax: 1 }
+    let lo = 0
+    let hi = 1
+    if (!isPercent) {
+      if (scale?.min != null && scale?.max != null && scale.max > scale.min) {
+        lo = scale.min
+        hi = scale.max
+      } else {
+        const scores = dated.map((p) => p.score)
+        const dMin = Math.min(...scores)
+        const dMax = Math.max(...scores)
+        const pad = dMax > dMin ? (dMax - dMin) * 0.1 : Math.max(Math.abs(dMax) * 0.1, 1)
+        lo = dMin >= 0 ? Math.max(0, dMin - pad) : dMin - pad
+        hi = dMax + pad
+      }
+    }
+    const ySpan = Math.max(1e-9, hi - lo)
     const first = dated[0].t
     const span = Math.max(1, dated[dated.length - 1].t - first)
-    let best = -1
-    return dated.map((p) => {
-      const record = p.score > best
+    let best = lowerIsBetter ? Number.POSITIVE_INFINITY : Number.NEGATIVE_INFINITY
+    const mapped = dated.map((p) => {
+      const record = lowerIsBetter ? p.score < best : p.score > best
       if (record) best = p.score
-      return { ...p, record, x: ((p.t - first) / span) * 100, y: 100 - p.score * 100 }
+      const y = Math.max(0, Math.min(100, (1 - (p.score - lo) / ySpan) * 100))
+      return { ...p, record, x: ((p.t - first) / span) * 100, y }
     })
-  }, [field])
+    return { points: mapped, yMin: lo, yMax: hi }
+  }, [field, isPercent, lowerIsBetter, scale])
   if (!field) return <p className="glance-note">{fieldNote(fieldStatus)}</p>
   const undated = field.points.length - points.length
   if (points.length < 2 || points[0].t === points[points.length - 1].t) {
@@ -540,6 +607,7 @@ function FrontierChart({
   const latest = records[records.length - 1]
   const active = hover != null ? points[hover] : latest
   const gid = `gf-${color.replace(/[^a-z0-9]/gi, "")}`
+  const fmt = (v: number) => formatFieldScore(v, scale)
 
   return (
     <div className="glance-frontier">
@@ -573,7 +641,9 @@ function FrontierChart({
           {[25, 50, 75].map((y) => (
             <line key={y} x1="0" x2="100" y1={y} y2={y} className="grid" vectorEffect="non-scaling-stroke" />
           ))}
-          <line x1="0" x2="100" y1="15" y2="15" className="threshold" vectorEffect="non-scaling-stroke" />
+          {isPercent && (
+            <line x1="0" x2="100" y1="15" y2="15" className="threshold" vectorEffect="non-scaling-stroke" />
+          )}
           <path d={area} fill={`url(#${gid})`} />
           <path d={line} fill="none" stroke={color} strokeWidth="2" vectorEffect="non-scaling-stroke" />
         </svg>
@@ -586,9 +656,19 @@ function FrontierChart({
         ))}
         <span className="cursor" style={{ left: `${active.x}%` }} />
         <span className="pt" style={{ left: `${active.x}%`, top: `${active.y}%`, background: color }} />
-        <span className="y y100">100%</span>
-        <span className="y y85">85%</span>
-        <span className="y y0">0%</span>
+        {isPercent ? (
+          <>
+            <span className="y y100">100%</span>
+            <span className="y y85">85%</span>
+            <span className="y y0">0%</span>
+          </>
+        ) : (
+          <>
+            <span className="y y100">{fmt(yMax)}</span>
+            <span className="y y50">{fmt((yMin + yMax) / 2)}</span>
+            <span className="y y0">{fmt(yMin)}</span>
+          </>
+        )}
       </div>
       <div className="axis">
         <span>{monthLabel(points[0].date)}</span>
@@ -597,13 +677,13 @@ function FrontierChart({
       <p className="glance-note" aria-live="polite">
         {hover != null ? (
           <>
-            <strong>{active.model}</strong>: {pct(active.score)} · {dayLabel(active.date!, active.dateKind)}
+            <strong>{active.model}</strong>: {fmt(active.score)} · {dayLabel(active.date!, active.dateKind)}
             {active.record ? " · best score at the time" : ` · #${active.rank} of ${field.total}`}
           </>
         ) : (
           <>
             {points.length.toLocaleString()} models; solid dots set a record. Best: <strong>{latest.model}</strong>,{" "}
-            {pct(latest.score)}
+            {fmt(latest.score)}
             {undated > 0 && <> · {undated} undated not shown</>}
             {field.sampled && <> · a sample of {field.total.toLocaleString()}</>}
           </>
@@ -685,8 +765,17 @@ export function DistributionChart({
     return beeswarm(normXs, plotSize.w, Math.max(120, plotSize.h - 14), dotSize)
   }, [styleMode, density, shape, points, plotSize.w, plotSize.h])
 
+  const scale = field?.scale ?? null
+  const fmt = (v: number) => formatFieldScore(v, scale)
+
   if (!field) return <p className="glance-note">{fieldNote(fieldStatus)}</p>
-  if (!density || !shape) return <p className="glance-note">Too few models with a 0–100% score to chart.</p>
+  if (!density || !shape) {
+    return (
+      <p className="glance-note">
+        {!scale || scale.isPercent ? "Too few models with a 0–100% score to chart." : "Too few models to chart."}
+      </p>
+    )
+  }
 
   const active = hover != null ? points[hover] : null
   const gid = `gd-${color.replace(/[^a-z0-9]/gi, "")}`
@@ -730,7 +819,7 @@ export function DistributionChart({
             }}
           />
           <span className="med" style={{ left: `${shape.xOf(density.median)}%` }}>
-            <i>median {pct(density.median)}</i>
+            <i>median {fmt(density.median)}</i>
           </span>
           {points.map((p, i) => (
             <span
@@ -760,7 +849,7 @@ export function DistributionChart({
                 {active.model}
               </strong>
               <span>
-                {pct(active.score)} · #{active.rank} of {field.total.toLocaleString()}
+                {fmt(active.score)} · #{active.rank} of {field.total.toLocaleString()}
                 {active.developer ? ` · ${active.developer}` : ""}
               </span>
             </span>
@@ -811,7 +900,7 @@ export function DistributionChart({
             />
           </svg>
           <span className="med" style={{ left: `${shape.xOf(density.median)}%` }}>
-            <i>median {pct(density.median)}</i>
+            <i>median {fmt(density.median)}</i>
           </span>
           {points.map((p, i) => (
             <span
@@ -839,7 +928,7 @@ export function DistributionChart({
                   {active.model}
                 </strong>
                 <span>
-                  {pct(active.score)} · #{active.rank} of {field.total.toLocaleString()}
+                  {fmt(active.score)} · #{active.rank} of {field.total.toLocaleString()}
                   {active.developer ? ` · ${active.developer}` : ""}
                 </span>
               </span>
@@ -848,19 +937,19 @@ export function DistributionChart({
         </div>
       )}
       <div className="axis">
-        <span>{pct(density.lo)}</span>
-        <span>{pct(density.hi)}</span>
+        <span>{fmt(density.lo)}</span>
+        <span>{fmt(density.hi)}</span>
       </div>
       <p className="glance-note" aria-live="polite">
         {active ? (
           <>
-            <strong>{active.model}</strong>: {pct(active.score)} · #{active.rank} of {field.total.toLocaleString()}
+            <strong>{active.model}</strong>: {fmt(active.score)} · #{active.rank} of {field.total.toLocaleString()}
             {active.developer ? ` · ${active.developer}` : ""}
           </>
         ) : (
           <>
-            {field.total.toLocaleString()} models · middle half {pct(density.q1)}–{pct(density.q3)} · range{" "}
-            {pct(density.min)}–{pct(density.max)}
+            {field.total.toLocaleString()} models · middle half {fmt(density.q1)}–{fmt(density.q3)} · range{" "}
+            {fmt(density.min)}–{fmt(density.max)}
           </>
         )}
       </p>

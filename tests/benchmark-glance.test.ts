@@ -9,6 +9,7 @@ const mockBackend = vi.hoisted(() => ({
   getInsights: vi.fn(),
   getBenchmarkFields: vi.fn(),
   getBenchmarkMetricField: vi.fn(),
+  getNativeBenchmarkField: vi.fn(),
   getBenchmarkSpreads: vi.fn(),
   getModelStandings: vi.fn(),
 }))
@@ -286,5 +287,94 @@ describe("benchmark-glance headline and names", () => {
       "/embed/eval/frontier/squad-v2",
       "/embed/eval/distribution/squad-v2?style=beeswarm",
     ])
+  })
+
+  it("renders native bounded scales (e.g. 0–4) in the standard two-column glance band without percentage conversion", async () => {
+    mockBackend.getBenchmarkFields.mockResolvedValue(new Map())
+    mockBackend.getNativeBenchmarkField.mockResolvedValue({
+      points: [
+        { key: "google/gemini-4-carbon", model: "Gemini 4 Carbon", developer: "Google", score: 1.764, rank: 1, date: "2026-10-01", dateKind: "release" },
+        { key: "anthropic/claude-fable-5.2", model: "Claude Fable 5.2", developer: "Anthropic", score: 0.989, rank: 2, date: "2026-09-15", dateKind: "release" },
+        { key: "google/gemini-3.8-flash", model: "Gemini 3.8 Flash", developer: "Google", score: 0.803, rank: 3, date: "2026-06-01", dateKind: "release" },
+        { key: "muse/wonder-1.0", model: "Muse Wonder 1.0", developer: "Muse", score: 0.171, rank: 4, date: "2026-03-01", dateKind: "release" },
+      ],
+      scale: { isPercent: false, min: 0, max: 4, unit: "points", lowerIsBetter: false },
+    })
+
+    const field = await getBenchmarkField("suicide-memory-bench")
+    expect(field).not.toBeNull()
+    expect(field!.scale).toEqual({ isPercent: false, min: 0, max: 4, unit: "points", lowerIsBetter: false })
+    expect(field!.density).not.toBeNull()
+    // Density range must NOT be clamped to [0, 1] when the scale is 0..4.
+    expect(field!.density!.hi).toBeGreaterThan(1.76)
+    expect(field!.density!.hi).toBeLessThanOrEqual(4)
+
+    const html = renderToStaticMarkup(
+      createElement(BenchmarkGlanceBand, {
+        benchmarkId: "suicide-memory-bench",
+        initialGlance: makeGlance({
+          id: "suicide-memory-bench",
+          embedId: "suicide-memory-bench",
+          name: "Suicide Memory Bench",
+          area: "safety",
+          category: "safety",
+          modelsCount: 18,
+          sourcesCount: 1,
+          top: [],
+          frontier: [],
+          recordHolders: 0,
+        }),
+        initialField: field,
+      }),
+    )
+
+    const headlineMatch = html.match(/<h2 class="glance-finding">([\s\S]*?)<\/h2>/)
+    expect(headlineMatch).not.toBeNull()
+    expect(stripTags(headlineMatch![1])).toBe(
+      "Gemini 4 Carbon leads with 1.76, ahead of Claude Fable 5.2 (0.99).",
+    )
+    // Renders the standard 2-column glance plots with 0..4 axis labels and no 85% threshold line.
+    expect(html).toContain("glance-cols")
+    expect(html).not.toContain('class="threshold"')
+    expect(html).toContain('<span class="y y100">4</span>')
+    expect(html).toContain('<span class="y y50">2</span>')
+    expect(html).toContain('<span class="y y0">0</span>')
+    expect(stripTags(html)).not.toContain("100%")
+  })
+
+  it("tracks descending records and unbounded density for lower-is-better native metrics", async () => {
+    mockBackend.getBenchmarkFields.mockResolvedValue(new Map())
+    mockBackend.getNativeBenchmarkField.mockResolvedValue({
+      points: [
+        { key: "fast-model", model: "Fast Model", developer: "Lab A", score: 120, rank: 1, date: "2026-08-01", dateKind: "release" },
+        { key: "mid-model", model: "Mid Model", developer: "Lab B", score: 250, rank: 2, date: "2026-05-01", dateKind: "release" },
+        { key: "slow-model", model: "Slow Model", developer: "Lab C", score: 480, rank: 3, date: "2026-02-01", dateKind: "release" },
+      ],
+      scale: { isPercent: false, min: null, max: null, unit: "ms", lowerIsBetter: true },
+    })
+
+    const field = await getBenchmarkField("latency-bench")
+    expect(field).not.toBeNull()
+    expect(field!.density!.lo).toBeLessThan(120)
+    expect(field!.density!.hi).toBeGreaterThan(480)
+
+    const html = renderToStaticMarkup(
+      createElement(BenchmarkGlanceBand, {
+        benchmarkId: "latency-bench",
+        initialGlance: makeGlance({
+          id: "latency-bench",
+          embedId: "latency-bench",
+          top: [],
+          frontier: [],
+          recordHolders: 0,
+        }),
+        initialField: field,
+      }),
+    )
+    const headlineMatch = html.match(/<h2 class="glance-finding">([\s\S]*?)<\/h2>/)
+    expect(stripTags(headlineMatch![1])).toBe(
+      "Fast Model leads with 120 ms, ahead of Mid Model (250 ms).",
+    )
+    expect(html).toContain("Best: <strong>Fast Model</strong>, 120 ms")
   })
 })
