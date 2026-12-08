@@ -40,4 +40,26 @@ describe("SiteFooter", () => {
       expect(html, `SiteFooter should suppress itself on ${embedPath}`).toBe("")
     }
   })
+
+  it("renders a UTC data refresh timestamp when valid and omits it when invalid or absent", () => {
+    mockPathname = "/"
+    const withDate = renderToStaticMarkup(
+      createElement(
+        QuickStartProvider,
+        null,
+        createElement(SiteFooter, { dataRefreshedAt: "2026-12-08T00:41:07Z" }),
+      ),
+    )
+    expect(withDate).toContain('dateTime="2026-12-08T00:41:07Z"')
+    expect(withDate).toContain("Dec 8, 2026 · 00:41 UTC")
+
+    const withBadDate = renderToStaticMarkup(
+      createElement(
+        QuickStartProvider,
+        null,
+        createElement(SiteFooter, { dataRefreshedAt: "not-a-date" }),
+      ),
+    )
+    expect(withBadDate).not.toContain("Data refreshed")
+  })
 })

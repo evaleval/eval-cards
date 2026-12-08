@@ -26,6 +26,7 @@ import {
 } from "@/lib/data-backend"
 import { monogramFor } from "@/lib/evaluator-logo"
 import { rollupReportingOrgs } from "@/lib/evaluator-rollup"
+import { formatSnapshotTimestamp } from "@/lib/format-snapshot-date"
 import { fetchBackendManifest, fetchCorpusAggregates } from "@/lib/hf-data"
 import { isOfficialDeveloper } from "@/lib/known-developers"
 
@@ -223,6 +224,17 @@ export default async function HomePage() {
     .sort((a, b) => b.model_count - a.model_count)
     .slice(0, 8)
 
+  const refreshedIso = manifest?.generated_at ?? aggregates?.generated_at ?? null
+  const refreshedLabel = formatSnapshotTimestamp(refreshedIso)
+  const upstreamPins = (
+    manifest as { upstream_pins?: { eee_datastore?: { last_modified?: string } } } | null
+  )?.upstream_pins
+  const eeePinLabel = formatSnapshotTimestamp(upstreamPins?.eee_datastore?.last_modified ?? null)
+  const refreshedTitle =
+    refreshedLabel && eeePinLabel
+      ? `Snapshot built ${refreshedLabel} · EEE datastore commit ${eeePinLabel}`
+      : refreshedIso ?? undefined
+
   return (
     <div className="min-h-screen bg-background">
       <Navigation />
@@ -372,6 +384,18 @@ export default async function HomePage() {
                   </div>
                 </div>
               </div>
+
+              {refreshedLabel && refreshedIso && (
+                <div
+                  className="mt-3 flex items-center justify-between gap-2 border-t border-[color:var(--border-soft)] pt-2.5 font-mono text-[11px] text-[color:var(--fg-subtle)]"
+                  title={refreshedTitle}
+                >
+                  <span>Data refreshed</span>
+                  <time dateTime={refreshedIso} className="tabular-nums text-[color:var(--fg-muted)]">
+                    {refreshedLabel}
+                  </time>
+                </div>
+              )}
             </div>
           }
         />

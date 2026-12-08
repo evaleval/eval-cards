@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation"
 import { ArrowUpRight, RotateCcw } from "lucide-react"
 
 import { useQuickStart } from "@/components/quick-start"
+import { formatSnapshotTimestamp } from "@/lib/format-snapshot-date"
 
 interface FooterLinkItem {
   label: string
@@ -59,9 +60,10 @@ const FOOTER_COLUMNS: FooterColumn[] = [
   },
 ]
 
-export function SiteFooter() {
+export function SiteFooter({ dataRefreshedAt }: { dataRefreshedAt?: string | null }) {
   const pathname = usePathname()
   const { open } = useQuickStart()
+  const refreshedLabel = formatSnapshotTimestamp(dataRefreshedAt)
 
   // Embed routes (/embed/*) render their own minimal chrome for third-party iframes.
   if (pathname?.startsWith("/embed")) {
@@ -151,6 +153,19 @@ export function SiteFooter() {
               ·
             </span>
             <span>Powered by Every Eval Ever</span>
+            {refreshedLabel && dataRefreshedAt && (
+              <>
+                <span className="ee-footer-sep" aria-hidden>
+                  ·
+                </span>
+                <span>
+                  Data refreshed{" "}
+                  <time dateTime={dataRefreshedAt} title={dataRefreshedAt}>
+                    {refreshedLabel}
+                  </time>
+                </span>
+              </>
+            )}
           </p>
 
           <div className="ee-footer-meta-links">

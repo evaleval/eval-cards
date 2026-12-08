@@ -26,6 +26,7 @@ import { QuickStartProvider } from "@/components/quick-start"
 import { SiteFooter } from "@/components/site-footer"
 import { ThemeProvider } from "@/components/theme-provider"
 import { getOrganizationsData } from "@/lib/data-backend"
+import { fetchBackendManifest } from "@/lib/hf-data"
 
 const SITE_URL = "https://eval.cards"
 const SITE_NAME = "Evaluation Cards"
@@ -90,7 +91,11 @@ export default async function RootLayout({
   // Per-org registry metadata (homepage url, logo, stable canonical id) for the
   // whole app. Small + cached; degrades to {} when the snapshot lacks the
   // organizations sidecar. Drives rename-stable evaluator URLs (slug = id).
-  const orgMetadata = await getOrganizationsData().catch(() => ({}))
+  const [orgMetadata, manifest] = await Promise.all([
+    getOrganizationsData().catch(() => ({})),
+    fetchBackendManifest().catch(() => null),
+  ])
+  const dataRefreshedAt = manifest?.generated_at ?? null
   return (
     <html
       lang="en"
@@ -104,7 +109,7 @@ export default async function RootLayout({
               <QuickStartProvider>
                 <BackendRefreshListener />
                 {children}
-                <SiteFooter />
+                <SiteFooter dataRefreshedAt={dataRefreshedAt} />
               </QuickStartProvider>
             </OrgMetadataProvider>
           </AudienceModeProvider>
