@@ -94,9 +94,9 @@ export function verifiedTooltipCopy(_mode: "research" | "policy"): string {
 }
 
 export function recognizedTooltipCopy(_mode: "research" | "policy"): string {
-  // Grey tier: the result was ingested directly from a known source's
-  // official API, but the submitter has not been validated.
-  return "Imported from this organization's official API."
+  // Grey tier: the result was ingested via an automated adapter from a known
+  // source's official API or leaderboard, not directly submitted by the org.
+  return "Imported from this organization's official API or leaderboard."
 }
 
 function IconOnly({

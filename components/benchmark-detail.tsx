@@ -6273,7 +6273,7 @@ export function BenchmarkDetail({
             />
           </div>
 
-          <div className="grow" />
+          <div className="hidden grow sm:block" />
 
           <label
             className="inline-flex h-[34px] shrink-0 cursor-pointer select-none items-center gap-2 rounded-[5px] border border-[color:var(--border-soft)] bg-[color:var(--bg-surface)] px-2.5 text-[12.5px] font-medium text-[color:var(--fg)] transition-colors hover:border-[color:var(--border-strong)]"
@@ -6962,7 +6962,7 @@ export function BenchmarkDetail({
               {!embedReportedMetricsOnly && (
                 <div className="model-cat-rail" role="region" aria-label="Filter reported metrics by category">
                   {orderedCategories.length > 1 && (
-                    <>
+                    <div className="model-cat-pills">
                       <button
                         type="button"
                         className={`model-cat-pill${selectedOverlapCategory === null ? " on" : ""}`}
@@ -6987,7 +6987,7 @@ export function BenchmarkDetail({
                           </button>
                         )
                       })}
-                    </>
+                    </div>
                   )}
                   <div className="model-cat-actions">
                     <span className="dist-style-toggle" role="group" aria-label="Reported metrics view mode">

@@ -73,15 +73,15 @@ describe("organization & lab logo registry", () => {
     const orgMeta = {
       [normalizeOrgKey("Writer")]: { logo: "/org-logos/writer.svg" },
       [normalizeOrgKey("OpenAI")]: {},
-      [normalizeOrgKey("CapArena")]: {},
+      [normalizeOrgKey("Unknown Evaluation Collective")]: {},
     }
 
     // Registry logo wins when present (preserves full wordmark on EvaluatorLetterhead)
     expect(resolveOrgLogoSrc("Writer", orgMeta)).toBe("/org-logos/writer.svg")
     // Falls back to local logo registry when organizations.json omits `logo`
     expect(resolveOrgLogoSrc("OpenAI", orgMeta)).toBe("/org-logos/lh-openai.svg")
-    // Niche org with no canonical logo falls back cleanly to null (-> monogram)
-    expect(resolveOrgLogoSrc("CapArena", orgMeta)).toBeNull()
-    expect(monogramFor("CapArena")).toBe("CA")
+    // Unknown org with no canonical logo falls back cleanly to null (-> monogram)
+    expect(resolveOrgLogoSrc("Unknown Evaluation Collective", orgMeta)).toBeNull()
+    expect(monogramFor("Unknown Evaluation Collective")).toBe("UE")
   })
 })
