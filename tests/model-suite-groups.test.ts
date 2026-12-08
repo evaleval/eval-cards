@@ -11,11 +11,15 @@ import type { OverlapAppearance, OverlapRow } from "@/lib/overlaps"
 
 vi.mock("next/navigation", () => import("./next-navigation-stub"))
 import {
+  areAggregatorDuplicateNames,
   classifyMetricRole,
+  dedupeAggregatorDuplicateSuites,
   formatOperationalChip,
   groupModelRowsIntoSuites,
+  isAggregatorSource,
   isOfficialAggregateLabel,
   normalizeSuiteDisplayName,
+  scoresMatchAcrossScales,
   stripSuitePrefix,
   type MetricReading,
   type ModelMetricRowInput,
@@ -1072,4 +1076,292 @@ describe("the row reading that is the model's glance standing", () => {
     expect(standingReadingOf(row([reading("a", 0.6)]), null)).toBeUndefined()
   })
 
+})
+
+describe("dedupeAggregatorDuplicateSuites — Papers with Code & LLM Stats dedup", () => {
+  it("merges GDPval AA 2.1 (1319 points, LLM Stats) and GDPval AA v2.1 (1319 Elo, Papers with Code) into one row with both sources", () => {
+    const llmStatsRow = makeRow("GDPval AA 2.1", 1319, {
+      rowKey: "gdpval-aa-2.1",
+      canonicalKey: "gdpval-aa-2.1",
+      sourceKey: "llm-stats",
+      sourceName: "LLM Stats",
+      provenance: "first_party",
+      primary: makeReading({
+        label: "Elo Rating",
+        value: 1319,
+        plainUnit: "points",
+        displayValue: "1319 points",
+        rank: { position: 8, total: 9 },
+        sourceName: "LLM Stats",
+        provenance: "first_party",
+      }),
+      raw: { id: "llm-stats-raw" },
+    })
+    const pwcRow = makeRow("GDPval AA v2.1", 1319, {
+      rowKey: "gdpval aa v2 1",
+      canonicalKey: "gdpval aa v2 1",
+      sourceKey: "paperswithcode",
+      sourceName: "Papers with Code",
+      provenance: "third_party",
+      primary: makeReading({
+        label: "Elo Rating",
+        value: 1319,
+        plainUnit: "Elo",
+        displayValue: "1319 Elo",
+        rank: { position: 6, total: 6 },
+        sourceName: "Papers with Code",
+        provenance: "third_party",
+      }),
+      raw: { id: "pwc-raw" },
+    })
+
+    const deduped = dedupeAggregatorDuplicateSuites(groupModelRowsIntoSuites([llmStatsRow, pwcRow]))
+    expect(deduped).toHaveLength(1)
+    expect(deduped[0].displayName).toBe("GDPval AA 2.1")
+    expect(deduped[0].officialAggregate?.rank).toEqual({ position: 8, total: 9 })
+    expect(deduped[0].sources.map((s) => s.name)).toEqual(["LLM Stats", "Papers with Code"])
+    expect(deduped[0].rawRowCount).toBe(2)
+    expect(deduped[0].memberRaws).toEqual([{ id: "llm-stats-raw" }, { id: "pwc-raw" }])
+  })
+
+  it("matches identical scores across 0..1 ratio and 0..100 percent scales and prefers non-aggregator canonical row", () => {
+    const pwcRow = makeRow("ProgramBench Golden 166 No Time Limit", 85.6, {
+      rowKey: "programbench golden 166 no time limit",
+      canonicalKey: "programbench golden 166 no time limit",
+      sourceKey: "paperswithcode",
+      sourceName: "Papers with Code",
+      primary: makeReading({
+        label: "Score",
+        value: 85.6,
+        isPercentScale: true,
+        displayValue: "85.6%",
+        sourceName: "Papers with Code",
+      }),
+      orderIndex: 1,
+      raw: { id: "pwc-pb" },
+    })
+    const valsRow = makeRow("ProgramBench", 0.856, {
+      rowKey: "programbench",
+      canonicalKey: "programbench",
+      sourceKey: "vals-ai",
+      sourceName: "Vals.ai",
+      primary: makeReading({
+        label: "Accuracy",
+        value: 0.856,
+        isPercentScale: false,
+        displayValue: "85.6%",
+        sourceName: "Vals.ai",
+      }),
+      orderIndex: 5,
+      raw: { id: "vals-pb" },
+    })
+
+    const deduped = dedupeAggregatorDuplicateSuites(groupModelRowsIntoSuites([pwcRow, valsRow]))
+    expect(deduped).toHaveLength(1)
+    expect(deduped[0].displayName).toBe("ProgramBench")
+    expect(deduped[0].sources.map((s) => s.name)).toEqual(["Vals.ai", "Papers with Code"])
+    expect(deduped[0].orderIndex).toBe(1)
+  })
+
+  it("matches 1-decimal rounding across scales (0.6994 vs 69.9) for Epoch AI FrontierSWE vs LLM Stats FrontierSWE v2", () => {
+    const epochRow = makeRow("FrontierSWE", 0.6994, {
+      rowKey: "epoch-ai frontierswe",
+      canonicalKey: "epoch-ai frontierswe",
+      sourceKey: "epoch-ai-benchmarking",
+      sourceName: "Epoch AI",
+      primary: makeReading({ value: 0.6994, isPercentScale: false, sourceName: "Epoch AI" }),
+    })
+    const llmStatsRow = makeRow("FrontierSWE v2", 69.9, {
+      rowKey: "frontierswe-v2",
+      canonicalKey: "frontierswe-v2",
+      sourceKey: "llm-stats",
+      sourceName: "LLM Stats",
+      primary: makeReading({ value: 69.9, isPercentScale: true, sourceName: "LLM Stats" }),
+    })
+
+    const deduped = dedupeAggregatorDuplicateSuites(groupModelRowsIntoSuites([epochRow, llmStatsRow]))
+    expect(deduped).toHaveLength(1)
+    expect(deduped[0].sources.map((s) => s.name)).toEqual(["Epoch AI", "LLM Stats"])
+  })
+
+  it("never merges unrelated benchmarks with identical scores, different scores, same source, or conflicting versions", () => {
+    // 1. Unrelated benchmarks with identical 100% score
+    const hlab = makeRow("HLAB v1 Tax", 1.0, { sourceKey: "vals-ai", sourceName: "Vals.ai" })
+    const rsi = makeRow("RSI Inference Bench Model Support", 1.0, {
+      sourceKey: "paperswithcode",
+      sourceName: "Papers with Code",
+    })
+    expect(dedupeAggregatorDuplicateSuites(groupModelRowsIntoSuites([hlab, rsi]))).toHaveLength(2)
+
+    // 2. Conflicting explicit versions with identical score (GDPval AA 1.0 vs GDPval AA 2.1, ARC-AGI 1 vs 2)
+    const gdp1 = makeRow("GDPval AA 1.0", 1319, {
+      sourceKey: "llm-stats",
+      sourceName: "LLM Stats",
+      primary: makeReading({ value: 1319, plainUnit: "points" }),
+    })
+    const gdp2 = makeRow("GDPval AA v2.1", 1319, {
+      sourceKey: "paperswithcode",
+      sourceName: "Papers with Code",
+      primary: makeReading({ value: 1319, plainUnit: "Elo" }),
+    })
+    expect(dedupeAggregatorDuplicateSuites(groupModelRowsIntoSuites([gdp1, gdp2]))).toHaveLength(2)
+
+    const arc1 = makeRow("ARC-AGI 1", 0.5, { sourceKey: "llm-stats", sourceName: "LLM Stats" })
+    const arc2 = makeRow("ARC-AGI 2", 0.5, { sourceKey: "paperswithcode", sourceName: "Papers with Code" })
+    expect(dedupeAggregatorDuplicateSuites(groupModelRowsIntoSuites([arc1, arc2]))).toHaveLength(2)
+
+    // 3. Different scores on same benchmark (78.4% vs 78.5%)
+    const s1 = makeRow("HealthBench Professional", 0.784, { sourceKey: "llm-stats", sourceName: "LLM Stats" })
+    const s2 = makeRow("HealthBench Professional", 78.5, {
+      sourceKey: "paperswithcode",
+      sourceName: "Papers with Code",
+      primary: makeReading({ value: 78.5, isPercentScale: true }),
+    })
+    expect(dedupeAggregatorDuplicateSuites(groupModelRowsIntoSuites([s1, s2]))).toHaveLength(2)
+
+    // 4. Same source (two Papers with Code rows)
+    const p1 = makeRow("OfficeQA", 0.834, { sourceKey: "paperswithcode", sourceName: "Papers with Code" })
+    const p2 = makeRow("OfficeQA Oracle Text", 0.834, { sourceKey: "paperswithcode", sourceName: "Papers with Code" })
+    expect(dedupeAggregatorDuplicateSuites(groupModelRowsIntoSuites([p1, p2]))).toHaveLength(2)
+
+    // 5. Incompatible physical units (USD cost vs % score)
+    expect(
+      scoresMatchAcrossScales(
+        makeReading({ value: 66.3, plainUnit: "$", role: "operational" }),
+        makeReading({ value: 66.3, isPercentScale: true, role: "primary" }),
+      ),
+    ).toBe(false)
+    expect(isAggregatorSource("paperswithcode", "Papers with Code")).toBe(true)
+    expect(isAggregatorSource("llm-stats", "LLM Stats")).toBe(true)
+    expect(isAggregatorSource("vals-ai", "Vals.ai")).toBe(false)
+    expect(areAggregatorDuplicateNames(["GDPval AA 2.1"], ["GDPval AA v2.1"])).toBe(true)
+    expect(areAggregatorDuplicateNames(["AIME 2024"], ["AIME 2025"])).toBe(false)
+  })
+
+  it("merges Artificial Analysis Intelligence Index (20.1) with Artificial Analysis LLMs (20.1% via LLM Stats) while preserving operational telemetry", () => {
+    const aaIndex = makeRow("Artificial Analysis Intelligence Index", 20.1, {
+      rowKey: "artificial-analysis-intelligence-index",
+      canonicalKey: "artificial-analysis-intelligence-index",
+      sourceKey: "artificial-analysis-llms",
+      sourceName: "Artificial Analysis",
+      primary: makeReading({
+        label: "Artificial Analysis Index",
+        value: 20.1,
+        displayValue: "20.1",
+        rank: { position: 201, total: 565 },
+        sourceName: "Artificial Analysis",
+      }),
+    })
+    const aaLlms = makeRow("Artificial Analysis LLMs", 0.201, {
+      rowKey: "artificial-analysis-llms",
+      canonicalKey: "artificial-analysis-llms",
+      sourceKey: "llm-stats",
+      sourceName: "LLM Stats",
+      sources: [
+        { key: "llm-stats", name: "LLM Stats", provenance: "first_party", displayScore: "20.1%" },
+        { key: "artificial-analysis-llms", name: "Artificial Analysis", provenance: "third_party" },
+      ],
+      primary: makeReading({
+        label: "Score",
+        value: 0.201,
+        isPercentScale: false,
+        displayValue: "20.1%",
+        rank: { position: 15, total: 15 },
+        sourceName: "LLM Stats",
+      }),
+      extraMetrics: [
+        makeReading({
+          metricId: "price-per-1m-input-tokens",
+          label: "Price per 1M Input Tokens",
+          role: "operational",
+          value: 0.15,
+          displayValue: "$0.15/1M",
+          plainUnit: "$/1M",
+          sourceName: "Artificial Analysis",
+          evalSummaryId: "llm-stats%2Fartificial-analysis-llms",
+        }),
+      ],
+    })
+
+    const deduped = dedupeAggregatorDuplicateSuites(groupModelRowsIntoSuites([aaIndex, aaLlms]))
+    expect(deduped).toHaveLength(1)
+    expect(deduped[0].displayName).toBe("Artificial Analysis Intelligence Index")
+    expect(deduped[0].officialAggregate?.rank).toEqual({ position: 201, total: 565 })
+    expect(deduped[0].sources.map((s) => s.name)).toEqual(["Artificial Analysis", "LLM Stats"])
+    expect(deduped[0].operational.map((m) => m.displayValue)).toEqual(["$0.15/1M"])
+  })
+
+  it("folds Artificial Analysis LLMs latency/speed telemetry into Artificial Analysis Intelligence Index and deduplicates identical operational chips", () => {
+    const aaIndex = makeRow("Artificial Analysis Intelligence Index", 62.2, {
+      rowKey: "artificial-analysis-intelligence-index",
+      canonicalKey: "artificial-analysis-intelligence-index",
+      sourceKey: "artificial-analysis-llms",
+      sourceName: "Artificial Analysis",
+      primary: makeReading({
+        label: "Artificial Analysis Index",
+        value: 62.2,
+        displayValue: "62.2",
+        rank: { position: 2, total: 71 },
+        sourceName: "Artificial Analysis",
+      }),
+    })
+    const aaLlms = makeRow("Artificial Analysis LLMs", 39.8, {
+      rowKey: "artificial-analysis-llms",
+      canonicalKey: "artificial-analysis-llms",
+      sourceKey: "artificial-analysis-llms",
+      sourceName: "Artificial Analysis",
+      evalSummaryId: "artificial-analysis-llms%2Fartificial-analysis-llms",
+      primary: makeReading({
+        label: "Score",
+        value: 39.8,
+        plainUnit: "seconds",
+        displayValue: "39.8 seconds",
+        sourceName: "Artificial Analysis",
+        evalSummaryId: "artificial-analysis-llms%2Fartificial-analysis-llms",
+      }),
+      extraMetrics: [
+        makeReading({
+          metricId: "median-time-to-first-token",
+          label: "TTFT",
+          role: "operational",
+          value: 2.98,
+          plainUnit: "s",
+          displayValue: "2.98s",
+          sourceName: "Artificial Analysis",
+          evalSummaryId: "artificial-analysis-llms%2Fartificial-analysis-llms",
+        }),
+        makeReading({
+          metricId: "median-time-to-first-answer-token",
+          label: "TTFAT",
+          role: "operational",
+          value: 2.98,
+          plainUnit: "s",
+          displayValue: "2.98s",
+          sourceName: "Artificial Analysis",
+          evalSummaryId: "artificial-analysis-llms%2Fartificial-analysis-llms",
+        }),
+        makeReading({
+          metricId: "median-output-tokens-per-second",
+          label: "Speed",
+          role: "operational",
+          value: 35,
+          plainUnit: "tok/s",
+          displayValue: "35 tok/s",
+          sourceName: "Artificial Analysis",
+          evalSummaryId: "artificial-analysis-llms%2Fartificial-analysis-llms",
+        }),
+      ],
+    })
+
+    const deduped = dedupeAggregatorDuplicateSuites(groupModelRowsIntoSuites([aaIndex, aaLlms]))
+    expect(deduped).toHaveLength(1)
+    expect(deduped[0].displayName).toBe("Artificial Analysis Intelligence Index")
+    expect(deduped[0].officialAggregate?.displayValue).toBe("62.2")
+    // Duplicate `2.98s` chip is collapsed to once; `39.8 seconds` is carried over as operational telemetry
+    expect(deduped[0].operational.map((m) => formatOperationalChip(m))).toEqual([
+      "2.98s",
+      "35 tok/s",
+      "39.8s",
+    ])
+  })
 })

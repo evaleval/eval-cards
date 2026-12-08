@@ -60,7 +60,7 @@ describe("displayName", () => {
     expect(displayName("science s last exam sle")).toMatch(/^Science's Last Exam /)
     expect(displayName("ijb s")).not.toContain("'")
     expect(displayName("radiology s last exam 2 0 radle 2 0")).toBe("Radiology's Last Exam 2.0 Radle 2.0")
-    expect(displayName("epoch-ai frontiermath-tiers-1-3-v2-private")).toContain("1 3")
+    expect(displayName("epoch-ai frontiermath-tiers-1-3-v2-private")).toContain("1-3")
   })
 
   it("styles machine-title-cased hyphenated tokens while preserving hyphens", () => {

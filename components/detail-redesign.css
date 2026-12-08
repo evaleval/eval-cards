@@ -74,7 +74,13 @@
   min-height: 60px;
 }
 
-/* Companion/sibling proximity rhythm: tighter spacing inside a cluster, wider gap outside */
+/* Companion/sibling proximity rhythm: both titles flush left-aligned with a subtle grey vertical link line */
+.model-row-compact.is-companion-start,
+.model-row-compact.is-companion-middle,
+.model-row-compact.is-companion-end {
+  position: relative;
+}
+
 .model-row-compact.is-companion-start {
   min-height: 50px;
   padding-top: 11px !important;
@@ -93,17 +99,45 @@
   padding-bottom: 11px !important;
 }
 
-.companion-branch-mark {
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
-  margin-left: 2px;
-  font-family: var(--font-mono), ui-monospace, monospace;
-  font-size: 11px;
-  line-height: 1;
-  color: var(--fg-subtle);
+.model-row-compact.is-companion-start::before,
+.model-row-compact.is-companion-middle::before,
+.model-row-compact.is-companion-end::before {
+  content: "";
+  position: absolute;
+  left: 4px;
+  width: 1.5px;
+  background: var(--border-strong);
   opacity: 0.72;
-  user-select: none;
+  pointer-events: none;
+}
+
+.model-row-compact.is-companion-start::before {
+  top: 50%;
+  bottom: -1px;
+}
+
+.model-row-compact.is-companion-middle::before {
+  top: 0;
+  bottom: -1px;
+}
+
+.model-row-compact.is-companion-end::before {
+  top: 0;
+  bottom: 50%;
+}
+
+.model-row-compact.is-companion-start::after,
+.model-row-compact.is-companion-middle::after,
+.model-row-compact.is-companion-end::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 50%;
+  width: 4px;
+  height: 1.5px;
+  background: var(--border-strong);
+  opacity: 0.72;
+  pointer-events: none;
 }
 
 .model-row-compact .mchart-plot.inline {

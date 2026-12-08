@@ -302,6 +302,15 @@ export function normalizeSpacedDecimalVersion(text: string, counts?: ReadonlySet
       return `${earlier} ${major}.${minor}`
     },
   )
+
+  // 7. Numeric range words whose hyphen was lost during slugification:
+  //    `FrontierMath Tiers 1 3 v2 Private` → `FrontierMath Tiers 1-3 v2 Private`,
+  //    `Levels 1 5` → `Levels 1-5`.
+  out = out.replace(
+    /\b(tiers?|levels?|grades?|stages?|parts?|phases?)[\s_-]+(\d{1,2})[\s_-]+(\d{1,2})(?=$|[\s\-_/])/gi,
+    (full, label: string, lo: string, hi: string) =>
+      Number(lo) < Number(hi) ? `${label} ${lo}-${hi}` : full,
+  )
   return out
 }
 
