@@ -458,6 +458,11 @@ export const LOGO_FILES: Readonly<Record<string, string>> = {
   "livecodebench-pro": "org-livecodebenchpro.svg",
   livecodebenchpro: "org-livecodebenchpro.svg",
   "new york university, princeton university, university of california san diego, university of washington and canyon crest academy": "org-livecodebenchpro.svg",
+  "neuir lab": "org-neuir.svg",
+  "neuir-lab": "org-neuir.svg",
+  neuir: "org-neuir.svg",
+  "neuir lab, northeastern university": "org-neuir.svg",
+  "neu-modelbest data intelligence joint lab": "org-neuir.svg",
 }
 
 /** Path of a developer or organization's mark, or null when none is on disk.
