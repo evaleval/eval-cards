@@ -26,29 +26,65 @@ import { normalizeOrgKey } from "@/lib/evaluator-logo"
 export type OrgMetaMap = Record<string, OrgMetadata>
 
 /**
- * "Recognized" evaluator orgs — public leaderboards whose results we ingest
- * directly but which are not submitter-verified. They get the grey
- * VerifiedBadge tier (vs the blue verified one). Keys are the view-layer
- * evaluator/source names of the five ingested sources:
- *   artificial_analysis → "Artificial Analysis"
- *   llm_stats           → "LLM Stats"
- *   hfopenllm_v2        → "Hugging Face"
- *   global-mmlu-lite    → "kaggle"
- *   vals_ai             → "Vals.ai"
- * Matched case-insensitively (see isRecognizedEvaluator).
+ * "Recognized" evaluator orgs — automated adapter APIs and official public
+ * leaderboards ingested by `every_eval_ever` adapters (see
+ * `every_eval_ever/adapters/catalog.py`) that are not submitter-verified.
+ * They get the grey VerifiedBadge tier (blue submitter-verified always takes
+ * precedence when both apply). Matched case-insensitively (see
+ * `isRecognizedEvaluator`).
  */
 export const RECOGNIZED_EVALUATOR_NAMES = new Set([
+  // API-backed & aggregator adapters
   "artificial analysis",
   "llm stats",
   "hugging face",
   "kaggle",
   "vals.ai",
+  "aixamine",
+  "papers with code",
+  // Official benchmark & leaderboard adapters
+  "aider",
+  "ai2",
+  "allen institute for ai",
+  "amazonscience",
+  "arc prize",
+  "arc prize foundation",
+  "arena",
+  "bytedance",
+  "bytedance-seed",
+  "cocoabench",
+  "critpt",
+  "epoch ai",
+  "kensho",
+  "lexam-benchmark",
+  "livebench",
+  "lmsys",
+  "max planck institute for intelligent systems",
+  "open eval commons",
+  "open life science ai",
+  "oro ai",
+  "princeton sage team",
+  "scale",
+  "sierra",
+  "swe-bench",
+  "terminal-bench",
+  "terminal-bench-science",
+  "tiger-lab",
+  "uc berkeley gorilla",
+  "vectara",
 ])
 
-/** True when the org name is one of the recognized leaderboard sources. */
+/** True when the org name is one of the recognized adapter API / leaderboard sources. */
 export function isRecognizedEvaluator(name: string | null | undefined): boolean {
   if (!name) return false
   return RECOGNIZED_EVALUATOR_NAMES.has(name.trim().toLowerCase())
+}
+
+export interface EvaluatorTopic {
+  /** Published `primary_category` value from `evals_view`. */
+  category: string
+  /** Number of root benchmarks this evaluator reports in that category. */
+  count: number
 }
 
 export interface EvaluatorGroup {
@@ -64,6 +100,10 @@ export interface EvaluatorGroup {
   verifiedCount: number
   /** True when the org is a verified evaluator for ≥1 eval (regardless of filter). */
   isVerified: boolean
+  /** Published benchmark categories covered by this org, ordered by count desc. */
+  topics?: EvaluatorTopic[]
+  /** Distinct models evaluated by this org (when available from eval_results_view). */
+  modelsCount?: number
 }
 
 /**
@@ -153,7 +193,15 @@ export function groupEvalsByEvaluator(
   const verifiedOnly = opts?.verifiedOnly ?? false
   const { nameToSlug } = buildEvaluatorSlugMap(evals, opts?.orgMeta)
 
-  const acc = new Map<string, { evalCount: number; verifiedCount: number; isVerified: boolean }>()
+  const acc = new Map<
+    string,
+    {
+      evalCount: number
+      verifiedCount: number
+      isVerified: boolean
+      topicCounts: Map<string, number>
+    }
+  >()
 
   for (const ev of evals) {
     // Slices (is_slice=true) are within-benchmark child rows; the evaluator
@@ -163,6 +211,10 @@ export function groupEvalsByEvaluator(
     if (ev.is_slice) continue
     const orgs = ev.evaluator_names ?? []
     const verifiedSet = new Set(ev.verified_evaluator_names ?? [])
+    const category =
+      typeof (ev as { primary_category?: unknown }).primary_category === "string"
+        ? ((ev as { primary_category?: string }).primary_category ?? "").trim().toLowerCase()
+        : ""
     for (const raw of orgs) {
       const org = (raw ?? "").trim()
       if (!org) continue
@@ -172,25 +224,44 @@ export function groupEvalsByEvaluator(
       // trust badge for this eval — either blue (verified *for this eval*) or
       // grey (a recognized source). Both are surfaced.
       if (verifiedOnly && !isVerifiedHere && !recognized) continue
-      const cur = acc.get(org) ?? { evalCount: 0, verifiedCount: 0, isVerified: false }
+      const cur = acc.get(org) ?? {
+        evalCount: 0,
+        verifiedCount: 0,
+        isVerified: false,
+        topicCounts: new Map<string, number>(),
+      }
       cur.evalCount += 1
       // verifiedCount spans both trust tiers (blue verified-here or grey
       // recognized) so a recognized-only org reports its full count, not 0.
       // isVerified stays blue-only — it drives the blue vs grey badge tier.
       if (isVerifiedHere || recognized) cur.verifiedCount += 1
       if (isVerifiedHere) cur.isVerified = true
+      if (category) {
+        cur.topicCounts.set(category, (cur.topicCounts.get(category) ?? 0) + 1)
+      }
       acc.set(org, cur)
     }
   }
 
   const groups: EvaluatorGroup[] = []
   for (const [name, v] of acc) {
+    const rawTopics = Array.from(v.topicCounts.entries()).map(([category, count]) => ({
+      category,
+      count,
+    }))
+    // Drop the "general" catch-all when the evaluator has specific published
+    // categories so topic pills stay informative.
+    const specificTopics = rawTopics.filter((t) => t.category !== "general")
+    const topics = (specificTopics.length > 0 ? specificTopics : rawTopics).sort(
+      (a, b) => b.count - a.count || a.category.localeCompare(b.category),
+    )
     groups.push({
       name,
       slug: nameToSlug.get(name) ?? evaluatorSlugFor(name, opts?.orgMeta),
       evalCount: v.evalCount,
       verifiedCount: v.verifiedCount,
       isVerified: v.isVerified,
+      ...(topics.length > 0 ? { topics } : {}),
     })
   }
 

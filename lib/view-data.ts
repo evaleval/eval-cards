@@ -1505,25 +1505,48 @@ export async function getEvaluatorNameIndex(): Promise<string[]> {
 }
 
 /**
- * Lightweight evaluator rollups computed directly from the 3 minimal
- * `evals_view` columns (`is_slice`, `evaluator_names`,
- * `verified_evaluator_names`) + `organizations.json` sidecar, avoiding the
- * 17+ MB `eval-list-lite` payload when rendering the Evaluators tab.
+ * Lightweight evaluator rollups computed directly from `evals_view`
+ * (`is_slice`, `evaluator_names`, `verified_evaluator_names`,
+ * `primary_category`), distinct model counts from `eval_results_view`, and
+ * the `organizations.json` sidecar, avoiding the 17+ MB `eval-list-lite`
+ * payload when rendering the Evaluators tab.
  */
 export async function getEvaluatorRollups(opts?: {
   verifiedOnly?: boolean
 }): Promise<EvaluatorGroup[]> {
-  const [rows, orgMeta] = await Promise.all([
+  const [evalCols, resultCols] = await Promise.all([
+    evalsViewColumns(),
+    evalResultsViewColumns().catch(() => new Set<string>()),
+  ])
+  const hasPrimaryCategory = evalCols.has("primary_category")
+  const hasModelKey =
+    resultCols.has("evaluator_display_name") && resultCols.has("model_key")
+
+  const [rows, orgMeta, modelCountRows] = await Promise.all([
     readRows<Row>(
       `SELECT is_slice,
               CAST(to_json(evaluator_names) AS VARCHAR) AS evaluator_names,
-              CAST(to_json(verified_evaluator_names) AS VARCHAR) AS verified_evaluator_names
+              CAST(to_json(verified_evaluator_names) AS VARCHAR) AS verified_evaluator_names,
+              ${hasPrimaryCategory ? "primary_category" : "CAST(NULL AS VARCHAR) AS primary_category"}
        FROM evals_view
        WHERE evaluator_names IS NOT NULL`,
       [],
       { contextLabel: "evaluator_rollups" },
     ),
     fetchOrganizations().catch(() => ({})),
+    hasModelKey
+      ? readRows<Row>(
+          `SELECT evaluator_display_name,
+                  COUNT(DISTINCT model_key) AS models_count
+           FROM eval_results_view
+           WHERE evaluator_display_name IS NOT NULL
+             AND evaluator_display_name <> ''
+             AND model_key IS NOT NULL
+           GROUP BY evaluator_display_name`,
+          [],
+          { contextLabel: "evaluator_rollup_models" },
+        ).catch(() => [] as Row[])
+      : Promise.resolve([] as Row[]),
   ])
 
   const minimalEvals = rows.map((row) => ({
@@ -1534,12 +1557,25 @@ export async function getEvaluatorRollups(opts?: {
     verified_evaluator_names: asArray<unknown>(
       parseMaybeJson(row.verified_evaluator_names),
     ).filter((v): v is string => typeof v === "string"),
+    primary_category: optionalString(row.primary_category) ?? null,
   })) as unknown as BenchmarkEvalListItem[]
 
-  return groupEvalsByEvaluator(minimalEvals, {
+  const modelsByOrg = new Map<string, number>()
+  for (const row of modelCountRows) {
+    const org = optionalString(row.evaluator_display_name)?.trim()
+    const count = asNumber(row.models_count, 0)
+    if (org && count > 0) modelsByOrg.set(org, count)
+  }
+
+  const groups = groupEvalsByEvaluator(minimalEvals, {
     verifiedOnly: opts?.verifiedOnly ?? false,
     orgMeta,
   })
+  for (const group of groups) {
+    const modelsCount = modelsByOrg.get(group.name)
+    if (modelsCount !== undefined) group.modelsCount = modelsCount
+  }
+  return groups
 }
 
 export interface ModelPageMetadata {

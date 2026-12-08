@@ -4,6 +4,7 @@ import {
   buildEvaluatorSlugMap,
   groupEvalsByEvaluator,
   getEvalsForEvaluator,
+  isRecognizedEvaluator,
 } from "../lib/evaluators"
 import type { BenchmarkEvalListItem } from "../lib/eval-processing"
 
@@ -13,12 +14,14 @@ function evalRow(
   id: string,
   evaluators: string[],
   verified: string[] = [],
+  primaryCategory?: string | null,
 ): BenchmarkEvalListItem {
   return {
     evaluation_id: id,
     evaluation_name: id,
     evaluator_names: evaluators,
     verified_evaluator_names: verified,
+    ...(primaryCategory !== undefined ? { primary_category: primaryCategory } : {}),
   } as unknown as BenchmarkEvalListItem
 }
 
@@ -72,6 +75,36 @@ describe("groupEvalsByEvaluator", () => {
     expect(aa.isVerified).toBe(false)
     // OpenAI is neither verified nor recognized → still absent.
     expect(groups.find((g) => g.name === "OpenAI")).toBeUndefined()
+  })
+
+  it("aggregates published primary_category topics, dropping general when specific topics exist", () => {
+    const withTopics = [
+      evalRow("t1", ["Epoch AI"], [], "mathematics"),
+      evalRow("t2", ["Epoch AI"], [], "software_engineering"),
+      evalRow("t3", ["Epoch AI"], [], "software_engineering"),
+      evalRow("t4", ["Epoch AI"], [], "general"),
+      evalRow("t5", ["OnlyGeneralOrg"], [], "general"),
+      evalRow("t6", ["NoCategoryOrg"], [], null),
+    ]
+    const groups = groupEvalsByEvaluator(withTopics)
+    const byName = Object.fromEntries(groups.map((g) => [g.name, g]))
+
+    expect(byName["Epoch AI"].topics).toEqual([
+      { category: "software_engineering", count: 2 },
+      { category: "mathematics", count: 1 },
+    ])
+    expect(byName["OnlyGeneralOrg"].topics).toEqual([{ category: "general", count: 1 }])
+    expect(byName["NoCategoryOrg"].topics).toBeUndefined()
+  })
+
+  it("recognizes automated adapter API sources case-insensitively without over-matching", () => {
+    expect(isRecognizedEvaluator("Epoch AI")).toBe(true)
+    expect(isRecognizedEvaluator("  aiXamine  ")).toBe(true)
+    expect(isRecognizedEvaluator("Papers with Code")).toBe(true)
+    expect(isRecognizedEvaluator("Terminal-Bench")).toBe(true)
+    expect(isRecognizedEvaluator("OpenAI")).toBe(false)
+    expect(isRecognizedEvaluator("ResearchGym")).toBe(false)
+    expect(isRecognizedEvaluator(null)).toBe(false)
   })
 })
 

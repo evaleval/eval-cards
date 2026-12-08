@@ -10,6 +10,7 @@ import { InfiniteScrollSentinel } from "@/components/infinite-scroll"
 import { Navigation } from "@/components/navigation"
 import { PageHeader, type PageHeaderMetaItem } from "@/components/page-header"
 import { PageLoadingState, type PageLoadingStage } from "@/components/page-loading-state"
+import { VerifiedBadge } from "@/components/signals/verified-badge"
 import { AREAS, areaColor, areaOf, type AreaId } from "@/lib/benchmark-areas"
 import {
   BENCHMARK_SORTS,
@@ -140,8 +141,6 @@ function EvalsPageInner() {
 
   const [evaluatorSortCol, setEvaluatorSortCol] = useState<EvaluatorTableSortCol>("evals")
   const [evaluatorSortDir, setEvaluatorSortDir] = useState<"asc" | "desc">("desc")
-  const effectiveEvaluatorSortCol: EvaluatorTableSortCol =
-    verifiedOnly && evaluatorSortCol === "verified" ? "evals" : evaluatorSortCol
 
   const deferredQuery = useDeferredValue(searchQuery)
 
@@ -350,22 +349,26 @@ function EvalsPageInner() {
     })
   }, [allSections, visibleCount])
 
-  // Evaluator tab — powered by lightweight `/api/evaluators` (6.4 KB vs 17.2 MB eval-list-lite)
+  // Evaluator tab — powered by lightweight `/api/evaluators` (vs 17.2 MB eval-list-lite)
   const filteredEvaluators = useMemo(() => {
     const groups = evaluatorGroups ?? []
     const query = deferredQuery.trim().toLowerCase()
     const list = query
-      ? groups.filter((g) => g.name.toLowerCase().includes(query))
+      ? groups.filter(
+          (g) =>
+            g.name.toLowerCase().includes(query) ||
+            (g.topics ?? []).some((t) => categoryLabel(t.category).toLowerCase().includes(query)),
+        )
       : groups
     const dir = evaluatorSortDir === "asc" ? 1 : -1
     return list.slice().sort((a, b) => {
       let cmp = 0
-      if (effectiveEvaluatorSortCol === "name") cmp = a.name.localeCompare(b.name)
-      else if (effectiveEvaluatorSortCol === "verified") cmp = a.verifiedCount - b.verifiedCount
+      if (evaluatorSortCol === "name") cmp = a.name.localeCompare(b.name)
+      else if (evaluatorSortCol === "models") cmp = (a.modelsCount ?? 0) - (b.modelsCount ?? 0)
       else cmp = a.evalCount - b.evalCount
       return (cmp || a.name.localeCompare(b.name)) * dir
     })
-  }, [evaluatorGroups, deferredQuery, effectiveEvaluatorSortCol, evaluatorSortDir])
+  }, [evaluatorGroups, deferredQuery, evaluatorSortCol, evaluatorSortDir])
 
   const handleEvaluatorSort = useCallback((col: EvaluatorTableSortCol) => {
     setEvaluatorSortCol((current) => {
@@ -544,7 +547,7 @@ function EvalsPageInner() {
               value={searchQuery}
               onChange={(event) => setSearchQuery(event.target.value)}
               placeholder={
-                tab === "evaluators" ? "Search evaluator…" : "Search benchmark, source or category…"
+                tab === "evaluators" ? "Search evaluator or topic…" : "Search benchmark, source or category…"
               }
               aria-label="Search"
             />
@@ -752,14 +755,26 @@ function EvalsPageInner() {
           )}
 
           {tab === "evaluators" && (
-            <div className="ec-mode-toggle" role="group" aria-label="Verified only filter">
-              <button type="button" className={!verifiedOnly ? "on" : ""} onClick={() => setVerifiedOnly(false)}>
-                All
-              </button>
-              <button type="button" className={verifiedOnly ? "on" : ""} onClick={() => setVerifiedOnly(true)}>
-                Verified only
-              </button>
-            </div>
+            <>
+              <div className="ec-mode-toggle" role="group" aria-label="Verified only filter">
+                <button type="button" className={!verifiedOnly ? "on" : ""} onClick={() => setVerifiedOnly(false)}>
+                  All
+                </button>
+                <button type="button" className={verifiedOnly ? "on" : ""} onClick={() => setVerifiedOnly(true)}>
+                  Verified &amp; API
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-[color:var(--fg-muted)] sm:ml-auto">
+                <span className="inline-flex items-center gap-1.5">
+                  <VerifiedBadge verified size="sm" withTooltip={false} />
+                  <span>Direct submission</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <VerifiedBadge recognized size="sm" withTooltip={false} />
+                  <span>Adapter API</span>
+                </span>
+              </div>
+            </>
           )}
         </div>
 
@@ -804,10 +819,9 @@ function EvalsPageInner() {
         ) : tab === "evaluators" ? (
           <EvaluatorTable
             rows={filteredEvaluators.slice(0, visibleCount)}
-            sortCol={effectiveEvaluatorSortCol}
+            sortCol={evaluatorSortCol}
             sortDir={evaluatorSortDir}
             onSort={handleEvaluatorSort}
-            verifiedOnly={verifiedOnly}
           />
         ) : (
           <BenchmarkTable
