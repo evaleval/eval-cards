@@ -546,7 +546,7 @@ export function MergedBenchmarkView({
             className="ec-crumb inline-flex items-center gap-1.5"
           >
             <ArrowLeft className="h-3 w-3" />
-            Benchmarks
+            Evals
           </button>
         ) : (
           <span />

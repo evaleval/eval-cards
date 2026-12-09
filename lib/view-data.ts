@@ -1525,6 +1525,8 @@ export async function getEvaluatorRollups(opts?: {
   const [rows, orgMeta, modelCountRows] = await Promise.all([
     readRows<Row>(
       `SELECT is_slice,
+              benchmark_id,
+              parent_benchmark_id,
               CAST(to_json(evaluator_names) AS VARCHAR) AS evaluator_names,
               CAST(to_json(verified_evaluator_names) AS VARCHAR) AS verified_evaluator_names,
               ${hasPrimaryCategory ? "primary_category" : "CAST(NULL AS VARCHAR) AS primary_category"}
@@ -1551,6 +1553,8 @@ export async function getEvaluatorRollups(opts?: {
 
   const minimalEvals = rows.map((row) => ({
     is_slice: Boolean(row.is_slice),
+    benchmark_id: optionalString(row.benchmark_id),
+    parent_benchmark_id: optionalString(row.parent_benchmark_id),
     evaluator_names: asArray<unknown>(parseMaybeJson(row.evaluator_names)).filter(
       (v): v is string => typeof v === "string",
     ),
@@ -2514,18 +2518,18 @@ export async function getMergedBenchmarkSummary(
 
   // Unknown metric ids fall back to the page default rather than
   // rendering an empty table.
-  const selectedMetricId =
+  let selectedMetricId =
     metricId && metrics.some((m) => m.metric_id === metricId) ? metricId : preferredMetricId
-  const selectedMetric = metrics.find((m) => m.metric_id === selectedMetricId)
+  let selectedMetric = metrics.find((m) => m.metric_id === selectedMetricId)
   // null = the pipeline states no direction for this metric (its sources
   // disagree). It is carried through as null, never read as "higher".
-  const statedDirection =
-    selectedMetric?.lower_is_better ??
-    (selectedMetricId === preferredMetricId ? row.lower_is_better : null)
-  const selectedLowerIsBetter: boolean | null =
-    statedDirection == null ? null : Boolean(statedDirection)
+  const resolveLowerIsBetter = (m: MergedMetricOption | undefined, id: string): boolean | null => {
+    const dir = m?.lower_is_better ?? (id === preferredMetricId ? row.lower_is_better : null)
+    return dir == null ? null : Boolean(dir)
+  }
+  let selectedLowerIsBetter: boolean | null = resolveLowerIsBetter(selectedMetric, selectedMetricId)
 
-  const selectedSliceId =
+  let selectedSliceId =
     grain === "slice"
       ? (sliceId && slices.some((s) => s.slice_id === sliceId) ? sliceId : slices[0]?.slice_id ?? null)
       : null
@@ -2535,25 +2539,77 @@ export async function getMergedBenchmarkSummary(
   // the raw-score tiebreak keeps their relative order sensible. A model's
   // other arms from a source (`is_headline` false) come too: the page
   // lists them beneath the model's row and counts none of them.
-  const direction = selectedLowerIsBetter ? "ASC" : "DESC"
   let resultRows: Row[] = []
   if (grain === "benchmark" || selectedSliceId) {
-    const targetBenchmarkId = grain === "slice" ? selectedSliceId : asString(row.benchmark_id)
     const caps = await evalResultsViewCapabilities()
-    resultRows = await readRows<Row>(
-      `SELECT ${mergedResultColumns(caps)}
-       FROM eval_results_view r
-       WHERE r.benchmark_id = ?
-         AND r.metric_id_effective = ?
-         AND ${grain === "slice" ? "r.is_slice" : "NOT r.is_slice"}
-         AND r.score IS NOT NULL
-       ORDER BY r.score_canonical ${direction} NULLS LAST,
-                r.score ${direction} NULLS LAST,
-                r.model_key ASC,
-                r.rowid`,
-      [targetBenchmarkId, selectedMetricId],
-      { contextLabel: `merged_results=${row.benchmark_id} metric=${selectedMetricId}` }
-    )
+    const queryMergedResults = (
+      targetBenchmarkId: string,
+      targetMetricId: string,
+      lowerIsBetter: boolean | null,
+    ) => {
+      const dir = lowerIsBetter ? "ASC" : "DESC"
+      return readRows<Row>(
+        `SELECT ${mergedResultColumns(caps)}
+         FROM eval_results_view r
+         WHERE r.benchmark_id = ?
+           AND r.metric_id_effective = ?
+           AND ${grain === "slice" ? "r.is_slice" : "NOT r.is_slice"}
+           AND r.score IS NOT NULL
+         ORDER BY r.score_canonical ${dir} NULLS LAST,
+                  r.score ${dir} NULLS LAST,
+                  r.model_key ASC,
+                  r.rowid`,
+        [targetBenchmarkId, targetMetricId],
+        { contextLabel: `merged_results=${row.benchmark_id} metric=${targetMetricId}` }
+      )
+    }
+    const targetBenchmarkId = grain === "slice" ? selectedSliceId! : asString(row.benchmark_id)
+    resultRows = await queryMergedResults(targetBenchmarkId, selectedMetricId, selectedLowerIsBetter)
+    // On a slice-grain benchmark where slices report different metrics (e.g.
+    // RealGuardrails):
+    //  - When no explicit slice was requested, pick the first slice that
+    //    carries the chosen metric.
+    //  - When an explicit slice was requested and does not report the chosen
+    //    metric, fall back to the first metric that slice does report.
+    if (grain === "slice" && resultRows.length === 0) {
+      if (!sliceId && slices.length > 1) {
+        const sliceIds = slices.map((s) => s.slice_id)
+        const populated = await readRows<Row>(
+          `SELECT DISTINCT r.benchmark_id
+           FROM eval_results_view r
+           WHERE r.benchmark_id IN (${sliceIds.map(() => "?").join(", ")})
+             AND r.metric_id_effective = ?
+             AND r.is_slice
+             AND r.score IS NOT NULL`,
+          [...sliceIds, selectedMetricId],
+          { contextLabel: `merged_slice_fallback=${row.benchmark_id}` }
+        )
+        const available = new Set(populated.map((r) => asString(r.benchmark_id)))
+        const fallback = slices.find((s) => available.has(s.slice_id))?.slice_id ?? null
+        if (fallback && fallback !== selectedSliceId) {
+          selectedSliceId = fallback
+          resultRows = await queryMergedResults(fallback, selectedMetricId, selectedLowerIsBetter)
+        }
+      } else if (sliceId && selectedSliceId && metrics.length > 1) {
+        const availableMetrics = await readRows<Row>(
+          `SELECT DISTINCT r.metric_id_effective AS metric_id
+           FROM eval_results_view r
+           WHERE r.benchmark_id = ?
+             AND r.is_slice
+             AND r.score IS NOT NULL`,
+          [selectedSliceId],
+          { contextLabel: `merged_slice_metric_fallback=${selectedSliceId}` }
+        )
+        const available = new Set(availableMetrics.map((r) => asString(r.metric_id)))
+        const fallbackMetric = metrics.find((m) => available.has(m.metric_id))
+        if (fallbackMetric && fallbackMetric.metric_id !== selectedMetricId) {
+          selectedMetricId = fallbackMetric.metric_id
+          selectedMetric = fallbackMetric
+          selectedLowerIsBetter = resolveLowerIsBetter(selectedMetric, selectedMetricId)
+          resultRows = await queryMergedResults(selectedSliceId, selectedMetricId, selectedLowerIsBetter)
+        }
+      }
+    }
   }
 
   // Benchmark card: merged pages surface the same card a per-source page
@@ -3656,8 +3712,11 @@ const MAX_NATIVE_FIELD_CACHE = 96
 export async function getNativeBenchmarkField(
   benchmarkId: string,
   metricId?: string | null,
+  sliceId?: string | null,
 ): Promise<NativeBenchmarkField | null> {
-  const cacheKey = `${benchmarkId}::${metricId ?? ""}`
+  const isSlice = Boolean(sliceId)
+  const targetId = sliceId || benchmarkId
+  const cacheKey = `${targetId}::${metricId ?? ""}::${isSlice ? "slice" : "root"}`
   const hit = nativeFieldCache.get(cacheKey)
   if (hit) return hit
 
@@ -3666,9 +3725,10 @@ export async function getNativeBenchmarkField(
     const hasMerged = await hasMergedEvalsView()
     const scoreExpr = caps.canonicalScale ? "COALESCE(r.score_canonical, r.score)" : "r.score"
     const metricExpr = caps.canonicalScale ? "COALESCE(r.metric_id_effective, r.metric_id)" : "r.metric_id"
-    const leadMetric = hasMerged
-      ? `COALESCE(any_value(m.preferred_metric_id), ${LARGEST_EVAL_METRIC})`
-      : LARGEST_EVAL_METRIC
+    const leadMetric =
+      hasMerged && !isSlice
+        ? `COALESCE(any_value(m.preferred_metric_id), ${LARGEST_EVAL_METRIC})`
+        : LARGEST_EVAL_METRIC
 
     const scoped = Boolean(metricId)
     const rows = await readRows<Row>(
@@ -3691,8 +3751,8 @@ export async function getNativeBenchmarkField(
        JOIN (
          SELECT e.benchmark_id, ${leadMetric} AS metric
          FROM evals_view e
-         ${hasMerged ? "LEFT JOIN merged_evals_view m ON m.benchmark_id = e.benchmark_id" : ""}
-         WHERE NOT e.is_slice AND e.benchmark_id = ?
+         ${hasMerged && !isSlice ? "LEFT JOIN merged_evals_view m ON m.benchmark_id = e.benchmark_id" : ""}
+         WHERE ${isSlice ? "e.is_slice" : "NOT e.is_slice"} AND e.benchmark_id = ?
          GROUP BY 1
        ) lead_metric ON lead_metric.benchmark_id = r.benchmark_id
                     AND (${caps.canonicalScale ? "r.metric_id_effective = lead_metric.metric OR " : ""}r.metric_id = lead_metric.metric)`
@@ -3702,10 +3762,10 @@ export async function getNativeBenchmarkField(
            ? ` AND ${caps.canonicalScale ? "? IN (r.metric_id_effective, r.metric_id)" : "r.metric_id = ?"}`
            : ""
        }
-         AND NOT r.is_slice
+         AND ${isSlice ? "r.is_slice" : "NOT r.is_slice"}
          AND r.score IS NOT NULL${caps.isHeadline ? "\n         AND r.is_headline" : ""}`,
-      scoped ? [benchmarkId, metricId!] : [benchmarkId, benchmarkId],
-      { contextLabel: `native_benchmark_field=${benchmarkId}${metricId ? ` metric=${metricId}` : ""}` },
+      scoped ? [targetId, metricId!] : [targetId, targetId],
+      { contextLabel: `native_benchmark_field=${targetId}${metricId ? ` metric=${metricId}` : ""}${isSlice ? " (slice)" : ""}` },
     )
     if (rows.length === 0) return null
 

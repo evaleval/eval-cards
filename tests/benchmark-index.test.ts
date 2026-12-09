@@ -412,3 +412,72 @@ describe("isLowSignal", () => {
     expect(isLowSignal({ modelsCount: 50, knownDeveloperModelsCount: 25 })).toBe(false)
   })
 })
+
+describe("buildBenchmarkIndex slice-only benchmarks", () => {
+  const sliceRow = (id: string, parent: string, modelsCount: number): BenchmarkIndexEvalRow => ({
+    evaluation_id: `weatherbench2%2F${id}`,
+    composite_slug: "weatherbench2",
+    composite_display_name: "WeatherBench 2",
+    benchmark_id: id,
+    is_slice: true,
+    parent_benchmark_id: parent,
+    evaluation_name: id,
+    canonical_display_name: id,
+    derived_tags: ["natural_sciences"],
+    primary_category: "natural_sciences",
+    tags_basis: "curated",
+    models_count: modelsCount,
+    evaluator_names: ["Google"],
+    verified_evaluator_names: [],
+    metric_name: "Score",
+    overview: null,
+    goal: null,
+    dataset_name: id,
+    domains: [],
+    repro_total: modelsCount,
+    repro_gap: 0,
+    prov_groups: modelsCount,
+    prov_multi: 0,
+    prov_results: modelsCount,
+    prov_first_party: 0,
+    prov_third_party: modelsCount,
+    cmp_variant_checks: 0,
+    cmp_cross_checks: 0,
+    cmp_variant_divergent: 0,
+    cmp_cross_divergent: 0,
+  })
+
+  it("promotes slice-only benchmarks once under their parent id and deduplicates sources", () => {
+    const evals = [
+      sliceRow("geopotential_500hpa_lead1d", "weatherbench2", 11),
+      sliceRow("geopotential_500hpa_crps_lead1d", "weatherbench2", 4),
+    ]
+    const index = buildBenchmarkIndex({
+      asOf: "2026-12-08",
+      evals,
+      merged: [],
+      results: [
+        {
+          benchmark_id: "weatherbench2",
+          models: 12,
+          known_developer_models: 3,
+          results: 15,
+          newest_model_date: null,
+          newest_model_name: null,
+          last_run_date: "2026-12-08",
+          completeness: 0.7,
+        },
+      ],
+      saturation: {},
+    })
+
+    expect(index.entries).toHaveLength(1)
+    const entry = index.entries[0]
+    expect(entry.id).toBe("weatherbench2")
+    expect(entry.href).toBe("/evals/weatherbench2")
+    expect(entry.modelsCount).toBe(12)
+    expect(entry.slicesCount).toBe(2)
+    expect(entry.sources).toHaveLength(1)
+    expect(entry.sources[0].evaluationId).toBe("weatherbench2%2Fgeopotential_500hpa_lead1d")
+  })
+})

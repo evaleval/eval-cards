@@ -220,6 +220,7 @@ export interface GlanceMetricSwitcher {
 export function BenchmarkGlanceBand({
   benchmarkId,
   metric,
+  sliceId,
   metricSwitcher,
   defaultDistributionStyle = "histogram",
   initialGlance,
@@ -229,6 +230,8 @@ export function BenchmarkGlanceBand({
   benchmarkId: string | null | undefined
   /** The selected metric when it is not the benchmark's default. */
   metric?: string | null
+  /** Active slice id for slice-only benchmarks (grain === "slice"). */
+  sliceId?: string | null
   metricSwitcher?: GlanceMetricSwitcher | null
   defaultDistributionStyle?: "beeswarm" | "histogram"
   initialGlance?: BenchmarkGlance | null
@@ -245,7 +248,7 @@ export function BenchmarkGlanceBand({
   // One fetch feeds both charts: every model's score and date.
   const fetchedField = useGlanceState<BenchmarkField>(
     !initialField && benchmarkId
-      ? `/api/benchmark-field?id=${encodeURIComponent(benchmarkId)}${metric ? `&metric=${encodeURIComponent(metric)}` : ""}`
+      ? `/api/benchmark-field?id=${encodeURIComponent(benchmarkId)}${metric ? `&metric=${encodeURIComponent(metric)}` : ""}${sliceId ? `&slice=${encodeURIComponent(sliceId)}` : ""}`
       : null,
   )
   const field: FieldState = initialField
