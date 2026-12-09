@@ -309,7 +309,7 @@ describe("groupModelVariants", () => {
       getPriorityScore: (r) => r.evals,
     })
 
-    expect(groups).toHaveLength(3)
+    expect(groups).toHaveLength(4)
 
     const grokGroup = groups.find((g) => g.baseModelKey === "grok-4-fast")!
     expect(grokGroup.developer).toBe("xAI")
@@ -318,10 +318,11 @@ describe("groupModelVariants", () => {
     expect(grokGroup.variants).toHaveLength(1)
     expect(grokGroup.variants[0].parsed.modifiers.snapshot).toBe("2025-09-28")
 
-    const geminiGroup = groups.find((g) => g.baseModelKey === "gemini-3-flash")!
+    const geminiGroup = groups.find((g) => g.baseModelKey === "gemini-3-flash" && g.developer === "Google")!
     expect(geminiGroup.developer).toBe("Google")
     expect(geminiGroup.primary.id).toBe("google/gemini-3-flash")
-    expect(geminiGroup.variants).toHaveLength(2)
+    expect(geminiGroup.variants).toHaveLength(1)
+    expect(groups.find((g) => g.developer === "Google DeepMind")?.primary.id).toBe("google-deepmind/gemini-3-flash-thinking")
 
     const mistralGroup = groups.find((g) => g.baseModelKey === "mistral-medium-3.5")!
     expect(mistralGroup.hasVariants).toBe(false)

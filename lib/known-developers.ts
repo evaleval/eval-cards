@@ -32,6 +32,7 @@ export const OFFICIAL_DEVELOPER_NAMES: ReadonlySet<string> = new Set([
   "Fireworks AI",
   "Google",
   "Google DeepMind",
+  "Google Research",
   "Huawei Noah & USTC",
   "Hugging Face",
   "HUMAIN",

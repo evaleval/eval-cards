@@ -811,6 +811,8 @@ describe("isStudyProtocolRow", () => {
     expect(isStudyProtocolRow('{"reasoning_effort":"max","tools":"yes"}')).toBe(false)
     expect(isStudyProtocolRow('{"fallback":"default","reasoning_effort":"max"}')).toBe(false)
     expect(isStudyProtocolRow('{"fallback":"yes"}')).toBe(false)
+    expect(isStudyProtocolRow('{"thinking":"adaptive","reasoning_effort":"max","fallback":"Opus 4.8"}')).toBe(false)
+    expect(isStudyProtocolRow('{"thinking":"adaptive","feedback":"enabled"}')).toBe(true)
     expect(studySourceRow([{ protocol_condition: '{"tools":"yes"}', evaluation_id: "src%2Fhle" }])).toBeUndefined()
   })
 })

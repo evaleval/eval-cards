@@ -8,8 +8,11 @@
 import { OFFICIAL_DEVELOPER_NAMES } from "@/lib/known-developers"
 
 const DEV_GROUP_ALIASES: Readonly<Record<string, string>> = {
-  "google deepmind": "Google",
-  "google research": "Google",
+  "google deepmind": "Google DeepMind",
+  "google-deepmind": "Google DeepMind",
+  deepmind: "Google DeepMind",
+  "google research": "Google Research",
+  "google-research": "Google Research",
   "google cloud": "Google",
   "meta llama": "Meta",
   "mistral": "Mistral AI",
@@ -163,7 +166,6 @@ const KNOWN_ORG_PREFIX_KEYS: ReadonlySet<string> = (() => {
     "zhipu ai",
     "alibaba cloud",
     "google cloud",
-    "google research",
     "meta llama",
     "deepseek ai",
     "qwenlm",
@@ -941,7 +943,7 @@ function modifierCount(m: ModelVariantModifiers): number {
  * original data and route intact.
  *
  * Developers are normalized via `normalizeDeveloperName` so aliases like
- * `Google`/`Google DeepMind` and `xAI`/`x-ai`/`spacexai` group together.
+ * `xAI` and `x-ai` group together.
  */
 export function groupModelVariants<T>(
   items: readonly T[],
