@@ -17,7 +17,7 @@
 
 .hp-hero-avatar {
   display: block;
-  height: 196px;
+  height: 184px;
   width: auto;
   max-width: 100%;
   object-fit: contain;
@@ -104,19 +104,35 @@
   color: var(--accent, #2A82C4);
 }
 
-/* Right hero column: Borderless bold KPIs + 10×5 Cerulean/Ochre Waffle */
+/* Right hero column: Framed editorial KPIs + 10×5 Cerulean/Ochre Waffle */
 .hp-snapshot {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 14px;
+  padding: 18px 22px;
+  border: 1px solid var(--border-soft);
+  border-radius: 10px;
+  background: var(--bg-surface);
 }
 
 .hp-kpi-row {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 18px;
-  padding-bottom: 16px;
+  gap: 16px;
+  padding-bottom: 14px;
   border-bottom: 1px solid var(--border-soft);
+}
+
+.hp-refreshed {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-soft);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--fg-subtle);
 }
 
 .hp-kpi {

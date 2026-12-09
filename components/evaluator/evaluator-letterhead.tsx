@@ -94,24 +94,32 @@ export default function EvaluatorLetterhead({
           <Dot />
           <span>
             <span className="font-semibold tabular-nums text-[color:var(--fg)]">
-              {evalCount.toLocaleString()}
-            </span>{" "}
-            {evalCount === 1 ? "evaluation" : "evaluations"}
-          </span>
-          <Dot />
-          <span>
-            <span className="font-semibold tabular-nums text-[color:var(--fg)]">
               {benchmarkCount.toLocaleString()}
             </span>{" "}
-            {benchmarkCount === 1 ? "benchmark" : "benchmarks"}
+            {benchmarkCount === 1 ? "eval" : "evals"}
           </span>
-          <Dot />
-          <span>
-            <span className="font-semibold tabular-nums text-[color:var(--fg)]">
-              {verifiedCount.toLocaleString()}
-            </span>{" "}
-            verified
-          </span>
+          {evalCount !== benchmarkCount && (
+            <>
+              <Dot />
+              <span>
+                <span className="font-semibold tabular-nums text-[color:var(--fg)]">
+                  {evalCount.toLocaleString()}
+                </span>{" "}
+                {evalCount === 1 ? "submission" : "submissions"}
+              </span>
+            </>
+          )}
+          {verifiedCount > 0 && (
+            <>
+              <Dot />
+              <span>
+                <span className="font-semibold tabular-nums text-[color:var(--fg)]">
+                  {verifiedCount.toLocaleString()}
+                </span>{" "}
+                verified
+              </span>
+            </>
+          )}
         </div>
       </div>
     </header>

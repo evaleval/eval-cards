@@ -1011,10 +1011,10 @@
     margin-bottom: 14px;
   }
   .ee-page-head--hero {
-    grid-template-columns: minmax(0, 1.32fr) minmax(0, 1fr);
-    gap: 24px 36px;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    gap: 24px 40px;
     align-items: center;
-    padding-bottom: 26px;
+    padding-bottom: 28px;
     margin-bottom: 32px;
   }
 

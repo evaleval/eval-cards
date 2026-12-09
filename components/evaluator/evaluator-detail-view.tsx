@@ -93,6 +93,11 @@ function EvaluatorDetailInner() {
     () => ownBenchmarks.filter((entry) => matchesBenchmarkQuery(entry, deferredQuery)),
     [ownBenchmarks, deferredQuery],
   )
+  const collapsedRows = useMemo(
+    () => collapseRelated(visibleBenchmarks),
+    [visibleBenchmarks],
+  )
+  const hasSearch = deferredQuery.trim().length > 0
 
   // "Verified" spans both trust tiers: blue (org verified for this eval) and
   // grey (a recognized source — the tier applies to all of the org's evals).
@@ -170,43 +175,36 @@ function EvaluatorDetailInner() {
           benchmarkCount={benchmarkCount}
           verifiedCount={verifiedCount}
         />
-        <p className="ec-page-lede">
-          Reported <strong>{evals.length.toLocaleString()}</strong>{" "}
-          {evals.length === 1 ? "evaluation" : "evaluations"} across{" "}
-          <strong>{benchmarkCount.toLocaleString()}</strong>{" "}
-          {benchmarkCount === 1 ? "benchmark" : "benchmarks"}
-          {verifiedCount > 0 && (
-            <>
-              , <strong>{verifiedCount.toLocaleString()}</strong> verified
-            </>
-          )}
-          .
-        </p>
-
-        <div className="ec-page-meta mt-2">
-          <div className="ec-page-meta-item">
-            <span className="ec-page-meta-item-l">Evaluations</span>
-            <span className="ec-page-meta-item-v">{evals.length.toLocaleString()}</span>
-          </div>
-          <div className="ec-page-meta-item">
-            <span className="ec-page-meta-item-l">Verified</span>
-            <span className="ec-page-meta-item-v">{verifiedCount.toLocaleString()}</span>
-          </div>
-          <div className="ec-page-meta-item">
-            <span className="ec-page-meta-item-l">Benchmarks</span>
-            <span className="ec-page-meta-item-v">{benchmarkCount.toLocaleString()}</span>
-          </div>
-        </div>
 
         {/* FILTER BAR ---------------------------------------------- */}
-        <div className="mb-6 flex flex-wrap items-center gap-x-8 gap-y-3 border-y border-[color:var(--border-soft)] py-4">
-          <div className="flex shrink-0 flex-wrap items-baseline gap-x-4 gap-y-1 font-mono text-[11px] tracking-[0.1em] uppercase text-[color:var(--fg-subtle)]">
-            <span>
-              <span className="text-[color:var(--fg)] tabular-nums font-semibold mr-1">
-                {evals.length.toLocaleString()}
+        <div className="mb-6 flex flex-wrap items-center gap-x-6 gap-y-3 border-b border-[color:var(--border-soft)] pb-4">
+          <div className="flex shrink-0 flex-wrap items-baseline gap-x-2 gap-y-1 font-mono text-[11px] tracking-[0.1em] uppercase text-[color:var(--fg-subtle)]">
+            {hasSearch ? (
+              <span>
+                <span className="text-[color:var(--fg)] tabular-nums font-semibold mr-1">
+                  {visibleBenchmarks.length.toLocaleString()}
+                </span>
+                of {ownBenchmarks.length.toLocaleString()} {ownBenchmarks.length === 1 ? "eval" : "evals"}
               </span>
-              {evals.length === 1 ? "evaluation" : "evaluations"}
-            </span>
+            ) : collapsedRows.length < visibleBenchmarks.length ? (
+              <span>
+                <span className="text-[color:var(--fg)] tabular-nums font-semibold mr-1">
+                  {collapsedRows.length.toLocaleString()}
+                </span>
+                {collapsedRows.length === 1 ? "group" : "groups"} ·{" "}
+                <span className="text-[color:var(--fg)] tabular-nums font-semibold">
+                  {visibleBenchmarks.length.toLocaleString()}
+                </span>{" "}
+                evals including variants
+              </span>
+            ) : (
+              <span>
+                <span className="text-[color:var(--fg)] tabular-nums font-semibold mr-1">
+                  {visibleBenchmarks.length.toLocaleString()}
+                </span>
+                {visibleBenchmarks.length === 1 ? "eval" : "evals"}
+              </span>
+            )}
           </div>
 
           <span className="hidden h-5 w-px bg-[color:var(--border-soft)] sm:block" />
@@ -217,24 +215,24 @@ function EvaluatorDetailInner() {
               className="ec-input pl-9"
               value={searchQuery}
               onChange={(event) => setSearchQuery(event.target.value)}
-              placeholder="Search benchmarks…"
+              placeholder="Search evals…"
             />
           </div>
         </div>
 
-        {/* BENCHMARKS this evaluator reports ------------------------ */}
+        {/* EVALS this evaluator reports ----------------------------- */}
         {visibleBenchmarks.length === 0 ? (
           <div className="border border-dashed border-[color:var(--border-soft)] bg-[color:var(--bg-warm)] py-12 text-center font-mono text-[11px] uppercase tracking-[0.2em] text-[color:var(--fg-subtle)]">
-            No benchmarks match the current filters
+            No evals match the current filters
           </div>
         ) : (
           <BenchmarkTable
-            expandVariants={deferredQuery.trim().length > 0}
+            expandVariants={hasSearch}
             sections={[
               {
                 key: null,
                 total: visibleBenchmarks.length,
-                rows: collapseRelated(visibleBenchmarks),
+                rows: collapsedRows,
               },
             ]}
           />

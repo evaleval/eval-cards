@@ -465,11 +465,11 @@ function EvalsPageInner() {
       <main className="ee-page-shell">
         <PageHeader
           variant="compact"
-          title={tab === "evaluators" ? "Evaluators" : "Benchmarks"}
+          title={tab === "evaluators" ? "Evaluators" : "Evals"}
           description={
             tab === "evaluators"
               ? "Organizations that ran or published evaluations across the corpus."
-              : "Every benchmark combined across sources on one comparable leaderboard."
+              : "Every evaluation combined across sources on one comparable leaderboard."
           }
           metaItems={headerMetaItems}
         >
@@ -481,7 +481,7 @@ function EvalsPageInner() {
               className={tab === "benchmarks" ? "on" : ""}
               onClick={() => setTab("benchmarks")}
             >
-              Benchmarks
+              Evals
               {entries && (
                 <span className="ml-1.5 font-mono text-[11px] tabular-nums opacity-75">
                   {entries.length.toLocaleString()}
