@@ -200,21 +200,50 @@ export function groupEvalsByEvaluator(
       verifiedCount: number
       isVerified: boolean
       topicCounts: Map<string, number>
+      rootBenchmarks: Set<string>
     }
   >()
 
+  // Track slice rows per (org, parent_benchmark_id) so slice-only benchmarks
+  // (no standalone root row in evals_view, e.g. RealGuardrails, WeatherBench 2)
+  // count once per parent benchmark instead of disappearing or overcounting.
+  const sliceOnlyParents = new Map<
+    string,
+    Map<string, { verified: boolean; category: string }>
+  >()
+
+  const readCategory = (ev: BenchmarkEvalListItem) =>
+    typeof (ev as { primary_category?: unknown }).primary_category === "string"
+      ? ((ev as { primary_category?: string }).primary_category ?? "").trim().toLowerCase()
+      : ""
+
   for (const ev of evals) {
-    // Slices (is_slice=true) are within-benchmark child rows; the evaluator
-    // surfaces count/show only root benchmarks. The /evals family-tree view
-    // nests slices under their parent, so excluding them here keeps the flat
-    // evaluator list to root benchmarks.
-    if (ev.is_slice) continue
     const orgs = ev.evaluator_names ?? []
     const verifiedSet = new Set(ev.verified_evaluator_names ?? [])
-    const category =
-      typeof (ev as { primary_category?: unknown }).primary_category === "string"
-        ? ((ev as { primary_category?: string }).primary_category ?? "").trim().toLowerCase()
-        : ""
+    const category = readCategory(ev)
+    if (ev.is_slice) {
+      const parentId = ev.parent_benchmark_id?.trim()
+      if (!parentId) continue
+      for (const raw of orgs) {
+        const org = (raw ?? "").trim()
+        if (!org) continue
+        const isVerifiedHere = verifiedSet.has(org)
+        let byParent = sliceOnlyParents.get(org)
+        if (!byParent) {
+          byParent = new Map()
+          sliceOnlyParents.set(org, byParent)
+        }
+        const prev = byParent.get(parentId)
+        if (prev) {
+          if (isVerifiedHere) prev.verified = true
+          if (!prev.category && category) prev.category = category
+        } else {
+          byParent.set(parentId, { verified: isVerifiedHere, category })
+        }
+      }
+      continue
+    }
+    const benchId = ev.benchmark_id?.trim()
     for (const raw of orgs) {
       const org = (raw ?? "").trim()
       if (!org) continue
@@ -229,8 +258,10 @@ export function groupEvalsByEvaluator(
         verifiedCount: 0,
         isVerified: false,
         topicCounts: new Map<string, number>(),
+        rootBenchmarks: new Set<string>(),
       }
       cur.evalCount += 1
+      if (benchId) cur.rootBenchmarks.add(benchId)
       // verifiedCount spans both trust tiers (blue verified-here or grey
       // recognized) so a recognized-only org reports its full count, not 0.
       // isVerified stays blue-only — it drives the blue vs grey badge tier.
@@ -238,6 +269,29 @@ export function groupEvalsByEvaluator(
       if (isVerifiedHere) cur.isVerified = true
       if (category) {
         cur.topicCounts.set(category, (cur.topicCounts.get(category) ?? 0) + 1)
+      }
+      acc.set(org, cur)
+    }
+  }
+
+  for (const [org, byParent] of sliceOnlyParents) {
+    const recognized = isRecognizedEvaluator(org)
+    for (const [parentId, info] of byParent) {
+      const existing = acc.get(org)
+      if (existing?.rootBenchmarks.has(parentId)) continue
+      if (verifiedOnly && !info.verified && !recognized) continue
+      const cur = existing ?? {
+        evalCount: 0,
+        verifiedCount: 0,
+        isVerified: false,
+        topicCounts: new Map<string, number>(),
+        rootBenchmarks: new Set<string>(),
+      }
+      cur.evalCount += 1
+      if (info.verified || recognized) cur.verifiedCount += 1
+      if (info.verified) cur.isVerified = true
+      if (info.category) {
+        cur.topicCounts.set(info.category, (cur.topicCounts.get(info.category) ?? 0) + 1)
       }
       acc.set(org, cur)
     }
@@ -301,20 +355,58 @@ export function getEvalsForEvaluator(
 
   let isVerified = false
   const recognized = isRecognizedEvaluator(name)
-  const evals = allEvals.filter((ev) => {
-    // Exclude slices — evaluator surfaces show root benchmarks only.
-    if (ev.is_slice) return false
+  const rootBenchmarks = new Set<string>()
+  const rootEvals: BenchmarkEvalListItem[] = []
+  const slicesByParent = new Map<string, BenchmarkEvalListItem[]>()
+
+  for (const ev of allEvals) {
     const orgs = ev.evaluator_names ?? []
-    if (!orgs.includes(name)) return false
+    if (!orgs.includes(name)) continue
+    if (ev.is_slice) {
+      const parentId = ev.parent_benchmark_id?.trim()
+      if (!parentId) continue
+      const list = slicesByParent.get(parentId)
+      if (list) list.push(ev)
+      else slicesByParent.set(parentId, [ev])
+      continue
+    }
+    const benchId = ev.benchmark_id?.trim()
+    if (benchId) rootBenchmarks.add(benchId)
     const verifiedHere = (ev.verified_evaluator_names ?? []).includes(name)
     if (verifiedHere) isVerified = true
     // Verified-only keeps both trust tiers: blue (verified for this eval) and
     // grey (recognized source — applies to all of the org's evals).
-    if (verifiedOnly) return verifiedHere || recognized
-    return true
-  })
+    if (!verifiedOnly || verifiedHere || recognized) {
+      rootEvals.push(ev)
+    }
+  }
 
-  return { name, isVerified, evals }
+  // Promote slice-only benchmarks (no non-slice row for this parent) to a
+  // single representative row per parent_benchmark_id, picking the largest
+  // slice by models_count (matching buildBenchmarkIndex's lead selection).
+  for (const [parentId, slices] of slicesByParent) {
+    if (rootBenchmarks.has(parentId)) continue
+    const verifiedHere = slices.some((ev) => (ev.verified_evaluator_names ?? []).includes(name))
+    if (verifiedHere) isVerified = true
+    if (verifiedOnly && !verifiedHere && !recognized) continue
+    const lead = [...slices].sort(
+      (a, b) =>
+        (b.models_count ?? 0) - (a.models_count ?? 0) ||
+        a.evaluation_id.localeCompare(b.evaluation_id),
+    )[0]
+    if (lead) {
+      rootEvals.push(
+        verifiedHere && !(lead.verified_evaluator_names ?? []).includes(name)
+          ? {
+              ...lead,
+              verified_evaluator_names: [...(lead.verified_evaluator_names ?? []), name],
+            }
+          : lead,
+      )
+    }
+  }
+
+  return { name, isVerified, evals: rootEvals }
 }
 
 /**

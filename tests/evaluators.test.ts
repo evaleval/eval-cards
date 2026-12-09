@@ -157,4 +157,67 @@ describe("getEvalsForEvaluator", () => {
     expect(name).toBeNull()
     expect(evals).toEqual([])
   })
+
+  it("rolls slice-only benchmarks up once per parent without double-counting rooted benchmarks", () => {
+    const sliceRow = (
+      id: string,
+      benchmarkId: string,
+      parentId: string,
+      evaluators: string[],
+      modelsCount: number,
+      verified: string[] = [],
+    ): BenchmarkEvalListItem =>
+      ({
+        evaluation_id: id,
+        evaluation_name: id,
+        benchmark_id: benchmarkId,
+        parent_benchmark_id: parentId,
+        is_slice: true,
+        models_count: modelsCount,
+        evaluator_names: evaluators,
+        verified_evaluator_names: verified,
+        primary_category: "natural_sciences",
+      }) as unknown as BenchmarkEvalListItem
+
+    const rootRow = (
+      id: string,
+      benchmarkId: string,
+      evaluators: string[],
+    ): BenchmarkEvalListItem =>
+      ({
+        evaluation_id: id,
+        evaluation_name: id,
+        benchmark_id: benchmarkId,
+        is_slice: false,
+        models_count: 20,
+        evaluator_names: evaluators,
+        verified_evaluator_names: [],
+        primary_category: "knowledge",
+      }) as unknown as BenchmarkEvalListItem
+
+    const mixed: BenchmarkEvalListItem[] = [
+      // Slice-only benchmark: Google reports 3 slices under weatherbench2, no root row.
+      sliceRow("wb%2Fs1", "wb-s1", "weatherbench2", ["Google"], 4),
+      sliceRow("wb%2Fs2", "wb-s2", "weatherbench2", ["Google"], 11),
+      sliceRow("wb%2Fs3", "wb-s3", "weatherbench2", ["Google"], 8, ["Google"]),
+      // Rooted benchmark: OrgB reports both root + slice; slice must not double-count.
+      rootRow("mmlu%2Fmmlu", "mmlu", ["OrgB"]),
+      sliceRow("mmlu%2Fmath", "mmlu-math", "mmlu", ["OrgB"], 20),
+    ]
+
+    const groups = groupEvalsByEvaluator(mixed)
+    const byName = Object.fromEntries(groups.map((g) => [g.name, g]))
+    expect(byName["Google"].evalCount).toBe(1)
+    expect(byName["Google"].verifiedCount).toBe(1)
+    expect(byName["Google"].isVerified).toBe(true)
+    expect(byName["Google"].topics).toEqual([{ category: "natural_sciences", count: 1 }])
+    expect(byName["OrgB"].evalCount).toBe(1)
+
+    const { evals: googleEvals, isVerified } = getEvalsForEvaluator(mixed, "google")
+    expect(googleEvals).toHaveLength(1)
+    // Picks the largest slice as the deterministic representative and carries verification.
+    expect(googleEvals[0].evaluation_id).toBe("wb%2Fs2")
+    expect(isVerified).toBe(true)
+    expect(googleEvals[0].verified_evaluator_names).toContain("Google")
+  })
 })

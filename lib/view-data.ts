@@ -1525,6 +1525,8 @@ export async function getEvaluatorRollups(opts?: {
   const [rows, orgMeta, modelCountRows] = await Promise.all([
     readRows<Row>(
       `SELECT is_slice,
+              benchmark_id,
+              parent_benchmark_id,
               CAST(to_json(evaluator_names) AS VARCHAR) AS evaluator_names,
               CAST(to_json(verified_evaluator_names) AS VARCHAR) AS verified_evaluator_names,
               ${hasPrimaryCategory ? "primary_category" : "CAST(NULL AS VARCHAR) AS primary_category"}
@@ -1551,6 +1553,8 @@ export async function getEvaluatorRollups(opts?: {
 
   const minimalEvals = rows.map((row) => ({
     is_slice: Boolean(row.is_slice),
+    benchmark_id: optionalString(row.benchmark_id),
+    parent_benchmark_id: optionalString(row.parent_benchmark_id),
     evaluator_names: asArray<unknown>(parseMaybeJson(row.evaluator_names)).filter(
       (v): v is string => typeof v === "string",
     ),
@@ -2525,7 +2529,7 @@ export async function getMergedBenchmarkSummary(
   const selectedLowerIsBetter: boolean | null =
     statedDirection == null ? null : Boolean(statedDirection)
 
-  const selectedSliceId =
+  let selectedSliceId =
     grain === "slice"
       ? (sliceId && slices.some((s) => s.slice_id === sliceId) ? sliceId : slices[0]?.slice_id ?? null)
       : null
@@ -2538,22 +2542,46 @@ export async function getMergedBenchmarkSummary(
   const direction = selectedLowerIsBetter ? "ASC" : "DESC"
   let resultRows: Row[] = []
   if (grain === "benchmark" || selectedSliceId) {
-    const targetBenchmarkId = grain === "slice" ? selectedSliceId : asString(row.benchmark_id)
     const caps = await evalResultsViewCapabilities()
-    resultRows = await readRows<Row>(
-      `SELECT ${mergedResultColumns(caps)}
-       FROM eval_results_view r
-       WHERE r.benchmark_id = ?
-         AND r.metric_id_effective = ?
-         AND ${grain === "slice" ? "r.is_slice" : "NOT r.is_slice"}
-         AND r.score IS NOT NULL
-       ORDER BY r.score_canonical ${direction} NULLS LAST,
-                r.score ${direction} NULLS LAST,
-                r.model_key ASC,
-                r.rowid`,
-      [targetBenchmarkId, selectedMetricId],
-      { contextLabel: `merged_results=${row.benchmark_id} metric=${selectedMetricId}` }
-    )
+    const queryMergedResults = (targetBenchmarkId: string) =>
+      readRows<Row>(
+        `SELECT ${mergedResultColumns(caps)}
+         FROM eval_results_view r
+         WHERE r.benchmark_id = ?
+           AND r.metric_id_effective = ?
+           AND ${grain === "slice" ? "r.is_slice" : "NOT r.is_slice"}
+           AND r.score IS NOT NULL
+         ORDER BY r.score_canonical ${direction} NULLS LAST,
+                  r.score ${direction} NULLS LAST,
+                  r.model_key ASC,
+                  r.rowid`,
+        [targetBenchmarkId, selectedMetricId],
+        { contextLabel: `merged_results=${row.benchmark_id} metric=${selectedMetricId}` }
+      )
+    const targetBenchmarkId = grain === "slice" ? selectedSliceId! : asString(row.benchmark_id)
+    resultRows = await queryMergedResults(targetBenchmarkId)
+    // On a slice-grain benchmark where slices report different metrics (e.g.
+    // RealGuardrails), slices[0] may not carry the preferred metric. When no
+    // explicit slice was requested, pick the first slice that does.
+    if (grain === "slice" && !sliceId && resultRows.length === 0 && slices.length > 1) {
+      const sliceIds = slices.map((s) => s.slice_id)
+      const populated = await readRows<Row>(
+        `SELECT DISTINCT r.benchmark_id
+         FROM eval_results_view r
+         WHERE r.benchmark_id IN (${sliceIds.map(() => "?").join(", ")})
+           AND r.metric_id_effective = ?
+           AND r.is_slice
+           AND r.score IS NOT NULL`,
+        [...sliceIds, selectedMetricId],
+        { contextLabel: `merged_slice_fallback=${row.benchmark_id}` }
+      )
+      const available = new Set(populated.map((r) => asString(r.benchmark_id)))
+      const fallback = slices.find((s) => available.has(s.slice_id))?.slice_id ?? null
+      if (fallback && fallback !== selectedSliceId) {
+        selectedSliceId = fallback
+        resultRows = await queryMergedResults(fallback)
+      }
+    }
   }
 
   // Benchmark card: merged pages surface the same card a per-source page

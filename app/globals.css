@@ -2181,6 +2181,43 @@
   .pr-readout-cell { justify-self: start; flex-wrap: wrap; max-width: 100%; }
 }
 
+/* Popover host for ParamRangePicker (e.g. /models Custom filter):
+   stack the header/controls above a full-width rail so all 6 tick labels
+   have breathing room instead of squeezing a 3-column inline grid into a
+   narrow menu. */
+.ec-filter-menu.ec-param-popover {
+  width: 368px;
+  min-width: 0;
+  max-width: calc(100vw - 32px);
+  padding: 14px 16px;
+  overflow: visible;
+}
+.ec-filter-menu.ec-param-popover .pr-slider.inline {
+  grid-template-columns: max-content minmax(0, 1fr);
+  row-gap: 14px;
+  column-gap: 12px;
+}
+.ec-filter-menu.ec-param-popover .pr-slider.inline .pr-label {
+  grid-column: 1;
+  grid-row: 1;
+}
+.ec-filter-menu.ec-param-popover .pr-slider.inline .pr-readout-cell {
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: end;
+  flex-wrap: wrap;
+}
+.ec-filter-menu.ec-param-popover .pr-slider.inline .pr-track-wrap {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+@media (max-width: 640px) {
+  .ec-filter-menu.ec-param-popover {
+    left: auto;
+    right: 0;
+  }
+}
+
 /* Native range inputs sit over the rail to provide drag + a11y. The track
    is transparent and ignores the pointer, so only the two thumbs can be
    grabbed. Each input overhangs the rail by half a thumb on either side,

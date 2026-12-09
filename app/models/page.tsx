@@ -615,10 +615,7 @@ export default function ModelsPage() {
                       : "Custom"}
                     <ChevronDown className="h-3 w-3" aria-hidden />
                   </summary>
-                  <div
-                    className="ec-filter-menu"
-                    style={{ minWidth: 420, maxWidth: "90vw", padding: "12px 14px" }}
-                  >
+                  <div className="ec-filter-menu ec-param-popover">
                     <ParamRangePicker
                       variant="inline"
                       headline="Params"

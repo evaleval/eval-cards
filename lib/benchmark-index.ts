@@ -316,17 +316,33 @@ export function buildBenchmarkIndex(input: {
   const resultsById = new Map(input.results.map((row) => [row.benchmark_id, row]))
 
   const slicesByParent = new Map<string, number>()
+  const sliceRowsByParent = new Map<string, BenchmarkIndexEvalRow[]>()
   const groups = new Map<string, BenchmarkIndexEvalRow[]>()
   for (const row of input.evals) {
     if (row.is_slice) {
       if (row.parent_benchmark_id) {
         slicesByParent.set(row.parent_benchmark_id, (slicesByParent.get(row.parent_benchmark_id) ?? 0) + 1)
+        const list = sliceRowsByParent.get(row.parent_benchmark_id)
+        if (list) list.push(row)
+        else sliceRowsByParent.set(row.parent_benchmark_id, [row])
       }
       continue
     }
     const list = groups.get(row.benchmark_id)
     if (list) list.push(row)
     else groups.set(row.benchmark_id, [row])
+  }
+
+  // Slice-only benchmarks (no standalone non-slice row in evals_view, e.g.
+  // RealGuardrails, CORE-Bench, WeatherBench 2) still have a parent benchmark
+  // id and a slice-grain row in merged_evals_view. Promote them once under
+  // their parent id so they surface on /evals and /evaluators/<slug>.
+  const sliceOnlyParents = new Set<string>()
+  for (const [parentId, sliceRows] of sliceRowsByParent) {
+    if (!groups.has(parentId)) {
+      groups.set(parentId, sliceRows)
+      sliceOnlyParents.add(parentId)
+    }
   }
 
   const entries: BenchmarkIndexEntry[] = []
@@ -337,6 +353,18 @@ export function buildBenchmarkIndex(input: {
     const lead = bySize[0]
     const merged = mergedById.get(id)
     const agg = resultsById.get(id)
+    const isSliceOnly = sliceOnlyParents.has(id)
+
+    const sourceRows = isSliceOnly
+      ? (() => {
+          const seen = new Set<string>()
+          return bySize.filter((row) => {
+            if (seen.has(row.composite_slug)) return false
+            seen.add(row.composite_slug)
+            return true
+          })
+        })()
+      : bySize
 
     const sources: BenchmarkIndexSource[] = merged
       ? merged.sources.map((s) => ({
@@ -345,7 +373,7 @@ export function buildBenchmarkIndex(input: {
           models: s.models_count,
           evaluationId: s.evaluation_id,
         }))
-      : bySize.map((row) => ({
+      : sourceRows.map((row) => ({
           slug: row.composite_slug,
           name: row.composite_display_name || row.composite_slug,
           models: row.models_count,
@@ -410,10 +438,12 @@ export function buildBenchmarkIndex(input: {
 
     entries.push({
       id,
-      name: merged?.display_name || lead.canonical_display_name || lead.evaluation_name || id,
+      name: merged?.display_name || (isSliceOnly ? id : lead.canonical_display_name || lead.evaluation_name || id),
       href: merged
         ? `/evals/${encodeBenchmarkPath(merged.benchmark_id)}`
-        : `/evals/${lead.evaluation_id.replace(/%2F/g, "/")}`,
+        : isSliceOnly
+          ? `/evals/${encodeBenchmarkPath(id)}`
+          : `/evals/${lead.evaluation_id.replace(/%2F/g, "/")}`,
       merged: Boolean(merged),
       description: truncate(
         bySize.find((row) => row.overview && !PLACEHOLDER.test(row.overview.trim()))?.overview,
