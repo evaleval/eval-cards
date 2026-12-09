@@ -92,6 +92,23 @@ export function buildEvalSignalsEmbedPath(
   })
 }
 
+export function buildEvalStudyPanelEmbedPath(
+  evalId: string,
+  params: {
+    panel?: "outcome" | "sensitivity" | null
+    view?: "categories" | "overall" | null
+    source?: string | null
+    theme?: "light" | "dark"
+  } = {},
+): string {
+  return withQueryParams(`/embed/eval/study-panel/${routeIdToPath(evalId)}`, {
+    panel: params.panel,
+    view: params.view,
+    source: params.source,
+    theme: params.theme,
+  })
+}
+
 export function buildCorpusSignalsEmbedPath(
   params: { layout?: "row" | "compact"; category?: string | null; theme?: "light" | "dark" } = {},
 ): string {

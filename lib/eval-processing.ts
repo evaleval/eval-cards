@@ -34,6 +34,7 @@ import type {
   ProtocolAxesByCollection,
   StudyRef,
 } from './collections'
+import type { CellScoreMetadata } from './score-format'
 
 export type { BenchmarkCard }
 export type { ModelEvaluationSummary }
@@ -155,6 +156,13 @@ export function judgeConditionSummary(
  *  producer did not pick, and the number it published. */
 export interface JudgeReading {
   judge_condition: string
+  score: number | null
+}
+
+/** One non-headline protocol-arm reading of a (model, metric) cell (e.g.
+ *  `run: stability` alongside headline `run: main`). */
+export interface ProtocolArmReading {
+  protocol_condition: string
   score: number | null
 }
 
@@ -677,6 +685,20 @@ export interface BenchmarkEvalSummary extends SignalSummaries {
    *  Absent when the page has neither a merged page nor sibling sources,
    *  and on old snapshots. */
   source_options?: EvalSourceOptions
+  /** Registered child slice evals (is_slice = true, parent_benchmark_id = parent)
+   *  published under the same composite_slug, surfaced via SplitPicker on both
+   *  the parent page and each child slice page. */
+  child_slice_evals?: Array<{
+    evaluation_id: string
+    benchmark_id: string
+    display_name: string
+  }>
+  /** Parent eval when viewing a registered child slice (for jumping back to Overall). */
+  parent_slice_eval?: {
+    evaluation_id: string
+    benchmark_id: string
+    display_name: string
+  }
 }
 
 export interface EvalSourceOption {
@@ -726,6 +748,8 @@ export interface BenchmarkLeaderboardMetric {
   canonical_display_name?: string
   lower_is_better: boolean | null
   unit?: string
+  min_score?: number | null
+  max_score?: number | null
   scope: "root" | "subtask"
   subtask_key?: string
   subtask_name?: string
@@ -757,6 +781,12 @@ export interface BenchmarkLeaderboardRow {
    *  The pivot keeps one row per model, so these ride the cell rather than
    *  becoming rows of their own. */
   judge_alternates_by_metric?: Record<string, JudgeReading[] | undefined>
+  /** Per-column `protocol_condition` of the headline reading the cell shows. */
+  protocol_condition_by_metric?: Record<string, string | null | undefined>
+  /** Per-column non-headline protocol arms (e.g. run=stability alongside main). */
+  protocol_alternates_by_metric?: Record<string, ProtocolArmReading[] | undefined>
+  /** Per-column SE, CI, sample size, and conditioning population denominators. */
+  score_details_by_metric?: Record<string, CellScoreMetadata | undefined>
   metrics_present: number
 }
 
@@ -927,6 +957,17 @@ export interface MergedBenchmarkSummary {
    *  row comes from and give its protocol numbers their declared units
    *  without a second fetch. */
   collections?: Record<string, CollectionsSidecarEntry>
+  /** Registered child slice benchmarks (is_slice = true, parent_benchmark_id = this benchmark)
+   *  for grain='benchmark' merged pages. `target_id` is always a verified existing
+   *  route id (merged_evals_view.evaluation_id ONLY when present, else evals_view.evaluation_id). */
+  child_slices?: Array<{
+    benchmark_id: string
+    display_name: string
+    evaluation_id: string
+    target_id: string
+    has_merged_page: boolean
+    sources_count: number
+  }>
 }
 
 /**
@@ -1014,6 +1055,12 @@ export function dedupeLeaderboardRowsByModelIdentity(
     const mergedStatus: Record<string, unknown> = {
       ...(canonical.comparability_status_by_metric ?? {}),
     }
+    const mergedScoreDetails: Record<string, CellScoreMetadata | undefined> = {
+      ...(canonical.score_details_by_metric ?? {}),
+    }
+    const mergedProtocol: Record<string, string | null | undefined> = {
+      ...(canonical.protocol_condition_by_metric ?? {}),
+    }
     for (const candidate of bucket) {
       if (candidate === canonical) continue
       for (const [key, raw] of Object.entries(candidate.values ?? {})) {
@@ -1025,6 +1072,12 @@ export function dedupeLeaderboardRowsByModelIdentity(
       for (const [key, status] of Object.entries(candidate.comparability_status_by_metric ?? {})) {
         if (mergedStatus[key] == null && status != null) mergedStatus[key] = status
       }
+      for (const [key, detail] of Object.entries(candidate.score_details_by_metric ?? {})) {
+        if (mergedScoreDetails[key] == null && detail != null) mergedScoreDetails[key] = detail
+      }
+      for (const [key, proto] of Object.entries(candidate.protocol_condition_by_metric ?? {})) {
+        if (mergedProtocol[key] == null && proto != null) mergedProtocol[key] = proto
+      }
       consumed.add(candidate)
     }
 
@@ -1034,6 +1087,12 @@ export function dedupeLeaderboardRowsByModelIdentity(
       annotations_by_metric: mergedAnnotations as typeof canonical.annotations_by_metric,
       comparability_status_by_metric:
         mergedStatus as typeof canonical.comparability_status_by_metric,
+      ...(Object.keys(mergedScoreDetails).length > 0
+        ? { score_details_by_metric: mergedScoreDetails }
+        : {}),
+      ...(Object.keys(mergedProtocol).length > 0
+        ? { protocol_condition_by_metric: mergedProtocol }
+        : {}),
     })
     consumed.add(canonical)
   }

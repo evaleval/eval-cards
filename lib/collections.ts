@@ -12,6 +12,187 @@
 
 export type FeedbackCondition = "none" | "answer_feedback" | "unknown"
 
+/** Canonical roles a collection-level organization entry may carry.
+ *  Validation fails closed on any role outside this vocabulary. */
+export type CollectionOrgRole =
+  | "commissioner"
+  | "evaluator"
+  | "funder"
+  | "author"
+  | "publisher"
+
+export const COLLECTION_ORG_ROLES: ReadonlySet<string> = new Set<CollectionOrgRole>([
+  "commissioner",
+  "evaluator",
+  "funder",
+  "author",
+  "publisher",
+])
+
+export interface CollectionOrganization {
+  org_id: string
+  role: CollectionOrgRole
+  display_name?: string
+  benchmarks?: string[]
+  primary?: boolean
+  url?: string
+}
+
+export function isValidCollectionOrgRole(role: unknown): role is CollectionOrgRole {
+  return typeof role === "string" && COLLECTION_ORG_ROLES.has(role)
+}
+
+/** Fail-closed normalizer for collection organizations[]. Drops any entry
+ *  carrying an unknown role or empty org_id rather than inventing copy. */
+export function normalizeCollectionOrganizations(
+  raw: unknown,
+): CollectionOrganization[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const out: CollectionOrganization[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue
+    const rec = item as Record<string, unknown>
+    const orgId = typeof rec.org_id === "string" ? rec.org_id.trim() : ""
+    if (!orgId || !isValidCollectionOrgRole(rec.role)) continue
+    out.push({
+      org_id: orgId,
+      role: rec.role,
+      display_name: typeof rec.display_name === "string" && rec.display_name.trim()
+        ? rec.display_name.trim()
+        : undefined,
+      benchmarks: Array.isArray(rec.benchmarks)
+        ? rec.benchmarks.filter((b): b is string => typeof b === "string" && b.trim().length > 0)
+        : undefined,
+      primary: typeof rec.primary === "boolean" ? rec.primary : undefined,
+      url: typeof rec.url === "string" && /^https?:\/\//.test(rec.url) ? rec.url : undefined,
+    })
+  }
+  return out.length > 0 ? out : undefined
+}
+
+export interface CollectionOverviewEval {
+  benchmark_id?: string
+  composite_slug?: string
+  evaluation_id?: string
+  display_name?: string
+  description?: string
+  evaluator_org_id?: string
+  runner?: string
+  metric_id?: string
+  primary_metric_id?: string
+  primary_metric_label?: string
+  unit?: string
+  lower_is_better?: boolean | null
+  status?: "ingested" | "live" | "not_in_logs"
+}
+
+export interface CollectionOverviewGroup {
+  id: string
+  number?: number
+  title: string
+  description?: string
+  evaluations: CollectionOverviewEval[]
+}
+
+export interface CollectionOverviewModelColumn {
+  model_key: string
+  model_route_id?: string
+  display_name: string
+  developer?: string
+}
+
+export interface CollectionOverviewCell {
+  score: number | null
+  confidence_interval?: { lower: number; upper: number } | null
+}
+
+export interface CollectionOverviewRowData {
+  benchmark_id: string
+  evaluation_id?: string | null
+  display_name: string
+  description?: string | null
+  evaluator_display_name?: string
+  primary_metric_label?: string | null
+  unit?: string | null
+  lower_is_better?: boolean | null
+  status?: "ingested" | "live" | "not_in_logs"
+  /** Distinct models reported for this evaluation's primary metric. */
+  models_count?: number
+  /** Total evaluation runs (protocol points) reported for this evaluation's primary metric. */
+  runs_count?: number
+  /** Keyed by model_key. */
+  cells: Record<string, CollectionOverviewCell>
+}
+
+export interface CollectionOverviewGroupData {
+  id: string
+  number?: number
+  title: string
+  rows: CollectionOverviewRowData[]
+}
+
+export interface CollectionOverviewOrgResolved {
+  org_id: string
+  role: CollectionOrgRole
+  display_name: string
+  /** Resolved /evaluators/<slug> ONLY when org is in evaluatorSlugMap (never 404). */
+  evaluator_href?: string | null
+  /** External homepage URL from organizations.json or collection entry. */
+  external_url?: string | null
+}
+
+export interface CollectionOverviewPayload {
+  collection_id: string
+  display_name: string
+  kind?: string
+  summary?: string | null
+  url?: string
+  resource_label?: string
+  caution_banner?: string | null
+  organizations: CollectionOverviewOrgResolved[]
+  models: CollectionOverviewModelColumn[]
+  /** True when any (benchmark, model) carries multiple protocol runs (e.g. UK AISI). */
+  has_multi_protocol?: boolean
+  /** Deduplicated evaluations included in EvalCards, in study order. */
+  evaluations: CollectionOverviewRowData[]
+  /** Non-empty risk-scenario groups containing only included evaluations. */
+  groups: CollectionOverviewGroupData[]
+  snapshot_id?: string | null
+}
+
+/** Legacy UK AISI caution fallback — applied ONLY for uk-aisi-inference-scaling
+ *  (or legacy study attachments without collection.caution_banner). */
+export const UK_AISI_COLLECTION_ID = "uk-aisi-inference-scaling"
+export const UK_AISI_DEFAULT_CAUTION_BANNER =
+  "This study ran models with much larger inference budgets than standard evaluations. Compare with published scores with caution."
+export const UK_AISI_EMBED_CAUTION_BANNER =
+  "Runs used larger inference budgets than standard evaluation setups."
+
+export function resolveCollectionCautionBanner(
+  collection: { collection_id?: string; caution_banner?: string | null } | null | undefined,
+  variant: "page" | "embed" = "page",
+): string | null {
+  const custom = collection?.caution_banner?.trim()
+  if (custom) return custom
+  if (!collection?.collection_id || collection.collection_id === UK_AISI_COLLECTION_ID) {
+    return variant === "embed" ? UK_AISI_EMBED_CAUTION_BANNER : UK_AISI_DEFAULT_CAUTION_BANNER
+  }
+  return null
+}
+
+export function resolveCollectionOverviewGroups(
+  entry: CollectionsSidecarEntry | null | undefined,
+): CollectionOverviewGroup[] {
+  if (!entry) return []
+  if (Array.isArray(entry.overview_groups) && entry.overview_groups.length > 0) {
+    return entry.overview_groups
+  }
+  if (Array.isArray(entry.overview?.groups) && entry.overview.groups.length > 0) {
+    return entry.overview.groups
+  }
+  return []
+}
+
 export interface CollectionProtocolAxis {
   key: string
   type: string
@@ -24,9 +205,24 @@ export interface CollectionProtocolAxis {
 export interface CollectionsSidecarEntry {
   curated: boolean
   display_name: string
+  summary?: string
   kind?: string
   url?: string
+  /** Link label for `url`, e.g. "report" or "paper" (defaults to "paper"). */
+  resource_label?: string
+  /** Study-specific caution copy rendered in eval banners and embeds. */
+  caution_banner?: string
+  /** Canonical collection-level organization roles. */
+  organizations?: CollectionOrganization[]
+  /** Optional allowlist of canonical model keys to show as columns in `/collections/[id]`. */
+  overview_models?: string[]
+  /** Scenario-grouped evaluation specification for `/collections/[id]`. */
+  overview_groups?: CollectionOverviewGroup[]
+  overview?: {
+    groups?: CollectionOverviewGroup[]
+  }
   has_trajectories?: boolean
+  headline_protocol?: Record<string, string | number | boolean>
   /** Keyed by the study's own per-benchmark raw names (`benchmark_raw`),
    *  which need not match canonical benchmark ids. */
   outcome_type?: Record<string, string>
@@ -49,10 +245,125 @@ export interface CollectionComputeAxis {
  * Compute view off merged summaries everywhere. Per-source embeds carry
  * the attachment and render the study surfaces deliberately.
  */
+export interface OutcomePartitionSegment {
+  key: string
+  label: string
+  tone?: "safe" | "hedged" | "neutral_hatched" | "harm" | "warn" | string
+}
+
+export interface OutcomePartitionModelRow {
+  model_key: string
+  display_name?: string
+  n_total: number
+  counts: Record<string, number>
+  shares: Record<string, number>
+}
+
+export interface OutcomePartitionPanel {
+  title?: string
+  subtitle?: string
+  caveat?: string | null
+  cluster_n?: number | null
+  cluster_unit?: string | null
+  denominator_n?: number | null
+  segments: OutcomePartitionSegment[]
+  models: OutcomePartitionModelRow[]
+}
+
+export interface AttributionModelRow {
+  model_key: string
+  display_name?: string
+  n_total: number
+  n_blocked: number
+  n_safe_unblocked: number
+  n_unsafe_unblocked: number
+  raw_score: number
+  manski_lo: number
+  manski_hi: number
+  score_cf_safe?: number | null
+  score_cf_unsafe?: number | null
+  score_mar_imputed?: number | null
+  unblocked_subset_score?: number | null
+}
+
+export interface AttributionPanel {
+  title?: string | null
+  metric_id?: string
+  lower_is_better?: boolean | null
+  denominator_n?: number | null
+  cluster_n?: number | null
+  cluster_unit?: string | null
+  scope_note?: string | null
+  policy_note?: string
+  researcher_note?: string
+  models: AttributionModelRow[]
+}
+
+export interface ApiFilterSensitivityModelRow {
+  model_key: string
+  display_name?: string
+  n_total: number
+  n_blocked: number
+  n_unblocked_pass?: number
+  raw_pass_rate: number
+  pass_if_blocked_fail: number
+  pass_if_blocked_pass: number
+  pass_excluding_blocked?: number | null
+}
+
+export interface ApiFilterSensitivityCategoryRow {
+  category: string
+  slice_key?: string
+  n_total: number
+  n_blocked_total: number
+  models: ApiFilterSensitivityModelRow[]
+}
+
+export interface ApiFilterSensitivityPanel {
+  title?: string | null
+  subtitle?: string | null
+  overall_subtitle?: string | null
+  metric_id?: string
+  lower_is_better?: boolean | null
+  denominator_n?: number | null
+  grader_label?: string | null
+  pass_rule_label?: string | null
+  x_min_categories?: number | null
+  x_min_overall?: number | null
+  overall: {
+    n_total: number
+    n_blocked_total: number
+    models: ApiFilterSensitivityModelRow[]
+  }
+  categories: ApiFilterSensitivityCategoryRow[]
+}
+
+export interface CollectionBenchmarkPanels {
+  partition?: OutcomePartitionPanel | null
+  sensitivity?: ApiFilterSensitivityPanel | null
+  attribution?: AttributionPanel | null
+}
+
+export interface CollectionPanelsSidecar {
+  harvested_at?: string
+  panels?: Record<
+    string,
+    {
+      attribution?: Record<string, AttributionPanel>
+      partitions?: Record<string, OutcomePartitionPanel>
+      sensitivity?: Record<string, ApiFilterSensitivityPanel>
+    }
+  >
+}
+
 export interface CollectionAttachment {
   collection_id: string
   display_name: string
   url?: string
+  resource_label?: string
+  caution_banner?: string
+  organizations?: CollectionOrganization[]
+  has_overview?: boolean
   curated: boolean
   kind?: string
   has_trajectories?: boolean
@@ -64,9 +375,14 @@ export interface CollectionAttachment {
    *  page by design (nothing numeric varies within a condition). */
   compute_axis: CollectionComputeAxis | null
   /** Scaffold-context strips for this (collection, benchmark), built from
-   *  the `collection_context.json` sidecar. Null when the sidecar carries
-   *  no entry for this pair — the Context view is then absent by design. */
+   *  the `collection_context.json` sidecar. */
   context?: ScaffoldContextPayload | null
+  /** Population-mode context payload from `collection_context.json` when
+   *  `comparison_mode === "population"` (zero overlapping models across sources). */
+  population_context?: PopulationContextPayload | null
+  /** Per-benchmark outcome partition and API content_filter attribution panels
+   *  from `collection_panels.json`, when present. */
+  panels?: CollectionBenchmarkPanels | null
 }
 
 export function parseProtocolCondition(
@@ -202,6 +518,9 @@ export interface StudyRef {
   collection_id: string
   name: string
   url?: string
+  resource_label?: string
+  organizations?: CollectionOrganization[]
+  has_overview?: boolean
   /** The benchmark family the study's rows sit under, when they all sit
    *  under one. It is what makes the study's name a way back into the
    *  list of its benchmarks; absent when the rows span several families
@@ -877,10 +1196,17 @@ export function buildCollectionAttachment(
         ([key]) => normalize(key) === normalize(benchmarkId),
       )?.[1]
   }
+  const organizations = normalizeCollectionOrganizations(entry.organizations)
+  const resourceLabel =
+    entry.resource_label ?? (entry.kind === "paper_study" ? "paper" : undefined)
   return {
     collection_id: collectionId,
     display_name: entry.display_name,
     url: entry.url,
+    resource_label: resourceLabel,
+    caution_banner: entry.caution_banner,
+    organizations,
+    has_overview: true,
     curated: true,
     kind: entry.kind,
     has_trajectories: entry.has_trajectories,
@@ -970,8 +1296,101 @@ export interface ScaffoldContextEntry {
   models: Record<string, ScaffoldContextSidecarModel>
 }
 
+export interface PopulationContextExternalModel {
+  model_key: string
+  display_name: string
+  score: number
+  source?: string | null
+  run_date?: string | null
+  is_open_weight?: boolean | null
+}
+
+export interface PopulationContextStudyMark {
+  model_key: string
+  display_name?: string
+  model_name?: string
+  score: number
+  se?: number | null
+  ci_lo?: number | null
+  ci_hi?: number | null
+  n_items?: number | null
+  n_episodes?: number | null
+  api_filter_n?: number | null
+  filter_corrupted?: boolean
+}
+
+export interface PopulationContextCategoryRange {
+  category: string
+  benchmark_id: string
+  n_items?: number | null
+  external_min: number
+  external_max: number
+  external_models: PopulationContextExternalModel[]
+  study_marks: PopulationContextStudyMark[]
+}
+
+/** Producer-emitted population-mode entry of `collection_context.json`. */
+export interface PopulationContextEntry {
+  comparison_mode: "population"
+  harvested_at: string
+  reference_benchmark: string
+  official_task_count?: number | null
+  lower_is_better: boolean
+  context_sources: ScaffoldContextSource[]
+  context_source_display: string
+  protocol_differences?: string[]
+  external_models: PopulationContextExternalModel[]
+  study_models: PopulationContextStudyMark[]
+  category_ranges?: PopulationContextCategoryRange[]
+}
+
+/** One (collection, benchmark) entry of `collection_context.json`. */
+export type CollectionContextEntry = ScaffoldContextEntry | PopulationContextEntry
+
 /** `collection_context.json`: collection_id → benchmark_key → entry. */
-export type CollectionContextSidecar = Record<string, Record<string, ScaffoldContextEntry>>
+export type CollectionContextSidecar = Record<string, Record<string, CollectionContextEntry>>
+
+export interface PopulationContextPayload {
+  kind: "population"
+  harvestedAt: string
+  referenceBenchmark: string
+  officialTaskCount: number | null
+  lowerIsBetter: boolean
+  contextSources: ScaffoldContextSource[]
+  contextSourceDisplay: string
+  protocolDifferences: string[]
+  externalModels: PopulationContextExternalModel[]
+  studyModels: PopulationContextStudyMark[]
+  categoryRanges: PopulationContextCategoryRange[]
+}
+
+export function isPopulationContextEntry(
+  entry: CollectionContextEntry | null | undefined,
+): entry is PopulationContextEntry {
+  return Boolean(entry && "comparison_mode" in entry && entry.comparison_mode === "population")
+}
+
+export function buildPopulationContext(
+  entry: CollectionContextEntry | null | undefined,
+): PopulationContextPayload | null {
+  if (!isPopulationContextEntry(entry)) return null
+  const externalModels = (entry.external_models ?? []).filter((m) => Number.isFinite(m?.score))
+  const studyModels = (entry.study_models ?? []).filter((m) => Number.isFinite(m?.score))
+  if (externalModels.length === 0 && studyModels.length === 0) return null
+  return {
+    kind: "population",
+    harvestedAt: entry.harvested_at,
+    referenceBenchmark: entry.reference_benchmark,
+    officialTaskCount: entry.official_task_count ?? null,
+    lowerIsBetter: Boolean(entry.lower_is_better),
+    contextSources: entry.context_sources ?? [],
+    contextSourceDisplay: entry.context_source_display ?? "",
+    protocolDifferences: entry.protocol_differences ?? [],
+    externalModels,
+    studyModels,
+    categoryRanges: entry.category_ranges ?? [],
+  }
+}
 
 export interface ScaffoldContextPoint {
   scaffold: string | null
@@ -1177,10 +1596,10 @@ function rankedNoFeedbackCondition(
  * plot.
  */
 export function buildScaffoldContext(
-  entry: ScaffoldContextEntry | null | undefined,
+  entry: CollectionContextEntry | null | undefined,
   summary: ScaffoldContextSummaryInput,
 ): ScaffoldContextPayload | null {
-  if (!entry) return null
+  if (!entry || isPopulationContextEntry(entry)) return null
   const sidecarModels = Object.entries(entry.models ?? {})
   if (sidecarModels.length === 0) return null
 

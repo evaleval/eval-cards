@@ -260,6 +260,83 @@
   color: var(--fg);
   font-family: var(--font-sans);
 }
+.embed-shell[data-embed-theme="light"] {
+  --bg: #ffffff;
+  --bg-surface: #ffffff;
+  --bg-warm: #faf9f6;
+  --bg-subtle: #f5f4f1;
+  --bg-ice: #eaf4fa;
+  --fg: #1a1916;
+  --fg-muted: #5c5a55;
+  --fg-subtle: #9c9a95;
+  --ink-active: #111419;
+  --border: #d8d5ce;
+  --border-soft: #e8e6e1;
+  --border-strong: #c9c5ba;
+  --accent: #5bacd1;
+  --accent-hover: #216ba3;
+  --accent-fg: #ffffff;
+  --background: var(--bg);
+  --foreground: var(--fg);
+  --card: var(--bg-surface);
+  --card-foreground: var(--fg);
+  --popover: var(--bg-surface);
+  --popover-foreground: var(--fg);
+  --primary: var(--fg);
+  --primary-foreground: var(--bg-surface);
+  --secondary: var(--bg-warm);
+  --secondary-foreground: var(--fg);
+  --muted: var(--bg-subtle);
+  --muted-foreground: var(--fg-muted);
+  --accent-bg: var(--bg-warm);
+  --accent-foreground: var(--fg);
+  color-scheme: light;
+}
+.embed-shell[data-embed-theme="dark"] {
+  --bg: #111110;
+  --bg-surface: #252420;
+  --bg-warm: #141412;
+  --bg-subtle: #1a1916;
+  --bg-ice: #16232d;
+  --fg: #f0ede8;
+  --fg-muted: #a09d97;
+  --fg-subtle: #5c5a55;
+  --ink-active: #272d3a;
+  --border: #3a3833;
+  --border-soft: #2e2c28;
+  --border-strong: #484540;
+  --accent: #7dc3e0;
+  --accent-hover: #99d5f3;
+  --accent-fg: #111419;
+  --background: var(--bg);
+  --foreground: var(--fg);
+  --card: var(--bg-surface);
+  --card-foreground: var(--fg);
+  --popover: var(--bg-surface);
+  --popover-foreground: var(--fg);
+  --primary: var(--fg);
+  --primary-foreground: var(--bg);
+  --secondary: var(--bg-warm);
+  --secondary-foreground: var(--fg);
+  --muted: var(--bg-subtle);
+  --muted-foreground: var(--fg-muted);
+  --accent-bg: var(--bg-warm);
+  --accent-foreground: var(--fg);
+  color-scheme: dark;
+}
+.dark .embed-shell[data-embed-theme="light"] .ec-mode-toggle button.on {
+  background: var(--accent-ink);
+  color: #ffffff;
+}
+.dark .embed-shell[data-embed-theme="light"] .btn-ec {
+  border-color: var(--accent-ink);
+  background: var(--accent-ink);
+  color: #ffffff;
+}
+.dark .embed-shell[data-embed-theme="light"] .lab-logo {
+  border-color: var(--border-soft);
+  box-shadow: none;
+}
 
 /* ============================================================
    Design-system component classes

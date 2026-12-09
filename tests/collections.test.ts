@@ -129,7 +129,7 @@ describe("buildCollectionAttachment (R1.2)", () => {
 
 describe("buildScaffoldContext (Context view payload, finding I1)", () => {
   const sidecar = contextFixture as unknown as CollectionContextSidecar
-  const entry = sidecar["uk-aisi-inference-scaling"]["terminal-bench-2"]
+  const entry = sidecar["uk-aisi-inference-scaling"]["terminal-bench-2"] as ScaffoldContextEntry
 
   // The terminal-bench-2 conditions the page's ranked list actually shows,
   // verbatim from eval_results_view.

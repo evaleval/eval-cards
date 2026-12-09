@@ -21,7 +21,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
-import { usePathname, useSearchParams } from "next/navigation"
+import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { ArrowLeft } from "lucide-react"
 
 import { EvalDetail } from "@/components/eval-detail"
@@ -75,6 +75,7 @@ export function MergedBenchmarkView({
   evalHierarchy?: EvalHierarchy | null
   onBack?: () => void
 }) {
+  const router = useRouter()
   const pathname = usePathname()
   const searchParams = useSearchParams()
   const sourceParam = searchParams.get("source")
@@ -581,6 +582,37 @@ export function MergedBenchmarkView({
                     {slice.display_name}
                   </option>
                 ))}
+              </select>
+            </label>
+          )}
+
+          {summary.grain === "benchmark" && (summary.child_slices?.length ?? 0) > 0 && (
+            <label className="inline-flex items-center gap-2">
+              <span
+                className="font-mono text-[10px] uppercase tracking-[0.14em]"
+                style={{ color: "var(--fg-subtle)" }}
+              >
+                Slice
+              </span>
+              <select
+                className="ec-select"
+                style={{ fontSize: 11, height: 28, padding: "2px 24px 2px 8px" }}
+                value=""
+                onChange={(e) => {
+                  const target = e.target.value
+                  if (!target) return
+                  router.push(`/evals/${routeIdToPath(target)}`)
+                }}
+              >
+                <option value="">Overall ({summary.display_name})</option>
+                {(summary.child_slices ?? []).map((slice) => {
+                  const targetId = slice.target_id || slice.evaluation_id
+                  return (
+                    <option key={targetId} value={targetId}>
+                      {slice.display_name}
+                    </option>
+                  )
+                })}
               </select>
             </label>
           )}

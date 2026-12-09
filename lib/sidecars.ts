@@ -26,7 +26,11 @@ import type {
 import { cleanHierarchy, type ComparisonIndexLike } from "@/lib/clean-hierarchy"
 import { cleanerInput } from "@/lib/comparison-table"
 import { parseJsonWithBounds, stringifyJsonWithBounds } from "@/lib/json-bounds"
-import type { CollectionContextSidecar, CollectionsSidecarEntry } from "@/lib/collections"
+import type {
+  CollectionContextSidecar,
+  CollectionPanelsSidecar,
+  CollectionsSidecarEntry,
+} from "@/lib/collections"
 
 interface CacheSlot<T> {
   value: Promise<T>
@@ -43,6 +47,7 @@ let cache: {
   organizations?: CacheSlot<Record<string, OrgMetadata>>
   collections?: CacheSlot<Record<string, CollectionsSidecarEntry>>
   collectionContext?: CacheSlot<CollectionContextSidecar>
+  collectionPanels?: CacheSlot<CollectionPanelsSidecar>
 } = {}
 
 function getSnapshotUrl() {
@@ -479,6 +484,25 @@ export function fetchCollectionContext(): Promise<CollectionContextSidecar> {
             `falling back to empty map. ${err instanceof Error ? err.message : String(err)}`,
         )
         return {} as CollectionContextSidecar
+      }),
+  )
+}
+
+/**
+ * Per-collection outcome partitions and API content_filter attribution panels
+ * from `warehouse/<snapshot>/collection_panels.json`. Degrades cleanly to `{}`
+ * on snapshots that predate the sidecar.
+ */
+export function fetchCollectionPanels(): Promise<CollectionPanelsSidecar> {
+  return getCachedValue("collectionPanels", "collection panels", (preferStale) =>
+    fetchJson<CollectionPanelsSidecar>("collection_panels.json", preferStale)
+      .then((payload) => payload ?? {})
+      .catch((err) => {
+        console.warn(
+          `[sidecars] collection_panels.json not available on snapshot; ` +
+            `falling back to empty map. ${err instanceof Error ? err.message : String(err)}`,
+        )
+        return {} as CollectionPanelsSidecar
       }),
   )
 }

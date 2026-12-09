@@ -147,7 +147,11 @@ const SPLIT_FAMILIES: Record<string, SplitFamilyRule> = {
  * family because mmlu-pro-leaderboard / ifeval families publish them
  * with more slices.
  */
-const PROTECTED_LEADERBOARD_FAMILIES = new Set<string>(["hf-open-llm-v2"])
+const PROTECTED_LEADERBOARD_FAMILIES = new Set<string>([
+  "hf-open-llm-v2",
+  "eu-aio-harmful-manipulation",
+  "aisi-inference-scaling",
+])
 
 /**
  * NOTE: this hierarchy cleaning belongs in the producer pipeline; it lives

@@ -5,6 +5,7 @@ import "./detail-redesign.css"
 import { useEffect, useMemo, useRef, useState } from "react"
 
 import { type ScaffoldContextPayload } from "@/lib/collections"
+import { formatMetricScore, isProportionUnit } from "@/lib/score-format"
 
 export type DistributionPlotStyle = "beeswarm" | "histogram"
 
@@ -146,6 +147,9 @@ function computeStats(values: number[]): SummaryStats | null {
 }
 
 function formatValue(v: number, unit?: string) {
+  if (isProportionUnit(unit)) {
+    return formatMetricScore(v, unit)
+  }
   const abs = Math.abs(v)
   let formatted: string
   if (abs >= 100) formatted = v.toFixed(1)
@@ -317,7 +321,7 @@ export function ScoreDistribution({
       .filter((p): p is { time: number; score: number; name: string } => p !== null)
       .sort((a, b) => a.time - b.time)
 
-    if (parsed.length < 2) return null
+    if (parsed.length < 4) return null
 
     let best = lowerIsBetter ? Number.POSITIVE_INFINITY : Number.NEGATIVE_INFINITY
     const events: typeof parsed = []
@@ -468,19 +472,24 @@ export function ScoreDistribution({
               provenance: "unspecified" as const,
             }))
 
-    // Compute competition ranks when not explicitly supplied.
-    const rankedOrder = [...rawItems].sort((a, b) =>
-      active.lowerIsBetter ? a.score - b.score : b.score - a.score,
-    )
+    // Compute competition ranks when not explicitly supplied and direction is known.
     const rankByScore = new Map<number, number>()
-    rankedOrder.forEach((item, idx) => {
-      if (!rankByScore.has(item.score)) rankByScore.set(item.score, idx + 1)
-    })
+    if (active.lowerIsBetter != null) {
+      const rankedOrder = [...rawItems].sort((a, b) =>
+        active.lowerIsBetter ? a.score - b.score : b.score - a.score,
+      )
+      rankedOrder.forEach((item, idx) => {
+        if (!rankByScore.has(item.score)) rankByScore.set(item.score, idx + 1)
+      })
+    }
 
     const span = stats.max - stats.min || 1
     return rawItems.map((item) => ({
       ...item,
-      rank: item.rank ?? rankByScore.get(item.score) ?? null,
+      rank:
+        active.lowerIsBetter == null
+          ? null
+          : (item.rank ?? rankByScore.get(item.score) ?? null),
       normX: stats.max === stats.min ? 0.5 : (item.score - stats.min) / span,
     }))
   }, [active, stats])

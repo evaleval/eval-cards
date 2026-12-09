@@ -52,6 +52,23 @@ import { DuckDBInstance } from "@duckdb/node-api"
 import fs from "node:fs/promises"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
+import {
+  factModelKeySql,
+  judgeRank,
+  normalizeSnapshotId,
+  pooledFactScoreSql,
+  pooledMedianSql,
+  winsJudgePick,
+} from "../lib/eval-matrix-sql.mjs"
+
+export {
+  factModelKeySql,
+  judgeRank,
+  normalizeSnapshotId,
+  pooledFactScoreSql,
+  pooledMedianSql,
+  winsJudgePick,
+}
 
 // DuckDB-node returns its list / struct / map values as opaque wrapper
 // classes whose payload lives behind `.items` / `.entries`. Walk through
@@ -90,70 +107,6 @@ function readDuckRows(reader) {
   return reader.getRowObjects().map(normalizeDuck).map((row) => normalizeDuck(row))
 }
 
-// Deterministic pick among a cell's judge arms when the snapshot marks no
-// headline: the widest panel wins (a mean of three judges is the reading a
-// source presents as its own), then the canonical condition JSON ascending.
-// On a snapshot WITH is_headline the query has already left exactly one arm
-// standing, so this never fires.
-export function judgeRank(condition) {
-  if (!condition) return 0
-  try {
-    const parsed = JSON.parse(condition)
-    return Array.isArray(parsed?.judges) ? parsed.judges.length : 0
-  } catch {
-    return 0
-  }
-}
-
-export function winsJudgePick(previous, condition) {
-  if (previous === undefined) return true
-  const delta = judgeRank(condition) - judgeRank(previous)
-  if (delta !== 0) return delta > 0
-  return String(condition ?? "") < String(previous ?? "")
-}
-
-// The identity a cell's facts pool under. The producer aggregates on
-// `model_aggregation_key` — the id a fold's members all share — so pooling
-// on the raw `model_id` splits one cell into a cell per folded variant and
-// then loses the ones whose id the view never carries. `model_id` is also
-// NULL on facts whose model never resolved, where the aggregation key still
-// holds the raw spelling.
-export function factModelKeySql(alias, hasAggregationKey) {
-  return hasAggregationKey
-    ? `COALESCE(${alias}.model_aggregation_key, ${alias}.model_id)`
-    : `${alias}.model_id`
-}
-
-// One score column pooled the producer's way: the MEDIAN of the first-party
-// rows, falling back to the median of all rows (stage J `tri_agg`). A
-// snapshot with no `evaluator_relationship` gets the plain median.
-export function pooledMedianSql(column, { alias = "f", hasRelationship = true } = {}) {
-  const col = `${alias}.${column}`
-  const allRows = `MEDIAN(${col}) FILTER (WHERE ${col} IS NOT NULL)`
-  if (!hasRelationship) return allRows
-  return (
-    `COALESCE(MEDIAN(${col}) FILTER (` +
-    `WHERE ${alias}.evaluator_relationship = 'first_party' AND ${col} IS NOT NULL), ` +
-    `${allRows})`
-  )
-}
-
-// A cell's pooled score, by the producer's own rule, so a slice cell and
-// the root cell above it are pooled identically. A flat AVG over the raw
-// rows would report a number no source published on any cell holding more
-// than one fact. Canonical and raw scales pool SEPARATELY (as stage J
-// does) and the canonical value wins, so a cell is never a median taken
-// across two scales.
-export function pooledFactScoreSql({
-  alias = "f",
-  hasCanonical = true,
-  hasRelationship = true,
-} = {}) {
-  const raw = pooledMedianSql("score", { alias, hasRelationship })
-  if (!hasCanonical) return raw
-  return `COALESCE(${pooledMedianSql("score_canonical", { alias, hasRelationship })}, ${raw})`
-}
-
 // Read a snapshot sidecar from whatever SNAPSHOT_URL points at. Node's
 // `fetch` has no file: scheme, so a file:// snapshot (the documented local
 // v2 loop) is read off disk — otherwise the read fails and the build writes
@@ -172,25 +125,35 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const WAREHOUSE = path.join(ROOT, ".cache/hf-data/warehouse/latest")
 const OUT_PATH = path.join(ROOT, "data/eval-matrices.json")
 
+/**
+ * Choose where to read warehouse parquets from. An explicit SNAPSHOT_URL
+ * ALWAYS wins over `.cache/hf-data/warehouse/latest` so a stale local cache
+ * never silently shadows a requested snapshot.
+ */
+export async function resolveMatrixWarehouseSource({
+  snapshotUrl = process.env.SNAPSHOT_URL,
+  warehouseDir = WAREHOUSE,
+  checkAccess = (p) => fs.access(p),
+} = {}) {
+  const cleaned = snapshotUrl?.trim().replace(/\/+$/, "")
+  if (cleaned) {
+    const isUrl = /^[a-z][a-z0-9+.-]*:\/\//i.test(cleaned)
+    return { base: cleaned, useRemote: isUrl }
+  }
+  await checkAccess(path.join(warehouseDir, "eval_results_view.parquet"))
+  return { base: warehouseDir, useRemote: false }
+}
+
 async function main() {
-  // Sanity check: the warehouse parquet files must exist locally.
-  // `pnpm cache-hf-data` (legacy) or a manual download populates them; the
-  // v2 build-time path streams them via duckdb's HTTPS reader, so when we
-  // can't find them locally we point duckdb at SNAPSHOT_URL instead.
-  const snapshotUrl = process.env.SNAPSHOT_URL?.replace(/\/+$/, "")
-  let base = WAREHOUSE
-  let useRemote = false
+  let base
+  let useRemote
   try {
-    await fs.access(path.join(WAREHOUSE, "eval_results_view.parquet"))
+    ;({ base, useRemote } = await resolveMatrixWarehouseSource())
   } catch {
-    if (!snapshotUrl) {
-      console.error(
-        "[build-eval-matrices] no local warehouse cache and no SNAPSHOT_URL — abort.",
-      )
-      process.exit(1)
-    }
-    base = snapshotUrl
-    useRemote = true
+    console.error(
+      "[build-eval-matrices] no SNAPSHOT_URL and no local warehouse cache — abort.",
+    )
+    process.exit(1)
   }
 
   const t0 = Date.now()
@@ -208,8 +171,9 @@ async function main() {
   try {
     const metaText = useRemote
       ? await readSnapshotSidecar(base, "snapshot_meta.json")
-      : await fs.readFile(path.join(WAREHOUSE, "snapshot_meta.json"), "utf8")
-    snapshotId = JSON.parse(metaText).snapshot_id ?? "unknown"
+      : await fs.readFile(path.join(base, "snapshot_meta.json"), "utf8")
+    const rawSnap = JSON.parse(metaText).snapshot_id
+    snapshotId = normalizeSnapshotId(rawSnap) || "unknown"
   } catch (err) {
     console.warn(
       `[build-eval-matrices] couldn't resolve snapshot_id: ${err instanceof Error ? err.message : String(err)}`,
@@ -570,8 +534,11 @@ async function main() {
           metric_name: rootMetric?.metric_name ?? metricId,
           display_name: rootMetric?.display_name ?? metricId,
           canonical_display_name: rootMetric?.canonical_display_name ?? null,
-          lower_is_better: rootMetric?.lower_is_better ?? false,
+          lower_is_better:
+            rootMetric?.lower_is_better === undefined ? false : rootMetric.lower_is_better,
           unit: rootMetric?.unit ?? null,
+          ...(rootMetric?.min_score !== undefined ? { min_score: rootMetric.min_score } : {}),
+          ...(rootMetric?.max_score !== undefined ? { max_score: rootMetric.max_score } : {}),
           scope: "subtask",
           subtask_key: sliceKey,
           subtask_name: sliceName,
