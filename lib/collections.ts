@@ -324,6 +324,7 @@ export interface ApiFilterSensitivityPanel {
   subtitle?: string | null
   overall_subtitle?: string | null
   metric_id?: string
+  axis_label?: string | null
   lower_is_better?: boolean | null
   denominator_n?: number | null
   grader_label?: string | null

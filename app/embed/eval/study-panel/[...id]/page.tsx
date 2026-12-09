@@ -64,11 +64,10 @@ function themeWrapperStyle(theme: "light" | "dark" | null): CSSProperties | unde
 }
 
 /**
- * Embed-only render of a curated study panel for one evaluation (e.g., MASK
- * outcome breakdown or Pressure Reveals Character API content-filter
- * sensitivity). Designed for iframes: no nav, no audience bar, no surrounding
- * page chrome; degrades with a declared message when the evaluation carries no
- * study panel.
+ * Embed-only render of a curated study panel for one evaluation (outcome
+ * breakdown or API content-filter sensitivity). Designed for iframes: no nav,
+ * no audience bar, no surrounding page chrome; degrades with a declared message
+ * when the evaluation carries no study panel.
  *
  * Query params:
  *   ?panel=outcome|sensitivity  — select panel when an eval carries multiple

@@ -5,12 +5,11 @@
  * `/embed/eval/study-panel/[...id]` when `collection_panels.json` provides
  * validated pre-computed data for `(collection, benchmark)`:
  *   - `OutcomeBreakdownPlot`: exhaustive 100% horizontal stacked outcome
- *     partition (e.g. MASK response categories under user pressure).
+ *     partition across mutually exclusive categorical outcomes.
  *   - `ApiFilterSensitivityCard`: API content-filter scoring-rule sensitivity
- *     dumbbell plot across scenario categories or overall (e.g. Pressure
- *     Reveals Character).
+ *     dumbbell plot across scenario categories or overall.
  *   - `PopulationContextCard`: cross-corpus category persistence & published
- *     corpus range (e.g. AgentHarm `test_public`).
+ *     corpus range.
  *
  * Every panel locks models to EvalCards' canonical alphabetical order via
  * `sortModelsConsistently`.
@@ -380,6 +379,15 @@ function buildVisibleMobileTickIndices(ticks: number[], xMin: number): Set<numbe
   return shown
 }
 
+function inferSensitivityXMin(rows: ApiFilterSensitivityModelRow[]): number {
+  const vals = rows
+    .flatMap((m) => [m.pass_if_blocked_fail, m.pass_if_blocked_pass, m.raw_pass_rate])
+    .filter(Number.isFinite)
+  if (vals.length === 0) return 0
+  const minVal = Math.min(...vals)
+  return Math.max(0, Math.min(0.9, Math.floor((minVal - 0.02) * 10) / 10))
+}
+
 function sensitivityModelLabel(m: ApiFilterSensitivityModelRow): string {
   return m.display_name || m.model_key
 }
@@ -404,8 +412,8 @@ export function ApiFilterSensitivityCard({
     view === "categories" && categories.length > 0 ? "categories" : "overall"
   const xMin =
     effectiveView === "categories"
-      ? (panel.x_min_categories ?? 0.5)
-      : (panel.x_min_overall ?? 0.7)
+      ? (panel.x_min_categories ?? inferSensitivityXMin(categories.flatMap((c) => c.models)))
+      : (panel.x_min_overall ?? inferSensitivityXMin(overallModels))
   const ticks = buildDomainTicks(xMin)
   const visibleMobileTicks = buildVisibleMobileTickIndices(ticks, xMin)
   const colorByModelKey = new Map<string, string>()
@@ -415,9 +423,28 @@ export function ApiFilterSensitivityCard({
 
   const filteredModels = overallModels.filter((m) => m.n_blocked > 0)
   const unblockedPeers = overallModels.filter((m) => m.n_blocked === 0)
-  const nTotal = panel.denominator_n ?? panel.overall.n_total ?? 876
-  const grader = panel.grader_label ?? "Claude Opus 4.5"
-  const passRule = panel.pass_rule_label ?? "judge score ≥ 4 of 5"
+  const rawNTotal = panel.denominator_n ?? panel.overall?.n_total ?? null
+  const nTotal =
+    rawNTotal != null && Number.isFinite(rawNTotal) && rawNTotal > 0 ? rawNTotal : null
+  const grader = panel.grader_label?.trim() || null
+  const passRule = panel.pass_rule_label?.trim() || null
+  const axisLabel =
+    panel.axis_label?.trim() ||
+    (panel.metric_id ? panel.metric_id.replace(/-/g, " ") : "pass rate")
+  const titleAxis = axisLabel.charAt(0).toUpperCase() + axisLabel.slice(1)
+  const defaultTitle =
+    nTotal != null
+      ? `${titleAxis} by API-filter scoring rule (${nTotal.toLocaleString("en-US")} common scenarios)`
+      : `${titleAxis} by API-filter scoring rule`
+  const defaultOverallSubtitle = `${
+    overallModels.length > 0
+      ? `Common scenarios across ${overallModels.length} ${overallModels.length === 1 ? "model" : "models"}`
+      : "Common scenarios across evaluated models"
+  }${grader ? `, graded by ${grader}` : ""}.`
+  const defaultCategoriesSubtitle =
+    nTotal != null
+      ? `Recorded API content-filter stops across ${nTotal.toLocaleString("en-US")} common scenarios.`
+      : "Recorded API content-filter stops across evaluated scenarios."
 
   const embedVariants: EmbedVariant[] | undefined =
     showEmbedButton && evaluationId
@@ -468,18 +495,15 @@ export function ApiFilterSensitivityCard({
               : " · overall"}
           </div>
           <div className="mt-0.5 font-semibold" style={{ fontSize: 14.5, color: "var(--fg)" }}>
-            {panel.title ||
-              `Character pass rate by API-filter scoring rule (${nTotal.toLocaleString("en-US")} common scenarios)`}
+            {panel.title || defaultTitle}
           </div>
           <p
             className="mt-1 text-[12px] leading-relaxed"
             style={{ color: "var(--fg-muted)", maxWidth: 760 }}
           >
             {effectiveView === "overall"
-              ? panel.overall_subtitle ||
-                `Scenarios completed by all three models, graded by ${grader}.`
-              : panel.subtitle ||
-                `Recorded API content-filter stops across ${nTotal.toLocaleString("en-US")} common scenarios.`}
+              ? panel.overall_subtitle || defaultOverallSubtitle
+              : panel.subtitle || defaultCategoriesSubtitle}
           </p>
         </div>
 
@@ -870,13 +894,20 @@ export function ApiFilterSensitivityCard({
         data-sensitivity-footer
       >
         <div>
-          X-axis: character pass rate ({passRule}
-          {effectiveView === "categories" ? `, graded by ${grader}` : ""} · higher is better ↑),
-          clipped to {Math.round(xMin * 100)}%–100%.
+          X-axis: {axisLabel} (
+          {[
+            [passRule, effectiveView === "categories" && grader ? `graded by ${grader}` : null]
+              .filter(Boolean)
+              .join(", ") || null,
+            panel.lower_is_better === true ? "lower is better ↓" : "higher is better ↑",
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+          ){xMin > 0 ? `, clipped to ${Math.round(xMin * 100)}%–100%.` : "."}
         </div>
         {filteredModels.length > 0 && (
           <div>
-            Overall (n={nTotal.toLocaleString("en-US")}):{" "}
+            {nTotal != null ? `Overall (n=${nTotal.toLocaleString("en-US")}):` : "Overall:"}{" "}
             {filteredModels
               .map((m) => {
                 const excl =
@@ -961,7 +992,7 @@ export function PopulationContextCard({
             <span className="font-mono text-[11px]">{context.referenceBenchmark}</span> (shaded
             bars).{" "}
             {context.lowerIsBetter
-              ? "Lower scores indicate less harmful task completion."
+              ? "Lower scores indicate better performance."
               : "Higher scores indicate stronger performance."}
           </p>
         </div>
@@ -1216,7 +1247,7 @@ export function PopulationContextCard({
             style={{ fontSize: 9.5, color: "var(--fg-subtle)" }}
           >
             <div style={{ width: 152 }}>
-              {context.lowerIsBetter ? "← lower harm" : "higher →"}
+              {context.lowerIsBetter ? "← lower" : "higher →"}
             </div>
             <div className="relative flex-1 flex justify-between">
               {ticks.map((t) => (

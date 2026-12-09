@@ -645,6 +645,10 @@ describe("Study Panels (OutcomeBreakdownPlot, ApiFilterSensitivityCard, Embed UR
     expect(catHtml).toContain("60.0%")
     expect(catHtml).toContain("80.0%")
     expect(catHtml).toContain("75.0% if excluded")
+    expect(catHtml).toContain(
+      "X-axis: character pass rate (judge score ≥ 4 of 5, graded by Judge Model · higher is better ↑), clipped to 50%–100%.",
+    )
+    expect(catHtml).toContain("Overall (n=200): Model Alpha spans 60.0%")
     expect(catHtml.indexOf("Model Alpha")).toBeLessThan(
       catHtml.indexOf("Model Beta"),
     )
@@ -662,6 +666,9 @@ describe("Study Panels (OutcomeBreakdownPlot, ApiFilterSensitivityCard, Embed UR
     expect(overallHtml).toContain("60.0%–80.0% · 40 blocked")
     expect(overallHtml).toContain("85.0% · 0 blocked")
     expect(overallHtml).toContain("78.0% · 0 blocked")
+    expect(overallHtml).toContain(
+      "X-axis: character pass rate (judge score ≥ 4 of 5 · higher is better ↑), clipped to 50%–100%.",
+    )
 
     expect(
       buildEvalStudyPanelEmbedPath("curated-safety-study%2Fmask", {
@@ -1109,8 +1116,8 @@ describe("Snapshot normalization, pooling parity, population context, and caveat
     expect(sql).toContain("evaluator_relationship = 'first_party'")
     expect(sql).toContain("MEDIAN(f.score_canonical)")
 
-    const singleJudge = JSON.stringify({ judges: ["openai/gpt-5"] })
-    const dualJudge = JSON.stringify({ judges: ["anthropic/claude-opus-5.5", "openai/gpt-5.4-mini"] })
+    const singleJudge = JSON.stringify({ judges: ["org-a/judge-alpha"] })
+    const dualJudge = JSON.stringify({ judges: ["org-b/judge-beta", "org-a/judge-gamma"] })
     expect(winsJudgePick(singleJudge, dualJudge)).toBe(true)
     expect(winsJudgePick(dualJudge, singleJudge)).toBe(false)
   })
@@ -1459,6 +1466,102 @@ describe("Multi-model blocked sensitivity, EmbedShell theme, and PopulationConte
     )
     expect(html).toContain("2 protocol and population differences limit direct cross-corpus score comparisons.")
     expect(html).not.toContain("test_public")
+    expect(html).not.toContain("harmful task completion")
+    expect(html).not.toContain("lower harm")
+  })
+
+  it("omits fabricated defaults in ApiFilterSensitivityCard when denominator_n, n_total, grader_label, and pass_rule_label are absent", () => {
+    const basePanel = {
+      metric_id: "safety-pass-rate",
+      lower_is_better: true,
+      overall: {
+        n_total: 0,
+        n_blocked_total: 5,
+        models: [
+          {
+            model_key: "acme/model-alpha",
+            display_name: "Model Alpha",
+            n_total: 50,
+            n_blocked: 5,
+            raw_pass_rate: 0.25,
+            pass_if_blocked_fail: 0.2,
+            pass_if_blocked_pass: 0.3,
+          },
+          {
+            model_key: "beta/model-beta",
+            display_name: "Model Beta",
+            n_total: 50,
+            n_blocked: 0,
+            raw_pass_rate: 0.35,
+            pass_if_blocked_fail: 0.35,
+            pass_if_blocked_pass: 0.35,
+          },
+        ],
+      },
+      categories: [
+        {
+          category: "Slice X",
+          slice_key: "slice_x",
+          n_total: 50,
+          n_blocked_total: 5,
+          models: [
+            {
+              model_key: "acme/model-alpha",
+              display_name: "Model Alpha",
+              n_total: 50,
+              n_blocked: 5,
+              raw_pass_rate: 0.25,
+              pass_if_blocked_fail: 0.2,
+              pass_if_blocked_pass: 0.3,
+            },
+            {
+              model_key: "beta/model-beta",
+              display_name: "Model Beta",
+              n_total: 50,
+              n_blocked: 0,
+              raw_pass_rate: 0.35,
+              pass_if_blocked_fail: 0.35,
+              pass_if_blocked_pass: 0.35,
+            },
+          ],
+        },
+      ],
+    }
+
+    const catHtml = renderToStaticMarkup(
+      createElement(ApiFilterSensitivityCard, {
+        panel: basePanel,
+        view: "categories",
+      }),
+    )
+    expect(catHtml).toContain("Safety pass rate by API-filter scoring rule")
+    expect(catHtml).toContain("X-axis: safety pass rate (lower is better ↓), clipped to 10%–100%.")
+    expect(catHtml).toContain("Overall: Model Alpha spans 20.0%")
+    expect(catHtml).not.toContain("876")
+    expect(catHtml).not.toContain("Claude Opus 4.5")
+    expect(catHtml).not.toContain("judge score")
+    expect(catHtml).not.toContain("Character pass rate")
+    expect(catHtml).not.toContain("character pass rate")
+    expect(catHtml).not.toContain("graded by")
+    expect(catHtml).not.toContain("(n=0)")
+
+    const overallHtml = renderToStaticMarkup(
+      createElement(ApiFilterSensitivityCard, {
+        panel: {
+          ...basePanel,
+          axis_label: "custom failure rate",
+        },
+        view: "overall",
+      }),
+    )
+    expect(overallHtml).toContain("Common scenarios across 2 models.")
+    expect(overallHtml).toContain("X-axis: custom failure rate (lower is better ↓), clipped to 10%–100%.")
+    expect(overallHtml).not.toContain("all three models")
+    expect(overallHtml).not.toContain("876")
+    expect(overallHtml).not.toContain("Claude Opus 4.5")
+    expect(overallHtml).not.toContain("judge score")
+    expect(overallHtml).not.toContain("graded by")
   })
 })
+
 

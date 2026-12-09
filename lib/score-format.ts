@@ -4,7 +4,7 @@
  * Keeps single-metric leaderboards, multi-metric matrices, distribution
  * strips, and collection overview tables consistent:
  *   - "proportion" (values in [0, 1]) formats as "%" with adaptive precision:
- *     0.00384 -> "0.38%", 0.0381 -> "3.8%", 0.5284 -> "52.8%", 0 -> "0%".
+ *     0.0042 -> "0.42%", 0.045 -> "4.5%", 0.482 -> "48.2%", 0 -> "0%".
  *   - "percent" / "%" / "pct" formats as "%" (scaling ×100 when values are
  *     on a fraction scale).
  *   - Other units ("points", "levels", etc.) keep concise numeric precision
@@ -61,9 +61,9 @@ export function formatPercentValue(pct: number): string {
 
 /**
  * Format a proportion on [0, 1] as a percentage with adaptive precision:
- *   0.00384 -> "0.38%"
- *   0.0381  -> "3.8%"
- *   0.5284  -> "52.8%"
+ *   0.0042 -> "0.42%"
+ *   0.045  -> "4.5%"
+ *   0.482  -> "48.2%"
  */
 export function formatProportionAsPercent(fraction: number): string {
   if (!Number.isFinite(fraction)) return "—"
@@ -132,9 +132,9 @@ export function formatUncertaintySubline(
 /**
  * Format population / conditioning denominator sub-line for a cell.
  * Examples:
- *   - "18/472 engaged"
- *   - "11/1,720 ep · 5/172 items"
- *   - "n=876"
+ *   - "12/500 engaged"
+ *   - "8/1,000 ep · 4/100 items"
+ *   - "n=500"
  */
 export function formatPopulationSubline(
   meta: CellScoreMetadata | null | undefined,
