@@ -623,22 +623,8 @@ function EvalsPageInner() {
 
               <FilterMenu
                 label="Show"
-                active={hideDormant || hideSaturated || multiSourceOnly || verifiedOnly || !groupVersions}
+                active={hideSaturated || multiSourceOnly || verifiedOnly || !groupVersions}
               >
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={hideDormant}
-                    onChange={(e) => setHideDormant(e.target.checked)}
-                  />
-                  <span>
-                    Hide dormant
-                    <span className="hint">
-                      No new model or run in {DORMANT_AFTER_MONTHS} months
-                    </span>
-                  </span>
-                  <span className="count">{dormantCount.toLocaleString()}</span>
-                </label>
                 <label>
                   <input
                     type="checkbox"
@@ -738,6 +724,24 @@ function EvalsPageInner() {
                 {lowSignalCount > 0 && (
                   <span className="font-mono text-[11px] tabular-nums text-[color:var(--fg-subtle)]">
                     {lowSignalCount.toLocaleString()}
+                  </span>
+                )}
+              </label>
+
+              <label
+                className="inline-flex h-[34px] shrink-0 cursor-pointer select-none items-center gap-2 rounded-[5px] border border-[color:var(--border-soft)] bg-[color:var(--bg-surface)] px-2.5 text-[12.5px] font-medium text-[color:var(--fg)] transition-colors hover:border-[color:var(--border-strong)]"
+                title={`Hide benchmarks with no new model or run in ${DORMANT_AFTER_MONTHS} months`}
+              >
+                <input
+                  type="checkbox"
+                  checked={hideDormant}
+                  onChange={(e) => setHideDormant(e.target.checked)}
+                  className="h-3.5 w-3.5 cursor-pointer accent-[color:var(--accent)]"
+                />
+                <span className="whitespace-nowrap">Hide inactive benchmarks</span>
+                {dormantCount > 0 && (
+                  <span className="font-mono text-[11px] tabular-nums text-[color:var(--fg-subtle)]">
+                    {dormantCount.toLocaleString()}
                   </span>
                 )}
               </label>
