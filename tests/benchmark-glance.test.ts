@@ -377,4 +377,28 @@ describe("benchmark-glance headline and names", () => {
     )
     expect(html).toContain("Best: <strong>Fast Model</strong>, 120 ms")
   })
+
+  it("queries getNativeBenchmarkField with the active slice id on slice-only benchmarks", async () => {
+    mockBackend.getBenchmarkFields.mockClear()
+    mockBackend.getBenchmarkMetricField.mockClear()
+    mockBackend.getNativeBenchmarkField.mockResolvedValue({
+      points: [
+        { key: "google/gemma-4-31b-it", model: "Gemma 4 31B It", developer: "Google", score: 0.956, rank: 1, date: "2026-03-11", dateKind: "release" },
+        { key: "meta/llama-4", model: "Llama 4", developer: "Meta", score: 0.812, rank: 2, date: "2026-01-10", dateKind: "release" },
+      ],
+      scale: { isPercent: true, min: 0, max: 1, unit: "proportion", lowerIsBetter: false },
+    })
+
+    const field = await getBenchmarkField("realguardrails", null, "success-rate", "realguardrails-s-rules")
+    expect(mockBackend.getBenchmarkFields).not.toHaveBeenCalled()
+    expect(mockBackend.getBenchmarkMetricField).not.toHaveBeenCalled()
+    expect(mockBackend.getNativeBenchmarkField).toHaveBeenCalledWith(
+      "realguardrails",
+      "success-rate",
+      "realguardrails-s-rules",
+    )
+    expect(field).not.toBeNull()
+    expect(field!.scale?.isPercent).toBe(true)
+    expect(field!.points[0].score).toBeCloseTo(0.956)
+  })
 })

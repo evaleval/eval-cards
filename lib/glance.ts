@@ -325,16 +325,19 @@ export async function getBenchmarkField(
   benchmarkId: string,
   keep?: string | null,
   metric?: string | null,
+  slice?: string | null,
 ): Promise<BenchmarkField | null> {
-  const comparable = metric
-    ? await getBenchmarkMetricField(benchmarkId, metric)
-    : (await getBenchmarkFields()).get(benchmarkId)
+  const comparable = slice
+    ? undefined
+    : metric
+      ? await getBenchmarkMetricField(benchmarkId, metric)
+      : (await getBenchmarkFields()).get(benchmarkId)
 
   let all: FieldPoint[] | undefined = comparable
   let scale: BenchmarkFieldScale | undefined
   if (!all || all.length === 0) {
     const native = typeof getNativeBenchmarkField === "function"
-      ? await getNativeBenchmarkField(benchmarkId, metric)
+      ? await getNativeBenchmarkField(benchmarkId, metric, slice)
       : null
     if (!native || native.points.length === 0) return null
     all = native.points

@@ -3397,6 +3397,7 @@ export function EvalDetail({
               <BenchmarkGlanceBand
                 benchmarkId={summary.is_slice ? null : summary.benchmark_id}
                 metric={activeMetricParam}
+                sliceId={mergedSummary?.grain === "slice" ? mergedSummary.selected_slice_id : null}
                 metricSwitcher={glanceMetricSwitcher}
                 fieldFallback={
                   SHOW_LEADERBOARD_DISTRIBUTION || scaffoldContext != null ? null : benchmarkDistribution
