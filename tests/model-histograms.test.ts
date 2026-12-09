@@ -322,7 +322,19 @@ describe("resolveModelExternalLink — attested Hugging Face repo, else a first-
       ],
     })
     expect(resolveModelExternalLink(googleModel)?.label).toBe("Model card")
-    expect(resolveModelExternalLink(googleModel)?.logoSrc).toBe("/org-logos/si-google.svg")
+    expect(resolveModelExternalLink(googleModel)?.logoAlt).toBe("Google DeepMind")
+  })
+
+  it.each([
+    ["https://research.google.com/pubs/model-card", "Google Research"],
+    ["https://deepmind.google/models/model-card", "Google DeepMind"],
+    ["https://storage.googleapis.com/partner/deepmind-media/model-card", "Google"],
+  ])("uses the publisher of an official Google link at %s", (sourceUrl, expected) => {
+    const model = makeModelSummary({
+      id: "google/model", developer: "Google",
+      evaluations: [makeEval({ relationship: "first_party", sourceUrl })],
+    })
+    expect(resolveModelExternalLink(model)?.logoAlt).toBe(expected)
   })
 
   it("falls back to hostname-based org logo resolution when developer is unknown and returns null logo for generic hosts", () => {

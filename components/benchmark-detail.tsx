@@ -219,14 +219,15 @@ function resolveOfficialLinkLogo(
 ): { logoSrc: string | null; logoAlt?: string } {
   const rawDev = developer?.trim()
   const host = url.hostname.toLowerCase()
-  const hostOrg = OFFICIAL_HOST_ORG_MAP.find(([suffix]) =>
-    host === suffix || host.endsWith(`.${suffix}`),
-  )?.[1]
+  const hostOrg = host === "storage.googleapis.com" && url.pathname.startsWith("/deepmind-media/")
+    ? "Google DeepMind"
+    : OFFICIAL_HOST_ORG_MAP.find(([suffix]) => host === suffix || host.endsWith(`.${suffix}`))?.[1]
   const labHost = hostOrg === "Google DeepMind" || hostOrg === "Google Research"
-  const name = labHost && rawDev?.toLowerCase() === "google"
-    ? hostOrg
-    : labLogoSrc(rawDev) ? rawDev : hostOrg
-  return { logoSrc: labLogoSrc(name), logoAlt: name }
+  const devLogo = labLogoSrc(rawDev)
+  if (devLogo && !(labHost && rawDev?.toLowerCase() === "google")) {
+    return { logoSrc: devLogo, logoAlt: rawDev }
+  }
+  return { logoSrc: labLogoSrc(hostOrg), logoAlt: hostOrg }
 }
 
 const SOURCE_CHIP_ALIAS_TO_ORG: Readonly<Record<string, string>> = {
