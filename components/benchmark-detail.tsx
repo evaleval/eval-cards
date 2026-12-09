@@ -173,7 +173,9 @@ export interface ModelExternalLink {
 const OFFICIAL_HOST_ORG_MAP: ReadonlyArray<readonly [suffix: string, orgName: string]> = [
   ["anthropic.com", "Anthropic"],
   ["openai.com", "OpenAI"],
-  ["deepmind.google", "Google"],
+  ["deepmind.google", "Google DeepMind"],
+  ["research.google", "Google Research"],
+  ["research.google.com", "Google Research"],
   ["blog.google", "Google"],
   ["ai.google.dev", "Google"],
   ["storage.googleapis.com", "Google"],
@@ -216,21 +218,15 @@ function resolveOfficialLinkLogo(
   url: URL,
 ): { logoSrc: string | null; logoAlt?: string } {
   const rawDev = developer?.trim()
-  const devLogo = labLogoSrc(rawDev)
-  if (devLogo) {
-    return { logoSrc: devLogo, logoAlt: rawDev || undefined }
-  }
-
   const host = url.hostname.toLowerCase()
-  for (const [suffix, orgName] of OFFICIAL_HOST_ORG_MAP) {
-    if (host === suffix || host.endsWith(`.${suffix}`)) {
-      const hostLogo = labLogoSrc(orgName)
-      if (hostLogo) {
-        return { logoSrc: hostLogo, logoAlt: orgName }
-      }
-    }
-  }
-  return { logoSrc: null }
+  const hostOrg = OFFICIAL_HOST_ORG_MAP.find(([suffix]) =>
+    host === suffix || host.endsWith(`.${suffix}`),
+  )?.[1]
+  const labHost = hostOrg === "Google DeepMind" || hostOrg === "Google Research"
+  const name = labHost && rawDev?.toLowerCase() === "google"
+    ? hostOrg
+    : labLogoSrc(rawDev) ? rawDev : hostOrg
+  return { logoSrc: labLogoSrc(name), logoAlt: name }
 }
 
 const SOURCE_CHIP_ALIAS_TO_ORG: Readonly<Record<string, string>> = {
@@ -336,6 +332,8 @@ const OFFICIAL_LAB_HOST_SUFFIXES = [
   "anthropic.com",
   "openai.com",
   "deepmind.google",
+  "research.google",
+  "research.google.com",
   "blog.google",
   "ai.google.dev",
   "storage.googleapis.com",

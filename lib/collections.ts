@@ -103,7 +103,9 @@ export function isStudyProtocolRow(
 ): boolean {
   const fields = parseProtocolCondition(protocolCondition)
   if (fields == null) return false
-  return Object.keys(fields).some((key) => !MODEL_NAME_CONDITION_KEYS.has(key))
+  return Object.entries(fields).some(([key, value]) =>
+    !MODEL_NAME_CONDITION_KEYS.has(key) && !(key === "thinking" && value === "adaptive"),
+  )
 }
 
 /** The row whose per-source page is the study behind a merged page's study

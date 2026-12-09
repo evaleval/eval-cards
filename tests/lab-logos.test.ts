@@ -59,7 +59,8 @@ describe("organization & lab logo registry", () => {
   })
 
   it("matches case-insensitively with collapsed whitespace and avoids partial-substring false matches", () => {
-    expect(labLogoSrc("  Google   DeepMind ")).toBe("/org-logos/si-google.svg")
+    expect(labLogoSrc("  Google   DeepMind ")).toBe("/org-logos/google-deepmind.svg")
+    expect(labLogoSrc("Google-Research")).toBe("/org-logos/google-research.svg")
     expect(labLogoSrc("X-AI")).toBe("/org-logos/lh-xai.svg")
     expect(labLogoSrc(null)).toBeNull()
     expect(labLogoSrc("")).toBeNull()

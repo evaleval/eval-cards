@@ -53,7 +53,7 @@ const SUITE_TO_ORG_RULES: ReadonlyArray<{ pattern: RegExp; org: string; lookupKe
   {
     pattern: /^weatherbench\s*2\b/i,
     org: "Google Research / WeatherBench 2",
-    lookupKey: "Google",
+    lookupKey: "Google Research",
   },
   { pattern: /^helm\b/i, org: "Stanford CRFM", lookupKey: "Stanford CRFM" },
   { pattern: /^vals\.?ai\b/i, org: "Vals.ai", lookupKey: "Vals.ai" },
@@ -137,13 +137,8 @@ function resolveLogoForRollup(
   lookupKey: string,
   orgMeta?: Record<string, OrgMetadata>,
 ): string | null {
-  const direct = resolveOrgLogoSrc(name, orgMeta) ?? resolveOrgLogoSrc(lookupKey, orgMeta)
-  if (direct) return direct
-  if (name.includes("/")) {
-    const lead = name.split("/")[0]?.trim()
-    if (lead) return resolveOrgLogoSrc(lead, orgMeta)
-  }
-  return null
+  const orgName = name.split(" / ")[0]
+  return resolveOrgLogoSrc(name, orgMeta) ?? resolveOrgLogoSrc(orgName, orgMeta) ?? resolveOrgLogoSrc(lookupKey, orgMeta)
 }
 
 function sourceMatchesOrg(

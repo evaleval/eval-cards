@@ -112,7 +112,7 @@ describe("rollupReportingOrgs canonicalization & single-model artifact filtering
     expect(epoch.logoSrc).toBe("/org-logos/org-epoch.svg")
 
     const wb = rollup.topOrgs.find((o) => o.name === "Google Research / WeatherBench 2")!
-    expect(wb.logoSrc).toBe("/org-logos/si-google.svg")
+    expect(wb.logoSrc).toBe("/org-logos/google-research.svg")
     expect(wb.slug).toBe("google")
 
     const vals = rollup.topOrgs.find((o) => o.name === "Vals.ai")!

@@ -19,11 +19,11 @@ export const LOGO_FILES: Readonly<Record<string, string>> = {
   "openai-community": "lh-openai.svg",
 
   google: "si-google.svg",
-  "google deepmind": "si-google.svg",
-  "google-deepmind": "si-google.svg",
-  deepmind: "si-google.svg",
-  "google research": "si-google.svg",
-  "google-research": "si-google.svg",
+  "google deepmind": "google-deepmind.svg",
+  "google-deepmind": "google-deepmind.svg",
+  deepmind: "google-deepmind.svg",
+  "google research": "google-research.svg",
+  "google-research": "google-research.svg",
   "google cloud": "si-google.svg",
   google_cloud: "si-google.svg",
 
