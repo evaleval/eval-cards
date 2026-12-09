@@ -16,7 +16,7 @@ import {
 } from "@/lib/benchmark-index"
 import { fetchEvalList, fetchEvaluatorBenchmarkIndex } from "@/lib/dashboard-data-client"
 import type { BenchmarkEvalListItem } from "@/lib/eval-processing"
-import { normalizeOrgKey, resolveOrgLogoSrc } from "@/lib/evaluator-logo"
+import { jointEvaluatorParts, normalizeOrgKey, resolveOrgLogoSrc } from "@/lib/evaluator-logo"
 import { getEvalsForEvaluator, isRecognizedEvaluator } from "@/lib/evaluators"
 
 /**
@@ -168,6 +168,7 @@ function EvaluatorDetailInner() {
         <EvaluatorLetterhead
           name={name}
           logoSrc={resolveOrgLogoSrc(name, orgMeta)}
+          jointParts={jointEvaluatorParts(name, orgMeta)}
           homepageUrl={orgMeta[normalizeOrgKey(name)]?.url}
           isVerified={isVerified}
           recognized={isRecognizedEvaluator(name)}

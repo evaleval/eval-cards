@@ -397,7 +397,8 @@ function PerSourceScopeBar({ summary }: { summary: BenchmarkEvalSummary }) {
           )}
           {sources.map((source) => (
             <option key={source.evaluation_id} value={source.evaluation_id}>
-              {source.composite_display_name ||
+              {source.display_name ||
+                source.composite_display_name ||
                 source.composite_slug ||
                 humanizeEvaluationId(source.evaluation_id)}
               {source.models_count != null

@@ -26,6 +26,7 @@ import {
   WAREHOUSE_UNBOUNDED_UNITS,
 } from "@/lib/metric-scales"
 import { readingUnit } from "@/lib/headline-readings"
+import { sourceDisplayNames } from "@/lib/merged-source-names"
 import { buildBenchmarkIndex, largestEvalFirst, type BenchmarkIndexPayload } from "@/lib/benchmark-index"
 import type { TagsBasis } from "@/lib/benchmark-tags"
 import { OFFICIAL_DEVELOPER_NAMES } from "@/lib/known-developers"
@@ -2198,10 +2199,6 @@ export async function getEvalSummaryById(evalId: string): Promise<BenchmarkEvalS
         if (m.min_score == null && b.min != null) m.min_score = b.min
         if (m.max_score == null && b.max != null) m.max_score = b.max
       }
-      if (m.min_score == null && m.max_score == null && isProportionUnit(m.unit)) {
-        m.min_score = 0
-        m.max_score = 1
-      }
     }
   }
 
@@ -2527,18 +2524,8 @@ export async function getEvalSummaryById(evalId: string): Promise<BenchmarkEvalS
                 [benchmarkId, summary.evaluation_name, summary.canonical_display_name],
               )
               const unit = (rootMeta?.unit as string | null | undefined) ?? null
-              const minScore =
-                rootMeta?.min_score !== undefined
-                  ? rootMeta.min_score
-                  : isProportionUnit(unit)
-                    ? 0
-                    : undefined
-              const maxScore =
-                rootMeta?.max_score !== undefined
-                  ? rootMeta.max_score
-                  : isProportionUnit(unit)
-                    ? 1
-                    : undefined
+              const minScore = rootMeta?.min_score
+              const maxScore = rootMeta?.max_score
               addedSubtaskMetrics.push({
                 column_key: colKey,
                 metric_summary_id:
@@ -2647,7 +2634,8 @@ export async function getEvalSummaryById(evalId: string): Promise<BenchmarkEvalS
     const benchmarkId = optionalString(evalRow.benchmark_id)
     if (benchmarkId) {
       const siblingRows = await readRows<Row>(
-        `SELECT evaluation_id, composite_slug, composite_display_name, models_count
+        `SELECT evaluation_id, composite_slug, composite_display_name, models_count,
+                CAST(to_json(evaluator_names) AS VARCHAR) AS evaluator_names
          FROM evals_view
          WHERE benchmark_id = ?
          ORDER BY composite_display_name ASC, evaluation_id ASC`,
@@ -2662,11 +2650,50 @@ export async function getEvalSummaryById(evalId: string): Promise<BenchmarkEvalS
         )
         mergedEvaluationId = optionalString(mergedRows[0]?.evaluation_id) ?? null
       }
+      // A sibling inside a curated collection is listed by who ran it, not
+      // by the study's title.
+      // by the study's title. A snapshot without collection ids names
+      // every sibling by its composite.
+      const studyEvaluationIds = new Set<string>()
+      try {
+        const collections = await fetchCollections()
+        const collectionRows = await readRows<Row>(
+          `SELECT DISTINCT evaluation_id, collection_id
+           FROM eval_results_view
+           WHERE benchmark_id = ? AND collection_id IS NOT NULL`,
+          [benchmarkId],
+          { contextLabel: `source_options_collections=${evalId}` }
+        )
+        for (const row of collectionRows) {
+          const collectionId = optionalString(row.collection_id)
+          if (collectionId && collections[collectionId]?.curated) {
+            studyEvaluationIds.add(asString(row.evaluation_id))
+          }
+        }
+      } catch {
+        studyEvaluationIds.clear()
+      }
+      const sourceNames = sourceDisplayNames(
+        siblingRows.map((row) => {
+          const evaluationId = asString(row.evaluation_id)
+          return {
+            key: evaluationId,
+            compositeName:
+              optionalString(row.composite_display_name) ??
+              optionalString(row.composite_slug) ??
+              evaluationId,
+            studyEvaluators: studyEvaluationIds.has(evaluationId)
+              ? coerceTags(row.evaluator_names)
+              : null,
+          }
+        }),
+      )
       const sources = siblingRows
         .map((row) => ({
           evaluation_id: asString(row.evaluation_id),
           composite_slug: optionalString(row.composite_slug),
           composite_display_name: optionalString(row.composite_display_name),
+          display_name: sourceNames.get(asString(row.evaluation_id)),
           models_count: optionalNumber(row.models_count),
         }))
         .filter((source) => source.evaluation_id.length > 0)

@@ -706,6 +706,9 @@ export interface EvalSourceOption {
   evaluation_id: string
   composite_slug?: string
   composite_display_name?: string
+  /** The name the source is listed under: its composite, or for a source
+   *  inside a curated collection the organisations that ran it. */
+  display_name?: string
   models_count?: number
 }
 

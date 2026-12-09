@@ -212,6 +212,19 @@ export const UK_AISI_DEFAULT_CAUTION_BANNER =
 export const UK_AISI_EMBED_CAUTION_BANNER =
   "Runs used larger inference budgets than standard evaluation setups."
 
+/** Collections whose eval pages and embeds are embedded in published posts.
+ *  Their pages keep the layout they were published with, so the posts keep
+ *  matching what readers find here; study-page presentation added for later
+ *  collections does not apply to them. */
+const PUBLISHED_LAYOUT_COLLECTION_IDS: ReadonlySet<string> = new Set([UK_AISI_COLLECTION_ID])
+
+export function keepsPublishedLayout(
+  collection: { collection_id?: string | null } | null | undefined,
+): boolean {
+  const id = collection?.collection_id
+  return typeof id === "string" && PUBLISHED_LAYOUT_COLLECTION_IDS.has(id)
+}
+
 export function resolveCollectionCautionBanner(
   collection: { collection_id?: string; caution_banner?: string | null } | null | undefined,
   variant: "page" | "embed" = "page",

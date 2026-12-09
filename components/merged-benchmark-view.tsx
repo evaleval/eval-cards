@@ -19,6 +19,7 @@
 //   - Slice selector (grain='slice' pages only): ?slice=.
 // ?source= pre-highlights the clicked browse-tree leaf's source rows.
 
+import { mergedSourceNames } from "@/lib/merged-source-names"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
@@ -395,9 +396,14 @@ export function MergedBenchmarkView({
 
   // Sources whose scores were moved onto the page's scale because the
   // metric declares no bounds of its own.
+  const sourceNames = mergedSourceNames(
+    summary?.aggregate_sources ?? [],
+    summary?.results ?? [],
+    summary?.collections,
+  )
   const harmonizedNotes = scaleHarmonizedNotes(
     (summary?.results ?? []).map((row) => ({
-      name: row.composite_display_name || row.composite_slug,
+      name: sourceNames.get(row.composite_slug) ?? (row.composite_display_name || row.composite_slug),
       kind: row.scale_harmonized,
     })),
   )
@@ -501,7 +507,7 @@ export function MergedBenchmarkView({
   const mergedSources = summary.aggregate_sources
     .map((source) => ({
       slug: source.composite_slug,
-      name: source.composite_display_name || source.composite_slug,
+      name: sourceNames.get(source.composite_slug) ?? source.composite_slug,
       models: new Set(
         visibleRows
           .filter((row) => row.merged_source_slug === source.composite_slug)
@@ -674,7 +680,7 @@ export function MergedBenchmarkView({
             </p>
           )}
           {disclosureSources.map((source) => {
-            const name = source.composite_display_name || source.composite_slug
+            const name = sourceNames.get(source.composite_slug) ?? source.composite_slug
             const note = source.slice_only
               ? "reports slice-level results only."
               : isPreferredMetricSelected

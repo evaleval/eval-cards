@@ -45,6 +45,84 @@ export function isPercentUnit(unit: string | null | undefined): boolean {
 }
 
 /**
+ * Whether a set of scores can be shown as percentages of a proportion: every
+ * score is a fraction. Some sources label scores published on 0–100 as
+ * "proportion"; multiplying those by 100 would misstate them, so a metric is
+ * converted only when all of its scores on the page are fractions, and is
+ * otherwise shown as published. A set with no scores is not converted.
+ */
+export function scoresAreFractions(scores: Iterable<number | null | undefined>): boolean {
+  let sawScore = false
+  for (const score of scores) {
+    if (typeof score !== "number" || !Number.isFinite(score)) continue
+    sawScore = true
+    if (score < -FRACTION_TOLERANCE || score > 1 + FRACTION_TOLERANCE) return false
+  }
+  return sawScore
+}
+
+const FRACTION_TOLERANCE = 1e-9
+
+/**
+ * Whether a metric column is shown ×100 with a percent sign. A proportion
+ * column needs every score to be a fraction; a percent column is scaled when
+ * its scores are all small enough to be fractions of that percentage.
+ */
+export function columnShowsAsPercent(
+  unit: string | null | undefined,
+  scores: Iterable<number | null | undefined>,
+): boolean {
+  if (isProportionUnit(unit)) return scoresAreFractions(scores)
+  if (!isPercentUnit(unit)) return false
+  let sawScore = false
+  for (const score of scores) {
+    if (typeof score !== "number" || !Number.isFinite(score)) continue
+    sawScore = true
+    if (Math.abs(score) > 1.5) return false
+  }
+  return sawScore
+}
+
+function formatBound(value: number): string {
+  return Number.isInteger(value) ? String(value) : String(Number(value.toFixed(2)))
+}
+
+/**
+ * The score range a page states beside its scores, in the unit the scores
+ * are shown in ("0–4", "1–10", "0–100%", "-100 to 100").
+ *
+ * The published bounds are stated only when the page's own scores agree
+ * with them. Many records carry a default 0–1 range next to scores in the
+ * tens or thousands; stating that range would misdescribe the metric, so
+ * the page says nothing instead.
+ */
+export function scoreRangeLabel(args: {
+  min: number | null | undefined
+  max: number | null | undefined
+  scores: Iterable<number | null | undefined>
+  /** The scores are shown ×100 with a percent sign. */
+  asPercent: boolean
+  /** The unit is a percentage, so scores carry a percent sign unscaled. */
+  unit?: string | null
+}): string | null {
+  const { min, max } = args
+  if (typeof min !== "number" || typeof max !== "number") return null
+  if (!Number.isFinite(min) || !Number.isFinite(max) || min >= max) return null
+  const slack = (max - min) * 1e-6
+  for (const score of args.scores) {
+    if (typeof score !== "number" || !Number.isFinite(score)) continue
+    if (score < min - slack || score > max + slack) return null
+  }
+  // Scores shown ×100 are fractions, so bounds beyond 1 do not describe them.
+  if (args.asPercent && (min < -1 || max > 1)) return null
+  const factor = args.asPercent ? 100 : 1
+  const suffix = args.asPercent || (!isProportionUnit(args.unit) && isPercentUnit(args.unit)) ? "%" : ""
+  const low = formatBound(min * factor)
+  const high = formatBound(max * factor)
+  return min < 0 ? `${low} to ${high}${suffix}` : `${low}–${high}${suffix}`
+}
+
+/**
  * Format a percentage already expressed on a 0–100 scale with adaptive
  * precision:
  *   - exact 0 -> "0%"
@@ -72,23 +150,31 @@ export function formatProportionAsPercent(fraction: number): string {
 
 /**
  * Format a score value cleanly according to its unit.
- * When `unit` is "proportion", formats as "%" with adaptive precision unless
- * `valuesAreFractions` is explicitly false (values already 0–100).
+ * When `unit` is "proportion", a fraction formats as "%" with adaptive
+ * precision unless `scaleFractionToPercent` is false; callers pass false for
+ * a metric whose scores are not all fractions (see `scoresAreFractions`).
  */
 export function formatMetricScore(
   score: number | null | undefined,
   unit?: string | null,
   options?: {
-    /** When unit is percent/% and values are on 0–1 fraction scale, multiply by 100. */
+    /** Percent units: true multiplies a 0–1 value by 100. Proportion units:
+     *  false keeps the published number instead of converting it. */
     scaleFractionToPercent?: boolean
     /** Append non-percent unit suffix (e.g. "pts"). Defaults to false for table cells. */
     includeUnitSuffix?: boolean
   },
 ): string {
   if (score == null || !Number.isFinite(score)) return "—"
-  if (isProportionUnit(unit)) {
-    const asPct = options?.scaleFractionToPercent === false ? score : score * 100
-    return formatPercentValue(asPct)
+  // A proportion is shown as a percentage only when the value is a fraction
+  // (an interval bound may dip just below zero). A value outside that range
+  // was not published as a fraction, so it keeps its published number.
+  if (
+    isProportionUnit(unit) &&
+    options?.scaleFractionToPercent !== false &&
+    Math.abs(score) <= 1 + FRACTION_TOLERANCE
+  ) {
+    return formatPercentValue(score * 100)
   }
   if (isPercentUnit(unit)) {
     const asPct = options?.scaleFractionToPercent ? score * 100 : score

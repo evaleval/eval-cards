@@ -30,6 +30,9 @@ export interface EvaluatorLetterheadProps {
   /** Brand-mark URL/path or null → monogram. Sourced from the registry org
    *  metadata (organizations.json sidecar). */
   logoSrc: string | null
+  /** The organisations of a joint evaluator, each with its mark; shown as
+   *  one plate each in place of a single monogram. */
+  jointParts?: Array<{ name: string; logoSrc: string }> | null
   /** Org homepage (registry `website`). When present, a small external-link
    *  affordance is shown next to the name; hidden entirely when absent. */
   homepageUrl?: string
@@ -43,6 +46,7 @@ export interface EvaluatorLetterheadProps {
 export default function EvaluatorLetterhead({
   name,
   logoSrc,
+  jointParts,
   homepageUrl,
   isVerified,
   recognized,
@@ -58,17 +62,32 @@ export default function EvaluatorLetterhead({
       )}
     >
       <div className="py-8">
-        {logoSrc === null && <span className="sr-only">{name} (no logo available)</span>}
+        {logoSrc === null && !jointParts && (
+          <span className="sr-only">{name} (no logo available)</span>
+        )}
 
         <div className="kicker">Evaluator</div>
 
         {/* Hero row — plate + name vertically centred together. */}
         <div className="mt-2.5 flex items-center gap-5 sm:gap-6">
-          <OrgLogo
-            name={name}
-            src={logoSrc}
-            className="[--logo-size:64px] sm:[--logo-size:72px]"
-          />
+          {jointParts ? (
+            <div className="flex shrink-0 items-center gap-2">
+              {jointParts.map((part) => (
+                <OrgLogo
+                  key={part.name}
+                  name={part.name}
+                  src={part.logoSrc}
+                  className="[--logo-size:64px] sm:[--logo-size:72px]"
+                />
+              ))}
+            </div>
+          ) : (
+            <OrgLogo
+              name={name}
+              src={logoSrc}
+              className="[--logo-size:64px] sm:[--logo-size:72px]"
+            />
+          )}
 
           <h1 className="ec-page-h1 inline-flex flex-wrap items-center gap-x-2.5 gap-y-1">
             <span className="min-w-0 break-words">{name}</span>
@@ -89,7 +108,14 @@ export default function EvaluatorLetterhead({
         </div>
 
         {/* Mono-caps colophon — indented to begin under the name. */}
-        <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 pl-[84px] font-mono text-[11px] uppercase tracking-[0.12em] text-[color:var(--fg-muted)] sm:pl-[96px]">
+        <div
+          className={cn(
+            "mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] uppercase tracking-[0.12em] text-[color:var(--fg-muted)]",
+            jointParts && jointParts.length === 2
+              ? "pl-[156px] sm:pl-[176px]"
+              : "pl-[84px] sm:pl-[96px]",
+          )}
+        >
           <span>Reporting organization</span>
           <Dot />
           <span>

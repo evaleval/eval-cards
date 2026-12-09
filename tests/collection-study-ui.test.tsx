@@ -401,9 +401,6 @@ describe("Live multi-metric pivot & MultiMetricLeaderboard study chrome", () => 
     )
 
     expect(html).toContain("Evaluated via developer APIs without consumer product wrappers.")
-    expect(html).toContain("Commissioned by")
-    expect(html).toContain("Study Commissioner")
-    expect(html).toContain('href="/collections/curated-safety-study"')
     expect(html).toContain("Benchmark slices")
     expect(html).toContain("Chosen")
     expect(html).toContain("Rejected")
@@ -1082,8 +1079,7 @@ describe("Child slice picker, merged study wording, and provenance headline", ()
       </AudienceModeProvider>,
     )
 
-    expect(html).toContain("Includes runs from ")
-    expect(html).not.toContain("Part of ")
+    expect(html).not.toContain("Curated Safety Evaluation Study")
     expect(html).toContain("2 reporting orgs (no overlapping models).")
     expect(html).not.toContain("Single-source benchmark: 2 reporting orgs")
   })

@@ -25,7 +25,7 @@ import {
   allDevelopersFromUrl,
   isOfficialDeveloper,
 } from "@/lib/known-developers"
-import { resolveOrgLogoSrc } from "@/lib/evaluator-logo"
+import { jointEvaluatorParts, resolveOrgLogoSrc } from "@/lib/evaluator-logo"
 import { stripDeveloperPrefix } from "@/lib/model-variant-parser"
 import { formatSubtaskSliceLabel } from "@/lib/split-names"
 import {
@@ -60,7 +60,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { cn, familyEvalsHref, formatDateISO, routeIdFromModelId, routeIdToPath } from "@/lib/utils"
+import { cn, formatDateISO, routeIdFromModelId, routeIdToPath } from "@/lib/utils"
 import {
   BookOpen,
   ChevronDown,
@@ -115,6 +115,7 @@ import {
   protocolValueTitle,
   hasProtocolPointRow,
   isStudyProtocolRow,
+  keepsPublishedLayout,
   parseProtocolCondition,
   protocolColumnsForRow,
   readProtocolAxis,
@@ -125,14 +126,16 @@ import {
   type ProtocolAxisReading,
   type ProtocolColumn,
   type ScaffoldContextPayload,
-  type StudyRef,
 } from "@/lib/collections"
 import {
   extractCellScoreMetadata,
   formatMetricScore,
   formatPopulationSubline,
   formatUncertaintySubline,
+  columnShowsAsPercent,
   isProportionUnit,
+  scoreRangeLabel,
+  scoresAreFractions,
 } from "@/lib/score-format"
 import { useProtocolFilters } from "@/lib/use-protocol-filters"
 import {
@@ -937,9 +940,13 @@ function formatMetadataValue(value: unknown): string {
 // and other surfaces format identically.
 const formatDate = formatDateISO
 
-function formatRawScore(score: number | null | undefined, unit?: string) {
+function formatRawScoreAs(
+  score: number | null | undefined,
+  unit: string | undefined,
+  proportionAsPercent: boolean,
+) {
   if (score == null || !Number.isFinite(score)) return "—"
-  if (isProportionUnit(unit)) {
+  if (proportionAsPercent && isProportionUnit(unit)) {
     return formatMetricScore(score, unit)
   }
   const suffix = unit ? ` ${unit}` : ""
@@ -1457,6 +1464,28 @@ export function EvalDetail({
     onSelectMetric?.(paramValue)
   }
 
+  const keepPublishedLayout = keepsPublishedLayout(summary.collection)
+  // A proportion metric reads as percentages only when every score the page
+  // ranks is a fraction; one published on another scale stays as published.
+  const rankedScoresAreFractions = useMemo(
+    () => scoresAreFractions((lb.model_results ?? []).map((result) => result.score)),
+    [lb.model_results],
+  )
+  const proportionAsPercent = (unit: string | null | undefined) =>
+    !keepPublishedLayout && rankedScoresAreFractions && isProportionUnit(unit)
+  const formatRawScore = (score: number | null | undefined, unit?: string) =>
+    formatRawScoreAs(score, unit, !keepPublishedLayout && rankedScoresAreFractions)
+  // The score column is headed by its unit, except where the cells already
+  // read as percentages: "proportion" over "74.3%" would name two units.
+  const scoreColumnLabel = proportionAsPercent(lb.metric_config.unit)
+    ? "Score"
+    : (lb.metric_config.unit ?? "Score")
+  // Standard-error and denominator lines under a score cell.
+  const cellUncertaintySubline: typeof formatUncertaintySubline = (...args) =>
+    keepPublishedLayout ? null : formatUncertaintySubline(...args)
+  const cellPopulationSubline: typeof formatPopulationSubline = (...args) =>
+    keepPublishedLayout ? null : formatPopulationSubline(...args)
+
   const activeMetricStats = useMemo(() => {
     if (!activeRootMetric) return null
     const values: number[] = []
@@ -1472,7 +1501,8 @@ export function EvalDetail({
       return { modelsCount: 0, avgScoreLabel: "—" }
     }
     const mean = values.reduce((sum, v) => sum + v, 0) / modelsCount
-    const isProp = isProportionUnit(activeRootMetric.unit)
+    const isProp =
+      !keepPublishedLayout && isProportionUnit(activeRootMetric.unit) && scoresAreFractions(values)
     const isPercentColumn = /percent|%|pct/i.test(activeRootMetric.unit ?? "") && allFractions
     const avgScoreLabel = isProp
       ? formatMetricScore(mean, activeRootMetric.unit)
@@ -1480,8 +1510,9 @@ export function EvalDetail({
         ? formatMetricScore(mean, activeRootMetric.unit, { scaleFractionToPercent: true })
         : formatRawScore(mean, activeRootMetric.unit ?? undefined)
     return { modelsCount, avgScoreLabel }
-  }, [activeRootMetric, lb.leaderboard_rows])
-  const isSmallCuratedStudy = Boolean(summary.collection?.curated) && summary.models_count < 8
+  }, [activeRootMetric, lb.leaderboard_rows, keepPublishedLayout])
+  const isSmallCuratedStudy =
+    Boolean(summary.collection?.curated) && summary.models_count < 8 && !keepPublishedLayout
   const hasGlanceBand = Boolean(!summary.is_slice && summary.benchmark_id && !isSmallCuratedStudy)
   const [overviewOpen, setOverviewOpen] = useState(true)
   const [benchmarkCardOpen, setBenchmarkCardOpen] = useState(false)
@@ -2582,7 +2613,7 @@ export function EvalDetail({
    *  interval, because the runs are different configurations rather
    *  than repeated samples of one quantity. */
   const formatSingleScore = (v: number | null | undefined) =>
-    isProportionUnit(lb.metric_config.unit)
+    proportionAsPercent(lb.metric_config.unit)
       ? formatMetricScore(v, lb.metric_config.unit)
       : formatRawScore(v, undefined)
 
@@ -2735,6 +2766,26 @@ export function EvalDetail({
         scale_kind: null,
       }
     : effectiveMetricScaleConfig
+  // The published range of the metric the page ranks on, stated in the
+  // unit its leaderboard cells use.
+  const activeScoreRange = (() => {
+    if (effectiveSpecScaleConfig.scale_kind === "unbounded") return null
+    const ranksColumn = hasMultiMetricLeaderboard && activeRootMetric != null
+    const unit = ranksColumn ? activeRootMetric.unit : lb.metric_config.unit
+    const scores = ranksColumn
+      ? (lb.leaderboard_rows ?? []).map((row) => row.values[activeRootMetric.column_key])
+      : observedLeaderboardScores
+    const asPercent = ranksColumn
+      ? !(keepPublishedLayout && isProportionUnit(unit)) && columnShowsAsPercent(unit, scores)
+      : proportionAsPercent(unit)
+    return scoreRangeLabel({
+      min: effectiveSpecScaleConfig.min_score,
+      max: effectiveSpecScaleConfig.max_score,
+      scores,
+      asPercent,
+      unit,
+    })
+  })()
   const scoreDirectionLabel = `${primaryMetricPrefix}${
     effectiveHeroLowerIsBetter == null
       ? lb.merged_view
@@ -2846,10 +2897,15 @@ export function EvalDetail({
     }
     return familyName
   })()
-  const headerOrg = hierarchyHeaderOrg
-    ?? (summary.composite_benchmark_name && summary.composite_benchmark_name !== summary.evaluation_name
-      ? summary.composite_benchmark_name
-      : null)
+  // A curated collection's composite is named after the study, which is not
+  // the source of the page's results (the "Reported by" line names that), so
+  // a study page carries no such badge.
+  const headerOrg = summary.collection?.curated
+    ? null
+    : (hierarchyHeaderOrg
+      ?? (summary.composite_benchmark_name && summary.composite_benchmark_name !== summary.evaluation_name
+        ? summary.composite_benchmark_name
+        : null))
 
   // Surface the evaluator (org that ran the eval) as a hero kicker. Two
   // benchmarks can share the same upstream dataset (e.g. TIGER-Lab/MMLU-Pro
@@ -2899,46 +2955,6 @@ export function EvalDetail({
     const t = (raw ?? "").trim()
     if (!t) return null
     return knownEvaluatorByLower.get(t.toLowerCase()) ?? soleEvaluator
-  }
-
-  // The curated studies this page's results belong to. A per-source page
-  // has one, carried by its collection attachment; a merged page names
-  // the studies its visible rows come from without taking on the
-  // attachment, which is what gates the study-only panels.
-  const studyAttributions = useMemo<StudyRef[]>(() => {
-    if (summary.collection?.curated) {
-      return [
-        {
-          collection_id: summary.collection.collection_id,
-          name: summary.collection.display_name,
-          url: summary.collection.url,
-          resource_label: summary.collection.resource_label,
-          organizations: summary.collection.organizations,
-          has_overview: summary.collection.has_overview,
-          family_key: summary.composite_slug ?? summary.composite_benchmark_key ?? undefined,
-        },
-      ]
-    }
-    return summary.study_refs ?? []
-  }, [summary.collection, summary.study_refs, summary.composite_slug, summary.composite_benchmark_key])
-
-  // The study name only links where the key is a family the listing can
-  // actually resolve: cleanHierarchy can nest or drop a composite, and
-  // `?family=` matches top-level keys exactly, so an unresolvable key
-  // would leave the reader on the full unfiltered list. The hierarchy
-  // arrives after first paint, so the name starts as text and becomes a
-  // link in place.
-  const topLevelFamilyKeys = useMemo(
-    () => new Set((evalHierarchy?.families ?? []).map((family) => family.key)),
-    [evalHierarchy]
-  )
-  const studyListingHref = (study: StudyRef): string | null => {
-    if (study.has_overview) {
-      return `/collections/${encodeURIComponent(study.collection_id)}`
-    }
-    return study.family_key && topLevelFamilyKeys.has(study.family_key)
-      ? familyEvalsHref(study.family_key)
-      : null
   }
 
   const activeMetricNarrative = isNonPrimaryRootMetric
@@ -3194,7 +3210,7 @@ export function EvalDetail({
       <ScoreDistribution
         series={[{
           key: "primary",
-          label: lb.metric_config.unit ?? "Score",
+          label: scoreColumnLabel,
           values: points.map((p) => p.result.score),
           unit: lb.metric_config.unit,
           lowerIsBetter: lb.metric_config.lower_is_better,
@@ -3241,10 +3257,23 @@ export function EvalDetail({
               <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                 {evaluatorList.slice(0, 2).map((name, i) => {
                   const logoSrc = resolveEvalSourceLogoSrc(name, orgMeta)
+                  const jointParts = logoSrc ? null : jointEvaluatorParts(name, orgMeta)
                   return (
                     <span key={name} className="eval-reported-org" style={{ color: "var(--fg)" }}>
-                      <EvalSourceLogo src={logoSrc} size={14} />
-                      <EvaluatorName display={name} linkName={resolveEvaluatorName(name)} />
+                      {jointParts ? (
+                        jointParts.map((part, partIndex) => (
+                          <Fragment key={part.name}>
+                            {partIndex > 0 && <span style={{ color: "var(--fg-subtle)" }}>/</span>}
+                            <EvalSourceLogo src={part.logoSrc} size={14} />
+                            <EvaluatorName display={part.name} linkName={resolveEvaluatorName(name)} />
+                          </Fragment>
+                        ))
+                      ) : (
+                        <>
+                          <EvalSourceLogo src={logoSrc} size={14} />
+                          <EvaluatorName display={name} linkName={resolveEvaluatorName(name)} />
+                        </>
+                      )}
                       <VerifiedBadge
                         verified={verifiedEvaluators.has(name)}
                         recognized={isRecognizedEvaluator(name)}
@@ -3287,6 +3316,12 @@ export function EvalDetail({
                   ? "Lower is better ↓"
                   : "Higher is better ↑"}
             </span>
+            {activeScoreRange && (
+              <>
+                <span style={{ color: "var(--fg-subtle)" }}>·</span>
+                <span>Scale {activeScoreRange}</span>
+              </>
+            )}
             {lb.derived_tags && lb.derived_tags.some((t) => t !== "general") && (
               <>
                 <span style={{ color: "var(--fg-subtle)" }}>·</span>
@@ -3299,55 +3334,6 @@ export function EvalDetail({
                 <span>{lb.tags.languages.slice(0, 3).join(", ")}</span>
               </>
             )}
-            {studyAttributions.length > 0 &&
-              studyAttributions.map((study) => {
-                const listingHref = studyListingHref(study)
-                const commissioners = (study.organizations ?? []).filter(
-                  (org) => org.role === "commissioner",
-                )
-                const resourceLabel = study.resource_label?.trim() || "paper"
-                return (
-                  <span key={study.collection_id} className="eval-masthead-study">
-                    <span style={{ color: "var(--fg-subtle)" }} className="mr-2">·</span>
-                    {lb.merged_view ? "Includes runs from " : "Part of "}
-                    {listingHref ? (
-                      <Link
-                        href={listingHref}
-                        prefetch={false}
-                        className="underline underline-offset-2 hover:text-[color:var(--accent)]"
-                        style={{ fontWeight: 500, color: "var(--fg)" }}
-                      >
-                        {study.name}
-                      </Link>
-                    ) : (
-                      <span style={{ fontWeight: 500, color: "var(--fg)" }}>{study.name}</span>
-                    )}
-                    {commissioners.length > 0 && (
-                      <>
-                        {" · Commissioned by "}
-                        <span style={{ color: "var(--fg)" }}>
-                          {commissioners
-                            .map((org) => org.display_name || org.org_id)
-                            .join(", ")}
-                        </span>
-                      </>
-                    )}
-                    {study.url && (
-                      <>
-                        {" · "}
-                        <a
-                          href={study.url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="underline underline-offset-2 hover:text-[color:var(--accent)]"
-                        >
-                          {resourceLabel} ↗
-                        </a>
-                      </>
-                    )}
-                  </span>
-                )
-              })}
           </div>
           {mastheadDesc && (
             <p className="eval-masthead-lede" title={mastheadDesc.full}>
@@ -4251,7 +4237,7 @@ export function EvalDetail({
                         whiteSpace: "nowrap",
                       }}
                     >
-                      {lb.metric_config.unit ?? "Score"}
+                      {scoreColumnLabel}
                     </th>
                   </tr>
                 </thead>
@@ -4367,12 +4353,12 @@ export function EvalDetail({
                       >
                         {(() => {
                           const cellMeta = extractCellScoreMetadata(modelResult.score_details)
-                          const seSubline = formatUncertaintySubline(
+                          const seSubline = cellUncertaintySubline(
                             cellMeta,
                             lb.metric_config.unit,
-                            isProportionUnit(lb.metric_config.unit),
+                            proportionAsPercent(lb.metric_config.unit),
                           )
-                          const popSubline = formatPopulationSubline(cellMeta)
+                          const popSubline = cellPopulationSubline(cellMeta)
                           return (
                             <>
                               <RescaledMark modelResult={modelResult} />
@@ -4492,7 +4478,7 @@ export function EvalDetail({
                   )}
                   <th className="num" style={{ minWidth: 136 }}>
                     <SortableTh
-                      label={lb.metric_config.unit ?? "Score"}
+                      label={scoreColumnLabel}
                       active={userRowSort.key === "score"}
                       indicator={rowSortIndicator("score")}
                       onClick={() => cycleRowSort("score")}
@@ -4873,12 +4859,12 @@ export function EvalDetail({
                           {(() => {
                             const isDirectionless = lb.metric_config.lower_is_better == null
                             const cellMeta = extractCellScoreMetadata(modelResult.score_details)
-                            const seSubline = formatUncertaintySubline(
+                            const seSubline = cellUncertaintySubline(
                               cellMeta,
                               lb.metric_config.unit,
-                              isProportionUnit(lb.metric_config.unit),
+                              proportionAsPercent(lb.metric_config.unit),
                             )
-                            const popSubline = formatPopulationSubline(cellMeta)
+                            const popSubline = cellPopulationSubline(cellMeta)
                             return (
                               <>
                           <div className="flex items-center justify-end gap-3 tabular-nums" style={{ fontSize: 15, fontWeight: 600 }}>
@@ -5223,7 +5209,7 @@ export function EvalDetail({
                                             </th>
                                           ))}
                                           {foldHasJudgeLabels && <th>Judge</th>}
-                                          <th className="num">{lb.metric_config.unit ?? "Score"}</th>
+                                          <th className="num">{scoreColumnLabel}</th>
                                         </tr>
                                       </thead>
                                       <tbody>
@@ -5309,12 +5295,12 @@ export function EvalDetail({
                                             <td className="num font-mono tabular-nums text-[13px]" style={{ color: "var(--fg)" }}>
                                               {(() => {
                                                 const mMeta = extractCellScoreMetadata(entry.row.modelResult.score_details)
-                                                const mSe = formatUncertaintySubline(
+                                                const mSe = cellUncertaintySubline(
                                                   mMeta,
                                                   lb.metric_config.unit,
-                                                  isProportionUnit(lb.metric_config.unit),
+                                                  proportionAsPercent(lb.metric_config.unit),
                                                 )
-                                                const mPop = formatPopulationSubline(mMeta)
+                                                const mPop = cellPopulationSubline(mMeta)
                                                 return (
                                                   <>
                                                     <div>{formatSingleScore(entry.row.modelResult.score)}</div>
@@ -5683,6 +5669,14 @@ function MultiMetricLeaderboard({
   contextApplies?: boolean
   hasTrajectories?: boolean
 }) {
+  // Standard-error and denominator lines under a score cell.
+  const keepPublishedLayout = keepsPublishedLayout(summary.collection)
+  const formatRawScore = (score: number | null | undefined, unit?: string) =>
+    formatRawScoreAs(score, unit, !keepPublishedLayout)
+  const cellUncertaintySubline: typeof formatUncertaintySubline = (...args) =>
+    keepPublishedLayout ? null : formatUncertaintySubline(...args)
+  const cellPopulationSubline: typeof formatPopulationSubline = (...args) =>
+    keepPublishedLayout ? null : formatPopulationSubline(...args)
   const [page, setPage] = useState(1)
   // The column the page ranks on: the active filtered root metric (defaulting
   // to the eval's declared primary metric). When no primary metric is declared
@@ -5899,31 +5893,28 @@ function MultiMetricLeaderboard({
   // metric's canonical scale, so a percent-unit column whose values are
   // all fractions renders ×100 with a % suffix. Decided per column over
   // every row — a mixed column (old snapshot without canonical scores)
-  // keeps raw values untouched rather than half-converting.
+  // keeps raw values untouched rather than half-converting. A proportion
+  // column converts under the stricter test that every value is a
+  // fraction, because some sources publish 0–100 scores under that unit.
   const percentDisplayColumns = useMemo(() => {
     const out = new Set<string>()
     for (const metric of leaderboardMetrics) {
-      if (!isProportionUnit(metric.unit) && !/percent|%|pct/i.test(metric.unit ?? "")) continue
-      let sawValue = false
-      let allFractions = true
-      for (const row of leaderboardRows) {
-        const v = row.values[metric.column_key]
-        if (typeof v !== "number" || !Number.isFinite(v)) continue
-        sawValue = true
-        if (Math.abs(v) > 1.5) {
-          allFractions = false
-          break
-        }
-      }
-      if (sawValue && allFractions) out.add(metric.column_key)
+      if (keepPublishedLayout && isProportionUnit(metric.unit)) continue
+      const values = leaderboardRows.map((row) => row.values[metric.column_key])
+      if (columnShowsAsPercent(metric.unit, values)) out.add(metric.column_key)
     }
     return out
-  }, [leaderboardMetrics, leaderboardRows])
+  }, [leaderboardMetrics, leaderboardRows, keepPublishedLayout])
 
   // One number rendered the way its column renders it. The judge tooltip
   // reuses this so an alternate reading reads on the same scale as the cell
   // it hangs off.
   const formatMetricValue = (columnKey: string, value: number) => {
+    if (keepPublishedLayout) {
+      return percentDisplayColumns.has(columnKey)
+        ? `${(value * 100).toFixed(1)}%`
+        : formatRawScore(value, undefined)
+    }
     const metric = leaderboardMetricMap.get(columnKey)
     if (percentDisplayColumns.has(columnKey)) {
       return formatMetricScore(value, metric?.unit ?? "proportion", {
@@ -6322,8 +6313,10 @@ function MultiMetricLeaderboard({
         const seriesMetrics = isSingleMetricFiltered ? rootMetrics : visibleMetrics
         const distSeries = seriesMetrics
           .map((metric) => {
-            const isProp = isProportionUnit(metric.unit)
-            const scale = !isProp && percentDisplayColumns.has(metric.column_key) ? 100 : 1
+            // A proportion series keeps its values: the distribution panel
+            // converts it itself when every value is a fraction.
+            const scale =
+              !isProportionUnit(metric.unit) && percentDisplayColumns.has(metric.column_key) ? 100 : 1
             const points: Array<{
               score: number
               releaseDate: string | null
@@ -6376,7 +6369,7 @@ function MultiMetricLeaderboard({
 
         if (distSeries.length === 0 || (!SHOW_LEADERBOARD_DISTRIBUTION && !context)) return null
         const maxSeriesPoints = Math.max(...distSeries.map((s) => s.points.length))
-        const minDistPoints = summary.collection?.curated ? 8 : 3
+        const minDistPoints = summary.collection?.curated && !keepPublishedLayout ? 8 : 3
         if (maxSeriesPoints < minDistPoints && !context) return null
         const targetDistKey = activeRootMetric?.column_key ?? primaryMetricKey
         return (
@@ -6515,6 +6508,13 @@ function MultiMetricLeaderboard({
                   // repeat it as a per-column topline.
                   const showSliceTopline = false
                   const mainLabel = getMetricChipLabel(metric)
+                  const columnScoreRange = scoreRangeLabel({
+                    min: metric.min_score,
+                    max: metric.max_score,
+                    scores: leaderboardRows.map((row) => row.values[metric.column_key]),
+                    asPercent: percentDisplayColumns.has(metric.column_key),
+                    unit: metric.unit,
+                  })
                   return (
                     <th
                       key={metric.column_key}
@@ -6540,6 +6540,14 @@ function MultiMetricLeaderboard({
                       )}
                       {mainLabel}
                       {getSortIndicator(metric.column_key)}
+                      {columnScoreRange && (
+                        <div
+                          className="font-mono normal-case"
+                          style={{ fontSize: 10, letterSpacing: 0, color: "var(--fg-subtle)" }}
+                        >
+                          scale {columnScoreRange}
+                        </div>
+                      )}
                     </th>
                   )
                 })}
@@ -6568,7 +6576,7 @@ function MultiMetricLeaderboard({
                 const familyLabel = row.model_info.architecture ?? row.model_info.parameter_count ?? null
                 const cellFilterNotes = tableMetrics
                   .map((m) => {
-                    const pop = formatPopulationSubline(row.score_details_by_metric?.[m.column_key])
+                    const pop = cellPopulationSubline(row.score_details_by_metric?.[m.column_key])
                     return pop && /API-filtered/i.test(pop) ? pop : null
                   })
                   .filter((v): v is string => Boolean(v))
@@ -6688,12 +6696,12 @@ function MultiMetricLeaderboard({
                     const valid = isNumericScore(score)
                     const display = !valid ? "—" : formatMetricValue(metric.column_key, score)
                     const cellMeta = row.score_details_by_metric?.[metric.column_key]
-                    const seSubline = formatUncertaintySubline(
+                    const seSubline = cellUncertaintySubline(
                       cellMeta,
                       metric.unit,
                       percentDisplayColumns.has(metric.column_key),
                     )
-                    const popSubline = formatPopulationSubline(cellMeta)
+                    const popSubline = cellPopulationSubline(cellMeta)
                     const showPopSubline =
                       Boolean(popSubline) &&
                       (isResearchView ||

@@ -578,10 +578,6 @@
   text-transform: uppercase;
 }
 
-.eval-masthead-study a {
-  text-decoration-color: var(--border-strong);
-}
-
 .eval-masthead-lede {
   margin: 8px 0 0;
   font-size: 14px;
