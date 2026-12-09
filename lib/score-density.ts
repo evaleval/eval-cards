@@ -24,7 +24,11 @@ function quantile(sorted: readonly number[], q: number): number {
   return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo)
 }
 
-export function scoreDensity(scores: readonly number[], samples = 96): ScoreDensity | null {
+export function scoreDensity(
+  scores: readonly number[],
+  samples = 96,
+  bounds: { min?: number | null; max?: number | null } = { min: 0, max: 1 },
+): ScoreDensity | null {
   const sorted = scores.filter((v) => Number.isFinite(v)).sort((a, b) => a - b)
   const n = sorted.length
   if (n < 3) return null
@@ -38,9 +42,17 @@ export function scoreDensity(scores: readonly number[], samples = 96): ScoreDens
   const iqr = q3 - q1
   const sigma = iqr > 0 ? Math.min(sd, iqr / 1.34) : sd
   // A floor keeps the curve drawable when every score is nearly the same.
-  const bandwidth = Math.max(1.06 * sigma * Math.pow(n, -0.2), (max - min) / 60, 0.004)
-  const lo = Math.max(0, min - 2.5 * bandwidth)
-  const hi = Math.min(1, max + 2.5 * bandwidth)
+  const isUnitScale = bounds.min === 0 && bounds.max === 1
+  const absFloor = isUnitScale ? 0.004 : Math.max(Math.abs(max) * 0.004, 0.004)
+  const bandwidth = Math.max(1.06 * sigma * Math.pow(n, -0.2), (max - min) / 60, absFloor)
+  const rawLo = min - 2.5 * bandwidth
+  const rawHi = max + 2.5 * bandwidth
+  let lo = bounds.min != null && Number.isFinite(bounds.min) ? Math.max(bounds.min, rawLo) : rawLo
+  let hi = bounds.max != null && Number.isFinite(bounds.max) ? Math.min(bounds.max, rawHi) : rawHi
+  if (hi <= lo) {
+    lo = rawLo
+    hi = rawHi
+  }
   const ys: number[] = []
   for (let i = 0; i < samples; i++) {
     const x = lo + ((hi - lo) * i) / (samples - 1)

@@ -45,6 +45,7 @@ export function isInferredBasis(basis: string | null | undefined): boolean {
  */
 const TAG_LABEL_OVERRIDES: Record<string, string> = {
   multimodal: "Multimodal input",
+  composite_index: "Composite Index",
 }
 
 export function formatTagLabel(tag: string): string {

@@ -272,7 +272,7 @@ export default async function HomePage() {
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden />
               </Link>
               <Link href="/evals" className="hp-cta-secondary">
-                Browse benchmarks
+                Browse evals
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden />
               </Link>
               <Link href="/about#guides" className="hp-cta-ghost">
@@ -285,7 +285,7 @@ export default async function HomePage() {
               <div className="hp-kpi-row">
                 <Link href="/evals" className="hp-kpi">
                   <div className="hp-kpi-val">{n(aggregates?.total_benchmarks)}</div>
-                  <div className="hp-kpi-label">Benchmarks</div>
+                  <div className="hp-kpi-label">Evals</div>
                   <div className="hp-kpi-sub">{n(multiSource.length)} by 2+ sources</div>
                 </Link>
                 <Link href="/models" className="hp-kpi">
@@ -386,10 +386,7 @@ export default async function HomePage() {
               </div>
 
               {refreshedLabel && refreshedIso && (
-                <div
-                  className="mt-3 flex items-center justify-between gap-2 border-t border-[color:var(--border-soft)] pt-2.5 font-mono text-[11px] text-[color:var(--fg-subtle)]"
-                  title={refreshedTitle}
-                >
+                <div className="hp-refreshed" title={refreshedTitle}>
                   <span>Data refreshed</span>
                   <time dateTime={refreshedIso} className="tabular-nums text-[color:var(--fg-muted)]">
                     {refreshedLabel}

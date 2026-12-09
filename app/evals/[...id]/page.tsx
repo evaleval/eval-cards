@@ -297,7 +297,7 @@ export default function EvalDetailPage() {
             <div className="kicker">{error ?? "Evaluation not found"}</div>
             <button type="button" onClick={handleBack} className="btn-ec outline">
               <ArrowLeft className="mr-2 h-4 w-4" />
-              Benchmarks
+              Evals
             </button>
           </div>
         </main>
@@ -315,7 +315,7 @@ export default function EvalDetailPage() {
           className="ec-crumb mb-6 inline-flex items-center gap-1.5"
         >
           <ArrowLeft className="h-3 w-3" />
-          Benchmarks
+          Evals
         </button>
         <PerSourceScopeBar summary={summary} />
         <EvalDetail

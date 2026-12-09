@@ -3626,6 +3626,204 @@ export async function getBenchmarkMetricField(benchmarkId: string, metricId: str
   return (await readBenchmarkFields({ benchmarkId, metricId })).get(benchmarkId)
 }
 
+export interface BenchmarkFieldScale {
+  /** True for 0–1 scores displayed as 0–100%; false for native scores (e.g. 0–4 points, Elo, ms). */
+  isPercent: boolean
+  /** Published scale bounds when finite and consistent with the data, else null. */
+  min: number | null
+  max: number | null
+  unit: string | null
+  lowerIsBetter: boolean
+}
+
+export interface NativeBenchmarkField {
+  points: FieldPoint[]
+  scale: BenchmarkFieldScale
+}
+
+const UNBOUNDED_METRIC_SET = new Set(WAREHOUSE_UNBOUNDED_METRIC_IDS.map((s) => s.toLowerCase()))
+const UNBOUNDED_UNIT_SET = new Set(WAREHOUSE_UNBOUNDED_UNITS.map((s) => s.toLowerCase()))
+const nativeFieldCache = new Map<string, Promise<NativeBenchmarkField | null>>()
+const MAX_NATIVE_FIELD_CACHE = 96
+
+/**
+ * Native-scale field for one benchmark (bounded non-0–1 scales such as 0–4 or
+ * 1–10, lower-is-better metrics, or unbounded scores like Elo/latency). Used by
+ * the benchmark "At a glance" charts when the benchmark does not live on the
+ * cross-benchmark 0–1 higher-is-better scale, so every leaderboard page renders
+ * the same two-column frontier + distribution band on its true published scale.
+ */
+export async function getNativeBenchmarkField(
+  benchmarkId: string,
+  metricId?: string | null,
+): Promise<NativeBenchmarkField | null> {
+  const cacheKey = `${benchmarkId}::${metricId ?? ""}`
+  const hit = nativeFieldCache.get(cacheKey)
+  if (hit) return hit
+
+  const pending = (async (): Promise<NativeBenchmarkField | null> => {
+    const caps = await evalResultsViewCapabilities()
+    const hasMerged = await hasMergedEvalsView()
+    const scoreExpr = caps.canonicalScale ? "COALESCE(r.score_canonical, r.score)" : "r.score"
+    const metricExpr = caps.canonicalScale ? "COALESCE(r.metric_id_effective, r.metric_id)" : "r.metric_id"
+    const leadMetric = hasMerged
+      ? `COALESCE(any_value(m.preferred_metric_id), ${LARGEST_EVAL_METRIC})`
+      : LARGEST_EVAL_METRIC
+
+    const scoped = Boolean(metricId)
+    const rows = await readRows<Row>(
+      `SELECT COALESCE(r.model_route_id, r.model_key) AS model_key,
+              r.model_info.name AS model,
+              r.model_info.developer AS developer,
+              ${scoreExpr} AS s,
+              COALESCE(TRY_CAST(r.model_info.release_date AS DATE),
+                       TRY_CAST(r.model_info.release_date || '-01' AS DATE)) AS released,
+              CAST(r.evaluation_timestamp AS DATE) AS evaluated,
+              r.lower_is_better AS lower_is_better,
+              r.min_score AS min_score,
+              r.max_score AS max_score,
+              r.metric_unit AS metric_unit,
+              ${metricExpr} AS metric_key
+       FROM eval_results_view r${
+         scoped
+           ? ""
+           : `
+       JOIN (
+         SELECT e.benchmark_id, ${leadMetric} AS metric
+         FROM evals_view e
+         ${hasMerged ? "LEFT JOIN merged_evals_view m ON m.benchmark_id = e.benchmark_id" : ""}
+         WHERE NOT e.is_slice AND e.benchmark_id = ?
+         GROUP BY 1
+       ) lead_metric ON lead_metric.benchmark_id = r.benchmark_id
+                    AND (${caps.canonicalScale ? "r.metric_id_effective = lead_metric.metric OR " : ""}r.metric_id = lead_metric.metric)`
+       }
+       WHERE r.benchmark_id = ?${
+         scoped
+           ? ` AND ${caps.canonicalScale ? "? IN (r.metric_id_effective, r.metric_id)" : "r.metric_id = ?"}`
+           : ""
+       }
+         AND NOT r.is_slice
+         AND r.score IS NOT NULL${caps.isHeadline ? "\n         AND r.is_headline" : ""}`,
+      scoped ? [benchmarkId, metricId!] : [benchmarkId, benchmarkId],
+      { contextLabel: `native_benchmark_field=${benchmarkId}${metricId ? ` metric=${metricId}` : ""}` },
+    )
+    if (rows.length === 0) return null
+
+    let sawLowerTrue = false
+    let sawLowerFalse = false
+    const observedBounds = new Set<string>()
+    let boundMin: number | null = null
+    let boundMax: number | null = null
+    let unit: string | null = null
+    let metricKey = ""
+
+    for (const row of rows) {
+      if (row.lower_is_better === true) sawLowerTrue = true
+      else if (row.lower_is_better === false) sawLowerFalse = true
+      if (!unit) unit = optionalString(row.metric_unit) ?? null
+      if (!metricKey) metricKey = optionalString(row.metric_key) ?? ""
+      const lo = typeof row.min_score === "number" && Number.isFinite(row.min_score) ? row.min_score : null
+      const hi = typeof row.max_score === "number" && Number.isFinite(row.max_score) ? row.max_score : null
+      if (lo !== null && hi !== null && hi > lo) {
+        observedBounds.add(`${lo}:${hi}`)
+        boundMin = lo
+        boundMax = hi
+      }
+    }
+    // Never pool rows with conflicting score directions.
+    if (sawLowerTrue && sawLowerFalse) return null
+    const lowerIsBetter = sawLowerTrue
+
+    type Acc = {
+      key: string
+      model: string
+      developer: string | null
+      score: number
+      released: string | null
+      evaluated: string | null
+    }
+    const byModel = new Map<string, Acc>()
+    for (const row of rows) {
+      const s = asNumber(row.s)
+      if (!Number.isFinite(s)) continue
+      const key = asString(row.model_key)
+      const released = optionalString(row.released)?.slice(0, 10) ?? null
+      const evaluated = optionalString(row.evaluated)?.slice(0, 10) ?? null
+      const prev = byModel.get(key)
+      if (!prev) {
+        byModel.set(key, {
+          key,
+          model: asString(row.model),
+          developer: optionalString(row.developer) ?? null,
+          score: s,
+          released,
+          evaluated,
+        })
+      } else {
+        const better = lowerIsBetter ? s < prev.score : s > prev.score
+        if (better) prev.score = s
+        if (released && (!prev.released || released < prev.released)) prev.released = released
+        if (evaluated && (!prev.evaluated || evaluated < prev.evaluated)) prev.evaluated = evaluated
+      }
+    }
+
+    const sorted = [...byModel.values()].sort((a, b) => {
+      const cmp = lowerIsBetter ? a.score - b.score : b.score - a.score
+      return cmp !== 0 ? cmp : a.key.localeCompare(b.key)
+    })
+    if (sorted.length === 0) return null
+
+    const points: FieldPoint[] = []
+    let prevScore: number | null = null
+    let prevRank = 1
+    for (let i = 0; i < sorted.length; i++) {
+      const item = sorted[i]
+      const rank = prevScore !== null && item.score === prevScore ? prevRank : i + 1
+      prevScore = item.score
+      prevRank = rank
+      points.push({
+        key: item.key,
+        model: item.model,
+        developer: item.developer,
+        score: item.score,
+        rank,
+        date: item.released ?? item.evaluated,
+        dateKind: item.released ? "release" : item.evaluated ? "run" : null,
+      })
+    }
+
+    const isExplicitlyUnbounded =
+      UNBOUNDED_METRIC_SET.has(metricKey.toLowerCase()) ||
+      UNBOUNDED_UNIT_SET.has((unit ?? "").toLowerCase())
+    const hasConsistentBounds =
+      !isExplicitlyUnbounded &&
+      observedBounds.size === 1 &&
+      boundMin !== null &&
+      boundMax !== null &&
+      points.every((p) => p.score >= boundMin! - 1e-6 && p.score <= boundMax! + 1e-6)
+
+    const min = hasConsistentBounds ? boundMin : null
+    const max = hasConsistentBounds ? boundMax : null
+    const isPercent =
+      min === 0 && max === 1 && ((unit ?? "").toLowerCase() === "percent" || !lowerIsBetter)
+
+    return {
+      points,
+      scale: { isPercent, min, max, unit, lowerIsBetter },
+    }
+  })()
+
+  if (nativeFieldCache.size >= MAX_NATIVE_FIELD_CACHE) {
+    const oldest = nativeFieldCache.keys().next().value
+    if (oldest !== undefined) nativeFieldCache.delete(oldest)
+  }
+  nativeFieldCache.set(cacheKey, pending)
+  pending.catch(() => {
+    if (nativeFieldCache.get(cacheKey) === pending) nativeFieldCache.delete(cacheKey)
+  })
+  return pending
+}
+
 export interface BenchmarkSpread {
   min: number
   q1: number

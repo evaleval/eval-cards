@@ -28,7 +28,7 @@ export function Navigation() {
     },
     {
       href: "/evals",
-      label: "Benchmarks",
+      label: "Evals",
       isActive: pathname === "/evals" || pathname?.startsWith("/evals/"),
     },
     {
