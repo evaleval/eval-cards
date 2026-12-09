@@ -9,6 +9,7 @@
 // instantiation of the benchmark instead. Selecting a source swaps the
 // embed's data to that source's per-source summary without navigating.
 
+import { mergedSourceNames } from "@/lib/merged-source-names"
 import { useEffect, useMemo, useState } from "react"
 
 import { fetchEvalSummary, fetchMergedBenchmarkSummary } from "@/lib/dashboard-data-client"
@@ -101,11 +102,16 @@ export function useEmbedEvalSummary(
     // metrics (reports_preferred=false, e.g. HELM Capabilities on gpqa)
     // belong in the list too. Slice-only sources have no top-level page
     // to pin, so they stay out.
+    const names = mergedSourceNames(
+      mergedRaw.aggregate_sources,
+      mergedRaw.results,
+      mergedRaw.collections,
+    )
     const options = mergedRaw.aggregate_sources
       .filter((s) => s.evaluation_id && !s.slice_only)
       .map((s) => ({
         slug: s.composite_slug,
-        label: s.composite_display_name || s.composite_slug,
+        label: names.get(s.composite_slug) ?? s.composite_slug,
         evaluationId: s.evaluation_id!,
       }))
     return options.length > 0 ? options : null
@@ -152,7 +158,13 @@ export function useEmbedEvalSummary(
       mergedRaw && !effectiveSource
         ? scaleHarmonizedNotes(
             mergedRaw.results.map((row) => ({
-              name: row.composite_display_name || row.composite_slug,
+              name:
+                mergedSourceNames(
+                  mergedRaw.aggregate_sources,
+                  mergedRaw.results,
+                  mergedRaw.collections,
+                ).get(row.composite_slug) ??
+                (row.composite_display_name || row.composite_slug),
               kind: row.scale_harmonized,
             })),
           )

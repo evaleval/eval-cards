@@ -19,9 +19,10 @@
 //   - Slice selector (grain='slice' pages only): ?slice=.
 // ?source= pre-highlights the clicked browse-tree leaf's source rows.
 
+import { mergedSourceNames } from "@/lib/merged-source-names"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
-import { usePathname, useSearchParams } from "next/navigation"
+import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { ArrowLeft } from "lucide-react"
 
 import { EvalDetail } from "@/components/eval-detail"
@@ -75,6 +76,7 @@ export function MergedBenchmarkView({
   evalHierarchy?: EvalHierarchy | null
   onBack?: () => void
 }) {
+  const router = useRouter()
   const pathname = usePathname()
   const searchParams = useSearchParams()
   const sourceParam = searchParams.get("source")
@@ -394,9 +396,14 @@ export function MergedBenchmarkView({
 
   // Sources whose scores were moved onto the page's scale because the
   // metric declares no bounds of its own.
+  const sourceNames = mergedSourceNames(
+    summary?.aggregate_sources ?? [],
+    summary?.results ?? [],
+    summary?.collections,
+  )
   const harmonizedNotes = scaleHarmonizedNotes(
     (summary?.results ?? []).map((row) => ({
-      name: row.composite_display_name || row.composite_slug,
+      name: sourceNames.get(row.composite_slug) ?? (row.composite_display_name || row.composite_slug),
       kind: row.scale_harmonized,
     })),
   )
@@ -500,7 +507,7 @@ export function MergedBenchmarkView({
   const mergedSources = summary.aggregate_sources
     .map((source) => ({
       slug: source.composite_slug,
-      name: source.composite_display_name || source.composite_slug,
+      name: sourceNames.get(source.composite_slug) ?? source.composite_slug,
       models: new Set(
         visibleRows
           .filter((row) => row.merged_source_slug === source.composite_slug)
@@ -584,6 +591,37 @@ export function MergedBenchmarkView({
               </select>
             </label>
           )}
+
+          {summary.grain === "benchmark" && (summary.child_slices?.length ?? 0) > 0 && (
+            <label className="inline-flex items-center gap-2">
+              <span
+                className="font-mono text-[10px] uppercase tracking-[0.14em]"
+                style={{ color: "var(--fg-subtle)" }}
+              >
+                Slice
+              </span>
+              <select
+                className="ec-select"
+                style={{ fontSize: 11, height: 28, padding: "2px 24px 2px 8px" }}
+                value=""
+                onChange={(e) => {
+                  const target = e.target.value
+                  if (!target) return
+                  router.push(`/evals/${routeIdToPath(target)}`)
+                }}
+              >
+                <option value="">Overall ({summary.display_name})</option>
+                {(summary.child_slices ?? []).map((slice) => {
+                  const targetId = slice.target_id || slice.evaluation_id
+                  return (
+                    <option key={targetId} value={targetId}>
+                      {slice.display_name}
+                    </option>
+                  )
+                })}
+              </select>
+            </label>
+          )}
         </div>
       </div>
 
@@ -642,7 +680,7 @@ export function MergedBenchmarkView({
             </p>
           )}
           {disclosureSources.map((source) => {
-            const name = source.composite_display_name || source.composite_slug
+            const name = sourceNames.get(source.composite_slug) ?? source.composite_slug
             const note = source.slice_only
               ? "reports slice-level results only."
               : isPreferredMetricSelected

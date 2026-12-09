@@ -2306,3 +2306,169 @@ describe("pivotMultiMetricLeaderboardRows — atomic replacement metadata", () =
     })
   })
 })
+
+describe("getCollectionOverviewData — overview_models allowlist", () => {
+  it("filters overview columns to overview_models while keeping each row's full models_count", async () => {
+    await withSnapshot({ includeCollections: true }, async (dataBackend, snapshotDir) => {
+      const overviewModels = ["org/m1", "org/m2", "org/m3"]
+      const allModels = Array.from({ length: 12 }, (_, i) => `org/m${i + 1}`)
+
+      await rewriteParquet(
+        snapshotDir,
+        "eval_results_view.parquet",
+        allModels
+          .map(
+            (mKey, i) => `
+          (SELECT * REPLACE (
+            'study%2Fbench' AS evaluation_id,
+            'bench-x' AS benchmark_id,
+            'accuracy' AS metric_id,
+            'accuracy' AS metric_id_effective,
+            'aisi-study' AS collection_id,
+            '${mKey}' AS model_key,
+            '${mKey}' AS model_id,
+            '${mKey.replace("/", "%2F")}' AS model_route_id,
+            struct_pack(
+              name := 'Model ${i + 1}',
+              id := '${mKey}',
+              developer := 'Org',
+              inference_platform := 'platform',
+              inference_engine := 'engine',
+              model_version := NULL::VARCHAR,
+              architecture := 'transformer',
+              parameter_count := '10B',
+              release_date := '2026-01-01',
+              model_url := 'https://example.test/model',
+              modalities := struct_pack(input := ['text']::VARCHAR[], output := ['text']::VARCHAR[])
+            ) AS model_info,
+            ${(0.5 + i * 0.03).toFixed(2)}::DOUBLE AS score,
+            ${(0.5 + i * 0.03).toFixed(2)}::DOUBLE AS score_canonical
+          ) FROM t LIMIT 1)`,
+          )
+          .join(" UNION ALL "),
+      )
+
+      const collectionsPath = path.join(snapshotDir, "collections.json")
+      const existing = JSON.parse(await readFile(collectionsPath, "utf8"))
+      existing["aisi-study"] = {
+        ...existing["aisi-study"],
+        curated: true,
+        display_name: "Curated Study",
+        overview_models: overviewModels,
+      }
+      await writeFile(collectionsPath, JSON.stringify(existing))
+
+      const overview = await dataBackend.getCollectionOverviewData("aisi-study")
+      expect(overview).not.toBeNull()
+      expect(overview!.models).toHaveLength(3)
+      expect(overview!.models.map((m) => m.model_key).sort()).toEqual(overviewModels)
+      expect(overview!.evaluations).toHaveLength(1)
+      expect(overview!.evaluations[0].models_count).toBe(12)
+    })
+  })
+})
+
+describe("getNativeBenchmarkField — tri-state lowerIsBetter", () => {
+  const rewriteNativeBenchmark = async (
+    snapshotDir: string,
+    rows: Array<{ model: string; score: number; lowerIsBetter: boolean | null }>,
+  ) => {
+    await rewriteParquet(
+      snapshotDir,
+      "evals_view.parquet",
+      `SELECT * FROM t
+       UNION ALL BY NAME
+       (SELECT * REPLACE (
+         'custom%2Fbench' AS evaluation_id,
+         'custom-bench' AS benchmark_id,
+         'rubric' AS primary_metric_id,
+         'Custom Bench' AS evaluation_name,
+         'Custom Bench' AS canonical_display_name,
+         false AS is_slice,
+         struct_pack(
+           evaluation_description := 'Rubric',
+           lower_is_better := NULL::BOOLEAN,
+           score_type := 'continuous',
+           min_score := 0.0,
+           max_score := 10.0,
+           unit := 'score'
+         ) AS metric_config
+       ) FROM t LIMIT 1)`,
+    )
+
+    const selects = rows.map(
+      (r) => `
+      (SELECT * REPLACE (
+        'custom%2Fbench' AS evaluation_id,
+        'custom-bench' AS benchmark_id,
+        'rubric' AS metric_id,
+        'rubric' AS metric_id_effective,
+        '${r.model}' AS model_key,
+        '${r.model}' AS model_id,
+        '${r.model.replace("/", "%2F")}' AS model_route_id,
+        struct_pack(
+          name := '${r.model}',
+          id := '${r.model}',
+          developer := 'Org',
+          inference_platform := 'platform',
+          inference_engine := 'engine',
+          model_version := NULL::VARCHAR,
+          architecture := 'transformer',
+          parameter_count := '10B',
+          release_date := '2026-01-01',
+          model_url := 'https://example.test/model',
+          modalities := struct_pack(input := ['text']::VARCHAR[], output := ['text']::VARCHAR[])
+        ) AS model_info,
+        'score' AS metric_unit,
+        ${r.lowerIsBetter === null ? "NULL::BOOLEAN" : String(r.lowerIsBetter)} AS lower_is_better,
+        ${r.score}::DOUBLE AS score,
+        ${r.score}::DOUBLE AS score_canonical
+      ), 0.0::DOUBLE AS min_score, 10.0::DOUBLE AS max_score FROM t LIMIT 1)`,
+    )
+    await rewriteParquet(snapshotDir, "eval_results_view.parquet", selects.join(" UNION ALL "))
+  }
+
+  it("returns lowerIsBetter: null when all rows have lower_is_better: null", async () => {
+    await withSnapshot({}, async (dataBackend, snapshotDir) => {
+      await rewriteNativeBenchmark(snapshotDir, [
+        { model: "org/a", score: 3.5, lowerIsBetter: null },
+        { model: "org/b", score: 6.5, lowerIsBetter: null },
+      ])
+      const field = await dataBackend.getNativeBenchmarkField("custom-bench", "rubric")
+      expect(field).not.toBeNull()
+      expect(field!.scale.lowerIsBetter).toBeNull()
+    })
+  })
+
+  it("preserves lowerIsBetter: true and false, and returns null on conflicting directions", async () => {
+    await withSnapshot({}, async (dataBackend, snapshotDir) => {
+      await rewriteNativeBenchmark(snapshotDir, [
+        { model: "org/a", score: 3.5, lowerIsBetter: true },
+        { model: "org/b", score: 6.5, lowerIsBetter: true },
+      ])
+      const asc = await dataBackend.getNativeBenchmarkField("custom-bench", "rubric")
+      expect(asc!.scale.lowerIsBetter).toBe(true)
+      expect(asc!.points[0].key).toBe("org%2Fa")
+    })
+
+    await withSnapshot({}, async (dataBackend, snapshotDir) => {
+      await rewriteNativeBenchmark(snapshotDir, [
+        { model: "org/a", score: 3.5, lowerIsBetter: false },
+        { model: "org/b", score: 6.5, lowerIsBetter: false },
+      ])
+      const desc = await dataBackend.getNativeBenchmarkField("custom-bench", "rubric")
+      expect(desc!.scale.lowerIsBetter).toBe(false)
+      expect(desc!.points[0].key).toBe("org%2Fb")
+    })
+
+    await withSnapshot({}, async (dataBackend, snapshotDir) => {
+      await rewriteNativeBenchmark(snapshotDir, [
+        { model: "org/a", score: 3.5, lowerIsBetter: true },
+        { model: "org/b", score: 6.5, lowerIsBetter: false },
+      ])
+      const mixed = await dataBackend.getNativeBenchmarkField("custom-bench", "rubric")
+      expect(mixed).toBeNull()
+    })
+  })
+})
+

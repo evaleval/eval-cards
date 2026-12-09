@@ -269,11 +269,16 @@ export function BenchmarkGlanceBand({
     ) : null
   }
   const headlineScale = g.top.length > 0 ? null : (field.data?.scale ?? null)
-  const { leader, runnerUp } =
-    g.top.length > 0 ? selectGlanceHeadline(g.top) : selectGlanceHeadline(field.data?.points ?? [])
+  const hasDirection = headlineScale == null || headlineScale.lowerIsBetter !== null
+  const { leader, runnerUp } = !hasDirection
+    ? { leader: null, runnerUp: null }
+    : g.top.length > 0
+      ? selectGlanceHeadline(g.top)
+      : selectGlanceHeadline(field.data?.points ?? [])
   const fallbackRecords = (() => {
     if (g.recordHolders > 0 || !field.data?.points.length) return null
-    const lowerIsBetter = Boolean(field.data.scale?.lowerIsBetter)
+    if (field.data.scale?.lowerIsBetter === null) return null
+    const lowerIsBetter = field.data.scale?.lowerIsBetter === true
     const dated = field.data.points
       .filter((p) => p.date)
       .slice()

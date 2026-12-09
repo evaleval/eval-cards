@@ -8,7 +8,7 @@ import { useOrgMetadata } from "@/components/org-metadata-provider"
 import { VerifiedBadge } from "@/components/signals/verified-badge"
 import { areaColor, areaOf } from "@/lib/benchmark-areas"
 import { categoryLabel } from "@/lib/benchmark-tags"
-import { resolveOrgLogoSrc } from "@/lib/evaluator-logo"
+import { jointEvaluatorParts, resolveOrgLogoSrc } from "@/lib/evaluator-logo"
 import { isRecognizedEvaluator, type EvaluatorGroup, type EvaluatorTopic } from "@/lib/evaluators"
 import { cn } from "@/lib/utils"
 
@@ -121,23 +121,43 @@ export function EvaluatorTable({ rows, sortCol, sortDir, onSort }: EvaluatorTabl
         <tbody>
           {rows.map((row) => {
             const logoSrc = resolveOrgLogoSrc(row.name, orgMeta)
+            const jointParts = jointEvaluatorParts(row.name, orgMeta)
             const hasTopics = (row.topics?.length ?? 0) > 0
             return (
               <tr key={row.slug}>
                 <td className="min-w-0">
                   <Link href={hrefFor(row.slug)} className="block min-w-0 group py-0.5">
                     <div className="flex items-start sm:items-center gap-2.5 min-w-0">
-                      <OrgLogo
-                        name={row.name}
-                        src={logoSrc}
-                        className="[--logo-size:28px] shadow-none mt-0.5 sm:mt-0"
-                        rounded="rounded-[5px]"
-                      />
+                      {!jointParts && (
+                        <OrgLogo
+                          name={row.name}
+                          src={logoSrc}
+                          className="[--logo-size:28px] shadow-none mt-0.5 sm:mt-0"
+                          rounded="rounded-[5px]"
+                        />
+                      )}
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <span className="font-semibold text-[14px] text-[color:var(--fg)] group-hover:text-[color:var(--accent)] transition-colors break-words">
-                            {row.name}
-                          </span>
+                        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 min-w-0">
+                          {jointParts ? (
+                            jointParts.map((part, i) => (
+                              <span key={part.name} className="inline-flex items-center gap-2 min-w-0">
+                                {i > 0 && <span className="text-[color:var(--fg-subtle)]">/</span>}
+                                <OrgLogo
+                                  name={part.name}
+                                  src={part.logoSrc}
+                                  className="[--logo-size:28px] shadow-none"
+                                  rounded="rounded-[5px]"
+                                />
+                                <span className="font-semibold text-[14px] text-[color:var(--fg)] group-hover:text-[color:var(--accent)] transition-colors break-words">
+                                  {part.name}
+                                </span>
+                              </span>
+                            ))
+                          ) : (
+                            <span className="font-semibold text-[14px] text-[color:var(--fg)] group-hover:text-[color:var(--accent)] transition-colors break-words">
+                              {row.name}
+                            </span>
+                          )}
                           <VerifiedBadge
                             verified={row.isVerified}
                             recognized={isRecognizedEvaluator(row.name)}

@@ -5,6 +5,7 @@ import "./detail-redesign.css"
 import { useEffect, useMemo, useRef, useState } from "react"
 
 import { type ScaffoldContextPayload } from "@/lib/collections"
+import { formatMetricScore, isProportionUnit, scoresAreFractions } from "@/lib/score-format"
 
 export type DistributionPlotStyle = "beeswarm" | "histogram"
 
@@ -17,6 +18,9 @@ interface ScoreSeries {
   caption?: string
   values: number[]
   unit?: string
+  /** Set by the panel: a proportion metric whose values are all fractions
+   *  is shown as percentages. */
+  asPercent?: boolean
   /** Null or absent: the metric reports no direction. */
   lowerIsBetter?: boolean | null
   /**
@@ -145,7 +149,10 @@ function computeStats(values: number[]): SummaryStats | null {
   }
 }
 
-function formatValue(v: number, unit?: string) {
+function formatValue(v: number, unit?: string, asPercent = false) {
+  if (asPercent) {
+    return formatMetricScore(v, unit)
+  }
   const abs = Math.abs(v)
   let formatted: string
   if (abs >= 100) formatted = v.toFixed(1)
@@ -255,11 +262,16 @@ export function ScoreDistribution({
   }, [swarmNode])
   // Normalize: either we got a single series (via values) or many.
   const seriesList: ScoreSeries[] = useMemo(() => {
-    if (series && series.length > 0) return series
-    if (values && values.length > 0) {
-      return [{ key: "__single", label: label ?? "Score", values, unit, lowerIsBetter }]
-    }
-    return []
+    const given: ScoreSeries[] =
+      series && series.length > 0
+        ? series
+        : values && values.length > 0
+          ? [{ key: "__single", label: label ?? "Score", values, unit, lowerIsBetter }]
+          : []
+    return given.map((entry) => ({
+      ...entry,
+      asPercent: isProportionUnit(entry.unit) && scoresAreFractions(entry.values),
+    }))
   }, [series, values, label, unit, lowerIsBetter])
 
   const [uncontrolledKey, setUncontrolledKey] = useState<string>(
@@ -317,7 +329,7 @@ export function ScoreDistribution({
       .filter((p): p is { time: number; score: number; name: string } => p !== null)
       .sort((a, b) => a.time - b.time)
 
-    if (parsed.length < 2) return null
+    if (parsed.length < 4) return null
 
     let best = lowerIsBetter ? Number.POSITIVE_INFINITY : Number.NEGATIVE_INFINITY
     const events: typeof parsed = []
@@ -468,19 +480,24 @@ export function ScoreDistribution({
               provenance: "unspecified" as const,
             }))
 
-    // Compute competition ranks when not explicitly supplied.
-    const rankedOrder = [...rawItems].sort((a, b) =>
-      active.lowerIsBetter ? a.score - b.score : b.score - a.score,
-    )
+    // Compute competition ranks when not explicitly supplied and direction is known.
     const rankByScore = new Map<number, number>()
-    rankedOrder.forEach((item, idx) => {
-      if (!rankByScore.has(item.score)) rankByScore.set(item.score, idx + 1)
-    })
+    if (active.lowerIsBetter != null) {
+      const rankedOrder = [...rawItems].sort((a, b) =>
+        active.lowerIsBetter ? a.score - b.score : b.score - a.score,
+      )
+      rankedOrder.forEach((item, idx) => {
+        if (!rankByScore.has(item.score)) rankByScore.set(item.score, idx + 1)
+      })
+    }
 
     const span = stats.max - stats.min || 1
     return rawItems.map((item) => ({
       ...item,
-      rank: item.rank ?? rankByScore.get(item.score) ?? null,
+      rank:
+        active.lowerIsBetter == null
+          ? null
+          : (item.rank ?? rankByScore.get(item.score) ?? null),
       normX: stats.max === stats.min ? 0.5 : (item.score - stats.min) / span,
     }))
   }, [active, stats])
@@ -542,12 +559,12 @@ export function ScoreDistribution({
 
   const captionItems: Array<{ label: string; value: string; key: string }> = [
     { key: "n", label: "n", value: stats.n.toString() },
-    { key: "min", label: "min", value: formatValue(stats.min, active.unit) },
-    { key: "q1", label: "q1", value: formatValue(stats.q1, active.unit) },
-    { key: "median", label: "median", value: formatValue(stats.median, active.unit) },
-    { key: "mean", label: "mean", value: formatValue(stats.mean, active.unit) },
-    { key: "q3", label: "q3", value: formatValue(stats.q3, active.unit) },
-    { key: "max", label: "max", value: formatValue(stats.max, active.unit) },
+    { key: "min", label: "min", value: formatValue(stats.min, active.unit, active.asPercent) },
+    { key: "q1", label: "q1", value: formatValue(stats.q1, active.unit, active.asPercent) },
+    { key: "median", label: "median", value: formatValue(stats.median, active.unit, active.asPercent) },
+    { key: "mean", label: "mean", value: formatValue(stats.mean, active.unit, active.asPercent) },
+    { key: "q3", label: "q3", value: formatValue(stats.q3, active.unit, active.asPercent) },
+    { key: "max", label: "max", value: formatValue(stats.max, active.unit, active.asPercent) },
   ]
 
   const directionHint =
@@ -714,7 +731,9 @@ export function ScoreDistribution({
               title={active.label}
             >
               {active.label}
-              {active.unit ? <span style={{ color: "var(--fg-subtle)" }}>{" · " + active.unit}</span> : null}
+              {active.unit && !active.asPercent ? (
+                <span style={{ color: "var(--fg-subtle)" }}>{" · " + active.unit}</span>
+              ) : null}
             </div>
           )}
         </div>
@@ -739,6 +758,7 @@ export function ScoreDistribution({
           events={frontier.events}
           samples={frontier.samples}
           unit={active.unit}
+          asPercent={active.asPercent}
           lowerIsBetter={frontier.lowerIsBetter}
           label={active.label}
         />
@@ -816,9 +836,9 @@ export function ScoreDistribution({
                   transform: `translate(${pt.normX > 0.7 ? "-100%" : pt.normX < 0.3 ? "0" : "-50%"}, -100%)`,
                 }}
               >
-                <strong>{pt.modelName || formatValue(pt.score, active.unit)}</strong>
+                <strong>{pt.modelName || formatValue(pt.score, active.unit, active.asPercent)}</strong>
                 <span>
-                  {formatValue(pt.score, active.unit)}
+                  {formatValue(pt.score, active.unit, active.asPercent)}
                   {pt.rank != null ? ` · #${pt.rank} of ${stats.n}` : ""}
                   {pt.developer ? ` · ${pt.developer}` : ""}
                   {provLabel ? ` · ${provLabel}` : ""}
@@ -951,7 +971,7 @@ export function ScoreDistribution({
               {histogramBins[hoveredBin].count} {histogramBins[hoveredBin].count === 1 ? "model" : "models"}
             </strong>
             <span>
-              {formatValue(histogramBins[hoveredBin].lo, active.unit)} – {formatValue(histogramBins[hoveredBin].hi, active.unit)}
+              {formatValue(histogramBins[hoveredBin].lo, active.unit, active.asPercent)} – {formatValue(histogramBins[hoveredBin].hi, active.unit, active.asPercent)}
             </span>
           </div>
         )}
@@ -1086,11 +1106,12 @@ interface FrontierPlotProps {
   /** Every dated sample (improving or not), used as background dots. */
   samples: Array<{ time: number; score: number; name: string }>
   unit?: string
+  asPercent?: boolean
   lowerIsBetter: boolean
   label: string
 }
 
-function FrontierPlot({ events, samples, unit, lowerIsBetter, label }: FrontierPlotProps) {
+function FrontierPlot({ events, samples, unit, asPercent, lowerIsBetter, label }: FrontierPlotProps) {
   const PLOT_HEIGHT = 180
   const PAD_T = 8
   const PAD_B = 22 // room for year labels under the axis
@@ -1223,7 +1244,7 @@ function FrontierPlot({ events, samples, unit, lowerIsBetter, label }: FrontierP
             <button
               key={`s-${i}`}
               type="button"
-              aria-label={`${s.name || "Model"} · ${formatMonthYear(s.time)} · ${formatValue(s.score, unit)}`}
+              aria-label={`${s.name || "Model"} · ${formatMonthYear(s.time)} · ${formatValue(s.score, unit, asPercent)}`}
               onMouseEnter={(event) => {
                 const rect = event.currentTarget.parentElement!.getBoundingClientRect()
                 const dot = event.currentTarget.getBoundingClientRect()
@@ -1232,7 +1253,7 @@ function FrontierPlot({ events, samples, unit, lowerIsBetter, label }: FrontierP
                   y: dot.top + dot.height / 2 - rect.top,
                   name: s.name || "Model",
                   when: formatMonthYear(s.time),
-                  score: formatValue(s.score, unit),
+                  score: formatValue(s.score, unit, asPercent),
                   onFrontier: false,
                 })
               }}
@@ -1244,7 +1265,7 @@ function FrontierPlot({ events, samples, unit, lowerIsBetter, label }: FrontierP
                   y: dot.top + dot.height / 2 - rect.top,
                   name: s.name || "Model",
                   when: formatMonthYear(s.time),
-                  score: formatValue(s.score, unit),
+                  score: formatValue(s.score, unit, asPercent),
                   onFrontier: false,
                 })
               }}
@@ -1270,7 +1291,7 @@ function FrontierPlot({ events, samples, unit, lowerIsBetter, label }: FrontierP
             <button
               key={`e-${i}`}
               type="button"
-              aria-label={`Frontier: ${e.name || "Model"} · ${formatMonthYear(e.time)} · ${formatValue(e.score, unit)}`}
+              aria-label={`Frontier: ${e.name || "Model"} · ${formatMonthYear(e.time)} · ${formatValue(e.score, unit, asPercent)}`}
               onMouseEnter={(event) => {
                 const rect = event.currentTarget.parentElement!.getBoundingClientRect()
                 const dot = event.currentTarget.getBoundingClientRect()
@@ -1279,7 +1300,7 @@ function FrontierPlot({ events, samples, unit, lowerIsBetter, label }: FrontierP
                   y: dot.top + dot.height / 2 - rect.top,
                   name: e.name || "Model",
                   when: formatMonthYear(e.time),
-                  score: formatValue(e.score, unit),
+                  score: formatValue(e.score, unit, asPercent),
                   onFrontier: true,
                 })
               }}
@@ -1291,7 +1312,7 @@ function FrontierPlot({ events, samples, unit, lowerIsBetter, label }: FrontierP
                   y: dot.top + dot.height / 2 - rect.top,
                   name: e.name || "Model",
                   when: formatMonthYear(e.time),
-                  score: formatValue(e.score, unit),
+                  score: formatValue(e.score, unit, asPercent),
                   onFrontier: true,
                 })
               }}
@@ -1417,7 +1438,7 @@ function FrontierPlot({ events, samples, unit, lowerIsBetter, label }: FrontierP
             best
           </span>
           <span className="tabular-nums" style={{ color: "var(--fg)" }}>
-            {formatValue(events[events.length - 1]?.score, unit)}
+            {formatValue(events[events.length - 1]?.score, unit, asPercent)}
           </span>
           <span style={{ color: "var(--fg-subtle)" }}>by</span>
           <span style={{ color: "var(--fg)" }}>{events[events.length - 1]?.name || "—"}</span>

@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation"
 import { ChevronDown, Search } from "lucide-react"
 
 import { BenchmarkTable, categoryLabel, type BenchmarkSection } from "@/components/benchmark-table"
+import { CollectionList } from "@/components/collection-list"
 import { EvaluatorTable, type EvaluatorTableSortCol } from "@/components/evaluator-table"
 import { InfiniteScrollSentinel } from "@/components/infinite-scroll"
 import { Navigation } from "@/components/navigation"
@@ -30,12 +31,13 @@ import {
   type BenchmarkIndexEntry,
   type BenchmarkSort,
 } from "@/lib/benchmark-index"
-import { fetchBenchmarkIndex, fetchEvaluators } from "@/lib/dashboard-data-client"
+import type { CollectionIndexEntry } from "@/lib/collections"
+import { fetchBenchmarkIndex, fetchCollectionIndex, fetchEvaluators } from "@/lib/dashboard-data-client"
 import { isRecognizedEvaluator, type EvaluatorGroup } from "@/lib/evaluators"
 
 const PAGE_SIZE = 80
 
-type Tab = "benchmarks" | "evaluators"
+type Tab = "benchmarks" | "evaluators" | "collections"
 type GroupBy = "none" | "category" | "az"
 type AgentMode = "all" | "agentic" | "non-agentic"
 
@@ -59,7 +61,9 @@ function filtersFromUrl(params: { get(name: string): string | null }) {
   return {
     tab: (params.get("tab") === "evaluators" || params.get("groupBy") === "evaluator"
       ? "evaluators"
-      : "benchmarks") as Tab,
+      : params.get("tab") === "collections"
+        ? "collections"
+        : "benchmarks") as Tab,
     searchQuery: params.get("q") ?? "",
     selectedArea: AREA_IDS.has(params.get("area") ?? "") ? (params.get("area") as AreaId) : null,
     categories: (params.get("cat") ?? "").split(",").filter(Boolean),
@@ -122,6 +126,7 @@ function EvalsPageInner() {
   const [entries, setEntries] = useState<BenchmarkIndexEntry[] | null>(null)
   const [loadError, setLoadError] = useState(false)
   const [evaluatorGroups, setEvaluatorGroups] = useState<EvaluatorGroup[] | null>(null)
+  const [collections, setCollections] = useState<CollectionIndexEntry[] | null>(null)
 
   const [tab, setTab] = useState<Tab>(initial.tab)
   const [searchQuery, setSearchQuery] = useState(initial.searchQuery)
@@ -151,6 +156,22 @@ function EvalsPageInner() {
         console.error(err)
         setLoadError(true)
       })
+  }, [])
+
+  // Loaded with the page, not on first open, so the tab can show its count.
+  useEffect(() => {
+    let active = true
+    fetchCollectionIndex()
+      .then((rows) => {
+        if (active) setCollections(rows)
+      })
+      .catch((err) => {
+        console.error(err)
+        if (active) setCollections([])
+      })
+    return () => {
+      active = false
+    }
   }, [])
 
   useEffect(() => {
@@ -200,7 +221,7 @@ function EvalsPageInner() {
   // Mirror controls into the URL so any filtered view is shareable.
   useEffect(() => {
     const params = new URLSearchParams()
-    if (tab === "evaluators") params.set("tab", "evaluators")
+    if (tab !== "benchmarks") params.set("tab", tab)
     if (deferredQuery.trim()) params.set("q", deferredQuery.trim())
     if (selectedArea) params.set("area", selectedArea)
     if (categories.length) params.set("cat", categories.join(","))
@@ -388,7 +409,23 @@ function EvalsPageInner() {
     hideSaturated, hideLowSignal, multiSourceOnly, groupVersions, verifiedOnly, evaluatorSortCol, evaluatorSortDir,
   ])
 
-  const totalRows = tab === "evaluators" ? filteredEvaluators.length : rowCount
+  const filteredCollections = useMemo(() => {
+    const q = deferredQuery.trim().toLowerCase()
+    if (!q) return collections ?? []
+    return (collections ?? []).filter((row) =>
+      [row.display_name, row.summary ?? "", ...row.organizations.map((o) => o.display_name)]
+        .join(" ")
+        .toLowerCase()
+        .includes(q),
+    )
+  }, [collections, deferredQuery])
+
+  const totalRows =
+    tab === "evaluators"
+      ? filteredEvaluators.length
+      : tab === "collections"
+        ? filteredCollections.length
+        : rowCount
   const hasMore = visibleCount < totalRows
   const handleLoadMore = useCallback(() => {
     setVisibleCount((current) => Math.min(current + PAGE_SIZE, totalRows))
@@ -421,13 +458,20 @@ function EvalsPageInner() {
     setHideLowSignal(DEFAULT_HIDE_LOW_SIGNAL)
   }
 
-  const loading = tab === "evaluators" ? evaluatorGroups == null : entries == null && !loadError
+  const loading =
+    tab === "evaluators"
+      ? evaluatorGroups == null
+      : tab === "collections"
+        ? collections == null
+        : entries == null && !loadError
   const loadingStages = useMemo<PageLoadingStage[]>(
     () =>
       tab === "evaluators"
         ? [{ label: "Evaluators index", done: evaluatorGroups != null }]
-        : [{ label: "Benchmark index", done: entries != null }],
-    [tab, evaluatorGroups, entries],
+        : tab === "collections"
+          ? [{ label: "Collections index", done: collections != null }]
+          : [{ label: "Benchmark index", done: entries != null }],
+    [tab, evaluatorGroups, entries, collections],
   )
 
   const sourceName = sourceOptions.find((s) => s.slug === source)?.name
@@ -455,8 +499,19 @@ function EvalsPageInner() {
         },
       ]
     }
+    if (tab === "collections" && collections) {
+      return [
+        {
+          value: filteredCollections.length,
+          label: filteredCollections.length === 1 ? "collection" : "collections",
+        },
+      ]
+    }
     return []
-  }, [tab, entries, filtered.length, all.length, rowCount, evaluatorGroups, filteredEvaluators.length])
+  }, [
+    tab, entries, filtered.length, all.length, rowCount, evaluatorGroups, filteredEvaluators.length,
+    collections, filteredCollections.length,
+  ])
 
   return (
     <div className="min-h-screen bg-background">
@@ -465,11 +520,13 @@ function EvalsPageInner() {
       <main className="ee-page-shell">
         <PageHeader
           variant="compact"
-          title={tab === "evaluators" ? "Evaluators" : "Evals"}
+          title={tab === "evaluators" ? "Evaluators" : tab === "collections" ? "Collections" : "Evals"}
           description={
             tab === "evaluators"
               ? "Organizations that ran or published evaluations across the corpus."
-              : "Every evaluation combined across sources on one comparable leaderboard."
+              : tab === "collections"
+                ? "Studies and papers whose evaluations are published together, each with its own overview."
+                : "Every evaluation combined across sources on one comparable leaderboard."
           }
           metaItems={headerMetaItems}
         >
@@ -502,6 +559,20 @@ function EvalsPageInner() {
                 </span>
               )}
             </button>
+            {collections && collections.length > 0 && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === "collections"}
+                className={tab === "collections" ? "on" : ""}
+                onClick={() => setTab("collections")}
+              >
+                Collections
+                <span className="ml-1.5 font-mono text-[11px] tabular-nums opacity-75">
+                  {collections.length.toLocaleString()}
+                </span>
+              </button>
+            )}
           </div>
         </PageHeader>
 
@@ -547,7 +618,11 @@ function EvalsPageInner() {
               value={searchQuery}
               onChange={(event) => setSearchQuery(event.target.value)}
               placeholder={
-                tab === "evaluators" ? "Search evaluator or topic…" : "Search benchmark, source or category…"
+                tab === "evaluators"
+                  ? "Search evaluator or topic…"
+                  : tab === "collections"
+                    ? "Search collection or organization…"
+                    : "Search benchmark, source or category…"
               }
               aria-label="Search"
             />
@@ -791,7 +866,13 @@ function EvalsPageInner() {
           </div>
         ) : loading ? (
           <PageLoadingState
-            title={tab === "evaluators" ? "Loading evaluators" : "Loading benchmarks"}
+            title={
+              tab === "evaluators"
+                ? "Loading evaluators"
+                : tab === "collections"
+                  ? "Loading collections"
+                  : "Loading benchmarks"
+            }
             description="Reading the current snapshot."
             stages={loadingStages}
             className="py-14"
@@ -803,7 +884,9 @@ function EvalsPageInner() {
             <p className="mb-4 text-base text-[color:var(--fg-muted)]">
               {tab === "evaluators"
                 ? "No evaluators match your filters."
-                : "No benchmarks match your filters."}
+                : tab === "collections"
+                  ? "No collections match your search."
+                  : "No benchmarks match your filters."}
             </p>
             <div className="flex flex-wrap items-center justify-center gap-2.5">
               {tab === "benchmarks" && hideLowSignal && lowSignalCount > 0 && (
@@ -820,6 +903,8 @@ function EvalsPageInner() {
               </button>
             </div>
           </div>
+        ) : tab === "collections" ? (
+          <CollectionList rows={filteredCollections} />
         ) : tab === "evaluators" ? (
           <EvaluatorTable
             rows={filteredEvaluators.slice(0, visibleCount)}
@@ -836,7 +921,7 @@ function EvalsPageInner() {
           />
         )}
 
-        {!loading && (
+        {!loading && tab !== "collections" && (
           <InfiniteScrollSentinel
             hasMore={hasMore}
             onLoadMore={handleLoadMore}

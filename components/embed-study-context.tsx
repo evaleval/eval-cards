@@ -7,6 +7,7 @@
 // collection attachment; ordinary evals render nothing.
 
 import type { BenchmarkEvalSummary } from "@/lib/eval-processing"
+import { resolveCollectionCautionBanner } from "@/lib/collections"
 
 export function EmbedStudyContext({
   summary,
@@ -18,8 +19,10 @@ export function EmbedStudyContext({
 
   // The strip renders inside third-party pages; only link out to a real
   // web URL from the sidecar, never any other scheme.
-  const paperUrl =
+  const resourceUrl =
     collection.url && /^https?:\/\//.test(collection.url) ? collection.url : null
+  const resourceLabel = collection.resource_label?.trim() || "paper"
+  const cautionCopy = resolveCollectionCautionBanner(collection, "embed")
 
   return (
     <div
@@ -35,24 +38,24 @@ export function EmbedStudyContext({
     >
       <div>
         From <span style={{ fontWeight: 600 }}>{collection.display_name}</span>
-        {paperUrl && (
+        {resourceUrl && (
           <>
             {" · "}
             <a
-              href={paperUrl}
+              href={resourceUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="underline underline-offset-2 hover:text-[color:var(--accent)]"
               style={{ color: "var(--fg-muted)" }}
             >
-              paper ↗
+              {resourceLabel} ↗
             </a>
           </>
         )}
       </div>
-      <div style={{ color: "var(--fg-muted)" }}>
-        Runs used larger inference budgets than standard evaluation setups.
-      </div>
+      {cautionCopy && (
+        <div style={{ color: "var(--fg-muted)" }}>{cautionCopy}</div>
+      )}
     </div>
   )
 }

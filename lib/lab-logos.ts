@@ -283,6 +283,8 @@ export const LOGO_FILES: Readonly<Record<string, string>> = {
   "princeton-nlp": "org-princeton.svg",
   "princeton nlp": "org-princeton.svg",
   "princeton sage team": "org-princeton.svg",
+  "princeton university": "org-princeton.svg",
+  "princeton-university": "org-princeton.svg",
   "princeton-sage-team": "org-princeton.svg",
 
   thinkingmachines: "org-thinkingmachines.svg",
@@ -406,6 +408,17 @@ export const LOGO_FILES: Readonly<Record<string, string>> = {
   "arcadia-impact": "arcadia.webp",
   exgentic: "exgentic.png",
   mercor: "mercor.png",
+
+  "european ai office": "european-union.svg",
+  "european-ai-office": "european-union.svg",
+  "eu ai office": "european-union.svg",
+  "apart research": "apart-research.svg",
+  "apart-research": "apart-research.svg",
+  apart: "apart-research.svg",
+  equistamp: "equistamp.png",
+  cesia: "cesia.svg",
+  "cesia (center for ai security)": "cesia.svg",
+  prolific: "prolific.svg",
 
   // --- Additional evaluation & benchmark organizations ---
   "papers with code": "org-paperswithcode.svg",

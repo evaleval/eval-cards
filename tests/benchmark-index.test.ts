@@ -33,6 +33,18 @@ describe("displayName", () => {
     expect(displayName("Moments In Time", lexicon)).toBe("Moments In Time")
   })
 
+  it("preserves curated single-word uppercase acronyms even when the lowercase word is in SHOUTED_WORDS", () => {
+    const lexicon = buildLexicon(["magicbrush single turn mask free"], ["MASK", "BLINK", "FRAMES"])
+    expect(displayName("MASK")).toBe("MASK")
+    expect(displayName("MASK", lexicon)).toBe("MASK")
+    expect(displayName("mask", lexicon)).toBe("MASK")
+    expect(displayName("BLINK")).toBe("BLINK")
+    expect(displayName("BLINK", lexicon)).toBe("BLINK")
+    expect(displayName("FRAMES", lexicon)).toBe("FRAMES")
+    expect(displayName("Face MASK", lexicon)).toBe("Face Mask")
+    expect(displayName("magicbrush single turn mask free", lexicon)).toBe("Magicbrush Single Turn Mask Free")
+  })
+
   it("keeps a benchmark's own capitals, joining words and counts", () => {
     const lexicon = buildLexicon(["OpenAI MRCR v2 8-needle @ 1M", "V*Bench", "MATH", "APEX Agents"])
     expect(displayName("MATH")).toBe("MATH")

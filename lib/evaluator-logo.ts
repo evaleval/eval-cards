@@ -82,3 +82,29 @@ export function resolveOrgLogoSrc(
   if (registryLogo) return registryLogo
   return labLogoSrc(name)
 }
+
+/**
+ * The organisations a joint evaluator name stands for ("Equistamp / CeSIA"),
+ * each with its own mark, so the name can be shown as two marked names
+ * instead of one monogram. Null when the name is treated as one
+ * organisation: it has a mark of its own, it has no " / " separator, or one
+ * of its parts has no mark (a slash can also be part of a single name).
+ */
+export function jointEvaluatorParts(
+  name: string | null | undefined,
+  orgMeta?: Record<string, { logo?: string }>,
+): Array<{ name: string; logoSrc: string }> | null {
+  if (!name || resolveOrgLogoSrc(name, orgMeta)) return null
+  const parts = name
+    .split(" / ")
+    .map((part) => part.trim())
+    .filter(Boolean)
+  if (parts.length < 2) return null
+  const resolved: Array<{ name: string; logoSrc: string }> = []
+  for (const part of parts) {
+    const logoSrc = resolveOrgLogoSrc(part, orgMeta)
+    if (!logoSrc) return null
+    resolved.push({ name: part, logoSrc })
+  }
+  return resolved
+}

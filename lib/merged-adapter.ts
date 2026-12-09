@@ -24,7 +24,12 @@ import {
   isHeadlineResult,
 } from "@/lib/eval-processing"
 import { gapFromItemStates } from "@/lib/setup-items"
-import type { ProtocolAxesByCollection, StudyRef } from "@/lib/collections"
+import {
+  normalizeCollectionOrganizations,
+  resolveCollectionOverviewGroups,
+  type ProtocolAxesByCollection,
+  type StudyRef,
+} from "@/lib/collections"
 import type { MetricConfig, SourceData } from "@/lib/benchmark-schema"
 import { resolveMetricScale } from "@/lib/metric-scales"
 
@@ -342,6 +347,9 @@ export function mergedSummaryToEvalSummary(merged: MergedBenchmarkSummary): Benc
         collection_id: id,
         name: entry.display_name,
         url: entry.url,
+        resource_label: entry.resource_label,
+        organizations: normalizeCollectionOrganizations(entry.organizations),
+        has_overview: resolveCollectionOverviewGroups(entry).length > 0 || undefined,
         family_key: families.size === 1 ? [...families][0] : undefined,
       })
     }

@@ -99,6 +99,8 @@ export interface NameLexicon {
   words: Map<string, string>
   /** counts some name writes joined to their noun, lower case ("8-needle") */
   counts?: Set<string>
+  /** exact curated whole-benchmark spellings (e.g. "MASK", "BLINK", "FRAMES") */
+  curatedNames?: Set<string>
 }
 
 // "*" is kept: V*Bench (visual search) is a different benchmark from VBench.
@@ -124,6 +126,11 @@ const SHOUTED_WORDS = new Set([
   "pope", "blink", "nova", "mega", "augment", "checklist", "stresstest",
   "lifestyle", "ideology", "workhours", "worktype", "tweet", "python", "java", "javascript",
   "php", "csharp", "shake", "pie", "elo", "vibe",
+])
+/** Words in SHOUTED_WORDS that are genuine uppercase acronyms when they are the
+ *  entire standalone benchmark name (even when `displayName` runs without a lexicon). */
+const STANDALONE_ACRONYM_NAMES = new Set([
+  "blink", "frames", "if", "mask", "pope", "ruler", "vibe",
 ])
 const isStyledWord = (word: string) =>
   capitalCount(word) > 0 &&
@@ -168,11 +175,16 @@ export function buildLexicon(
   }
   for (const name of names) learn(name, 1)
   // A curated spelling outweighs a handful of scraped ones.
-  for (const name of curated) learn(name, 3)
+  const curatedNames = new Set<string>()
+  for (const name of curated) {
+    const clean = name.replace(/\s+/g, " ").trim()
+    if (clean) curatedNames.add(clean)
+    learn(name, 3)
+  }
 
   const winner = (forms: Map<string, number>) =>
     [...forms.entries()].sort((a, b) => b[1] - a[1] || capitalCount(b[0]) - capitalCount(a[0]))[0][0]
-  const lexicon: NameLexicon = { names: new Map(), words: new Map(), counts }
+  const lexicon: NameLexicon = { names: new Map(), words: new Map(), counts, curatedNames }
   for (const [key, forms] of nameVotes) lexicon.names.set(key, winner(forms))
   for (const [key, forms] of wordVotes) lexicon.words.set(key, winner(forms))
   return lexicon
@@ -368,6 +380,13 @@ export function displayName(name: string, lexicon?: NameLexicon): string {
   // separators into spaces and loses which word a number belonged to.
   const trimmed = normalizeSpacedDecimalVersion(withoutSource, lexicon?.counts)
   const words = trimmed.split(" ")
+  if (
+    words.length === 1 &&
+    trimmed === trimmed.toUpperCase() &&
+    (STANDALONE_ACRONYM_NAMES.has(trimmed.toLowerCase()) || lexicon?.curatedNames?.has(trimmed))
+  ) {
+    return trimmed
+  }
   if (trimmed === trimmed.toLowerCase()) {
     const known = lexicon?.names.get(tightKey(trimmed))
     if (known) return normalizeSpacedDecimalVersion(known, lexicon?.counts)

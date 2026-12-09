@@ -179,6 +179,17 @@ export interface ScoreDetails {
   }
   sample_size?: number
   standard_error?: number
+  population?: {
+    n_scored?: number | null
+    n_engaged?: number | null
+    n_total?: number | null
+    n_items?: number | null
+    n_epochs?: number | null
+    cluster_n?: number | null
+    cluster_unit?: string | null
+    conditioned_on?: string | null
+    conditioning_label?: string | null
+  }
 }
 
 export interface GenerationConfig {

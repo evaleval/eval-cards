@@ -1,6 +1,7 @@
+import { Suspense } from "react"
 import type React from "react"
 
-import { EmbedLinksOpenOutside } from "@/components/embed-links-open-outside"
+import { EmbedShell } from "@/components/embed-shell"
 
 /**
  * Minimal layout for embed routes — no Navigation, no AudienceModeProvider
@@ -19,64 +20,22 @@ export default function EmbedLayout({
   children: React.ReactNode
 }>) {
   return (
-    <div
-      className="embed-shell"
-      style={{
-        minHeight: "100dvh",
-        background: "var(--bg)",
-        color: "var(--fg)",
-        padding: "16px",
-      }}
-    >
-      <a
-        href="https://eval.cards/"
-        target="_blank"
-        rel="noopener noreferrer"
-        className="font-mono"
-        style={{
-          display: "inline-flex",
-          alignItems: "center",
-          gap: 8,
-          marginBottom: 12,
-          color: "var(--fg)",
-          textDecoration: "none",
-          fontSize: 12,
-          lineHeight: 1,
-        }}
-        title="Open Eval Cards"
-        aria-label="Open Eval Cards"
-      >
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
-          src="/branding/evalcards-logo-light.png"
-          alt="Eval Cards"
-          width={864}
-          height={355}
-          className="block dark:hidden"
-          style={{ height: 22, width: "auto" }}
-        />
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
-          src="/branding/evalcards-logo-dark.png"
-          alt="Eval Cards"
-          width={864}
-          height={355}
-          className="hidden dark:block"
-          style={{ height: 22, width: "auto" }}
-        />
-        <span
-          className="uppercase"
+    <Suspense
+      fallback={
+        <div
+          className="embed-shell"
           style={{
-            fontSize: 9,
-            letterSpacing: "0.16em",
-            color: "var(--fg-subtle)",
+            minHeight: "100dvh",
+            background: "var(--bg)",
+            color: "var(--fg)",
+            padding: "16px",
           }}
         >
-          · EvalEval
-        </span>
-      </a>
-      <EmbedLinksOpenOutside />
-      {children}
-    </div>
+          {children}
+        </div>
+      }
+    >
+      <EmbedShell>{children}</EmbedShell>
+    </Suspense>
   )
 }

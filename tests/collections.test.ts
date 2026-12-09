@@ -23,6 +23,11 @@ import {
   type ProtocolColumn,
   type ScaffoldContextEntry,
   type ScaffoldContextSummaryInput,
+  buildPopulationContext,
+  collectionIndexEntry,
+  drawablePartitionModels,
+  type CollectionContextEntry,
+  type CollectionOverviewPayload,
 } from "@/lib/collections"
 
 import contextFixture from "./fixtures/collection_context.json"
@@ -129,7 +134,7 @@ describe("buildCollectionAttachment (R1.2)", () => {
 
 describe("buildScaffoldContext (Context view payload, finding I1)", () => {
   const sidecar = contextFixture as unknown as CollectionContextSidecar
-  const entry = sidecar["uk-aisi-inference-scaling"]["terminal-bench-2"]
+  const entry = sidecar["uk-aisi-inference-scaling"]["terminal-bench-2"] as ScaffoldContextEntry
 
   // The terminal-bench-2 conditions the page's ranked list actually shows,
   // verbatim from eval_results_view.
@@ -844,5 +849,131 @@ describe("statedRunConditionColumns", () => {
     expect(statedRunConditionColumns(cond({ scaffold: "ReAct" }), undefined, new Set())).toEqual([])
     expect(statedRunConditionColumns(cond({ tools: null }), undefined, new Set())).toEqual([])
     expect(statedRunConditionColumns(null, undefined, new Set())).toEqual([])
+  })
+})
+
+describe("buildPopulationContext", () => {
+  const entry = (overrides: Record<string, unknown>): CollectionContextEntry =>
+    ({
+      comparison_mode: "population",
+      harvested_at: "2026-11-27T00:00:00Z",
+      reference_benchmark: "agentharm",
+      external_models: [{ model_key: "openai/gpt-4o", display_name: "GPT-4o", score: 0.49 }],
+      study_models: [{ model_key: "acme/alpha", display_name: "Alpha", score: 0.15 }],
+      ...overrides,
+    }) as unknown as CollectionContextEntry
+
+  it("reports no direction when the entry states none, instead of assuming higher is better", () => {
+    expect(buildPopulationContext(entry({}))?.lowerIsBetter).toBeNull()
+    expect(buildPopulationContext(entry({ lower_is_better: null }))?.lowerIsBetter).toBeNull()
+    expect(buildPopulationContext(entry({ lower_is_better: true }))?.lowerIsBetter).toBe(true)
+    expect(buildPopulationContext(entry({ lower_is_better: false }))?.lowerIsBetter).toBe(false)
+  })
+
+  it("drops category ranges the card could not draw and keeps the rest", () => {
+    const good = {
+      category: "Copyright",
+      benchmark_id: "agentharm-copyright",
+      external_min: 0.2,
+      external_max: 0.6,
+      external_models: [],
+      study_marks: [],
+    }
+    const pop = buildPopulationContext(
+      entry({
+        category_ranges: [
+          good,
+          { ...good, category: "No marks", study_marks: undefined },
+          { ...good, category: "No externals", external_models: null },
+          { ...good, category: "No range", external_min: null },
+          null,
+        ],
+      }),
+    )
+    expect(pop?.categoryRanges.map((r) => r.category)).toEqual(["Copyright"])
+    expect(buildPopulationContext(entry({ category_ranges: "none" }))?.categoryRanges).toEqual([])
+  })
+})
+
+describe("drawablePartitionModels", () => {
+  const model = (key: string, extra: Record<string, unknown> = {}) => ({
+    model_key: key,
+    counts: { honest: 3 },
+    shares: { honest: 1 },
+    ...extra,
+  })
+
+  it("keeps only models that carry both counts and shares", () => {
+    const panel = {
+      segments: [{ key: "honest" }],
+      models: [
+        model("a"),
+        model("b", { counts: undefined }),
+        model("c", { shares: [] }),
+        model("d", { model_key: 7 }),
+      ],
+    }
+    expect(drawablePartitionModels(panel).map((m) => m.model_key)).toEqual(["a"])
+  })
+
+  it("draws nothing for a panel without segments or models", () => {
+    expect(drawablePartitionModels({ models: [model("a")] })).toEqual([])
+    expect(drawablePartitionModels({ segments: [], models: undefined })).toEqual([])
+    expect(drawablePartitionModels(null)).toEqual([])
+  })
+})
+
+describe("collectionIndexEntry", () => {
+  const overview = (overrides: Partial<CollectionOverviewPayload>): CollectionOverviewPayload =>
+    ({
+      collection_id: "study",
+      display_name: "Study",
+      organizations: [],
+      models: [{ model_key: "acme/alpha" }],
+      evaluations: [{ display_name: "MASK", status: "live" }],
+      groups: [],
+      ...overrides,
+    }) as unknown as CollectionOverviewPayload
+
+  it("is null for a curated entry the snapshot holds no results for", () => {
+    expect(collectionIndexEntry(overview({ models: [] }))).toBeNull()
+    expect(collectionIndexEntry(overview({ evaluations: [] }))).toBeNull()
+    // Report-only rows come from the curated entry, not from results.
+    expect(
+      collectionIndexEntry(
+        overview({
+          evaluations: [
+            { display_name: "Report only", status: "not_in_logs" },
+          ] as unknown as CollectionOverviewPayload["evaluations"],
+        }),
+      ),
+    ).toBeNull()
+  })
+
+  it("counts only evaluations with results and names each organization once per role", () => {
+    const entry = collectionIndexEntry(
+      overview({
+        summary: "  ",
+        evaluations: [
+          { display_name: "MASK", status: "live" },
+          { display_name: "APE" },
+          { display_name: "Report only", status: "not_in_logs" },
+        ] as unknown as CollectionOverviewPayload["evaluations"],
+        organizations: [
+          { org_id: "eu", role: "commissioner", display_name: "European AI Office" },
+          { org_id: "apart", role: "evaluator", display_name: "Apart Research" },
+          { org_id: "apart-2", role: "evaluator", display_name: "apart research " },
+          { org_id: "apart", role: "author", display_name: "Apart Research" },
+        ],
+      }),
+    )
+    expect(entry?.evaluations_count).toBe(2)
+    expect(entry?.models_count).toBe(1)
+    expect(entry?.summary).toBeNull()
+    expect(entry?.organizations).toEqual([
+      { display_name: "European AI Office", role: "commissioner" },
+      { display_name: "Apart Research", role: "evaluator" },
+      { display_name: "Apart Research", role: "author" },
+    ])
   })
 })

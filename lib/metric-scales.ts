@@ -429,7 +429,10 @@ const AA_INDEX_0_100 = (name: string, url: string): CanonicalMetricScale => ({
   source: `${name} (${url})`,
 })
 
-const PERCENT_0_100 = (source: string, lowerIsBetter = false): CanonicalMetricScale => ({
+const PERCENT_0_100 = (
+  source: string,
+  lowerIsBetter: boolean | null = false,
+): CanonicalMetricScale => ({
   kind: "bounded",
   min: 0,
   max: 100,
@@ -818,7 +821,10 @@ export function resolveMetricScale(query: MetricScaleQuery): CanonicalMetricScal
         (obsLo == null || obsLo >= -1e-6) &&
         (obsHi == null || obsHi <= 100.0001)
       ) {
-        return PERCENT_0_100("Explicit percent unit with 0–100 observed range", Boolean(query.lowerIsBetter))
+        return PERCENT_0_100(
+          "Explicit percent unit with 0–100 observed range",
+          query.lowerIsBetter ?? null,
+        )
       }
       // Violated default [0, 1] without a verified replacement: do not trust [0, 1].
       return null
@@ -851,7 +857,7 @@ export function resolveMetricScale(query: MetricScaleQuery): CanonicalMetricScal
     // If every observed value sits in [0, 1] and unit is not explicitly percentage_points,
     // leave it to the caller unless max > 1 (some sources label 0..1 fractions as "percent").
     if (obsHi == null || obsHi > 1.0001) {
-      return PERCENT_0_100("Explicit percent unit (0–100)", Boolean(query.lowerIsBetter))
+      return PERCENT_0_100("Explicit percent unit (0–100)", query.lowerIsBetter ?? null)
     }
   }
 
@@ -879,7 +885,8 @@ export function applyMetricScaleToConfig(
   const resolved = resolveMetricScale({
     ...query,
     unit: query.unit ?? config.unit,
-    lowerIsBetter: query.lowerIsBetter ?? config.lower_is_better,
+    lowerIsBetter:
+      query.lowerIsBetter !== undefined ? query.lowerIsBetter : config.lower_is_better,
     declaredMin: config.min_score,
     declaredMax: config.max_score,
   })
@@ -904,7 +911,9 @@ export function applyMetricScaleToConfig(
       ...config,
       scale_kind: "unbounded",
       lower_is_better:
-        config.lower_is_better ?? resolved.lowerIsBetter ?? null,
+        config.lower_is_better !== undefined
+          ? config.lower_is_better
+          : (resolved.lowerIsBetter ?? null),
     }
     if (resolved.min != null && Number.isFinite(resolved.min)) {
       next.min_score = resolved.min
@@ -925,7 +934,10 @@ export function applyMetricScaleToConfig(
     scale_kind: "bounded",
     min_score: resolved.min ?? config.min_score,
     max_score: resolved.max ?? config.max_score,
-    lower_is_better: config.lower_is_better ?? resolved.lowerIsBetter ?? null,
+    lower_is_better:
+      config.lower_is_better !== undefined
+        ? config.lower_is_better
+        : (resolved.lowerIsBetter ?? null),
     unit: config.unit ?? resolved.unit ?? undefined,
   }
 }

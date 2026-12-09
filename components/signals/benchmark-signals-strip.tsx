@@ -566,6 +566,8 @@ function deriveProvenance(
       ? "No triple carries an attribution."
       : multiSourceGroups > 0
       ? `${multiSourceGroups} of ${eligibleGroups} (model, metric) groups have reports from more than one party.`
+      : distinctOrgs.size > 1
+      ? `${distinctOrgs.size} reporting orgs (no overlapping models).`
       : `Single-source benchmark: ${distinctOrgs.size} reporting org${distinctOrgs.size === 1 ? "" : "s"}.`
 
   const dist: string[] = []

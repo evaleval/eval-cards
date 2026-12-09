@@ -49,6 +49,9 @@ function TrajectorySeriesStyle() {
     <style>{`
 .traj-series {${SERIES_LIGHT.map((c, i) => ` --traj-c${i}: ${c};`).join("")} }
 .dark .traj-series {${SERIES_DARK.map((c, i) => ` --traj-c${i}: ${c};`).join("")} }
+[data-embed-theme="light"] .traj-series,
+.dark [data-embed-theme="light"] .traj-series {${SERIES_LIGHT.map((c, i) => ` --traj-c${i}: ${c};`).join("")} }
+[data-embed-theme="dark"] .traj-series {${SERIES_DARK.map((c, i) => ` --traj-c${i}: ${c};`).join("")} }
 `}</style>
   )
 }

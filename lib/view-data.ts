@@ -2,16 +2,19 @@ import "server-only"
 
 import fs from "node:fs"
 import path from "node:path"
+import { fileURLToPath } from "node:url"
 import { listValue } from "@duckdb/node-api"
 import { getConnection, serialized } from "@/lib/duckdb"
 import {
   fetchBenchmarkIndexSaturation,
   fetchCollectionContext,
+  fetchCollectionPanels,
   fetchCollections,
   fetchHeadline,
   fetchOrganizations,
 } from "@/lib/sidecars"
-import { groupEvalsByEvaluator, type EvaluatorGroup } from "@/lib/evaluators"
+import { groupEvalsByEvaluator, evaluatorSlugFor, type EvaluatorGroup } from "@/lib/evaluators"
+import { normalizeOrgKey } from "@/lib/evaluator-logo"
 import { cleanModelDisplayName } from "@/lib/model-display-name"
 import { resolveOpenModelParamsBillions } from "@/lib/model-params"
 import { isMergedEvalId } from "@/lib/utils"
@@ -23,16 +26,43 @@ import {
   WAREHOUSE_UNBOUNDED_UNITS,
 } from "@/lib/metric-scales"
 import { readingUnit } from "@/lib/headline-readings"
+import { sourceDisplayNames } from "@/lib/merged-source-names"
 import { buildBenchmarkIndex, largestEvalFirst, type BenchmarkIndexPayload } from "@/lib/benchmark-index"
 import type { TagsBasis } from "@/lib/benchmark-tags"
 import { OFFICIAL_DEVELOPER_NAMES } from "@/lib/known-developers"
 import { isExcludedSource } from "@/lib/excluded-sources"
 import {
   buildCollectionAttachment,
+  buildPopulationContext,
+  collectionIndexEntry,
+  drawablePartitionModels,
+  type CollectionIndexEntry,
   buildScaffoldContext,
+  normalizeCollectionOrganizations,
+  resolveCollectionCautionBanner,
+  resolveCollectionOverviewGroups,
+  type CollectionOverviewCell,
+  type CollectionOverviewGroupData,
+  type CollectionOverviewModelColumn,
+  type CollectionOverviewOrgResolved,
+  type CollectionOverviewPayload,
+  type CollectionOverviewRowData,
   type CollectionsSidecarEntry,
   type FeedbackCondition,
 } from "@/lib/collections"
+import {
+  factModelKeySql,
+  normalizeSnapshotId,
+  pooledFactScoreSql,
+  winsJudgePick,
+} from "@/lib/eval-matrix-sql.mjs"
+import { sortModelsConsistently } from "@/lib/entity-palette"
+import { formatSubtaskSliceLabel } from "@/lib/split-names"
+import {
+  extractCellScoreMetadata,
+  isProportionUnit,
+  type CellScoreMetadata,
+} from "@/lib/score-format"
 import {
   CONDITION_ORDER,
   buildReliabilityBins,
@@ -661,6 +691,13 @@ function metricConfigFromRow(row: Row): MetricConfig {
     ? config.score_type
     : "continuous"
 
+  const rawLower =
+    row.lower_is_better !== undefined && row.lower_is_better !== null
+      ? row.lower_is_better
+      : config.lower_is_better !== undefined
+        ? config.lower_is_better
+        : row.lower_is_better
+
   const rawConfig: MetricConfig = {
     evaluation_description: asString(
       config.evaluation_description ??
@@ -670,7 +707,7 @@ function metricConfigFromRow(row: Row): MetricConfig {
         row.evaluation_name,
       ""
     ),
-    lower_is_better: Boolean(row.lower_is_better ?? config.lower_is_better ?? false),
+    lower_is_better: rawLower === null ? null : Boolean(rawLower ?? false),
     score_type: scoreType,
     min_score: optionalNumber(row.min_score ?? config.min_score),
     max_score: optionalNumber(row.max_score ?? config.max_score),
@@ -1823,19 +1860,49 @@ type MatrixEntry = {
   subtask_metrics: Array<Record<string, unknown>>
 }
 
-let evalMatrixPromise: Promise<Record<string, MatrixEntry> | null> | undefined
-async function loadEvalMatrices(): Promise<Record<string, MatrixEntry> | null> {
-  if (!evalMatrixPromise) {
+type EvalMatricesFile = {
+  snapshot_id?: string | null
+  evals?: Record<string, MatrixEntry>
+}
+
+/**
+ * Validate that a baked `data/eval-matrices.json` payload matches the active
+ * snapshot. On mismatch, return null so callers fall back to the live DuckDB
+ * pivot instead of serving cross-snapshot cells.
+ */
+export function validateEvalMatricesSnapshot(
+  parsed: EvalMatricesFile | null | undefined,
+  activeSnapshotId?: string | null,
+): Record<string, MatrixEntry> | null {
+  if (!parsed || !parsed.evals) return null
+  const normalizedActive = normalizeSnapshotId(activeSnapshotId)
+  if (normalizedActive) {
+    const normalizedBaked = normalizeSnapshotId(parsed.snapshot_id)
+    if (!normalizedBaked || normalizedBaked !== normalizedActive) {
+      return null
+    }
+  }
+  return parsed.evals
+}
+
+let evalMatrixFilePromise: Promise<EvalMatricesFile | null> | undefined
+async function loadEvalMatrices(activeSnapshotId?: string | null): Promise<Record<string, MatrixEntry> | null> {
+  if (!evalMatrixFilePromise) {
     const matrixPath = path.join(process.cwd(), "data", "eval-matrices.json")
-    evalMatrixPromise = fs.promises
+    evalMatrixFilePromise = fs.promises
       .readFile(matrixPath, "utf8")
-      .then((text) => {
-        const parsed = JSON.parse(text) as { evals?: Record<string, MatrixEntry> }
-        return parsed.evals ?? {}
-      })
+      .then((text) => JSON.parse(text) as EvalMatricesFile)
       .catch(() => null)
   }
-  return evalMatrixPromise
+  const file = await evalMatrixFilePromise
+  const validated = validateEvalMatricesSnapshot(file, activeSnapshotId)
+  if (!validated && file && activeSnapshotId) {
+    console.warn(
+      `[view-data] eval-matrices.json snapshot_id (${file.snapshot_id ?? "missing"}) ` +
+        `does not match active snapshot (${activeSnapshotId}); falling back to live pivot.`,
+    )
+  }
+  return validated
 }
 
 export function pivotMultiMetricLeaderboardRows(
@@ -1852,14 +1919,14 @@ export function pivotMultiMetricLeaderboardRows(
 ) {
   const colKeyBySummaryId = new Map<string, string>()
   const colKeyByMetricId = new Map<string, string>()
-  const lowerByColKey = new Map<string, boolean>()
+  const lowerByColKey = new Map<string, boolean | null>()
   for (const m of declaredRootMetrics) {
     const colKey = m.column_key ?? m.metric_id ?? m.metric_summary_id
     if (!colKey) continue
     if (m.metric_summary_id) colKeyBySummaryId.set(m.metric_summary_id, colKey)
     if (m.metric_id && !colKeyByMetricId.has(m.metric_id)) colKeyByMetricId.set(m.metric_id, colKey)
     if (m.column_key && !colKeyByMetricId.has(m.column_key)) colKeyByMetricId.set(m.column_key, colKey)
-    lowerByColKey.set(colKey, Boolean(m.lower_is_better))
+    lowerByColKey.set(colKey, m.lower_is_better === undefined ? null : m.lower_is_better)
   }
 
   type PivotAcc = {
@@ -1870,8 +1937,24 @@ export function pivotMultiMetricLeaderboardRows(
     comparability: Record<string, ComparabilityStatus>
     judgeCondition: Record<string, string>
     judgeAlternates: Record<string, Map<string, number>>
+    protocolCondition: Record<string, string>
+    protocolAlternates: Record<string, Map<string, number>>
+    scoreDetails: Record<string, CellScoreMetadata>
   }
   const byModelRoute = new Map<string, PivotAcc>()
+
+  const makeAcc = (mr: ModelResultForBenchmark): PivotAcc => ({
+    base: baseRowByRoute.get(mr.model_route_id!) ?? mr,
+    values: {},
+    assistedByCol: {},
+    verified: {},
+    comparability: {},
+    judgeCondition: {},
+    judgeAlternates: {},
+    protocolCondition: {},
+    protocolAlternates: {},
+    scoreDetails: {},
+  })
 
   for (let i = 0; i < reshapedAllMetricResults.length; i++) {
     const mr = reshapedAllMetricResults[i]
@@ -1887,44 +1970,38 @@ export function pivotMultiMetricLeaderboardRows(
     if (!colKey) continue
 
     if (!isHeadlineResult(mr)) {
-      // Mirror scripts/build-eval-matrices.mjs: preserve non-headline judge
-      // readings on the cell instead of dropping alternate panels silently.
-      if (!mr.judge_condition) continue
-      const existing = byModelRoute.get(mr.model_route_id) ?? {
-        base: baseRowByRoute.get(mr.model_route_id) ?? mr,
-        values: {},
-        assistedByCol: {},
-        verified: {},
-        comparability: {},
-        judgeCondition: {},
-        judgeAlternates: {},
+      const hasProtocol = Boolean(mr.protocol_condition)
+      const hasJudge = Boolean(mr.judge_condition)
+      if (!hasProtocol && !hasJudge) continue
+      const existing = byModelRoute.get(mr.model_route_id) ?? makeAcc(mr)
+      if (hasProtocol && mr.protocol_condition) {
+        const protoMap = existing.protocolAlternates[colKey] ?? new Map<string, number>()
+        if (!protoMap.has(mr.protocol_condition)) {
+          protoMap.set(mr.protocol_condition, cellScore as number)
+        }
+        existing.protocolAlternates[colKey] = protoMap
       }
-      const altMap = existing.judgeAlternates[colKey] ?? new Map<string, number>()
-      if (!altMap.has(mr.judge_condition)) {
-        altMap.set(mr.judge_condition, cellScore as number)
+      if (hasJudge && mr.judge_condition) {
+        const altMap = existing.judgeAlternates[colKey] ?? new Map<string, number>()
+        if (!altMap.has(mr.judge_condition)) {
+          altMap.set(mr.judge_condition, cellScore as number)
+        }
+        existing.judgeAlternates[colKey] = altMap
       }
-      existing.judgeAlternates[colKey] = altMap
       byModelRoute.set(mr.model_route_id, existing)
       continue
     }
 
-    const acc = byModelRoute.get(mr.model_route_id) ?? {
-      base: baseRowByRoute.get(mr.model_route_id) ?? mr,
-      values: {},
-      assistedByCol: {},
-      verified: {},
-      comparability: {},
-      judgeCondition: {},
-      judgeAlternates: {},
-    }
+    const acc = byModelRoute.get(mr.model_route_id) ?? makeAcc(mr)
     const nextAssisted = isAssistedResult(mr.protocol_condition)
     const hasPrev = Object.prototype.hasOwnProperty.call(acc.values, colKey)
     const prevAssisted = acc.assistedByCol[colKey] ?? false
-    const lowerIsBetter = lowerByColKey.get(colKey) ?? false
+    const lowerIsBetter = lowerByColKey.get(colKey) ?? null
     const shouldReplace =
       !hasPrev ||
       (prevAssisted && !nextAssisted) ||
       (prevAssisted === nextAssisted &&
+        lowerIsBetter != null &&
         (lowerIsBetter ? cellScore < acc.values[colKey] : cellScore > acc.values[colKey]))
     if (shouldReplace) {
       acc.values[colKey] = cellScore as number
@@ -1936,6 +2013,11 @@ export function pivotMultiMetricLeaderboardRows(
       else delete acc.comparability[colKey]
       if (mr.judge_condition) acc.judgeCondition[colKey] = mr.judge_condition
       else delete acc.judgeCondition[colKey]
+      if (mr.protocol_condition) acc.protocolCondition[colKey] = mr.protocol_condition
+      else delete acc.protocolCondition[colKey]
+      const cellMeta = extractCellScoreMetadata(mr.score_details)
+      if (cellMeta) acc.scoreDetails[colKey] = cellMeta
+      else delete acc.scoreDetails[colKey]
     }
     byModelRoute.set(mr.model_route_id, acc)
   }
@@ -1946,10 +2028,25 @@ export function pivotMultiMetricLeaderboardRows(
       const alternatesByMetric: Record<string, Array<{ judge_condition: string; score: number }>> = {}
       for (const [col, altMap] of Object.entries(acc.judgeAlternates)) {
         if (!Object.prototype.hasOwnProperty.call(acc.values, col)) continue
+        const headlineJudge = acc.judgeCondition[col]
         const entries = Array.from(altMap.entries())
+          .filter(([cond]) => cond !== headlineJudge)
           .sort(([a], [b]) => a.localeCompare(b))
           .map(([judge_condition, score]) => ({ judge_condition, score }))
         if (entries.length > 0) alternatesByMetric[col] = entries
+      }
+      const protocolAlternatesByMetric: Record<
+        string,
+        Array<{ protocol_condition: string; score: number }>
+      > = {}
+      for (const [col, protoMap] of Object.entries(acc.protocolAlternates)) {
+        if (!Object.prototype.hasOwnProperty.call(acc.values, col)) continue
+        const headlineProto = acc.protocolCondition[col]
+        const entries = Array.from(protoMap.entries())
+          .filter(([cond]) => cond !== headlineProto)
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([protocol_condition, score]) => ({ protocol_condition, score }))
+        if (entries.length > 0) protocolAlternatesByMetric[col] = entries
       }
       return {
         model_info: acc.base.model_info,
@@ -1966,6 +2063,14 @@ export function pivotMultiMetricLeaderboardRows(
           Object.keys(acc.judgeCondition).length > 0 ? acc.judgeCondition : undefined,
         judge_alternates_by_metric:
           Object.keys(alternatesByMetric).length > 0 ? alternatesByMetric : undefined,
+        protocol_condition_by_metric:
+          Object.keys(acc.protocolCondition).length > 0 ? acc.protocolCondition : undefined,
+        protocol_alternates_by_metric:
+          Object.keys(protocolAlternatesByMetric).length > 0
+            ? protocolAlternatesByMetric
+            : undefined,
+        score_details_by_metric:
+          Object.keys(acc.scoreDetails).length > 0 ? acc.scoreDetails : undefined,
         metrics_present: Object.keys(acc.values).length,
       }
     })
@@ -2026,7 +2131,8 @@ export async function getEvalSummaryById(evalId: string): Promise<BenchmarkEvalS
   // reach the display-name lookup: a judge that only ever graded a
   // non-primary metric appears nowhere in `cellRows`, and its matrix cell
   // would then label itself with a raw model id.
-  const matrix = (await loadEvalMatrices())?.[evalId]
+  const activeSnapshotId = await evalResultsSnapshotId()
+  const matrix = (await loadEvalMatrices(activeSnapshotId))?.[evalId]
   const matrixJudgeRows: Row[] = []
   for (const row of matrix?.leaderboard_rows ?? []) {
     for (const condition of Object.values(row.judge_condition ?? {})) {
@@ -2053,7 +2159,10 @@ export async function getEvalSummaryById(evalId: string): Promise<BenchmarkEvalS
     metric_id?: string
     metric_summary_id?: string
     scope?: string
+    unit?: string | null
     lower_is_better?: boolean | null
+    min_score?: number | null
+    max_score?: number | null
   }>
   const declaredRootMetrics = declaredMetrics.filter((m) => m.scope !== "subtask")
   let allMetricCellRows: Row[] = []
@@ -2068,6 +2177,33 @@ export async function getEvalSummaryById(evalId: string): Promise<BenchmarkEvalS
       [evalId],
       { contextLabel: `eval_id=${evalId} all_metrics` }
     )
+  }
+
+  if (allMetricCellRows.length > 0 && Array.isArray(parsedLeaderboardMetrics)) {
+    const boundsByMetric = new Map<string, { min?: number; max?: number }>()
+    for (const r of allMetricCellRows) {
+      const mId = optionalString(r.metric_id)
+      const mSumId = optionalString(r.metric_summary_id)
+      const cfg = metricConfigFromRow(r)
+      if (cfg.min_score != null || cfg.max_score != null) {
+        if (mId && !boundsByMetric.has(mId)) {
+          boundsByMetric.set(mId, { min: cfg.min_score, max: cfg.max_score })
+        }
+        if (mSumId && !boundsByMetric.has(mSumId)) {
+          boundsByMetric.set(mSumId, { min: cfg.min_score, max: cfg.max_score })
+        }
+      }
+    }
+    for (const m of declaredMetrics) {
+      const b =
+        (m.metric_id ? boundsByMetric.get(m.metric_id) : undefined) ??
+        (m.column_key ? boundsByMetric.get(m.column_key) : undefined) ??
+        (m.metric_summary_id ? boundsByMetric.get(m.metric_summary_id) : undefined)
+      if (b) {
+        if (m.min_score == null && b.min != null) m.min_score = b.min
+        if (m.max_score == null && b.max != null) m.max_score = b.max
+      }
+    }
   }
 
   const reshapedModelResults = cellRows.map(reshapeCellToModelResult)
@@ -2104,7 +2240,7 @@ export async function getEvalSummaryById(evalId: string): Promise<BenchmarkEvalS
     saturation: parseMaybeJson(evalRow.saturation) ?? null,
     saturation_by_metric: parseMaybeJson(evalRow.saturation_by_metric) ?? null,
     model_results: reshapedModelResults,
-    snapshot_id: await evalResultsSnapshotId(),
+    snapshot_id: activeSnapshotId,
     judge_display_names: await fetchJudgeDisplayNames([
       ...cellRows,
       ...allMetricCellRows,
@@ -2131,10 +2267,28 @@ export async function getEvalSummaryById(evalId: string): Promise<BenchmarkEvalS
   // but not in primary cellRows (zero-coverage primary metric) resolve their
   // base metadata from `baseRowByRoute` (enriched by `allMetricCellRows`).
   if (matrix) {
+    const liveEnrichmentByRoute = new Map<
+      string,
+      ReturnType<typeof pivotMultiMetricLeaderboardRows>[number]
+    >()
+    if (reshapedAllMetricResults.length > 0) {
+      for (const liveRow of pivotMultiMetricLeaderboardRows(
+        declaredRootMetrics,
+        reshapedAllMetricResults,
+        allMetricCellRows,
+        baseRowByRoute,
+      )) {
+        if (liveRow.model_route_id) {
+          liveEnrichmentByRoute.set(liveRow.model_route_id, liveRow)
+        }
+      }
+    }
+
     const leaderboardRows = matrix.leaderboard_rows
       .map((row) => {
         const base = baseRowByRoute.get(row.model_route_id)
         if (!base) return null
+        const live = liveEnrichmentByRoute.get(row.model_route_id)
         return {
           model_info: base.model_info,
           model_route_id: row.model_route_id,
@@ -2154,6 +2308,9 @@ export async function getEvalSummaryById(evalId: string): Promise<BenchmarkEvalS
           // judge disclosed" and renders exactly as it used to.
           judge_condition_by_metric: row.judge_condition,
           judge_alternates_by_metric: row.judge_alternates,
+          protocol_condition_by_metric: live?.protocol_condition_by_metric,
+          protocol_alternates_by_metric: live?.protocol_alternates_by_metric,
+          score_details_by_metric: live?.score_details_by_metric,
           metrics_present: Object.values(row.values).filter(
             (v): v is number => typeof v === "number" && Number.isFinite(v),
           ).length,
@@ -2219,6 +2376,208 @@ export async function getEvalSummaryById(evalId: string): Promise<BenchmarkEvalS
     }
   }
 
+  // Live subtask-slice fallback when data/eval-matrices.json is absent or
+  // rejected on snapshot_id mismatch. Queries only this eval's slice rows
+  // from fact_results.parquet so SliceSelector works live.
+  if (
+    !matrix &&
+    Array.isArray(summary.subtasks) &&
+    summary.subtasks.length > 0 &&
+    summary.leaderboard_rows &&
+    summary.leaderboard_rows.length > 0
+  ) {
+    try {
+      const snapshotBase = process.env.SNAPSHOT_URL?.trim().replace(/\/+$/, "")
+      const compositeSlug = optionalString(evalRow.composite_slug)
+      const benchmarkId = optionalString(evalRow.benchmark_id)
+      if (snapshotBase && compositeSlug && benchmarkId) {
+        const factUrl = `${snapshotBase}/fact_results.parquet`
+        const factSource = factUrl.startsWith("file://") ? fileURLToPath(factUrl) : factUrl
+        const escapedFactSource = `'${factSource.replace(/'/g, "''")}'`
+        const factDesc = await readRows<{ column_name: string }>(
+          `SELECT column_name FROM (DESCRIBE SELECT * FROM read_parquet(${escapedFactSource}))`,
+          [],
+          { contextLabel: `live_slice_describe=${evalId}` },
+        )
+        const factColSet = new Set(factDesc.map((r) => String(r.column_name)))
+        const factMetricExpr = factColSet.has("metric_key") ? "f.metric_key" : "f.metric_id"
+        const factModelExpr = factModelKeySql("f", factColSet.has("model_aggregation_key"))
+        const factScoreExpr = pooledFactScoreSql({
+          alias: "f",
+          hasCanonical: factColSet.has("score_canonical"),
+          hasRelationship: factColSet.has("evaluator_relationship"),
+        })
+        const sliceRows = await readRows<Row>(
+          `SELECT
+             ${factMetricExpr} AS metric_id,
+             f.slice_key,
+             f.slice_name,
+             ${factModelExpr} AS model_key,
+             ${factColSet.has("judge_condition") ? "f.judge_condition" : "NULL"} AS judge_condition,
+             ${factScoreExpr} AS score,
+             ${factColSet.has("comparability_status") ? "any_value(f.comparability_status)" : "NULL"} AS comparability_status,
+             bool_or(f.is_verified_evaluator) AS is_verified_evaluator
+           FROM read_parquet(${escapedFactSource}) f
+           WHERE f.composite_slug = ?
+             AND f.benchmark_id = ?
+             AND f.score IS NOT NULL
+             AND f.slice_key IS NOT NULL
+             AND ${factMetricExpr} IS NOT NULL
+             ${factColSet.has("is_headline") ? "AND f.is_headline" : ""}
+             AND regexp_replace(lower(f.slice_key), '[^a-z0-9]+', '', 'g')
+                 != regexp_replace(lower(f.benchmark_id), '[^a-z0-9]+', '', 'g')
+             AND regexp_replace(lower(f.slice_key), '[^a-z0-9]+', '', 'g')
+                 != regexp_replace(lower(f.composite_slug), '[^a-z0-9]+', '', 'g')
+             AND NOT regexp_replace(lower(f.composite_slug), '[^a-z0-9]+', '', 'g')
+                 LIKE regexp_replace(lower(f.slice_key), '[^a-z0-9]+', '', 'g') || '%'
+             AND (
+               f.parent_benchmark_id IS NULL
+               OR regexp_replace(lower(f.slice_key), '[^a-z0-9]+', '', 'g')
+                  != regexp_replace(lower(f.parent_benchmark_id), '[^a-z0-9]+', '', 'g')
+             )
+           GROUP BY 1,2,3,4,5
+           ORDER BY 1,2,3,4,5`,
+          [compositeSlug, benchmarkId],
+          { contextLabel: `live_slices=${evalId}` },
+        )
+
+        if (sliceRows.length > 0) {
+          const lbRowByKey = new Map<string, NonNullable<BenchmarkEvalSummary["leaderboard_rows"]>[number]>()
+          for (const lbRow of summary.leaderboard_rows) {
+            if (lbRow.model_info?.id) lbRowByKey.set(lbRow.model_info.id, lbRow)
+            if (lbRow.model_group_id) lbRowByKey.set(lbRow.model_group_id, lbRow)
+            if (lbRow.model_route_id) {
+              lbRowByKey.set(lbRow.model_route_id, lbRow)
+              try {
+                lbRowByKey.set(decodeURIComponent(lbRow.model_route_id), lbRow)
+              } catch {
+                // ignore malformed escape
+              }
+            }
+          }
+          for (const rawCell of [...cellRows, ...allMetricCellRows]) {
+            const mKey = optionalString(rawCell.model_key)
+            const mRoute = optionalString(rawCell.model_route_id)
+            if (mKey && mRoute) {
+              const target = lbRowByKey.get(mRoute)
+              if (target && !lbRowByKey.has(mKey)) lbRowByKey.set(mKey, target)
+            }
+          }
+
+          const existingMetrics = (summary.leaderboard_metrics ??
+            []) as unknown as Array<Record<string, unknown>>
+          const rootByMetricId = new Map<string, Record<string, unknown>>()
+          const seenCols = new Set<string>()
+          const rootKeys = new Set<string>()
+          for (const m of existingMetrics) {
+            const colKey = typeof m.column_key === "string" ? m.column_key : undefined
+            const mId = typeof m.metric_id === "string" ? m.metric_id : colKey
+            if (colKey) seenCols.add(colKey)
+            if (m.scope !== "subtask") {
+              if (colKey) rootKeys.add(colKey)
+              if (mId && !rootByMetricId.has(mId)) rootByMetricId.set(mId, m)
+            }
+          }
+
+          const TRIVIAL_AGGREGATE = /^(overall|all|total|default)$/i
+          const addedSubtaskMetrics: Array<Record<string, unknown>> = []
+          const chosenJudgeByCell = new Map<string, string | null>()
+          for (const sRow of sliceRows) {
+            const metricId = optionalString(sRow.metric_id)
+            const sliceKey = optionalString(sRow.slice_key)
+            const modelKey = optionalString(sRow.model_key)
+            const score = optionalNumber(sRow.score)
+            if (!metricId || !sliceKey || !modelKey || score == null || !Number.isFinite(score)) {
+              continue
+            }
+            if (TRIVIAL_AGGREGATE.test(sliceKey) && rootKeys.has(metricId)) continue
+            const lbRow = lbRowByKey.get(modelKey)
+            if (!lbRow) continue
+            const colKey = `${metricId}::${sliceKey}`
+            const judgeCond = optionalString(sRow.judge_condition) ?? null
+            const cellKey = `${modelKey}\0${colKey}`
+            const prevJudge = chosenJudgeByCell.get(cellKey)
+            if (!winsJudgePick(prevJudge, judgeCond)) continue
+            chosenJudgeByCell.set(cellKey, judgeCond)
+
+            lbRow.values[colKey] = score
+            lbRow.metrics_present = Object.values(lbRow.values).filter(
+              (v): v is number => typeof v === "number" && Number.isFinite(v),
+            ).length
+            if (judgeCond) {
+              lbRow.judge_condition_by_metric = lbRow.judge_condition_by_metric ?? {}
+              lbRow.judge_condition_by_metric[colKey] = judgeCond
+            } else if (lbRow.judge_condition_by_metric && colKey in lbRow.judge_condition_by_metric) {
+              delete lbRow.judge_condition_by_metric[colKey]
+            }
+            if (sRow.is_verified_evaluator) {
+              lbRow.verified = lbRow.verified ?? {}
+              lbRow.verified[colKey] = true
+            }
+            const comp = comparabilityStatusFromRow(sRow)
+            if (comp) {
+              lbRow.comparability_status_by_metric = lbRow.comparability_status_by_metric ?? {}
+              lbRow.comparability_status_by_metric[colKey] = comp
+            }
+
+            if (!seenCols.has(colKey)) {
+              seenCols.add(colKey)
+              const rootMeta = rootByMetricId.get(metricId)
+              const sliceName = formatSubtaskSliceLabel(
+                optionalString(sRow.slice_name) ?? sliceKey,
+                [benchmarkId, summary.evaluation_name, summary.canonical_display_name],
+              )
+              const unit = (rootMeta?.unit as string | null | undefined) ?? null
+              const minScore = rootMeta?.min_score
+              const maxScore = rootMeta?.max_score
+              addedSubtaskMetrics.push({
+                column_key: colKey,
+                metric_summary_id:
+                  (typeof rootMeta?.metric_summary_id === "string"
+                    ? rootMeta.metric_summary_id
+                    : undefined) ?? `${evalId}%3A${metricId}`,
+                metric_id: metricId,
+                metric_name:
+                  (typeof rootMeta?.metric_name === "string" ? rootMeta.metric_name : undefined) ??
+                  metricId,
+                display_name:
+                  (typeof rootMeta?.display_name === "string" ? rootMeta.display_name : undefined) ??
+                  metricId,
+                canonical_display_name:
+                  (typeof rootMeta?.canonical_display_name === "string"
+                    ? rootMeta.canonical_display_name
+                    : null),
+                lower_is_better:
+                  rootMeta?.lower_is_better === undefined
+                    ? false
+                    : (rootMeta.lower_is_better as boolean | null),
+                unit,
+                ...(minScore !== undefined ? { min_score: minScore } : {}),
+                ...(maxScore !== undefined ? { max_score: maxScore } : {}),
+                scope: "subtask",
+                subtask_key: sliceKey,
+                subtask_name: sliceName,
+              })
+            }
+          }
+
+          if (addedSubtaskMetrics.length > 0) {
+            summary.leaderboard_metrics = [
+              ...existingMetrics,
+              ...addedSubtaskMetrics,
+            ] as unknown as BenchmarkEvalSummary["leaderboard_metrics"]
+          }
+        }
+      }
+    } catch (err) {
+      console.warn(
+        `[view-data] live slice fallback skipped for ${evalId}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      )
+    }
+  }
+
   // Fallback for leaderboards with no precomputed matrix entry (e.g.
   // big-bench-hard): the matrix block above only populates
   // `leaderboard_rows` when a matrix exists, but consumers like the
@@ -2229,7 +2588,7 @@ export async function getEvalSummaryById(evalId: string): Promise<BenchmarkEvalS
   const hasRows = (summary.leaderboard_rows?.length ?? 0) > 0
   const columnKey = primaryMetricColumnKey(summary.leaderboard_metrics, summary.primary_metric_id)
   if (!hasRows && columnKey && (summary.model_results?.length ?? 0) > 0) {
-    const lowerIsBetter = Boolean(summary.metric_config?.lower_is_better)
+    const lowerIsBetter = summary.metric_config?.lower_is_better ?? null
     summary.leaderboard_rows = summary.model_results
       // Headline rows only. Everything downstream of this field ranks or
       // pools it — the embed leaderboard re-ranks it, the distribution and
@@ -2246,6 +2605,7 @@ export async function getEvalSummaryById(evalId: string): Promise<BenchmarkEvalS
           Number(isAssistedResult(a.protocol_condition)) -
           Number(isAssistedResult(b.protocol_condition))
         if (assistedDelta !== 0) return assistedDelta
+        if (lowerIsBetter == null) return 0
         return lowerIsBetter ? a.score - b.score : b.score - a.score
       })
       .map((mr) => ({
@@ -2278,7 +2638,8 @@ export async function getEvalSummaryById(evalId: string): Promise<BenchmarkEvalS
     const benchmarkId = optionalString(evalRow.benchmark_id)
     if (benchmarkId) {
       const siblingRows = await readRows<Row>(
-        `SELECT evaluation_id, composite_slug, composite_display_name, models_count
+        `SELECT evaluation_id, composite_slug, composite_display_name, models_count,
+                CAST(to_json(evaluator_names) AS VARCHAR) AS evaluator_names
          FROM evals_view
          WHERE benchmark_id = ?
          ORDER BY composite_display_name ASC, evaluation_id ASC`,
@@ -2293,11 +2654,50 @@ export async function getEvalSummaryById(evalId: string): Promise<BenchmarkEvalS
         )
         mergedEvaluationId = optionalString(mergedRows[0]?.evaluation_id) ?? null
       }
+      // A sibling inside a curated collection is listed by who ran it, not
+      // by the study's title.
+      // by the study's title. A snapshot without collection ids names
+      // every sibling by its composite.
+      const studyEvaluationIds = new Set<string>()
+      try {
+        const collections = await fetchCollections()
+        const collectionRows = await readRows<Row>(
+          `SELECT DISTINCT evaluation_id, collection_id
+           FROM eval_results_view
+           WHERE benchmark_id = ? AND collection_id IS NOT NULL`,
+          [benchmarkId],
+          { contextLabel: `source_options_collections=${evalId}` }
+        )
+        for (const row of collectionRows) {
+          const collectionId = optionalString(row.collection_id)
+          if (collectionId && collections[collectionId]?.curated) {
+            studyEvaluationIds.add(asString(row.evaluation_id))
+          }
+        }
+      } catch {
+        studyEvaluationIds.clear()
+      }
+      const sourceNames = sourceDisplayNames(
+        siblingRows.map((row) => {
+          const evaluationId = asString(row.evaluation_id)
+          return {
+            key: evaluationId,
+            compositeName:
+              optionalString(row.composite_display_name) ??
+              optionalString(row.composite_slug) ??
+              evaluationId,
+            studyEvaluators: studyEvaluationIds.has(evaluationId)
+              ? coerceTags(row.evaluator_names)
+              : null,
+          }
+        }),
+      )
       const sources = siblingRows
         .map((row) => ({
           evaluation_id: asString(row.evaluation_id),
           composite_slug: optionalString(row.composite_slug),
           composite_display_name: optionalString(row.composite_display_name),
+          display_name: sourceNames.get(asString(row.evaluation_id)),
           models_count: optionalNumber(row.models_count),
         }))
         .filter((source) => source.evaluation_id.length > 0)
@@ -2313,16 +2713,85 @@ export async function getEvalSummaryById(evalId: string): Promise<BenchmarkEvalS
     )
   }
 
-  // R1.2 — curated-collection attachment, keyed by the page rows'
-  // collection_id (NOT the composite slug). Every ordinary row also
-  // carries a collection_id, so buildCollectionAttachment only attaches
-  // curated study entries. Missing sidecar / uncurated → absent.
+  // Registered child/sibling slice evals under the same composite_slug,
+  // populated on both the parent page and each child slice page so navigation
+  // works in both directions.
+  try {
+    const benchmarkId = optionalString(evalRow.benchmark_id)
+    const compositeSlug = optionalString(evalRow.composite_slug)
+    const parentBenchId = evalRow.is_slice
+      ? optionalString(evalRow.parent_benchmark_id)
+      : benchmarkId
+    if (parentBenchId && compositeSlug) {
+      const [childRows, parentRows] = await Promise.all([
+        readRows<Row>(
+          `SELECT evaluation_id,
+                  benchmark_id,
+                  COALESCE(canonical_display_name, evaluation_name, benchmark_id) AS display_name
+           FROM evals_view
+           WHERE parent_benchmark_id = ?
+             AND composite_slug = ?
+             AND is_slice = TRUE
+           ORDER BY evaluation_id ASC`,
+          [parentBenchId, compositeSlug],
+          { contextLabel: `child_slice_evals=${evalId}` },
+        ),
+        evalRow.is_slice
+          ? readRows<Row>(
+              `SELECT evaluation_id,
+                      benchmark_id,
+                      COALESCE(canonical_display_name, evaluation_name, benchmark_id) AS display_name
+               FROM evals_view
+               WHERE benchmark_id = ?
+                 AND composite_slug = ?
+                 AND (is_slice IS NULL OR is_slice = FALSE)
+               LIMIT 1`,
+              [parentBenchId, compositeSlug],
+              { contextLabel: `parent_slice_eval=${evalId}` },
+            )
+          : Promise.resolve([] as Row[]),
+      ])
+      const childSliceEvals = childRows
+        .map((r) => ({
+          evaluation_id: asString(r.evaluation_id),
+          benchmark_id: asString(r.benchmark_id),
+          display_name: asString(r.display_name),
+        }))
+        .filter((r) => r.evaluation_id.length > 0 && r.benchmark_id.length > 0)
+      if (childSliceEvals.length > 0) {
+        summary.child_slice_evals = childSliceEvals
+      }
+      if (evalRow.is_slice && parentRows[0]) {
+        const pEvalId = asString(parentRows[0].evaluation_id)
+        const pBenchId = asString(parentRows[0].benchmark_id)
+        if (pEvalId && pBenchId) {
+          summary.parent_slice_eval = {
+            evaluation_id: pEvalId,
+            benchmark_id: pBenchId,
+            display_name: asString(parentRows[0].display_name, pBenchId),
+          }
+        }
+      }
+    }
+  } catch (err) {
+    console.warn(
+      `[view-data] child_slice_evals lookup failed for ${evalId}: ${
+        err instanceof Error ? err.message : String(err)
+      }`
+    )
+  }
+
+  // Curated-collection attachment, keyed by the page rows' collection_id
+  // (NOT the composite slug).
   try {
     const collectionId = cellRows
       .map((row) => optionalString(row.collection_id))
       .find((value): value is string => Boolean(value))
     if (collectionId) {
-      const entries = await fetchCollections()
+      const [entries, orgMeta] = await Promise.all([
+        fetchCollections(),
+        fetchOrganizations().catch(() => ({} as Record<string, { id?: string; name?: string; url?: string }>)),
+      ])
       const attachment = buildCollectionAttachment(
         collectionId,
         entries[collectionId],
@@ -2330,18 +2799,103 @@ export async function getEvalSummaryById(evalId: string): Promise<BenchmarkEvalS
         cellRows.map((row) => optionalString(row.protocol_condition) ?? null)
       )
       if (attachment) {
+        if (attachment.organizations && attachment.organizations.length > 0) {
+          const orgNameById = new Map<string, string>()
+          for (const [normKey, meta] of Object.entries(orgMeta)) {
+            const label = meta.name?.trim()
+            if (!label) continue
+            if (meta.id) orgNameById.set(meta.id.toLowerCase(), label)
+            orgNameById.set(normKey, label)
+          }
+          attachment.organizations = attachment.organizations.map((org) => {
+            if (org.display_name) return org
+            const resolved =
+              orgNameById.get(org.org_id.toLowerCase()) ??
+              orgNameById.get(normalizeOrgKey(org.org_id))
+            return resolved ? { ...org, display_name: resolved } : org
+          })
+        }
         summary.collection = attachment
-        // Scaffold context (finding I1): the collection's own score placed
-        // inside the community's per-scaffold distribution. Keyed
-        // collection_id → benchmark_key; the producer pre-joined the
-        // external points, so the builder only reshapes what it is handed.
-        // Null when this (collection, benchmark) has no sidecar entry.
-        const contextSidecar = await fetchCollectionContext()
+        const [contextSidecar, panelsSidecar] = await Promise.all([
+          fetchCollectionContext(),
+          fetchCollectionPanels(),
+        ])
         const benchmarkKey = optionalString(evalRow.benchmark_id)
-        attachment.context = buildScaffoldContext(
-          benchmarkKey ? contextSidecar[collectionId]?.[benchmarkKey] : undefined,
-          summary
-        )
+        const rawContextEntry = benchmarkKey
+          ? contextSidecar[collectionId]?.[benchmarkKey]
+          : undefined
+        attachment.context = buildScaffoldContext(rawContextEntry, summary)
+        attachment.population_context = buildPopulationContext(rawContextEntry)
+        const collectionPanels = panelsSidecar.panels?.[collectionId]
+        if (benchmarkKey && collectionPanels) {
+          const modelNameByKey = new Map<string, string>()
+          for (const res of summary.model_results) {
+            if (res.model_info?.id && res.model_info?.name) {
+              modelNameByKey.set(res.model_info.id, res.model_info.name)
+            }
+            if (res.model_group_id && res.model_info?.name) {
+              modelNameByKey.set(res.model_group_id, res.model_info.name)
+            }
+          }
+          for (const row of cellRows) {
+            const mk = optionalString(row.model_key)
+            const mi = parseMaybeJson(row.model_info) as ModelInfo | null | undefined
+            if (mk && mi?.name && !modelNameByKey.has(mk)) {
+              modelNameByKey.set(mk, mi.name)
+            }
+          }
+          const rawPartition = collectionPanels.partitions?.[benchmarkKey]
+          const rawSensitivity = collectionPanels.sensitivity?.[benchmarkKey]
+          const rawAttribution = collectionPanels.attribution?.[benchmarkKey]
+          const hydrateModels = <T extends { model_key: string; display_name?: string }>(
+            list: T[],
+          ): T[] =>
+            sortModelsConsistently(
+              list.map((m) => ({
+                ...m,
+                display_name: m.display_name ?? modelNameByKey.get(m.model_key) ?? m.model_key,
+              })),
+            )
+          const partitionModels = drawablePartitionModels(rawPartition)
+          const partition =
+            rawPartition && partitionModels.length > 0
+              ? {
+                  ...rawPartition,
+                  models: hydrateModels(partitionModels),
+                }
+              : null
+          const sensitivity =
+            rawSensitivity &&
+            rawSensitivity.overall &&
+            Array.isArray(rawSensitivity.overall.models) &&
+            rawSensitivity.overall.models.length > 0
+              ? {
+                  ...rawSensitivity,
+                  overall: {
+                    ...rawSensitivity.overall,
+                    models: hydrateModels(rawSensitivity.overall.models),
+                  },
+                  categories: Array.isArray(rawSensitivity.categories)
+                    ? rawSensitivity.categories.map((cat) => ({
+                        ...cat,
+                        models: hydrateModels(cat.models ?? []),
+                      }))
+                    : [],
+                }
+              : null
+          const attribution =
+            rawAttribution &&
+            Array.isArray(rawAttribution.models) &&
+            rawAttribution.models.length > 0
+              ? {
+                  ...rawAttribution,
+                  models: hydrateModels(rawAttribution.models),
+                }
+              : null
+          if (partition || sensitivity || attribution) {
+            attachment.panels = { partition, sensitivity, attribution }
+          }
+        }
       }
     }
   } catch (err) {
@@ -2692,12 +3246,31 @@ export async function getMergedBenchmarkSummary(
       observations.map((obs) => obs.collection_id).filter((id): id is string => Boolean(id)),
     )
     if (ids.size > 0) {
-      const entries = await fetchCollections()
+      const [entries, orgMeta] = await Promise.all([
+        fetchCollections(),
+        fetchOrganizations().catch(() => ({} as Record<string, { id?: string; name?: string }>)),
+      ])
+      const orgNameById = new Map<string, string>()
+      for (const [normName, meta] of Object.entries(orgMeta)) {
+        const name = meta.name?.trim()
+        if (!name) continue
+        if (meta.id) orgNameById.set(meta.id.toLowerCase(), name)
+        orgNameById.set(normName, name)
+      }
       for (const id of ids) {
         const entry = entries[id]
         if (!entry?.curated) continue
         collections = collections ?? {}
-        collections[id] = entry
+        collections[id] = entry.organizations?.length
+          ? {
+              ...entry,
+              organizations: entry.organizations.map((org) => ({
+                ...org,
+                display_name:
+                  org.display_name ?? orgNameById.get(org.org_id.toLowerCase()) ?? org.org_id,
+              })),
+            }
+          : entry
       }
     }
   } catch (err) {
@@ -2706,6 +3279,83 @@ export async function getMergedBenchmarkSummary(
         err instanceof Error ? err.message : String(err)
       }`
     )
+  }
+
+  let childSlices: MergedBenchmarkSummary["child_slices"]
+  if (grain === "benchmark") {
+    try {
+      const hasMerged = await hasMergedEvalsView()
+      const childRows = await readRows<Row>(
+        `SELECT e.benchmark_id,
+                COALESCE(e.canonical_display_name, e.evaluation_name, e.benchmark_id) AS display_name,
+                e.evaluation_id,
+                e.composite_slug,
+                e.composite_display_name,
+                ${hasMerged ? "m.evaluation_id" : "NULL"} AS merged_evaluation_id
+         FROM evals_view e
+         ${hasMerged ? "LEFT JOIN merged_evals_view m ON m.benchmark_id = e.benchmark_id" : ""}
+         WHERE e.parent_benchmark_id = ?
+           AND e.is_slice = TRUE
+         ORDER BY e.benchmark_id ASC, e.composite_display_name ASC, e.evaluation_id ASC`,
+        [benchmarkId],
+        { contextLabel: `merged_child_slices=${benchmarkId}` },
+      )
+      const byBench = new Map<string, Row[]>()
+      for (const r of childRows) {
+        const bId = asString(r.benchmark_id)
+        const eId = asString(r.evaluation_id)
+        if (!bId || !eId) continue
+        const list = byBench.get(bId) ?? []
+        list.push(r)
+        byBench.set(bId, list)
+      }
+      const parsed: NonNullable<MergedBenchmarkSummary["child_slices"]> = []
+      for (const [bId, bRows] of byBench) {
+        const mergedEvalId = optionalString(bRows[0]?.merged_evaluation_id)
+        const baseDisplay = asString(bRows[0]?.display_name, bId)
+        if (mergedEvalId) {
+          parsed.push({
+            benchmark_id: bId,
+            display_name: baseDisplay,
+            evaluation_id: asString(bRows[0].evaluation_id),
+            target_id: mergedEvalId,
+            has_merged_page: true,
+            sources_count: bRows.length,
+          })
+        } else if (bRows.length === 1) {
+          const onlyId = asString(bRows[0].evaluation_id)
+          parsed.push({
+            benchmark_id: bId,
+            display_name: baseDisplay,
+            evaluation_id: onlyId,
+            target_id: onlyId,
+            has_merged_page: false,
+            sources_count: 1,
+          })
+        } else {
+          for (const r of bRows) {
+            const eId = asString(r.evaluation_id)
+            const sourceLabel =
+              optionalString(r.composite_display_name) ?? optionalString(r.composite_slug) ?? eId
+            parsed.push({
+              benchmark_id: bId,
+              display_name: `${baseDisplay} — ${sourceLabel}`,
+              evaluation_id: eId,
+              target_id: eId,
+              has_merged_page: false,
+              sources_count: bRows.length,
+            })
+          }
+        }
+      }
+      if (parsed.length > 0) childSlices = parsed
+    } catch (err) {
+      console.warn(
+        `[view-data] merged child_slices lookup failed for ${benchmarkId}: ${
+          err instanceof Error ? err.message : String(err)
+        }`
+      )
+    }
   }
 
   return {
@@ -2744,6 +3394,7 @@ export async function getMergedBenchmarkSummary(
     benchmark_card: benchmarkCard,
     benchmark_card_source_path: benchmarkCardSourcePath,
     collections,
+    ...(childSlices ? { child_slices: childSlices } : {}),
   }
 }
 
@@ -3289,7 +3940,9 @@ async function loadBenchmarkIndex(evaluator?: string): Promise<BenchmarkIndexPay
     }
     const minScore = optionalNumber(row.metric_min_score)
     const maxScore = optionalNumber(row.metric_max_score)
-    const lowerIsBetter = Boolean(row.metric_lower_is_better)
+    // Only higher-is-better (lower_is_better === false) metrics enter topScore;
+    // directionless (null) and lower-is-better (true) metrics are excluded.
+    const isHigherIsBetter = row.metric_lower_is_better === false
     // Declared 0 to 1: by bounds, or by unit where no bounds are given
     // (a percent is put on 0 to 1).
     const unit = minScore == null && maxScore == null ? optionalString(row.metric_unit) : undefined
@@ -3299,7 +3952,7 @@ async function loadBenchmarkIndex(evaluator?: string): Promise<BenchmarkIndexPay
     if (
       asString(row.primary_metric_id) === ownLeadMetric.get(id) &&
       declaredUnit &&
-      !lowerIsBetter &&
+      isHigherIsBetter &&
       rawTop != null &&
       rawTop >= 0 &&
       rawTop <= 1
@@ -3547,7 +4200,8 @@ function comparableReadingsSql(caps: EvalResultsViewCapabilities, hasMerged: boo
       WHERE ${scoped ? `r.benchmark_id = ? AND ${caps.canonicalScale ? "? IN (r.metric_id_effective, r.metric_id)" : "r.metric_id = ?"}
         AND ` : ""}NOT r.is_slice
         AND r.score IS NOT NULL
-        AND NOT COALESCE(r.lower_is_better, FALSE)${caps.isHeadline ? "\n        AND r.is_headline" : ""}
+        AND r.lower_is_better IS NOT NULL
+        AND r.lower_is_better = FALSE${caps.isHeadline ? "\n        AND r.is_headline" : ""}
     )
     WHERE s IS NOT NULL`
 }
@@ -3689,7 +4343,7 @@ export interface BenchmarkFieldScale {
   min: number | null
   max: number | null
   unit: string | null
-  lowerIsBetter: boolean
+  lowerIsBetter: boolean | null
 }
 
 export interface NativeBenchmarkField {
@@ -3792,7 +4446,7 @@ export async function getNativeBenchmarkField(
     }
     // Never pool rows with conflicting score directions.
     if (sawLowerTrue && sawLowerFalse) return null
-    const lowerIsBetter = sawLowerTrue
+    const lowerIsBetter: boolean | null = sawLowerTrue ? true : sawLowerFalse ? false : null
 
     type Acc = {
       key: string
@@ -3820,7 +4474,7 @@ export async function getNativeBenchmarkField(
           evaluated,
         })
       } else {
-        const better = lowerIsBetter ? s < prev.score : s > prev.score
+        const better = lowerIsBetter === true ? s < prev.score : s > prev.score
         if (better) prev.score = s
         if (released && (!prev.released || released < prev.released)) prev.released = released
         if (evaluated && (!prev.evaluated || evaluated < prev.evaluated)) prev.evaluated = evaluated
@@ -3828,7 +4482,7 @@ export async function getNativeBenchmarkField(
     }
 
     const sorted = [...byModel.values()].sort((a, b) => {
-      const cmp = lowerIsBetter ? a.score - b.score : b.score - a.score
+      const cmp = lowerIsBetter === true ? a.score - b.score : b.score - a.score
       return cmp !== 0 ? cmp : a.key.localeCompare(b.key)
     })
     if (sorted.length === 0) return null
@@ -3865,7 +4519,7 @@ export async function getNativeBenchmarkField(
     const min = hasConsistentBounds ? boundMin : null
     const max = hasConsistentBounds ? boundMax : null
     const isPercent =
-      min === 0 && max === 1 && ((unit ?? "").toLowerCase() === "percent" || !lowerIsBetter)
+      min === 0 && max === 1 && ((unit ?? "").toLowerCase() === "percent" || lowerIsBetter !== true)
 
     return {
       points,
@@ -4103,4 +4757,385 @@ export async function getDistinctModelCountForEvaluations(
   )
   const n = asNumber(rows[0]?.n)
   return Number.isFinite(n) && n > 0 ? n : null
+}
+
+/**
+ * Assemble the study overview payload for `/collections/[id]`.
+ * Reads `collections.json`, `organizations.json`, `getEvaluatorNameIndex()`,
+ * and live headline rows from `eval_results_view` / `evals_view`.
+ *
+ * Returns null when `collectionId` does not match a curated entry in
+ * `collections.json`.
+ */
+/** Curated collections with results in this snapshot, by display name. */
+export async function getCollectionIndexData(): Promise<CollectionIndexEntry[]> {
+  const collections = await fetchCollections()
+  const curatedIds = Object.entries(collections)
+    .filter(([, entry]) => entry?.curated)
+    .map(([id]) => id)
+  const overviews = await Promise.all(
+    curatedIds.map((id) => getCollectionOverviewData(id).catch(() => null)),
+  )
+  return overviews
+    .map((overview) => (overview ? collectionIndexEntry(overview) : null))
+    .filter((entry): entry is CollectionIndexEntry => entry !== null)
+    .sort((a, b) => a.display_name.localeCompare(b.display_name))
+}
+
+export async function getCollectionOverviewData(
+  collectionId: string,
+): Promise<CollectionOverviewPayload | null> {
+  const [collections, orgMeta, evaluatorNames, snapshotId] = await Promise.all([
+    fetchCollections(),
+    fetchOrganizations(),
+    getEvaluatorNameIndex(),
+    evalResultsSnapshotId().catch(() => null),
+  ])
+
+  const entry = collections[collectionId]
+  if (!entry?.curated) return null
+
+  const evaluatorNameSet = new Set(evaluatorNames.map((n) => normalizeOrgKey(n)))
+  const orgById = new Map<string, { id?: string; displayName: string; url?: string | null }>()
+  for (const [normName, meta] of Object.entries(orgMeta)) {
+    const displayName = meta.name?.trim() || normName
+    const rec = { id: meta.id, displayName, url: meta.url ?? null }
+    if (meta.id) orgById.set(meta.id.toLowerCase(), rec)
+    orgById.set(normName, rec)
+  }
+
+  const resolveOrgEntry = (
+    orgId: string,
+    role: CollectionOverviewOrgResolved["role"],
+    displayNameHint?: string,
+    urlHint?: string,
+  ): CollectionOverviewOrgResolved => {
+    const resolved =
+      orgById.get(orgId.toLowerCase()) ??
+      orgById.get(normalizeOrgKey(orgId)) ??
+      (displayNameHint ? orgById.get(normalizeOrgKey(displayNameHint)) : undefined)
+    const displayName = displayNameHint ?? resolved?.displayName ?? orgId
+    const hasEvaluatorPage =
+      evaluatorNameSet.has(normalizeOrgKey(displayName)) ||
+      evaluatorNameSet.has(normalizeOrgKey(orgId))
+    const slug = hasEvaluatorPage ? evaluatorSlugFor(displayName, orgMeta) : null
+    return {
+      org_id: resolved?.id ?? orgId,
+      role,
+      display_name: displayName,
+      evaluator_href: slug ? `/evaluators/${encodeURIComponent(slug)}` : null,
+      external_url: urlHint ?? resolved?.url ?? null,
+    }
+  }
+
+  const rawOrgs = normalizeCollectionOrganizations(entry.organizations) ?? []
+  const organizations: CollectionOverviewOrgResolved[] = rawOrgs.map((org) =>
+    resolveOrgEntry(org.org_id, org.role, org.display_name, org.url),
+  )
+
+  const caps = await evalResultsViewCapabilities()
+  let rows: Row[] = []
+  if (caps.collections) {
+    rows = await readRows<Row>(
+      `SELECT
+         r.evaluation_id,
+         r.benchmark_id,
+         r.metric_id,
+         ${caps.canonicalScale ? "COALESCE(r.metric_id_effective, r.metric_id) AS effective_metric_id," : "r.metric_id AS effective_metric_id,"}
+         r.model_key,
+         r.model_route_id,
+         CAST(to_json(r.model_info) AS VARCHAR) AS model_info,
+         r.metric_display_name,
+         r.metric_unit,
+         r.lower_is_better,
+         r.score,
+         ${caps.canonicalScale ? "r.score_canonical" : "NULL AS score_canonical"},
+         CAST(to_json(r.score_details) AS VARCHAR) AS score_details,
+         ${caps.isHeadline ? "r.is_headline" : "TRUE AS is_headline"},
+         ${caps.evaluatorDisplayName ? "r.evaluator_display_name" : "NULL AS evaluator_display_name"},
+         CAST(to_json(r.source_metadata) AS VARCHAR) AS source_metadata,
+         e.evaluation_name AS eval_evaluation_name,
+         e.canonical_display_name AS eval_canonical_display_name,
+         e.primary_metric_id AS eval_primary_metric_id
+       FROM eval_results_view r
+       LEFT JOIN evals_view e ON r.evaluation_id = e.evaluation_id
+       WHERE r.collection_id = ?
+         AND r.score IS NOT NULL`,
+      [collectionId],
+      { contextLabel: `collection_overview=${collectionId}` },
+    )
+  }
+
+  const modelColumnsMap = new Map<string, CollectionOverviewModelColumn>()
+  const rowsByBenchmark = new Map<string, Row[]>()
+  const derivedEvaluatorNames = new Map<string, string>()
+
+  for (const row of rows) {
+    const modelKey = optionalString(row.model_key) ?? optionalString(row.model_route_id)
+    const modelInfo = parseMaybeJson(row.model_info) as ModelInfo | null | undefined
+    if (modelKey && !modelColumnsMap.has(modelKey)) {
+      modelColumnsMap.set(modelKey, {
+        model_key: modelKey,
+        model_route_id: optionalString(row.model_route_id),
+        display_name: modelInfo?.name ?? modelKey,
+        developer: modelInfo?.developer,
+      })
+    }
+    const benchId = optionalString(row.benchmark_id)
+    if (benchId) {
+      const list = rowsByBenchmark.get(benchId) ?? []
+      list.push(row)
+      rowsByBenchmark.set(benchId, list)
+    }
+    if (organizations.length === 0) {
+      const sourceMeta = parseMaybeJson(row.source_metadata) as SourceMetadata | null | undefined
+      const evName =
+        optionalString(row.evaluator_display_name) ??
+        optionalString(sourceMeta?.source_organization_name)
+      if (evName) {
+        const key = normalizeOrgKey(evName)
+        if (key && !derivedEvaluatorNames.has(key)) derivedEvaluatorNames.set(key, evName)
+      }
+    }
+  }
+
+  if (organizations.length === 0 && derivedEvaluatorNames.size > 0) {
+    for (const [normKey, evName] of derivedEvaluatorNames) {
+      organizations.push(resolveOrgEntry(normKey, "evaluator", evName))
+    }
+  }
+
+  const allModels = Array.from(modelColumnsMap.values())
+  const allowedOverviewModels =
+    Array.isArray(entry.overview_models) && entry.overview_models.length > 0
+      ? new Set(entry.overview_models)
+      : null
+  const filteredModels = allowedOverviewModels
+    ? allModels.filter((m) => allowedOverviewModels.has(m.model_key))
+    : allModels
+  const models = sortModelsConsistently(filteredModels.length > 0 ? filteredModels : allModels)
+
+  let hasMultiProtocol = Boolean(entry.has_trajectories)
+
+  const buildRowFromSelected = (
+    benchId: string,
+    selectedRows: Row[],
+    overrides?: {
+      evaluation_id?: string | null
+      display_name?: string
+      description?: string | null
+      evaluator_display_name?: string
+      primary_metric_label?: string | null
+      unit?: string | null
+      lower_is_better?: boolean | null
+    },
+  ): CollectionOverviewRowData => {
+    const repRow = selectedRows.find(isHeadlineResult) ?? selectedRows[0]
+    const distinctModels = new Set<string>()
+    const countPerModel = new Map<string, number>()
+    const cells: Record<string, CollectionOverviewCell> = {}
+    const headlineSet = new Set<string>()
+
+    for (const r of selectedRows) {
+      const mKey = optionalString(r.model_key) ?? optionalString(r.model_route_id)
+      if (!mKey) continue
+      distinctModels.add(mKey)
+      const nextCount = (countPerModel.get(mKey) ?? 0) + 1
+      countPerModel.set(mKey, nextCount)
+      if (!entry.headline_protocol && nextCount > 2) hasMultiProtocol = true
+
+      const isHeadline = isHeadlineResult(r)
+      if (cells[mKey] && (headlineSet.has(mKey) || !isHeadline)) continue
+      const rowUnit = overrides?.unit ?? optionalString(r.metric_unit) ?? null
+      const rawScore = optionalNumber(r.score) ?? null
+      const canonical = optionalNumber(r.score_canonical)
+      const score =
+        isProportionUnit(rowUnit) &&
+        rawScore != null &&
+        rawScore > 1.0001 &&
+        canonical != null &&
+        Number.isFinite(canonical) &&
+        canonical <= 1.0001
+          ? canonical
+          : rawScore ?? (canonical != null && Number.isFinite(canonical) ? canonical : null)
+      const meta = extractCellScoreMetadata(scoreDetailsFromRow(r))
+      cells[mKey] = {
+        score,
+        confidence_interval: meta?.confidence_interval
+          ? { lower: meta.confidence_interval.lower, upper: meta.confidence_interval.upper }
+          : null,
+      }
+      if (isHeadline) headlineSet.add(mKey)
+    }
+
+    const displayName =
+      overrides?.display_name ??
+      optionalString(repRow?.eval_canonical_display_name) ??
+      optionalString(repRow?.eval_evaluation_name) ??
+      benchId
+    const lowerIsBetter =
+      overrides?.lower_is_better !== undefined
+        ? overrides.lower_is_better
+        : repRow?.lower_is_better == null
+          ? null
+          : Boolean(repRow.lower_is_better)
+
+    return {
+      benchmark_id: benchId,
+      evaluation_id: overrides?.evaluation_id ?? optionalString(repRow?.evaluation_id) ?? null,
+      display_name: displayName,
+      description: overrides?.description ?? null,
+      evaluator_display_name: overrides?.evaluator_display_name,
+      primary_metric_label:
+        overrides?.primary_metric_label ??
+        optionalString(repRow?.metric_display_name) ??
+        optionalString(repRow?.metric_id) ??
+        null,
+      unit: overrides?.unit ?? optionalString(repRow?.metric_unit) ?? null,
+      lower_is_better: lowerIsBetter,
+      models_count: distinctModels.size,
+      runs_count: selectedRows.length,
+      cells,
+    }
+  }
+
+  const evaluations: CollectionOverviewRowData[] = []
+  const rowByDedupeKey = new Map<string, CollectionOverviewRowData>()
+  const groups: CollectionOverviewGroupData[] = []
+  const declaredGroups = resolveCollectionOverviewGroups(entry)
+
+  if (declaredGroups.length > 0) {
+    for (const group of declaredGroups) {
+      const groupRows: CollectionOverviewRowData[] = []
+      for (const evSpec of group.evaluations) {
+        const benchId = evSpec.benchmark_id ?? ""
+        const benchRows = benchId ? (rowsByBenchmark.get(benchId) ?? []) : []
+        const explicitMetricId = evSpec.metric_id ?? evSpec.primary_metric_id ?? null
+        const targetMetricId =
+          explicitMetricId ??
+          optionalString(benchRows[0]?.eval_primary_metric_id) ??
+          optionalString(benchRows[0]?.metric_id) ??
+          null
+        const matchingRows = targetMetricId
+          ? benchRows.filter(
+              (r) =>
+                optionalString(r.metric_id) === targetMetricId ||
+                optionalString(r.effective_metric_id) === targetMetricId,
+            )
+          : benchRows
+        const selectedRows = explicitMetricId
+          ? matchingRows
+          : matchingRows.length > 0
+            ? matchingRows
+            : benchRows
+        if (evSpec.status === "not_in_logs") {
+          const placeholderName = evSpec.display_name?.trim() || benchId
+          if (placeholderName) {
+            const evOrg = evSpec.evaluator_org_id
+              ? organizations.find((o) => o.org_id === evSpec.evaluator_org_id)
+              : undefined
+            const slugKey =
+              benchId ||
+              `report-only-${placeholderName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")}`
+            groupRows.push({
+              benchmark_id: slugKey,
+              evaluation_id: null,
+              display_name: placeholderName,
+              description: evSpec.description ?? null,
+              evaluator_display_name:
+                evSpec.runner ?? evOrg?.display_name ?? evSpec.evaluator_org_id,
+              primary_metric_label: evSpec.primary_metric_label ?? "Report only",
+              unit: evSpec.unit ?? null,
+              lower_is_better: evSpec.lower_is_better ?? null,
+              status: "not_in_logs",
+              models_count: 0,
+              runs_count: 0,
+              cells: {},
+            })
+          }
+          continue
+        }
+        if (selectedRows.length === 0) continue
+
+        const repRow = selectedRows.find(isHeadlineResult) ?? selectedRows[0]
+        const displayName =
+          evSpec.display_name ??
+          optionalString(repRow?.eval_canonical_display_name) ??
+          optionalString(repRow?.eval_evaluation_name) ??
+          benchId
+        const dedupeKey = benchId || displayName
+
+        let builtRow = rowByDedupeKey.get(dedupeKey)
+        if (!builtRow) {
+          const evOrg = evSpec.evaluator_org_id
+            ? organizations.find((o) => o.org_id === evSpec.evaluator_org_id)
+            : undefined
+          builtRow = buildRowFromSelected(benchId || dedupeKey, selectedRows, {
+            evaluation_id:
+              evSpec.evaluation_id ??
+              optionalString(repRow?.evaluation_id) ??
+              (evSpec.composite_slug && benchId ? `${evSpec.composite_slug}%2F${benchId}` : null),
+            display_name: displayName,
+            description: evSpec.description ?? null,
+            evaluator_display_name:
+              evSpec.runner ?? evOrg?.display_name ?? evSpec.evaluator_org_id,
+            primary_metric_label:
+              evSpec.primary_metric_label ??
+              optionalString(repRow?.metric_display_name) ??
+              targetMetricId,
+            unit: evSpec.unit ?? optionalString(repRow?.metric_unit) ?? null,
+            lower_is_better: evSpec.lower_is_better,
+          })
+          rowByDedupeKey.set(dedupeKey, builtRow)
+          evaluations.push(builtRow)
+        }
+        groupRows.push(builtRow)
+      }
+
+      if (groupRows.length > 0) {
+        groups.push({
+          id: group.id,
+          number: group.number,
+          title: group.title,
+          rows: groupRows,
+        })
+      }
+    }
+  } else {
+    for (const [benchId, benchRows] of rowsByBenchmark) {
+      const targetMetricId =
+        optionalString(benchRows[0]?.eval_primary_metric_id) ??
+        optionalString(benchRows[0]?.metric_id) ??
+        null
+      const matchingRows = targetMetricId
+        ? benchRows.filter(
+            (r) =>
+              optionalString(r.metric_id) === targetMetricId ||
+              optionalString(r.effective_metric_id) === targetMetricId,
+          )
+        : benchRows
+      const selectedRows = matchingRows.length > 0 ? matchingRows : benchRows
+      evaluations.push(buildRowFromSelected(benchId, selectedRows))
+    }
+    evaluations.sort((a, b) => a.display_name.localeCompare(b.display_name))
+  }
+
+  return {
+    collection_id: collectionId,
+    display_name: entry.display_name,
+    kind: entry.kind,
+    summary: entry.summary ?? null,
+    url: entry.url,
+    resource_label: entry.resource_label ?? (entry.kind === "paper_study" ? "paper" : "report"),
+    caution_banner: resolveCollectionCautionBanner({
+      collection_id: collectionId,
+      caution_banner: entry.caution_banner,
+    }),
+    organizations,
+    models,
+    has_multi_protocol: hasMultiProtocol,
+    evaluations,
+    groups,
+    snapshot_id: snapshotId,
+  }
 }
