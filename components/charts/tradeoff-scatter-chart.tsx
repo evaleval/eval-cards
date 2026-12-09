@@ -457,6 +457,7 @@ function provenanceLabel(prov: ProvenanceClass): string {
 }
 
 function optimalCornerLabel(axis: TradeoffAxisSpec, metric: TradeoffYMetricOption): string {
+  if (metric.directionless) return `No better direction reported for ${metric.label}`
   const xDir = axis.lowerIsBetter
     ? axis.id === "cost"
       ? "cheaper"
@@ -1870,7 +1871,8 @@ export function TradeoffScatterChart({
                       {fm.label}
                     </span>
                     <span className="font-mono" style={{ fontSize: 10, color: "var(--fg-subtle)" }}>
-                      n={facetPoints.length} · {fm.lowerIsBetter ? "lower better" : "higher better"}
+                      n={facetPoints.length}
+                      {fm.directionless ? "" : fm.lowerIsBetter ? " · lower better" : " · higher better"}
                     </span>
                   </div>
                   <div style={{ width: "100%", height: Math.max(180, Math.round(height * 0.56)) }}>

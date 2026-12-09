@@ -33,6 +33,9 @@ import { isExcludedSource } from "@/lib/excluded-sources"
 import {
   buildCollectionAttachment,
   buildPopulationContext,
+  collectionIndexEntry,
+  drawablePartitionModels,
+  type CollectionIndexEntry,
   buildScaffoldContext,
   normalizeCollectionOrganizations,
   resolveCollectionCautionBanner,
@@ -2822,11 +2825,12 @@ export async function getEvalSummaryById(evalId: string): Promise<BenchmarkEvalS
                 display_name: m.display_name ?? modelNameByKey.get(m.model_key) ?? m.model_key,
               })),
             )
+          const partitionModels = drawablePartitionModels(rawPartition)
           const partition =
-            rawPartition && Array.isArray(rawPartition.models) && rawPartition.models.length > 0
+            rawPartition && partitionModels.length > 0
               ? {
                   ...rawPartition,
-                  models: hydrateModels(rawPartition.models),
+                  models: hydrateModels(partitionModels),
                 }
               : null
           const sensitivity =
@@ -4676,6 +4680,21 @@ export async function getDistinctModelCountForEvaluations(
  * Returns null when `collectionId` does not match a curated entry in
  * `collections.json`.
  */
+/** Curated collections with results in this snapshot, by display name. */
+export async function getCollectionIndexData(): Promise<CollectionIndexEntry[]> {
+  const collections = await fetchCollections()
+  const curatedIds = Object.entries(collections)
+    .filter(([, entry]) => entry?.curated)
+    .map(([id]) => id)
+  const overviews = await Promise.all(
+    curatedIds.map((id) => getCollectionOverviewData(id).catch(() => null)),
+  )
+  return overviews
+    .map((overview) => (overview ? collectionIndexEntry(overview) : null))
+    .filter((entry): entry is CollectionIndexEntry => entry !== null)
+    .sort((a, b) => a.display_name.localeCompare(b.display_name))
+}
+
 export async function getCollectionOverviewData(
   collectionId: string,
 ): Promise<CollectionOverviewPayload | null> {

@@ -334,6 +334,28 @@ describe("X-axis cascade and buildTradeoffDataset", () => {
     expect(ds.paretoFrontier.map((p) => p.modelName)).toEqual(["DeepSeek-R1", "GPT-5"])
   })
 
+  it("draws no frontier for a metric the snapshot publishes without a direction", () => {
+    const { aaByModel } = sanitizeAaMetricsMap({
+      "openai%2Fgpt-5": { blendedPrice: 8.5, tokPerSec: 90, ttft: 0.5 },
+      "deepseek%2Fr1": { blendedPrice: 1.4, tokPerSec: 65, ttft: 0.9 },
+    })
+    const base = makeSummary()
+    const ds = buildTradeoffDataset(
+      makeSummary({
+        metric_config: { ...base.metric_config, lower_is_better: null },
+        leaderboard_metrics: base.leaderboard_metrics?.map((m) => ({
+          ...m,
+          lower_is_better: null,
+        })),
+      }),
+      { meta: { aaByModel } },
+    )
+    // Same two points as the directed case, where both sit on the frontier.
+    expect(ds.points).toHaveLength(2)
+    expect(ds.paretoFrontier).toEqual([])
+    expect(ds.paretoStepPath).toEqual([])
+  })
+
   it("falls back to params_billions when no native or AA cost/speed coverage exists", () => {
     const ds = buildTradeoffDataset(makeSummary(), { meta: { aaByModel: {} } })
     expect(ds.activeXAxis?.id).toBe("params")

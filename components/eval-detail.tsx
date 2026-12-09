@@ -2752,7 +2752,9 @@ export function EvalDetail({
   const leaderboardTitle = isResearchView ? "Leaderboard" : "Reporting Comparison"
   const sourceDatasetLabel = summary.source_data?.hf_repo ?? summary.source_data?.dataset_name ?? "Summary source"
   const leaderboardDescription = isResearchView
-    ? "Models ranked by raw score for this benchmark."
+    ? lb.metric_config.lower_is_better === null && !lb.merged_view
+      ? "Model scores for this benchmark. The metric has no reported direction, so models are not ranked."
+      : "Models ranked by raw score for this benchmark."
     : "Model results with benchmark context, upstream dataset detail, and optional instance-data links."
 
   const activeProtocolColumnKeys = useMemo(() => {

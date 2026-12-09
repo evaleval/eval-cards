@@ -87,6 +87,7 @@ const ENTRIES = [
 vi.mock("@/lib/dashboard-data-client", () => ({
   fetchBenchmarkIndex: () => Promise.resolve({ asOf: null, entries: ENTRIES }),
   fetchEvaluators: () => Promise.resolve([]),
+  fetchCollectionIndex: () => Promise.resolve([]),
 }))
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true

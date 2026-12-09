@@ -113,7 +113,7 @@ function EvaluationRow({
       ? "Lower is better"
       : row.lower_is_better === false
         ? "Higher is better"
-        : "Non-monotonic scale"
+        : "Direction not reported"
   const fmt = (value: number) =>
     isProportionUnit(row.unit)
       ? formatMetricScore(value, "proportion")
@@ -167,7 +167,7 @@ function EvaluationRow({
           <span
             className="font-mono text-[11px]"
             style={{ color: "var(--fg-subtle)" }}
-            title="Included in the published study report; open evaluation runs are not part of this dataset release yet."
+            title="Included in the published study report. Its evaluation runs are not in the released logs."
           >
             {row.primary_metric_label ?? "Report only"}
           </span>

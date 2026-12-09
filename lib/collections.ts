@@ -160,6 +160,50 @@ export interface CollectionOverviewPayload {
   snapshot_id?: string | null
 }
 
+/** One curated collection as the /evals Collections tab lists it. */
+export interface CollectionIndexEntry {
+  collection_id: string
+  display_name: string
+  kind: string | null
+  summary: string | null
+  url: string | null
+  resource_label: string | null
+  /** Organizations in the entry's order, each named once with its role. */
+  organizations: Array<{ display_name: string; role: CollectionOrgRole }>
+  /** Evaluations with results in the snapshot; report-only rows are left out. */
+  evaluations_count: number
+  models_count: number
+}
+
+/** Index entry for a collection's overview, or null when the snapshot holds
+ *  no results for it: `collections.json` lists every curated entry, and one
+ *  without results has no page worth linking. */
+export function collectionIndexEntry(
+  overview: CollectionOverviewPayload,
+): CollectionIndexEntry | null {
+  const evaluations = overview.evaluations.filter((row) => row.status !== "not_in_logs")
+  if (overview.models.length === 0 || evaluations.length === 0) return null
+  const seen = new Set<string>()
+  const organizations: CollectionIndexEntry["organizations"] = []
+  for (const org of overview.organizations) {
+    const key = `${org.role}:${org.display_name.trim().toLowerCase()}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    organizations.push({ display_name: org.display_name, role: org.role })
+  }
+  return {
+    collection_id: overview.collection_id,
+    display_name: overview.display_name,
+    kind: overview.kind ?? null,
+    summary: overview.summary?.trim() || null,
+    url: overview.url ?? null,
+    resource_label: overview.resource_label ?? null,
+    organizations,
+    evaluations_count: evaluations.length,
+    models_count: overview.models.length,
+  }
+}
+
 /** Legacy UK AISI caution fallback — applied ONLY for uk-aisi-inference-scaling
  *  (or legacy study attachments without collection.caution_banner). */
 export const UK_AISI_COLLECTION_ID = "uk-aisi-inference-scaling"
@@ -1359,7 +1403,8 @@ export interface PopulationContextPayload {
   harvestedAt: string
   referenceBenchmark: string
   officialTaskCount: number | null
-  lowerIsBetter: boolean
+  /** Null when the context entry does not state a direction. */
+  lowerIsBetter: boolean | null
   contextSources: ScaffoldContextSource[]
   contextSourceDisplay: string
   protocolDifferences: string[]
@@ -1386,14 +1431,41 @@ export function buildPopulationContext(
     harvestedAt: entry.harvested_at,
     referenceBenchmark: entry.reference_benchmark,
     officialTaskCount: entry.official_task_count ?? null,
-    lowerIsBetter: Boolean(entry.lower_is_better),
+    lowerIsBetter: typeof entry.lower_is_better === "boolean" ? entry.lower_is_better : null,
     contextSources: entry.context_sources ?? [],
     contextSourceDisplay: entry.context_source_display ?? "",
     protocolDifferences: entry.protocol_differences ?? [],
     externalModels,
     studyModels,
-    categoryRanges: entry.category_ranges ?? [],
+    // The card reads both arrays of every range, so a range missing either
+    // is dropped here and cannot take the page down.
+    categoryRanges: (Array.isArray(entry.category_ranges) ? entry.category_ranges : []).filter(
+      (range) =>
+        range != null &&
+        Array.isArray(range.study_marks) &&
+        Array.isArray(range.external_models) &&
+        Number.isFinite(range.external_min) &&
+        Number.isFinite(range.external_max),
+    ),
   }
+}
+
+/** The models of an outcome-partition panel the card can draw: each needs its
+ *  per-segment `counts` and `shares`. A panel without `segments` has none. */
+export function drawablePartitionModels<T extends { model_key: string }>(
+  panel: { segments?: unknown; models?: T[] } | null | undefined,
+): T[] {
+  if (!panel || !Array.isArray(panel.segments) || !Array.isArray(panel.models)) return []
+  const isRecord = (v: unknown) => v != null && typeof v === "object" && !Array.isArray(v)
+  return panel.models.filter((m) => {
+    const model = m as { model_key?: unknown; counts?: unknown; shares?: unknown } | null
+    return (
+      model != null &&
+      typeof model.model_key === "string" &&
+      isRecord(model.counts) &&
+      isRecord(model.shares)
+    )
+  })
 }
 
 export interface ScaffoldContextPoint {

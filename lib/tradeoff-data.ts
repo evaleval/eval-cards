@@ -434,6 +434,10 @@ export interface TradeoffYMetricOption {
   label: string
   unit: string
   lowerIsBetter: boolean
+  /** The snapshot publishes this metric with a null direction. Neither end of
+   *  the axis is better, so the chart draws no frontier and names no optimal
+   *  corner; `lowerIsBetter` is not meaningful. */
+  directionless: boolean
   isPrimary: boolean
   isNormalized01: boolean
   scaleMin?: number | null
@@ -896,7 +900,10 @@ function extractUnifiedRows(
     metric_summary_id: primaryId,
     metric_name: summary.metric_config?.evaluation_description || "Score",
     display_name: summary.metric_config?.evaluation_description || "Score",
-    lower_is_better: summary.metric_config?.lower_is_better ?? false,
+    lower_is_better:
+      summary.metric_config?.lower_is_better === null
+        ? null
+        : (summary.metric_config?.lower_is_better ?? false),
     unit: summary.metric_config?.unit,
     scope: "root",
   }
@@ -1285,6 +1292,7 @@ export function buildTradeoffDataset(
         label: getMetricChipLabel(m),
         unit: m.unit ?? resolvedScale?.unit ?? "",
         lowerIsBetter: resolveMetricLowerIsBetter(m),
+        directionless: m.lower_is_better === null,
         isPrimary,
         isNormalized01: is01,
         scaleMin: resolvedScale?.min ?? (isPrimary ? summary.metric_config?.min_score ?? null : null),
@@ -1380,7 +1388,7 @@ export function buildTradeoffDataset(
   }
 
   const paretoFrontier =
-    activeAxis && activeYMetric
+    activeAxis && activeYMetric && !activeYMetric.directionless
       ? computeParetoFrontier(
           points.map((p) => ({ ...p, id: p.modelId })),
           {

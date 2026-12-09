@@ -141,6 +141,10 @@ export async function getCollectionOverviewData(collectionId: string) {
   return (await viewBackend()).getCollectionOverviewData(collectionId)
 }
 
+export async function getCollectionIndexData() {
+  return (await viewBackend()).getCollectionIndexData()
+}
+
 export async function getEvalRowReproducibility(resultRow: number, snapshotId: string) {
   return (await viewBackend()).getEvalRowReproducibility(resultRow, snapshotId)
 }

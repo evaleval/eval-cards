@@ -455,6 +455,15 @@ export function ApiFilterSensitivityCard({
   const unscoredShort = hasEmptyReplies ? "blocked/empty" : "blocked"
   const filteredModels = overallModels.filter((m) => m.n_blocked > 0)
   const unblockedPeers = overallModels.filter((m) => m.n_blocked === 0)
+  // "Crossing" is only said when a peer's rate lies inside a filtered model's
+  // span between its two scoring rules.
+  const spansAPeer = filteredModels.some((m) =>
+    unblockedPeers.some(
+      (p) =>
+        p.raw_pass_rate >= Math.min(m.pass_if_blocked_fail, m.pass_if_blocked_pass) &&
+        p.raw_pass_rate <= Math.max(m.pass_if_blocked_fail, m.pass_if_blocked_pass),
+    ),
+  )
   const rawNTotal = panel.denominator_n ?? panel.overall?.n_total ?? null
   const nTotal =
     rawNTotal != null && Number.isFinite(rawNTotal) && rawNTotal > 0 ? rawNTotal : null
@@ -930,7 +939,11 @@ export function ApiFilterSensitivityCard({
             [passRule, effectiveView === "categories" && grader ? `graded by ${grader}` : null]
               .filter(Boolean)
               .join(", ") || null,
-            panel.lower_is_better === true ? "lower is better ↓" : "higher is better ↑",
+            panel.lower_is_better === true
+              ? "lower is better ↓"
+              : panel.lower_is_better === false
+                ? "higher is better ↑"
+                : null,
           ]
             .filter(Boolean)
             .join(" · ")}
@@ -949,7 +962,7 @@ export function ApiFilterSensitivityCard({
               })
               .join("; ")}
             {unblockedPeers.length > 0
-              ? `, ${filteredModels.length === 1 ? "crossing" : "compared with"} ${unblockedPeers
+              ? `, ${spansAPeer ? "crossing" : "compared with"} ${unblockedPeers
                   .slice()
                   .sort((a, b) => b.raw_pass_rate - a.raw_pass_rate)
                   .map(
@@ -1022,9 +1035,11 @@ export function PopulationContextCard({
             {context.externalModels.length} prior models reported on{" "}
             <span className="font-mono text-[11px]">{context.referenceBenchmark}</span> (shaded
             bars).{" "}
-            {context.lowerIsBetter
-              ? "Lower scores indicate better performance."
-              : "Higher scores indicate stronger performance."}
+            {context.lowerIsBetter == null
+              ? null
+              : context.lowerIsBetter
+                ? "Lower scores indicate better performance."
+                : "Higher scores indicate stronger performance."}
           </p>
         </div>
 
@@ -1278,7 +1293,7 @@ export function PopulationContextCard({
             style={{ fontSize: 9.5, color: "var(--fg-subtle)" }}
           >
             <div style={{ width: 152 }}>
-              {context.lowerIsBetter ? "← lower" : "higher →"}
+              {context.lowerIsBetter == null ? null : context.lowerIsBetter ? "← lower" : "higher →"}
             </div>
             <div className="relative flex-1 flex justify-between">
               {ticks.map((t) => (

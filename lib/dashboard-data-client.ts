@@ -15,6 +15,7 @@ import type {
   MergedBenchmarkSummary,
   ModelEvaluationSummary,
 } from "@/lib/eval-processing"
+import type { CollectionIndexEntry } from "@/lib/collections"
 import type { EvaluatorGroup } from "@/lib/evaluators"
 import { isMergedBenchmarkSummary, mergedSummaryToEvalSummary } from "@/lib/merged-adapter"
 import { parseJsonWithBounds } from "@/lib/json-bounds"
@@ -166,6 +167,12 @@ export function fetchEvaluators(opts?: { verifiedOnly?: boolean }) {
   const url = verifiedOnly ? "/api/evaluators?verifiedOnly=1" : "/api/evaluators"
   return getCachedOrFetch(indexCache, key, INDEX_CACHE_TTL_MS, () =>
     fetchJson<EvaluatorGroup[]>(url),
+  )
+}
+
+export function fetchCollectionIndex() {
+  return getCachedOrFetch(indexCache, "collections-index", INDEX_CACHE_TTL_MS, () =>
+    fetchJson<CollectionIndexEntry[]>("/api/collections"),
   )
 }
 
