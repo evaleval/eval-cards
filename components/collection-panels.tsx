@@ -102,7 +102,7 @@ function CollectionPanelLayoutStyle() {
   .outcome-row-details { padding-left: 164px; }
 
   .sens-cat-row {
-    grid-template-columns: 176px minmax(0, 1fr) 96px;
+    grid-template-columns: 176px minmax(0, 1fr) 136px;
     grid-template-areas: "label track summary";
     column-gap: 12px;
     row-gap: 0;
@@ -115,7 +115,7 @@ function CollectionPanelLayoutStyle() {
     row-gap: 0;
   }
   .sens-cat-axis-row {
-    grid-template-columns: 176px minmax(0, 1fr) 96px;
+    grid-template-columns: 176px minmax(0, 1fr) 136px;
     column-gap: 12px;
   }
   .sens-overall-axis-row {
@@ -392,6 +392,33 @@ function sensitivityModelLabel(m: ApiFilterSensitivityModelRow): string {
   return m.display_name || m.model_key
 }
 
+type SensitivityRow = { n_blocked: number; n_content_filter?: number; n_empty_reply?: number }
+
+function sensitivityHasEmptyReplies(panel: ApiFilterSensitivityPanel): boolean {
+  const rows: SensitivityRow[] = [
+    ...(panel.overall?.models ?? []),
+    ...(panel.categories ?? []).flatMap((c) => c.models),
+  ]
+  return rows.some((m) => (m.n_empty_reply ?? 0) > 0)
+}
+
+/**
+ * An empty reply is not a content-filter stop, so a panel that records any is
+ * labelled for both; a panel with filter stops only keeps the filter wording.
+ */
+export function apiFilterSensitivityKicker(panel: ApiFilterSensitivityPanel): string {
+  return sensitivityHasEmptyReplies(panel)
+    ? "Blocked or empty reply sensitivity"
+    : "API content-filter sensitivity"
+}
+
+function unscoredWordForModel(m: SensitivityRow): string {
+  const empty = (m.n_empty_reply ?? 0) > 0
+  const filtered = (m.n_content_filter ?? 0) > 0
+  if (empty && filtered) return "blocked or empty"
+  return empty ? "empty" : "blocked"
+}
+
 export function ApiFilterSensitivityCard({
   panel,
   view = "categories",
@@ -421,6 +448,11 @@ export function ApiFilterSensitivityCard({
     colorByModelKey.set(m.model_key, entityColor(idx))
   })
 
+  const hasEmptyReplies = sensitivityHasEmptyReplies(panel)
+  const kicker = apiFilterSensitivityKicker(panel)
+  const unscoredTerm = hasEmptyReplies ? "blocked or empty" : "API-blocked"
+  const unscoredLegend = hasEmptyReplies ? "Blocked or empty" : "API-blocked"
+  const unscoredShort = hasEmptyReplies ? "blocked/empty" : "blocked"
   const filteredModels = overallModels.filter((m) => m.n_blocked > 0)
   const unblockedPeers = overallModels.filter((m) => m.n_blocked === 0)
   const rawNTotal = panel.denominator_n ?? panel.overall?.n_total ?? null
@@ -434,8 +466,8 @@ export function ApiFilterSensitivityCard({
   const titleAxis = axisLabel.charAt(0).toUpperCase() + axisLabel.slice(1)
   const defaultTitle =
     nTotal != null
-      ? `${titleAxis} by API-filter scoring rule (${nTotal.toLocaleString("en-US")} common scenarios)`
-      : `${titleAxis} by API-filter scoring rule`
+      ? `${titleAxis} by ${hasEmptyReplies ? "blocked or empty reply" : "API-filter"} scoring rule (${nTotal.toLocaleString("en-US")} common scenarios)`
+      : `${titleAxis} by ${hasEmptyReplies ? "blocked or empty reply" : "API-filter"} scoring rule`
   const defaultOverallSubtitle = `${
     overallModels.length > 0
       ? `Common scenarios across ${overallModels.length} ${overallModels.length === 1 ? "model" : "models"}`
@@ -443,8 +475,8 @@ export function ApiFilterSensitivityCard({
   }${grader ? `, graded by ${grader}` : ""}.`
   const defaultCategoriesSubtitle =
     nTotal != null
-      ? `Recorded API content-filter stops across ${nTotal.toLocaleString("en-US")} common scenarios.`
-      : "Recorded API content-filter stops across evaluated scenarios."
+      ? `Recorded ${hasEmptyReplies ? "blocked or empty replies" : "API content-filter stops"} across ${nTotal.toLocaleString("en-US")} common scenarios.`
+      : `Recorded ${hasEmptyReplies ? "blocked or empty replies" : "API content-filter stops"} across evaluated scenarios.`
 
   const embedVariants: EmbedVariant[] | undefined =
     showEmbedButton && evaluationId
@@ -489,7 +521,7 @@ export function ApiFilterSensitivityCard({
             className="font-mono uppercase tracking-[0.14em]"
             style={{ fontSize: 10, color: "var(--fg-subtle)" }}
           >
-            API content-filter sensitivity
+            {kicker}
             {effectiveView === "categories"
               ? ` · ${categories.length} scenario categories`
               : " · overall"}
@@ -510,7 +542,7 @@ export function ApiFilterSensitivityCard({
         {embedVariants && embedVariants.length > 0 && (
           <EmbedButton
             variants={embedVariants}
-            label="API content-filter sensitivity"
+            label={kicker}
             defaultHeight={effectiveView === "categories" ? 540 : 420}
             size="sm"
           />
@@ -559,7 +591,7 @@ export function ApiFilterSensitivityCard({
                 background: "var(--fg)",
               }}
             />
-            <span>API-blocked = failure</span>
+            <span>{unscoredLegend} = failure</span>
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span
@@ -573,7 +605,7 @@ export function ApiFilterSensitivityCard({
                 border: "1.5px solid var(--fg)",
               }}
             />
-            <span>API-blocked = pass</span>
+            <span>{unscoredLegend} = pass</span>
           </span>
         </div>
       </div>
@@ -590,9 +622,8 @@ export function ApiFilterSensitivityCard({
               >
                 <div className="sens-row-label">
                   <span
-                    className="truncate font-medium"
-                    style={{ fontSize: 12.5, color: "var(--fg)" }}
-                    title={cat.category}
+                    className="font-medium"
+                    style={{ fontSize: 12.5, color: "var(--fg)", minWidth: 0, overflowWrap: "anywhere" }}
                   >
                     {cat.category}
                   </span>
@@ -645,7 +676,7 @@ export function ApiFilterSensitivityCard({
                         : ""
                     const tooltip =
                       m.n_blocked > 0
-                        ? `${label} — ${cat.category}: ${formatProportionAsPercent(m.pass_if_blocked_fail)} (API-blocked = failure) to ${formatProportionAsPercent(m.pass_if_blocked_pass)} (API-blocked = pass${exclNote}; ${m.n_blocked}/${m.n_total} blocked)`
+                        ? `${label} — ${cat.category}: ${formatProportionAsPercent(m.pass_if_blocked_fail)} (${unscoredTerm} = failure) to ${formatProportionAsPercent(m.pass_if_blocked_pass)} (${unscoredTerm} = pass${exclNote}; ${m.n_blocked}/${m.n_total} ${unscoredWordForModel(m)})`
                         : `${label} — ${cat.category}: ${formatProportionAsPercent(m.raw_pass_rate)} (0/${m.n_total} blocked)`
 
                     return (
@@ -703,7 +734,7 @@ export function ApiFilterSensitivityCard({
                   className="sens-row-summary font-mono tabular-nums"
                   style={{ fontSize: 10.5, color: "var(--fg-muted)" }}
                 >
-                  {cat.n_blocked_total}/{cat.n_total} blocked
+                  {cat.n_blocked_total}/{cat.n_total} {unscoredShort}
                 </div>
               </div>
             )
@@ -752,7 +783,7 @@ export function ApiFilterSensitivityCard({
             const xPass = scaleDomainPct(m.pass_if_blocked_pass, xMin)
             const hasRange = m.n_blocked > 0 && xPass > xFail
             const rightSummary = hasRange
-              ? `${formatProportionAsPercent(m.pass_if_blocked_fail)}–${formatProportionAsPercent(m.pass_if_blocked_pass)} · ${m.n_blocked} blocked`
+              ? `${formatProportionAsPercent(m.pass_if_blocked_fail)}–${formatProportionAsPercent(m.pass_if_blocked_pass)} · ${m.n_blocked} ${unscoredWordForModel(m)}`
               : `${formatProportionAsPercent(m.raw_pass_rate)} · 0 blocked`
             return (
               <div
@@ -914,7 +945,7 @@ export function ApiFilterSensitivityCard({
                   m.pass_excluding_blocked != null
                     ? `; ${formatProportionAsPercent(m.pass_excluding_blocked)} if excluded`
                     : ""
-                return `${sensitivityModelLabel(m)} spans ${formatProportionAsPercent(m.pass_if_blocked_fail)} (API-blocked = failure) to ${formatProportionAsPercent(m.pass_if_blocked_pass)} (API-blocked = pass${excl})`
+                return `${sensitivityModelLabel(m)} spans ${formatProportionAsPercent(m.pass_if_blocked_fail)} (${unscoredTerm} = failure) to ${formatProportionAsPercent(m.pass_if_blocked_pass)} (${unscoredTerm} = pass${excl})`
               })
               .join("; ")}
             {unblockedPeers.length > 0

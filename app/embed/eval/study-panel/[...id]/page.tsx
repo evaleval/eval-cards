@@ -6,6 +6,7 @@ import { useAudienceMode } from "@/components/audience-mode-provider"
 import {
   ApiFilterSensitivityCard,
   OutcomeBreakdownPlot,
+  apiFilterSensitivityKicker,
 } from "@/components/collection-panels"
 import { EmbedSourcePicker, useEmbedEvalSummary } from "@/components/embed-eval-source"
 import { EmbedStudyContext } from "@/components/embed-study-context"
@@ -133,8 +134,8 @@ function EmbedEvalStudyPanelInner() {
             : null
 
   const kicker =
-    resolvedKind === "sensitivity"
-      ? "API content-filter sensitivity"
+    resolvedKind === "sensitivity" && sensitivity
+      ? apiFilterSensitivityKicker(sensitivity)
       : resolvedKind === "outcome"
         ? "Outcome breakdown"
         : "Study panel"

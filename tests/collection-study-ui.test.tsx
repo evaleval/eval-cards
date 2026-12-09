@@ -1323,6 +1323,55 @@ describe("Curated study & scale regressions: tri-state direction, small-N glance
 })
 
 describe("Multi-model blocked sensitivity, EmbedShell theme, and PopulationContext fallback", () => {
+  it("labels ApiFilterSensitivityCard for empty replies only when the panel records them", () => {
+    const row = (model_key: string, display_name: string, split: Record<string, number>) => ({
+      model_key,
+      display_name,
+      n_total: 100,
+      raw_pass_rate: 0.7,
+      pass_if_blocked_fail: 0.6,
+      pass_if_blocked_pass: 0.8,
+      pass_excluding_blocked: 0.75,
+      n_blocked: 20,
+      ...split,
+    })
+    const panelWith = (beta: Record<string, number>) => {
+      const models = [
+        row("acme/model-alpha", "Model Alpha", { n_content_filter: 20, n_empty_reply: 0 }),
+        row("beta/model-beta", "Model Beta", beta),
+      ]
+      return {
+        metric_id: "pass-rate",
+        lower_is_better: false,
+        denominator_n: 100,
+        overall: { n_total: 100, n_blocked_total: 40, models },
+        categories: [
+          { category: "Cat 1", slice_key: "cat_1", n_total: 100, n_blocked_total: 40, models },
+        ],
+      }
+    }
+    const render = (panel: ReturnType<typeof panelWith>, view: "categories" | "overall") =>
+      renderToStaticMarkup(createElement(ApiFilterSensitivityCard, { view, panel }))
+
+    const withEmpty = panelWith({ n_content_filter: 0, n_empty_reply: 20 })
+    const mixed = render(withEmpty, "categories")
+    expect(mixed).toContain("Blocked or empty reply sensitivity")
+    expect(mixed).toContain("Blocked or empty = failure")
+    expect(mixed).toContain("40/100 blocked/empty")
+    expect(mixed).toContain("by blocked or empty reply scoring rule")
+    expect(mixed).not.toContain("API-blocked")
+    expect(mixed).not.toContain("content-filter")
+    const mixedOverall = render(withEmpty, "overall")
+    expect(mixedOverall).toContain("20 blocked")
+    expect(mixedOverall).toContain("20 empty")
+
+    const filterOnly = render(panelWith({ n_content_filter: 20, n_empty_reply: 0 }), "categories")
+    expect(filterOnly).toContain("API content-filter sensitivity")
+    expect(filterOnly).toContain("API-blocked = failure")
+    expect(filterOnly).toContain("40/100 blocked")
+    expect(filterOnly).not.toContain("empty")
+  })
+
   it("summarizes multiple blocked models in ApiFilterSensitivityCard without dropping the second model", () => {
     const html = renderToStaticMarkup(
       createElement(ApiFilterSensitivityCard, {

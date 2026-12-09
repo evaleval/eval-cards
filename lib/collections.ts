@@ -304,6 +304,9 @@ export interface ApiFilterSensitivityModelRow {
   display_name?: string
   n_total: number
   n_blocked: number
+  /** Split of `n_blocked`; absent on sidecars that only record the total. */
+  n_content_filter?: number
+  n_empty_reply?: number
   n_unblocked_pass?: number
   raw_pass_rate: number
   pass_if_blocked_fail: number
