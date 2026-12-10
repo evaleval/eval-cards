@@ -114,8 +114,10 @@ jobs:
                 ;;
               RUNNING)
                 served="$(curl -fsSL --max-time 60 "$SPACE_HOST/api/backend-manifest" | jq -r '.currentManifest.generated_at // empty' || true)"
-                if [ "$served" = "$TARGET" ]; then
-                  echo "Space serves $TARGET."
+                # A snapshot published during the rebuild is picked up by the
+                # build's own resolver, so a newer served snapshot also counts.
+                if [ -n "$served" ] && [[ ! "$served" < "$TARGET" ]]; then
+                  echo "Space serves $served (target $TARGET)."
                   exit 0
                 fi
                 ;;
