@@ -1,0 +1,127 @@
+name: Rebuild Space on new snapshot
+
+# The Space resolves the newest warehouse snapshot when its Docker image is
+# built and serves that one until the next build. A snapshot published later
+# does not reach the site until something rebuilds it, so this job compares
+# the snapshot the Space serves with the newest published one and, if the
+# Space is behind, restarts it with a factory rebuild.
+#
+# A plain restart is not enough: it reuses the built image. A factory rebuild
+# skips the Docker layer cache, so the build step that resolves the snapshot
+# runs again and picks up the new one.
+
+on:
+  schedule:
+    # Hourly; snapshots are published a few times a day.
+    - cron: "17 * * * *"
+  workflow_dispatch:
+  # Lets the snapshot publisher trigger a check right after it publishes,
+  # with POST /repos/evaleval/eval-cards/dispatches {"event_type": "snapshot-published"}.
+  repository_dispatch:
+    types: [snapshot-published]
+
+concurrency:
+  group: rebuild-on-new-snapshot
+  cancel-in-progress: false
+
+env:
+  SPACE_ID: evaleval/general-eval-card
+  SPACE_HOST: https://evaleval-general-eval-card.hf.space
+
+jobs:
+  rebuild:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: scripts/resolve-latest-snapshot.mjs
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Compare served snapshot with newest published
+        id: compare
+        run: |
+          set -euo pipefail
+
+          # Uses the same resolver as the Docker build, so the target is the
+          # snapshot a rebuild would pick.
+          latest_url="$(node scripts/resolve-latest-snapshot.mjs | tr -d '[:space:]')"
+          latest="$(curl -fsSL -H 'Cache-Control: no-cache' "$latest_url/manifest.json" | jq -r '.generated_at')"
+
+          stage="$(curl -fsSL "https://huggingface.co/api/spaces/$SPACE_ID/runtime" | jq -r '.stage')"
+
+          # Act only on a Space that is up. A Space that is building is already
+          # picking up the newest snapshot; a paused, stopped or failed one
+          # needs a person, and rebuilding it on every run would loop.
+          if [ "$stage" != "RUNNING" ]; then
+            echo "::notice::Space stage is $stage; not rebuilding."
+            echo "rebuild=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          served="$(curl -fsSL --max-time 60 "$SPACE_HOST/api/backend-manifest" | jq -r '.currentManifest.generated_at // empty' || true)"
+          if [ -z "$served" ]; then
+            echo "::warning::Could not read the served snapshot from $SPACE_HOST; not rebuilding."
+            echo "rebuild=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "Served: $served"
+          echo "Newest: $latest ($latest_url)"
+
+          # ISO-8601 UTC timestamps compare correctly as strings. Only move
+          # forward, so a republished older snapshot never triggers a rebuild.
+          if [[ "$latest" > "$served" ]]; then
+            echo "rebuild=true" >> "$GITHUB_OUTPUT"
+            echo "target=$latest" >> "$GITHUB_OUTPUT"
+          else
+            echo "Space is up to date."
+            echo "rebuild=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Factory-rebuild the Space
+        if: steps.compare.outputs.rebuild == 'true'
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          set -euo pipefail
+          curl -fsS -X POST \
+            -H "Authorization: Bearer $HF_TOKEN" \
+            "https://huggingface.co/api/spaces/$SPACE_ID/restart?factory=true"
+          echo
+          echo "Requested a factory rebuild for snapshot ${{ steps.compare.outputs.target }}."
+
+      # Fail the run, and so notify, if the rebuild does not end up serving
+      # the new snapshot.
+      - name: Wait for the Space to serve the new snapshot
+        if: steps.compare.outputs.rebuild == 'true'
+        env:
+          TARGET: ${{ steps.compare.outputs.target }}
+        run: |
+          set -uo pipefail
+          deadline=$(( $(date +%s) + 60 * 60 ))
+          sleep 60
+          while [ "$(date +%s)" -lt "$deadline" ]; do
+            stage="$(curl -fsSL "https://huggingface.co/api/spaces/$SPACE_ID/runtime" | jq -r '.stage' || echo unknown)"
+            case "$stage" in
+              BUILD_ERROR|RUNTIME_ERROR|CONFIG_ERROR)
+                echo "::error::Space rebuild ended in $stage."
+                exit 1
+                ;;
+              RUNNING)
+                served="$(curl -fsSL --max-time 60 "$SPACE_HOST/api/backend-manifest" | jq -r '.currentManifest.generated_at // empty' || true)"
+                if [ "$served" = "$TARGET" ]; then
+                  echo "Space serves $TARGET."
+                  exit 0
+                fi
+                ;;
+            esac
+            echo "stage=$stage; waiting"
+            sleep 30
+          done
+          echo "::error::Space did not serve $TARGET within 60 minutes."
+          exit 1
