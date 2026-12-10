@@ -114,6 +114,8 @@ On every push to `main` (and on manual `workflow_dispatch`), `.github/workflows/
 - `integrity`: `pnpm test:integrity` against `warehouse/latest`. It may fail without blocking anything.
 - `sync`: runs only if `test` passes. It checks out with LFS and uploads the tree to the Space with `huggingface/hub-sync`, using the `HF_TOKEN` repository secret (a token with write access to the `evaleval` org). The Space then builds the root `Dockerfile`.
 
+The Space picks its snapshot when the image is built, so a snapshot published later does not reach the site by itself. `.github/workflows/rebuild-on-new-snapshot.yml` runs hourly (and on `workflow_dispatch` or a `snapshot-published` `repository_dispatch`). It compares the `generated_at` the Space serves at `/api/backend-manifest` with the newest snapshot's manifest. If the Space is `RUNNING` and behind, it requests a factory rebuild through the Hub API with the same `HF_TOKEN`, then waits for the new snapshot to be served and fails if it isn't. A plain restart would reuse the cached image and keep the old snapshot. The workflow does nothing while the Space is building, paused or in an error state.
+
 The Space reads `sdk: docker` and `app_port: 3000` from the front matter at the top of this file; keep that block.
 
 ### Docker
@@ -136,5 +138,5 @@ The build needs network access to Hugging Face. It uses `--build-arg SNAPSHOT_UR
 - `public/`: static assets, organisation logos and tutorial screenshots.
 - `scripts/`: build steps, snapshot resolution, the model redirect generator, start-up warm-up, code-hygiene check, test fixture builders and screenshot capture.
 - `tests/`: Vitest suite, `tests/fixtures/` and the Playwright specs in `tests/e2e/`.
-- `.github/workflows/`: `ci.yml` (PR and `main` checks) and `sync-to-hf-space.yml` (deploy mirror).
+- `.github/workflows/`: `ci.yml` (PR and `main` checks), `sync-to-hf-space.yml` (deploy mirror) and `rebuild-on-new-snapshot.yml` (rebuilds the Space when a newer snapshot is published).
 - `.agents/`, `.claude/`: coding-agent skills and settings.
