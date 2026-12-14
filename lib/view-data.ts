@@ -4109,6 +4109,50 @@ export interface InsightsPayload {
   topModels: Array<{ benchmark_id: string; model_key: string; model: string; developer: string | null; score: number; source: string; released: string | null }>
 }
 
+/** A slice benchmark and the benchmark it is a slice of, as published. */
+export interface BenchmarkSliceLink {
+  benchmarkId: string
+  parentBenchmarkId: string
+  parentName: string | null
+}
+
+let sliceLinksCache: Promise<BenchmarkSliceLink[]> | undefined
+
+/**
+ * Every published slice → parent link from `evals_view`, without loading
+ * the whole eval list. Empty when the snapshot cannot answer, which leaves
+ * every benchmark ungrouped rather than failing the page.
+ */
+export async function getBenchmarkSliceLinks(): Promise<BenchmarkSliceLink[]> {
+  if (!sliceLinksCache) {
+    sliceLinksCache = (async () => {
+      const cols = await evalsViewColumns()
+      const parentName = cols.has("parent_benchmark_display_name")
+        ? "parent_benchmark_display_name"
+        : "CAST(NULL AS VARCHAR)"
+      const rows = await readRows<Row>(
+        `SELECT DISTINCT benchmark_id, parent_benchmark_id, ${parentName} AS parent_name
+         FROM evals_view
+         WHERE is_slice AND benchmark_id IS NOT NULL AND parent_benchmark_id IS NOT NULL`,
+        [],
+        { contextLabel: "benchmark_slice_links" },
+      )
+      return rows.map((row) => ({
+        benchmarkId: asString(row.benchmark_id),
+        parentBenchmarkId: asString(row.parent_benchmark_id),
+        parentName: optionalString(row.parent_name) ?? null,
+      }))
+    })().catch((err) => {
+      console.warn(
+        `[view-data] slice links unavailable: ${err instanceof Error ? err.message : String(err)}`,
+      )
+      sliceLinksCache = undefined
+      return [] as BenchmarkSliceLink[]
+    })
+  }
+  return sliceLinksCache
+}
+
 let insightsCache: Promise<InsightsPayload> | undefined
 
 export async function getInsights(): Promise<InsightsPayload> {

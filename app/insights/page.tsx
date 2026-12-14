@@ -2,7 +2,7 @@ import Link from "next/link"
 
 import { ClaimsChart, type ClaimRow } from "@/components/claims-chart"
 import {
-  LifecycleChart,
+  LifecycleChartPanel,
   type LifecycleLeader,
   type LifecycleLeaderRun,
   type LifecycleRow,
@@ -14,7 +14,8 @@ import { PageHeader } from "@/components/page-header"
 import { SignalSquares } from "@/components/signals/signal-squares"
 import { areaColor, areaOf } from "@/lib/benchmark-areas"
 import { isSaturated, signalReadings, type BenchmarkIndexEntry } from "@/lib/benchmark-index"
-import { getBenchmarkIndex, getInsights } from "@/lib/data-backend"
+import { getBenchmarkIndex, getBenchmarkSliceLinks, getInsights } from "@/lib/data-backend"
+import { groupLifecycleBenchmarks } from "@/lib/lifecycle-groups"
 
 export const metadata = {
   title: "Insights | Evaluation Cards",
@@ -30,7 +31,11 @@ const n = (v: number) => v.toLocaleString("en-US")
 const SAME = 0.0005
 
 export default async function InsightsPage() {
-  const [index, insights] = await Promise.all([getBenchmarkIndex(), getInsights()])
+  const [index, insights, sliceLinks] = await Promise.all([
+    getBenchmarkIndex(),
+    getInsights(),
+    getBenchmarkSliceLinks(),
+  ])
   const byId = new Map(index.entries.map((e) => [e.id, e]))
   const asOf = index.asOf ? new Date(index.asOf.replace(" ", "T")) : new Date()
 
@@ -119,7 +124,7 @@ export default async function InsightsPage() {
   })()
 
   const preWindowMonths = monthRange("2018-01", asOf).filter((m) => m < months[0])
-  const lifeRows: LifecycleRow[] = index.entries
+  const lifeRowsUngrouped: LifecycleRow[] = index.entries
     .filter((e) => lifeById.has(e.id) && e.modelsCount >= 20)
     .sort((a, b) => b.modelsCount - a.modelsCount)
     .slice(0, 400)
@@ -205,6 +210,38 @@ export default async function InsightsPage() {
       }
     })
 
+  // Merge subtasks, older versions and other listings of one benchmark into
+  // one row, as a model page does. Display only: every benchmark keeps its
+  // own curve, and a merged one is shown under its row on request.
+  const sliceById = new Map(sliceLinks.map((l) => [l.benchmarkId, l]))
+  const lifeGroups = groupLifecycleBenchmarks(
+    lifeRowsUngrouped.map((row) => {
+      const entry = byId.get(row.id)!
+      const slice = sliceById.get(row.id)
+      return {
+        id: row.id,
+        name: entry.name,
+        category: entry.category,
+        isSlice: slice != null,
+        parentBenchmarkId: slice?.parentBenchmarkId ?? null,
+        parentName: slice?.parentName ?? byId.get(slice?.parentBenchmarkId ?? "")?.name ?? null,
+        sources: entry.sources.map((s) => ({ key: s.slug, name: s.name })),
+        best: row.latestBest ?? null,
+        recentModels: row.models.slice(-12).reduce((t, v) => t + v, 0),
+      }
+    }),
+  )
+  const groupByLead = new Map(lifeGroups.map((g) => [g.leadId, g]))
+  const leadOfMember = new Map(lifeGroups.flatMap((g) => g.members.map((m) => [m.id, g.leadId] as const)))
+  const lifeRows: LifecycleRow[] = lifeRowsUngrouped.map((row) => {
+    const group = groupByLead.get(row.id)
+    if (group && group.members.length > 0) {
+      return { ...row, name: group.label, groupMembers: group.members }
+    }
+    const lead = leadOfMember.get(row.id)
+    return lead ? { ...row, memberOf: lead } : row
+  })
+
   // ---- 4. Open vs closed -------------------------------------------------
   const gapRows = insights.openClosed
     .filter((r) => byId.has(r.benchmark_id) && byId.get(r.benchmark_id)!.activity === "active")
@@ -273,13 +310,15 @@ export default async function InsightsPage() {
             <Link href="/evals?sort=models" className="micro-meta-link">Most-reported benchmarks →</Link>
           </div>
           <p className="ins-note">
-            The most widely reported benchmarks still in use, in the order they were first used;
-            filter by headroom (Still moving, Running out of headroom, Dormant) or add any other
-            benchmark with 20 or more models. Each curve is the best score any model had reached by
-            that month, and the strip beneath names the model holding it: a new name starts where a
-            model beat the standing record.
+            The 15 benchmarks with the most models released in the last year, near-ceiling ones
+            first, then those still moving, then dormant ones. Subtasks, older versions and other
+            listings of a benchmark are merged into one row, as on a model page; each keeps its own
+            curve. Filter by headroom, add any other benchmark with 20 or more models, or expand the
+            chart for more filters. Each curve is the best score any model had reached by that
+            month, and the strip beneath names the model holding it: a new name starts where a model
+            beat the standing record.
           </p>
-          <LifecycleChart months={months} rows={lifeRows} leaderCatalog={leaderCatalog} />
+          <LifecycleChartPanel months={months} rows={lifeRows} leaderCatalog={leaderCatalog} />
           <p className="ins-note mt-2">
             In &ldquo;models reported&rdquo; each curve is scaled to that benchmark&apos;s own busiest month.
             In use: models from the last six months reported. Fading: the last year but not the last

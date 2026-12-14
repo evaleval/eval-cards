@@ -4823,6 +4823,64 @@
 }
 .life-row:hover .life-remove, .life-remove:focus-visible { opacity: 1; }
 .life-remove:hover { color: var(--fg); background: var(--bg-subtle); }
+/* Merged rows: the +N button and the members shown beneath their row. */
+.life-group-chip {
+  flex: none;
+  margin-bottom: 2px;
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1.4;
+  color: var(--fg-muted);
+  background: var(--bg-surface);
+  cursor: pointer;
+}
+.life-group-chip:hover, .life-group-chip.on { color: var(--fg); border-color: var(--border-strong); background: var(--bg-warm); }
+.life-member-kind {
+  flex: none;
+  margin-bottom: 4px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--fg-subtle);
+  white-space: nowrap;
+}
+.life-row.member .life-label { padding-left: 14px; font-size: 12px; color: var(--fg-muted); }
+/* In "Who leads" the label sits above the reign strip; keep the chip beside it. */
+.life-chart.best .life-group-chip { margin-bottom: 28px; }
+.life-chart.best .life-member-kind { margin-bottom: 30px; }
+.life-row.member .life-area { opacity: 0.7; }
+.life-controls-more { padding-top: 10px; border-top: 1px solid var(--border-soft); }
+
+/* Expandable panels (components/expandable-panel). */
+.ec-expand-row { display: flex; justify-content: flex-end; margin-bottom: 8px; }
+.ec-expand-btn { display: inline-flex; align-items: center; gap: 6px; }
+.ec-panel-full {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  outline: none;
+}
+.ec-panel-full-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px clamp(12px, 3vw, 32px) 12px;
+  border-bottom: 1px solid var(--border);
+}
+.ec-panel-full-head .ins-note { margin: 4px 0 0; max-width: 72ch; }
+.ec-panel-full-title { font-size: 18px; font-weight: 600; color: var(--fg); }
+.ec-panel-full-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px clamp(12px, 3vw, 32px) 32px;
+}
 
 .mchart-plot.inline.loading { background: linear-gradient(90deg, var(--bg-subtle) 25%, var(--bg-warm) 50%, var(--bg-subtle) 75%) 0 50% / 200% 6px no-repeat; animation: mchart-loading 1.2s linear infinite; }
 @keyframes mchart-loading { to { background-position: -200% 50%; } }

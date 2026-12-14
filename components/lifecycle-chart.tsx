@@ -1,10 +1,12 @@
 "use client"
 
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 
+import { ExpandablePanel, usePanelParam } from "@/components/expandable-panel"
 import { LabLogo } from "@/components/lab-logo"
-import { areaColor, type AreaId } from "@/lib/benchmark-areas"
+import { areaColor, areaLabel, type AreaId } from "@/lib/benchmark-areas"
+import type { LifecycleMemberKind } from "@/lib/lifecycle-groups"
 
 export type LifecycleStatus = "In use" | "Fading" | "Dropped"
 export type HeadroomBucket = "moving" | "saturated" | "dormant"
@@ -57,6 +59,11 @@ export interface LifecycleRow {
   activity?: "active" | "dormant" | "unknown"
   /** Optional pre-classified headroom bucket matching the homepage Still moving / Running out of headroom logic. */
   headroomState?: HeadroomBucket
+  /** Benchmarks merged into this row (subtasks, older versions, other
+   *  listings of the same benchmark). Each keeps its own row in `rows`. */
+  groupMembers?: Array<{ id: string; kind: LifecycleMemberKind; versionLabel?: string }>
+  /** Set on a merged benchmark: the id of the row it is merged into. */
+  memberOf?: string | null
 }
 
 const CEILING_SCORE = 0.85
@@ -155,9 +162,12 @@ export function matchesHeadroomFilter(row: LifecycleRow, filter: HeadroomFilter)
 }
 
 type Measure = "models" | "best"
-type SortKey = "recent" | "first" | "models" | "status"
+const MEASURES: readonly Measure[] = ["best", "models"]
+type SortKey = "status" | "recent" | "models" | "first" | "best"
+const SORTS: readonly SortKey[] = ["status", "recent", "models", "first", "best"]
+const HEADROOM_FILTERS: readonly HeadroomFilter[] = ["all", "moving", "saturated", "dormant"]
 
-const STATUS_ORDER: Record<LifecycleStatus, number> = { "In use": 0, Fading: 1, Dropped: 2 }
+const HEADROOM_ORDER: Record<HeadroomBucket, number> = { saturated: 0, moving: 1, dormant: 2 }
 const ROW_H = 54
 const DEFAULT_TRACK_WIDTH = 820
 export const REIGN_LOGO_MIN_PX = 24
@@ -245,16 +255,91 @@ export function leaderAt(
 }
 
 /** How many benchmarks the chart opens with. */
-const CURATED = 12
+export const LIFECYCLE_DEFAULT_COUNT = 15
 
-/** The opening set: the most widely reported benchmarks still in use. */
-function curatedIds(rows: readonly LifecycleRow[]): string[] {
-  return [...rows]
-    .filter((r) => r.status === "In use")
-    .sort((a, b) => b.totalModels - a.totalModels)
-    .slice(0, CURATED)
-    .map((r) => r.id)
+/** Models released in the last twelve months that were reported on it. */
+export function recentModelsOf(row: LifecycleRow): number {
+  let total = 0
+  for (let i = Math.max(0, row.models.length - 12); i < row.models.length; i++) total += row.models[i] ?? 0
+  return total
 }
+
+/** Months since the newest model reported on it; null when none is. */
+export function monthsSinceLastUse(row: LifecycleRow): number | null {
+  for (let i = row.models.length - 1; i >= 0; i--) {
+    if (row.models[i] > 0) return row.models.length - 1 - i
+  }
+  return null
+}
+
+/** Near ceiling first, then still moving, then dormant; highest best score
+ *  first within each. */
+export function compareByHeadroom(a: LifecycleRow, b: LifecycleRow): number {
+  const ha = classifyLifecycleHeadroom(a)
+  const hb = classifyLifecycleHeadroom(b)
+  return (
+    HEADROOM_ORDER[ha.bucket] - HEADROOM_ORDER[hb.bucket] ||
+    (hb.latestBest ?? -1) - (ha.latestBest ?? -1) ||
+    b.totalModels - a.totalModels
+  )
+}
+
+/**
+ * The rows the chart opens with: of the rows that are not merged into
+ * another, the `count` with the most models from the last year (ties: most
+ * models all time).
+ */
+export function topRecentRows(rows: readonly LifecycleRow[], count: number): LifecycleRow[] {
+  return rows
+    .filter((r) => !r.memberOf && recentModelsOf(r) > 0)
+    .sort((a, b) => recentModelsOf(b) - recentModelsOf(a) || b.totalModels - a.totalModels || a.id.localeCompare(b.id))
+    .slice(0, count)
+}
+
+/**
+ * The row from month `start` on: its arrays cut to the window, month
+ * indexes shifted, and a mark reached before the window kept as -1.
+ */
+export function windowLifecycleRow(row: LifecycleRow, start: number): LifecycleRow {
+  if (start <= 0) return row
+  const shift = (i: number | null) => (i == null ? null : i < start ? -1 : i - start)
+  const clipRuns = <T extends { start: number; end: number }>(runs: readonly T[]) =>
+    runs.filter((r) => r.end >= start).map((r) => ({ ...r, start: Math.max(r.start, start) - start, end: r.end - start }))
+  return {
+    ...row,
+    models: row.models.slice(start),
+    best: row.best.slice(start),
+    leaders: row.leaders?.slice(start),
+    leaderRuns: row.leaderRuns
+      ?.filter(([, end]) => end >= start)
+      .map(([s, e, idx]): LifecycleLeaderRun => [Math.max(s, start) - start, e - start, idx]),
+    reigns: row.reigns ? clipRuns(row.reigns) : undefined,
+    passed85: shift(row.passed85),
+    passed95: shift(row.passed95),
+    firstMonth: Math.max(0, row.firstMonth - start),
+  }
+}
+
+const MEMBER_KIND_LABEL: Record<LifecycleMemberKind, string> = {
+  subtask: "subtask",
+  version: "older version",
+  copy: "other listing",
+}
+
+function membersSummary(members: NonNullable<LifecycleRow["groupMembers"]>): string {
+  const counts = new Map<LifecycleMemberKind, number>()
+  for (const m of members) counts.set(m.kind, (counts.get(m.kind) ?? 0) + 1)
+  return [...counts]
+    .map(([kind, n]) => `${n} ${MEMBER_KIND_LABEL[kind]}${n === 1 ? "" : "s"}`)
+    .join(", ")
+}
+
+const SINCE_OPTIONS = ["any", "3", "6", "12"] as const
+type SinceOption = (typeof SINCE_OPTIONS)[number]
+const MIN_MODEL_OPTIONS = ["20", "50", "100", "250"] as const
+type MinModelsOption = (typeof MIN_MODEL_OPTIONS)[number]
+const COUNT_OPTIONS = ["15", "30", "60", "all"] as const
+type CountOption = (typeof COUNT_OPTIONS)[number]
 
 /** A smooth filled curve through one value per month (0–1), in a
  *  `months × 100` box with the baseline at y = 100. */
@@ -284,48 +369,112 @@ const FILTER_PILLS: Array<{ id: HeadroomFilter; label: string; dot?: HeadroomBuc
  * show and their order.
  */
 export function LifecycleChart({
-  months,
+  months: allMonths,
   rows,
   leaderCatalog,
+  variant = "inline",
 }: {
   months: string[]
   rows: LifecycleRow[]
   leaderCatalog?: LifecycleLeader[]
+  /** "expanded" adds the deep-dive filters and keeps them in the URL. */
+  variant?: "inline" | "expanded"
 }) {
-  const [measure, setMeasure] = useState<Measure>("best")
-  const [sort, setSort] = useState<SortKey>("first")
-  const [headroomFilter, setHeadroomFilter] = useState<HeadroomFilter>("all")
-  // The chart opens on a curated set and the reader adds to it, rather
-  // than scrolling through every benchmark with a history.
-  const curated = useMemo(() => curatedIds(rows), [rows])
-  const [shown, setShown] = useState<string[]>(curated)
+  const expanded = variant === "expanded"
+  const [measure, setMeasure] = usePanelParam<Measure>("measure", "best", MEASURES)
+  const [sort, setSort] = usePanelParam<SortKey>("sort", "status", SORTS)
+  const [headroomFilter, setHeadroomFilter] = usePanelParam<HeadroomFilter>("status", "all", HEADROOM_FILTERS)
+  const [since, setSince] = usePanelParam<SinceOption>("since", "any", SINCE_OPTIONS)
+  const [area, setArea] = usePanelParam<string>("area", "all")
+  const [minModels, setMinModels] = usePanelParam<MinModelsOption>("min", "20", MIN_MODEL_OPTIONS)
+  const [countParam, setCount] = usePanelParam<CountOption>("rows", "15", COUNT_OPTIONS)
+  const firstYear = allMonths[0]?.slice(0, 4) ?? ""
+  const years = useMemo(() => [...new Set(allMonths.map((m) => m.slice(0, 4)))], [allMonths])
+  const [fromYear, setFromYear] = usePanelParam<string>("from", firstYear, years)
+  const [addedParam, setAddedParam] = usePanelParam<string>("add", "")
+  const [openParam, setOpenParam] = usePanelParam<string>("open", "")
+  const added = useMemo(() => (addedParam ? addedParam.split(",") : []), [addedParam])
+  const openGroups = useMemo(() => new Set(openParam ? openParam.split(",") : []), [openParam])
+  const [removed, setRemoved] = useState<string[]>([])
   const [query, setQuery] = useState("")
   const [pickerOpen, setPickerOpen] = useState(false)
-  const shownSet = useMemo(() => new Set(shown), [shown])
 
+  const rowById = useMemo(() => new Map(rows.map((r) => [r.id, r])), [rows])
   const headroomById = useMemo(
     () => new Map(rows.map((r) => [r.id, classifyLifecycleHeadroom(r)])),
     [rows],
   )
-
-  const filterCounts = useMemo(() => {
-    let moving = 0
-    let saturated = 0
-    let dormant = 0
-    for (const r of rows) {
-      if (matchesHeadroomFilter(r, "moving")) moving += 1
-      if (matchesHeadroomFilter(r, "saturated")) saturated += 1
-      if (matchesHeadroomFilter(r, "dormant")) dormant += 1
-    }
-    return { all: rows.length, moving, saturated, dormant }
+  const areas = useMemo(() => {
+    const present = new Set(rows.map((r) => r.area))
+    return [...present].sort((a, b) => areaLabel(a).localeCompare(areaLabel(b)))
   }, [rows])
 
+  // The expanded view's filters narrow which rows compete for a place; the
+  // headroom pills apply in both views.
+  const passesFilters = useCallback(
+    (r: LifecycleRow) => {
+      if (!expanded) return true
+      if (since !== "any") {
+        const ago = monthsSinceLastUse(r)
+        if (ago == null || ago >= Number(since)) return false
+      }
+      if (area !== "all" && r.area !== area) return false
+      return r.totalModels >= Number(minModels)
+    },
+    [expanded, since, area, minModels],
+  )
+
+  const filterCounts = useMemo(() => {
+    const counts = { all: 0, moving: 0, saturated: 0, dormant: 0 }
+    for (const r of rows) {
+      if (r.memberOf || !passesFilters(r)) continue
+      counts.all += 1
+      if (matchesHeadroomFilter(r, "moving")) counts.moving += 1
+      if (matchesHeadroomFilter(r, "saturated")) counts.saturated += 1
+      if (matchesHeadroomFilter(r, "dormant")) counts.dormant += 1
+    }
+    return counts
+  }, [rows, passesFilters])
+
+  const count = expanded
+    ? countParam === "all"
+      ? Number.POSITIVE_INFINITY
+      : Number(countParam)
+    : LIFECYCLE_DEFAULT_COUNT
+
+  const baseIds = useMemo(() => {
+    const eligible = rows.filter((r) => passesFilters(r) && matchesHeadroomFilter(r, headroomFilter))
+    return topRecentRows(eligible, count).map((r) => r.id)
+  }, [rows, passesFilters, headroomFilter, count])
+
+  const removedSet = useMemo(() => new Set(removed), [removed])
+  const shownIds = useMemo(() => {
+    const ids = [...baseIds, ...added.filter((id) => rowById.has(id) && !baseIds.includes(id))]
+    return ids.filter((id) => !removedSet.has(id))
+  }, [baseIds, added, rowById, removedSet])
+  const shownSet = useMemo(() => new Set(shownIds), [shownIds])
+  const customised = added.length > 0 || removed.length > 0
+
   const add = (id: string) => {
-    setShown((cur) => (cur.includes(id) ? cur : [...cur, id]))
+    setRemoved((cur) => cur.filter((x) => x !== id))
+    if (!added.includes(id) && !baseIds.includes(id)) setAddedParam([...added, id].join(","))
     setQuery("")
   }
-  const remove = (id: string) => setShown((cur) => cur.filter((x) => x !== id))
-  const isCurated = shown.length === curated.length && curated.every((id) => shownSet.has(id))
+  const remove = (id: string) => {
+    if (added.includes(id)) setAddedParam(added.filter((x) => x !== id).join(","))
+    else setRemoved((cur) => [...cur, id])
+  }
+  const reset = () => {
+    setAddedParam("")
+    setRemoved([])
+  }
+  const toggleGroup = (id: string) => {
+    const next = new Set(openGroups)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    setOpenParam([...next].join(","))
+  }
+
   const suggestions = useMemo(() => {
     const q = query.trim().toLowerCase()
     return rows
@@ -335,7 +484,7 @@ export function LifecycleChart({
           matchesHeadroomFilter(r, headroomFilter) &&
           (!q || r.name.toLowerCase().includes(q) || r.id.includes(q)),
       )
-      .sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || b.totalModels - a.totalModels)
+      .sort((a, b) => recentModelsOf(b) - recentModelsOf(a) || b.totalModels - a.totalModels)
       .slice(0, 12)
   }, [rows, shownSet, headroomFilter, query])
   const [hoverMonth, setHoverMonth] = useState<number | null>(null)
@@ -358,29 +507,40 @@ export function LifecycleChart({
     return () => observer.disconnect()
   }, [])
 
+  // The expanded view can start the axis at a later year.
+  const windowStart = expanded ? Math.max(0, allMonths.findIndex((m) => m >= `${fromYear}-01`)) : 0
+  const months = useMemo(() => allMonths.slice(windowStart), [allMonths, windowStart])
+
   const visible = useMemo(() => {
-    let list: LifecycleRow[]
-    if (headroomFilter === "all") {
-      list = rows.filter((r) => shownSet.has(r.id))
-    } else {
-      const matching = rows.filter((r) => matchesHeadroomFilter(r, headroomFilter))
-      const topMatching = [...matching]
-        .sort((a, b) => b.totalModels - a.totalModels)
-        .slice(0, CURATED)
-      const topIds = new Set(topMatching.map((r) => r.id))
-      const extraShown = matching.filter((r) => shownSet.has(r.id) && !topIds.has(r.id))
-      list = [...topMatching, ...extraShown]
-    }
-    return [...list].sort((a, b) =>
+    const list = shownIds.map((id) => rowById.get(id)!).sort((a, b) =>
       sort === "recent"
-        ? a.rank - b.rank
+        ? recentModelsOf(b) - recentModelsOf(a)
         : sort === "models"
           ? b.totalModels - a.totalModels
-          : sort === "status"
-            ? STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || a.firstMonth - b.firstMonth
-            : a.firstMonth - b.firstMonth,
+          : sort === "first"
+            ? a.firstMonth - b.firstMonth
+            : sort === "best"
+              ? (headroomById.get(b.id)?.latestBest ?? -1) - (headroomById.get(a.id)?.latestBest ?? -1)
+              : compareByHeadroom(a, b),
     )
-  }, [rows, shownSet, headroomFilter, sort])
+    // An opened row lists its merged benchmarks right beneath it, each on
+    // its own curve.
+    const out: Array<{ row: LifecycleRow; memberKind?: LifecycleMemberKind; versionLabel?: string }> = []
+    const placed = new Set<string>()
+    for (const row of list) {
+      if (placed.has(row.id)) continue
+      placed.add(row.id)
+      out.push({ row })
+      if (!openGroups.has(row.id)) continue
+      for (const m of row.groupMembers ?? []) {
+        const member = rowById.get(m.id)
+        if (!member || placed.has(m.id)) continue
+        placed.add(m.id)
+        out.push({ row: member, memberKind: m.kind, versionLabel: m.versionLabel })
+      }
+    }
+    return out.map((item) => ({ ...item, row: windowLifecycleRow(item.row, windowStart) }))
+  }, [shownIds, rowById, sort, headroomById, openGroups, windowStart])
 
   // Height: models relative to the benchmark's OWN busiest month, so each
   // curve shows that benchmark's rise and fade (a scale shared across rows
@@ -401,7 +561,9 @@ export function LifecycleChart({
   // A marker sits on the curve at the month the score was first reached.
   const markY = (row: LifecycleRow, i: number) => Math.max(0, Math.min(1, valueAt(row, i))) * 92
 
-  const focusRow = hoverRow ? visible.find((r) => r.id === hoverRow) : undefined
+  // The hovered row as drawn (cut to the window) and in full.
+  const focusRow = hoverRow ? visible.find((v) => v.row.id === hoverRow)?.row : undefined
+  const focusFull = focusRow ? rowById.get(focusRow.id) : undefined
   const focusHeadroom = focusRow ? headroomById.get(focusRow.id) : undefined
   const xPct = (i: number) => ((i + 0.5) / months.length) * 100
 
@@ -411,7 +573,7 @@ export function LifecycleChart({
       <div className="life-filter-strip" role="group" aria-label="Filter benchmarks by headroom and saturation">
         {FILTER_PILLS.map((pill) => {
           const active = headroomFilter === pill.id
-          const count = filterCounts[pill.id]
+          const pillCount = filterCounts[pill.id]
           return (
             <button
               key={pill.id}
@@ -422,7 +584,7 @@ export function LifecycleChart({
             >
               {pill.dot && <span className={`life-filter-dot ${pill.dot}`} aria-hidden />}
               <span>{pill.label}</span>
-              <span className="life-filter-pill-count">{count}</span>
+              <span className="life-filter-pill-count">{pillCount}</span>
             </button>
           )
         })}
@@ -444,7 +606,7 @@ export function LifecycleChart({
               if (e.key === "Enter" && suggestions[0]) add(suggestions[0].id)
               if (e.key === "Escape") setPickerOpen(false)
             }}
-            placeholder={`+ Add a benchmark (${Math.max(0, rows.length - shown.length)} more)`}
+            placeholder={`+ Add a benchmark (${Math.max(0, rows.length - shownIds.length)} more)`}
             aria-label="Add a benchmark to the chart"
           />
           {pickerOpen && suggestions.length > 0 && (
@@ -464,6 +626,7 @@ export function LifecycleChart({
                     <span className="name">{r.name}</span>
                     <span className="meta">
                       {h ? h.badgeLabel : r.status} · {r.totalModels.toLocaleString()} models
+                      {r.memberOf && rowById.get(r.memberOf) ? ` · part of ${rowById.get(r.memberOf)!.name}` : ""}
                     </span>
                   </button>
                 )
@@ -471,9 +634,9 @@ export function LifecycleChart({
             </div>
           )}
         </div>
-        {!isCurated && headroomFilter === "all" && (
-          <button type="button" className="ec-pill" onClick={() => setShown(curated)}>
-            Reset to {curated.length}
+        {customised && (
+          <button type="button" className="ec-pill" onClick={reset}>
+            Reset
           </button>
         )}
         <div className="ec-mode-toggle" role="group" aria-label="What the height shows">
@@ -497,12 +660,73 @@ export function LifecycleChart({
         <label className="life-sort">
           <span>Order</span>
           <select className="ec-select" value={sort} onChange={(e) => setSort(e.target.value as SortKey)}>
+            <option value="status">Near ceiling first</option>
+            <option value="best">Best score</option>
+            <option value="recent">Most models, last year</option>
+            <option value="models">Most models, all time</option>
             <option value="first">First used</option>
-            <option value="models">Most models</option>
-            <option value="status">Status</option>
           </select>
         </label>
       </div>
+
+      {expanded && (
+        <div className="life-controls life-controls-more" role="group" aria-label="More filters">
+          <label className="life-sort">
+            <span>Last used</span>
+            <select className="ec-select" value={since} onChange={(e) => setSince(e.target.value as SinceOption)}>
+              <option value="any">Any time</option>
+              <option value="3">Last 3 months</option>
+              <option value="6">Last 6 months</option>
+              <option value="12">Last 12 months</option>
+            </select>
+          </label>
+          <label className="life-sort">
+            <span>Area</span>
+            <select className="ec-select" value={area} onChange={(e) => setArea(e.target.value)}>
+              <option value="all">All areas</option>
+              {areas.map((a) => (
+                <option key={a} value={a}>
+                  {areaLabel(a)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="life-sort">
+            <span>At least</span>
+            <select
+              className="ec-select"
+              value={minModels}
+              onChange={(e) => setMinModels(e.target.value as MinModelsOption)}
+            >
+              {MIN_MODEL_OPTIONS.map((m) => (
+                <option key={m} value={m}>
+                  {m} models
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="life-sort">
+            <span>Rows</span>
+            <select className="ec-select" value={countParam} onChange={(e) => setCount(e.target.value as CountOption)}>
+              {COUNT_OPTIONS.map((c) => (
+                <option key={c} value={c}>
+                  {c === "all" ? "All" : c}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="life-sort">
+            <span>From</span>
+            <select className="ec-select" value={fromYear} onChange={(e) => setFromYear(e.target.value)}>
+              {years.map((y) => (
+                <option key={y} value={y}>
+                  {y}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      )}
 
       {/* CHART ------------------------------------------------------------ */}
       <div
@@ -560,18 +784,20 @@ export function LifecycleChart({
             </div>
           )}
 
-          {visible.map((row, rowIndex) => {
+          {visible.map(({ row, memberKind, versionLabel }, rowIndex) => {
             const color = areaColor(row.area)
             const values = months.map((_, i) => valueAt(row, i))
-            const { area, line } = ridgePath(values)
-            const gid = `life-g-${row.id.replace(/[^a-zA-Z0-9]/g, "-")}`
+            const { area: areaPath, line } = ridgePath(values)
+            const gid = `life-g-${variant}-${row.id.replace(/[^a-zA-Z0-9]/g, "-")}`
+            const members = (row.groupMembers ?? []).filter((m) => rowById.has(m.id))
+            const groupOpen = openGroups.has(row.id)
             const focused = hoverRow === row.id
             const hv = hoverMonth != null ? values[hoverMonth] : null
             const headroom = headroomById.get(row.id) ?? classifyLifecycleHeadroom(row)
             return (
               <div
                 key={row.id}
-                className={`life-grid life-row${focused ? " focus" : ""}`}
+                className={`life-grid life-row${focused ? " focus" : ""}${memberKind ? " member" : ""}`}
                 style={{ height: measure === "best" ? ROW_H + 24 : ROW_H, animationDelay: `${Math.min(rowIndex, 20) * 18}ms` }}
                 onMouseEnter={() => setHoverRow(row.id)}
               >
@@ -580,7 +806,23 @@ export function LifecycleChart({
                     <span className="area-dot" style={{ background: color }} />
                     <span className="truncate">{row.name}</span>
                   </Link>
-                  {headroomFilter === "all" && (
+                  {memberKind && (
+                    <span className="life-member-kind">
+                      {memberKind === "version" && versionLabel ? `v${versionLabel.replace(/^v/i, "")}` : MEMBER_KIND_LABEL[memberKind]}
+                    </span>
+                  )}
+                  {!memberKind && members.length > 0 && (
+                    <button
+                      type="button"
+                      className={`life-group-chip${groupOpen ? " on" : ""}`}
+                      aria-expanded={groupOpen}
+                      onClick={() => toggleGroup(row.id)}
+                      title={`${groupOpen ? "Hide" : "Show"} ${membersSummary(members)}, each with its own curve`}
+                    >
+                      +{members.length}
+                    </button>
+                  )}
+                  {!memberKind && (
                     <button
                       type="button"
                       className="life-remove"
@@ -612,7 +854,7 @@ export function LifecycleChart({
                           vectorEffect="non-scaling-stroke"
                         />
                       )}
-                      <path d={area} fill={`url(#${gid})`} className="life-area" />
+                      <path d={areaPath} fill={`url(#${gid})`} className="life-area" />
                       <path
                         d={line}
                         fill="none"
@@ -750,9 +992,9 @@ export function LifecycleChart({
 
         {visible.length === 0 && (
           <p className="ins-note py-6">
-            {headroomFilter === "all"
+            {headroomFilter === "all" && !expanded
               ? "No benchmarks on the chart. Add one above."
-              : "No benchmarks match this headroom filter."}
+              : "No benchmarks match these filters."}
           </p>
         )}
       </div>
@@ -782,19 +1024,18 @@ export function LifecycleChart({
               ) : (
                 <>
                   {focusHeadroom ? focusHeadroom.badgeLabel : focusRow.status.toLowerCase()} · first used{" "}
-                  {monthLabel(months[focusRow.firstMonth])} · {focusRow.totalModels.toLocaleString()} models all
-                  time
+                  {monthLabel(allMonths[(focusFull ?? focusRow).firstMonth])} · {focusRow.totalModels.toLocaleString()}{" "}
+                  models all time
                   {typeof focusRow.saturationIndex === "number"
                     ? ` · S ${Math.round(focusRow.saturationIndex * 100)}%`
                     : ""}
-                  {focusRow.passed85 == null
-                    ? " · no model has reached 85%"
-                    : focusRow.passed85 < 0
-                      ? " · passed 85% before 2023"
-                      : ` · first 85% in ${monthLabel(months[focusRow.passed85])}${(() => {
-                          const leader85 = leaderAt(focusRow, focusRow.passed85, leaderCatalog)
-                          return leader85 ? ` by ${leader85.model}` : ""
-                        })()}`}
+                  {(() => {
+                    const full = focusFull ?? focusRow
+                    if (full.passed85 == null) return " · no model has reached 85%"
+                    if (full.passed85 < 0) return ` · passed 85% before ${allMonths[0]?.slice(0, 4) ?? "the chart starts"}`
+                    const leader85 = leaderAt(full, full.passed85, leaderCatalog)
+                    return ` · first 85% in ${monthLabel(allMonths[full.passed85])}${leader85 ? ` by ${leader85.model}` : ""}`
+                  })()}
                   {hoverMonth != null && (() => {
                     const hoverLeader = leaderAt(focusRow, hoverMonth, leaderCatalog)
                     return (
@@ -821,11 +1062,30 @@ export function LifecycleChart({
           </>
         ) : (
           <span>
-            Filter by headroom or hover any benchmark to read it month by month and see which model led.
-            The 85 and 95 flags mark when a model first reached that score.
+            Hover any benchmark to read it month by month and see which model led. A +N button shows
+            the subtasks and older versions merged into a row, each with its own curve. The 85 and 95
+            flags mark when a model first reached that score.
           </span>
         )}
       </div>
     </div>
+  )
+}
+
+/** The chart with a full-screen view that adds filters and more rows. */
+export function LifecycleChartPanel(props: {
+  months: string[]
+  rows: LifecycleRow[]
+  leaderCatalog?: LifecycleLeader[]
+}) {
+  return (
+    <ExpandablePanel
+      id="lifecycle"
+      title="Who led each benchmark, and when"
+      description="Filter by when a benchmark was last used, its area and how many models it has, show more rows, or start the axis at a later year. The filters are kept in the link."
+      expanded={<LifecycleChart {...props} variant="expanded" />}
+    >
+      <LifecycleChart {...props} />
+    </ExpandablePanel>
   )
 }

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Plus, Search, X } from "lucide-react"
 
 import { EmbedButton } from "@/components/embed-button"
+import { usePanelParam } from "@/components/expandable-panel"
 import { LabLogo } from "@/components/lab-logo"
 import { AREAS, areaColor, areaLabel, areaOf, type AreaId } from "@/lib/benchmark-areas"
 import type {
@@ -45,6 +46,13 @@ interface SearchableBenchmarkOption {
   modelsCount: number
 }
 
+const PROVENANCE_FILTERS: readonly MatrixProvenanceFilter[] = ["all", "third_party", "first_party"]
+
+function clampInt(value: number, min: number, max: number, fallback = min): number {
+  if (!Number.isFinite(value)) return fallback
+  return Math.max(min, Math.min(max, Math.round(value)))
+}
+
 function formatScorePct(score: number | null): string {
   if (score == null || !Number.isFinite(score)) return "Tested"
   return `${Math.round(score * 100)}%`
@@ -71,12 +79,24 @@ export function CoverageBlindSpotMatrix({
   initialMode = "research",
   embedded = false,
 }: CoverageBlindSpotMatrixProps) {
-  const [topN, setTopN] = useState<number>(Math.max(5, Math.min(45, initialTop)))
-  const [perArea, setPerArea] = useState<number>(Math.max(1, Math.min(8, initialPerArea)))
+  // In the full-screen view these settings are kept in the page's URL;
+  // elsewhere they are plain state.
+  const defaultTop = clampInt(initialTop, 5, 45)
+  const defaultPerArea = clampInt(initialPerArea, 1, 8)
+  const [topParam, setTopParam] = usePanelParam<string>("labs", String(defaultTop))
+  const [perAreaParam, setPerAreaParam] = usePanelParam<string>("perArea", String(defaultPerArea))
+  const topN = clampInt(Number(topParam), 5, 45, defaultTop)
+  const perArea = clampInt(Number(perAreaParam), 1, 8, defaultPerArea)
+  const setTopN = useCallback((n: number) => setTopParam(String(n)), [setTopParam])
+  const setPerArea = useCallback((n: number) => setPerAreaParam(String(n)), [setPerAreaParam])
   const [selectedAreas, setSelectedAreas] = useState<Set<AreaId>>(
     () => new Set(initialAreas ?? []),
   )
-  const [provenance, setProvenance] = useState<MatrixProvenanceFilter>(initialProvenance)
+  const [provenance, setProvenance] = usePanelParam<MatrixProvenanceFilter>(
+    "provenance",
+    initialProvenance,
+    PROVENANCE_FILTERS,
+  )
   const readerMode: MatrixReaderMode = initialMode
   const [hoverCell, setHoverCell] = useState<{
     model: CoverageMatrixModelRow

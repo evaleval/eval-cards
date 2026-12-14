@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react"
 import dynamic from "next/dynamic"
 
+import { ExpandablePanel } from "@/components/expandable-panel"
 import type { TradeoffMetaPayload } from "@/lib/tradeoff-data"
 
 function VizLoadingSkeleton({ label }: { label: string }) {
@@ -142,7 +143,14 @@ export function InsightsNewVizSection({ initialData = null }: InsightsNewVizSect
           a selected benchmark where a lab&apos;s top model has no published result, while solid vs
           hollow dots distinguish independent third-party runs from lab self-reports.
         </p>
-        <CoverageBlindSpotMatrix data={data?.coverageMatrix ?? null} />
+        <ExpandablePanel
+          id="coverage"
+          title="Where frontier testing is concentrated"
+          description="Opens on 20 labs and all eight loaded benchmarks per area, with room to show every lab. Labs, benchmarks per area and provenance are kept in the link."
+          expanded={<CoverageBlindSpotMatrix data={data?.coverageMatrix ?? null} initialTop={20} initialPerArea={8} />}
+        >
+          <CoverageBlindSpotMatrix data={data?.coverageMatrix ?? null} />
+        </ExpandablePanel>
       </section>
 
       <section className="ins-section">
