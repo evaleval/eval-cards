@@ -127,7 +127,6 @@ export default async function InsightsPage() {
   const lifeRowsUngrouped: LifecycleRow[] = index.entries
     .filter((e) => lifeById.has(e.id) && e.modelsCount >= 20)
     .sort((a, b) => b.modelsCount - a.modelsCount)
-    .slice(0, 400)
     .map((entry, rank) => {
       const cells = new Map(lifeById.get(entry.id)!.map((l) => [l.month, l]))
       // Best-so-far carries in from before the chart's first month.

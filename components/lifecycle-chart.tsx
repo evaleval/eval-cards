@@ -320,6 +320,41 @@ export function windowLifecycleRow(row: LifecycleRow, start: number): LifecycleR
   }
 }
 
+export interface LifecycleCount {
+  /** Rows on the chart: benchmarks not merged into another row. */
+  rows: number
+  /** Benchmarks those rows stand for, their merged members included. */
+  benchmarks: number
+}
+
+/**
+ * Rows and benchmarks per headroom filter, over the rows `include` keeps. A
+ * merged benchmark is counted with its row, in that row's headroom group.
+ */
+export function countLifecycleRows(
+  rows: readonly LifecycleRow[],
+  include: (row: LifecycleRow) => boolean = () => true,
+): Record<HeadroomFilter, LifecycleCount> {
+  const ids = new Set(rows.map((r) => r.id))
+  const counts: Record<HeadroomFilter, LifecycleCount> = {
+    all: { rows: 0, benchmarks: 0 },
+    moving: { rows: 0, benchmarks: 0 },
+    saturated: { rows: 0, benchmarks: 0 },
+    dormant: { rows: 0, benchmarks: 0 },
+  }
+  for (const r of rows) {
+    // A member whose row is missing stands on its own.
+    if ((r.memberOf && ids.has(r.memberOf)) || !include(r)) continue
+    const benchmarks = 1 + (r.groupMembers ?? []).filter((m) => ids.has(m.id) && m.id !== r.id).length
+    for (const filter of HEADROOM_FILTERS) {
+      if (!matchesHeadroomFilter(r, filter)) continue
+      counts[filter].rows += 1
+      counts[filter].benchmarks += benchmarks
+    }
+  }
+  return counts
+}
+
 const MEMBER_KIND_LABEL: Record<LifecycleMemberKind, string> = {
   subtask: "subtask",
   version: "older version",
@@ -424,17 +459,7 @@ export function LifecycleChart({
     [expanded, since, area, minModels],
   )
 
-  const filterCounts = useMemo(() => {
-    const counts = { all: 0, moving: 0, saturated: 0, dormant: 0 }
-    for (const r of rows) {
-      if (r.memberOf || !passesFilters(r)) continue
-      counts.all += 1
-      if (matchesHeadroomFilter(r, "moving")) counts.moving += 1
-      if (matchesHeadroomFilter(r, "saturated")) counts.saturated += 1
-      if (matchesHeadroomFilter(r, "dormant")) counts.dormant += 1
-    }
-    return counts
-  }, [rows, passesFilters])
+  const filterCounts = useMemo(() => countLifecycleRows(rows, passesFilters), [rows, passesFilters])
 
   const count = expanded
     ? countParam === "all"
@@ -581,14 +606,33 @@ export function LifecycleChart({
               className={`life-filter-pill${active ? " on" : ""}`}
               aria-pressed={active}
               onClick={() => setHeadroomFilter(pill.id)}
+              title={`${pillCount.rows.toLocaleString()} rows covering ${pillCount.benchmarks.toLocaleString()} benchmarks`}
             >
               {pill.dot && <span className={`life-filter-dot ${pill.dot}`} aria-hidden />}
               <span>{pill.label}</span>
-              <span className="life-filter-pill-count">{pillCount}</span>
+              <span className="life-filter-pill-count">
+                {pillCount.rows.toLocaleString()}
+                {pillCount.benchmarks > pillCount.rows && (
+                  <span className="life-filter-pill-sub"> · {pillCount.benchmarks.toLocaleString()}</span>
+                )}
+              </span>
             </button>
           )
         })}
       </div>
+      {(() => {
+        const c = filterCounts[headroomFilter]
+        const merged = c.benchmarks - c.rows
+        return (
+          <p className="life-count-note">
+            {c.rows.toLocaleString()} {c.rows === 1 ? "row" : "rows"} covering {c.benchmarks.toLocaleString()}{" "}
+            {c.benchmarks === 1 ? "benchmark" : "benchmarks"}
+            {merged > 0
+              ? `; ${merged.toLocaleString()} ${merged === 1 ? "is a subtask, older version or other listing" : "are subtasks, older versions or other listings"} merged into another row.`
+              : "."}
+          </p>
+        )
+      })()}
 
       {/* CONTROLS -------------------------------------------------------- */}
       <div className="life-controls">
@@ -606,7 +650,7 @@ export function LifecycleChart({
               if (e.key === "Enter" && suggestions[0]) add(suggestions[0].id)
               if (e.key === "Escape") setPickerOpen(false)
             }}
-            placeholder={`+ Add a benchmark (${Math.max(0, rows.length - shownIds.length)} more)`}
+            placeholder={`+ Add a benchmark (${Math.max(0, rows.length - shownIds.length).toLocaleString()} more)`}
             aria-label="Add a benchmark to the chart"
           />
           {pickerOpen && suggestions.length > 0 && (

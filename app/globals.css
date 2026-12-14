@@ -4149,6 +4149,8 @@
   font-size: 11px;
   color: var(--fg-subtle);
 }
+.life-filter-pill-sub { opacity: 0.7; }
+.life-count-note { margin: -6px 0 12px; font-size: 12px; color: var(--fg-subtle); }
 .life-filter-pill.on .life-filter-pill-count {
   color: var(--accent);
 }

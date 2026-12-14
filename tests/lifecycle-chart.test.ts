@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import {
   compareByHeadroom,
+  countLifecycleRows,
   monthsSinceLastUse,
   recentModelsOf,
   topRecentRows,
@@ -123,5 +124,38 @@ describe("windowLifecycleRow", () => {
     const never = row("n", { passed85: null, passed95: null })
     expect(windowLifecycleRow(never, 5).passed85).toBeNull()
     expect(windowLifecycleRow(full, 0)).toBe(full)
+  })
+})
+
+describe("countLifecycleRows", () => {
+  const lead = row("suite", {
+    headroomState: "saturated",
+    groupMembers: [
+      { id: "suite-a", kind: "subtask" },
+      { id: "suite-b", kind: "subtask" },
+      { id: "not-loaded", kind: "version", versionLabel: "1" },
+    ],
+  })
+  const memberA = row("suite-a", { headroomState: "moving", memberOf: "suite" })
+  const memberB = row("suite-b", { headroomState: "dormant", memberOf: "suite" })
+  const single = row("single", { headroomState: "moving" })
+
+  it("counts a merged benchmark with its row, in that row's headroom group", () => {
+    const counts = countLifecycleRows([lead, memberA, memberB, single])
+    expect(counts.all).toEqual({ rows: 2, benchmarks: 4 })
+    // The members are moving and dormant on their own, but count where their row is.
+    expect(counts.saturated).toEqual({ rows: 1, benchmarks: 3 })
+    expect(counts.moving).toEqual({ rows: 1, benchmarks: 1 })
+    expect(counts.dormant).toEqual({ rows: 0, benchmarks: 0 })
+  })
+
+  it("drops a filtered-out row together with its members", () => {
+    const counts = countLifecycleRows([lead, memberA, memberB, single], (r) => r.id !== "suite")
+    expect(counts.all).toEqual({ rows: 1, benchmarks: 1 })
+  })
+
+  it("counts a member whose row is not loaded as a row of its own", () => {
+    const orphan = row("orphan", { headroomState: "moving", memberOf: "missing-lead" })
+    expect(countLifecycleRows([orphan, single]).all).toEqual({ rows: 2, benchmarks: 2 })
   })
 })
