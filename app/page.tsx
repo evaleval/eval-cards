@@ -385,6 +385,23 @@ export default async function HomePage() {
                 </div>
               </div>
 
+              <details className="text-xs leading-relaxed text-[color:var(--fg-muted)]">
+                <summary className="cursor-pointer">How we count coverage</summary>
+                <p className="mt-2">
+                  Each model card counts once, even when it lists several releases. Each parent
+                  benchmark and its splits count as one eval. An organization that reports
+                  results on several leaderboards counts once. Reported results include all
+                  splits and setups and exclude predictions.
+                </p>
+                <p className="mt-2">
+                  The{" "}
+                  <a className="underline" href="https://huggingface.co/spaces/evaleval/eee-score-prediction">
+                    score predictor
+                  </a>{" "}
+                  uses the same catalog totals and keeps scores and estimates separate for each
+                  model release. If totals differ, check when each site last refreshed.
+                </p>
+              </details>
               {refreshedLabel && refreshedIso && (
                 <div className="hp-refreshed" title={refreshedTitle}>
                   <span>Data refreshed</span>
