@@ -132,7 +132,10 @@ function EmbedInsightsLifecycleInner() {
   const { months, rows } = useMemo(() => {
     if (!lifecycle || !index) return { months: [] as string[], rows: [] as LifecycleRow[] }
     const asOf = index.asOf ? new Date(index.asOf.replace(" ", "T")) : new Date()
-    const visibleMonths = monthRange("2023-01", asOf)
+    // From the first month any model with a reading was released, so every
+    // curve starts at its benchmark's first use.
+    const firstMonth = lifecycle.reduce((min, l) => (l.month < min ? l.month : min), lifecycle[0]?.month ?? "2023-01")
+    const visibleMonths = monthRange(firstMonth, asOf)
     const preMonths = monthRange("2018-01", asOf)
 
     const byId = new Map<string, InsightsLifecycleItem[]>()

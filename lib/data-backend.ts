@@ -125,6 +125,10 @@ export async function getInsights() {
   return (await viewBackend()).getInsights()
 }
 
+export async function getBenchmarkSliceLinks() {
+  return (await viewBackend()).getBenchmarkSliceLinks()
+}
+
 export async function getResultsByReleasePeriod() {
   return (await viewBackend()).getResultsByReleasePeriod()
 }
