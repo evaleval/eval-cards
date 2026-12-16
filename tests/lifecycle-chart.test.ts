@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import {
   compareByHeadroom,
   countLifecycleRows,
+  lifecycleWindow,
   monthsSinceLastUse,
   recentModelsOf,
   topRecentRows,
@@ -120,6 +121,15 @@ describe("windowLifecycleRow", () => {
     ])
   })
 
+  it("cuts at the end month: a mark first reached after it is null and a run is clipped there", () => {
+    const w = windowLifecycleRow(full, 1, 3)
+    expect(w.models).toEqual([2, 3, 4])
+    expect(w.passed85).toBe(0)
+    // 95% was first reached in month 4, after the window: not reached in view.
+    expect(w.passed95).toBeNull()
+    expect(w.leaderRuns).toEqual([[0, 2, 1]])
+  })
+
   it("keeps a never-reached mark null and leaves the row alone at the first month", () => {
     const never = row("n", { passed85: null, passed95: null })
     expect(windowLifecycleRow(never, 5).passed85).toBeNull()
@@ -157,5 +167,29 @@ describe("countLifecycleRows", () => {
   it("counts a member whose row is not loaded as a row of its own", () => {
     const orphan = row("orphan", { headroomState: "moving", memberOf: "missing-lead" })
     expect(countLifecycleRows([orphan, single]).all).toEqual({ rows: 2, benchmarks: 2 })
+  })
+})
+
+describe("lifecycleWindow", () => {
+  const early = row("early", { firstMonth: 3 })
+  const late = row("late", { firstMonth: 10 })
+
+  it("starts at the earliest first use among the rows shown and ends at the last month", () => {
+    expect(lifecycleWindow([late, early], 24)).toEqual({ start: 3, end: 23 })
+    // Showing only a later benchmark starts the axis at its first use instead.
+    expect(lifecycleWindow([late], 24)).toEqual({ start: 10, end: 23 })
+  })
+
+  it("uses a set begin and end, clamped to the months there are", () => {
+    expect(lifecycleWindow([early], 24, 0, 12)).toEqual({ start: 0, end: 12 })
+    expect(lifecycleWindow([early], 24, -5, 99)).toEqual({ start: 0, end: 23 })
+  })
+
+  it("swaps a begin that is after the end", () => {
+    expect(lifecycleWindow([early], 24, 15, 6)).toEqual({ start: 6, end: 15 })
+  })
+
+  it("shows every month when no row is on the chart", () => {
+    expect(lifecycleWindow([], 24)).toEqual({ start: 0, end: 23 })
   })
 })

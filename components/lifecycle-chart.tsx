@@ -178,10 +178,10 @@ function monthLabel(month: string): string {
   return d.toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" })
 }
 
-function reignDatesLabel(months: readonly string[], reign: Reign): string {
+function reignDatesLabel(months: readonly string[], reign: Reign, axisEndsNow = true): string {
   const start = monthLabel(months[reign.start])
   if (reign.end <= reign.start) return start
-  const end = reign.end === months.length - 1 ? "now" : monthLabel(months[reign.end])
+  const end = axisEndsNow && reign.end === months.length - 1 ? "now" : monthLabel(months[reign.end])
   return `${start} – ${end}`
 }
 
@@ -297,26 +297,52 @@ export function topRecentRows(rows: readonly LifecycleRow[], count: number): Lif
 }
 
 /**
- * The row from month `start` on: its arrays cut to the window, month
- * indexes shifted, and a mark reached before the window kept as -1.
+ * The months the axis shows, as indexes into the chart's months: from
+ * `begin`, or by default the first month any of `rows` was used, to `end`,
+ * or by default the last month. A begin after the end is swapped.
  */
-export function windowLifecycleRow(row: LifecycleRow, start: number): LifecycleRow {
-  if (start <= 0) return row
-  const shift = (i: number | null) => (i == null ? null : i < start ? -1 : i - start)
-  const clipRuns = <T extends { start: number; end: number }>(runs: readonly T[]) =>
-    runs.filter((r) => r.end >= start).map((r) => ({ ...r, start: Math.max(r.start, start) - start, end: r.end - start }))
+export function lifecycleWindow(
+  rows: readonly LifecycleRow[],
+  monthCount: number,
+  begin: number | null = null,
+  end: number | null = null,
+): { start: number; end: number } {
+  const last = Math.max(0, monthCount - 1)
+  const clamp = (i: number) => Math.max(0, Math.min(last, i))
+  const firstUse = rows.length > 0 ? Math.min(...rows.map((r) => r.firstMonth)) : 0
+  const a = clamp(begin ?? firstUse)
+  const b = clamp(end ?? last)
+  return a <= b ? { start: a, end: b } : { start: b, end: a }
+}
+
+/**
+ * The row between months `start` and `end` (inclusive): its arrays cut to the
+ * window and month indexes shifted. A mark reached before the window is kept
+ * as -1; one first reached after it is null, as it is not reached in view.
+ */
+export function windowLifecycleRow(row: LifecycleRow, start: number, end = row.models.length - 1): LifecycleRow {
+  const last = row.models.length - 1
+  if (start <= 0 && end >= last) return row
+  const shift = (i: number | null) => (i == null || i > end ? null : i < start ? -1 : i - start)
+  const inView = (s: number, e: number) => e >= start && s <= end
+  const clip = (s: number, e: number): [number, number] => [Math.max(s, start) - start, Math.min(e, end) - start]
   return {
     ...row,
-    models: row.models.slice(start),
-    best: row.best.slice(start),
-    leaders: row.leaders?.slice(start),
+    models: row.models.slice(start, end + 1),
+    best: row.best.slice(start, end + 1),
+    leaders: row.leaders?.slice(start, end + 1),
     leaderRuns: row.leaderRuns
-      ?.filter(([, end]) => end >= start)
-      .map(([s, e, idx]): LifecycleLeaderRun => [Math.max(s, start) - start, e - start, idx]),
-    reigns: row.reigns ? clipRuns(row.reigns) : undefined,
+      ?.filter(([s, e]) => inView(s, e))
+      .map(([s, e, idx]): LifecycleLeaderRun => [...clip(s, e), idx]),
+    reigns: row.reigns
+      ?.filter((r) => inView(r.start, r.end))
+      .map((r) => {
+        const [s, e] = clip(r.start, r.end)
+        return { ...r, start: s, end: e }
+      }),
     passed85: shift(row.passed85),
     passed95: shift(row.passed95),
-    firstMonth: Math.max(0, row.firstMonth - start),
+    firstMonth: Math.max(0, Math.min(end - start, row.firstMonth - start)),
   }
 }
 
@@ -423,9 +449,9 @@ export function LifecycleChart({
   const [area, setArea] = usePanelParam<string>("area", "all")
   const [minModels, setMinModels] = usePanelParam<MinModelsOption>("min", "20", MIN_MODEL_OPTIONS)
   const [countParam, setCount] = usePanelParam<CountOption>("rows", "15", COUNT_OPTIONS)
-  const firstYear = allMonths[0]?.slice(0, 4) ?? ""
-  const years = useMemo(() => [...new Set(allMonths.map((m) => m.slice(0, 4)))], [allMonths])
-  const [fromYear, setFromYear] = usePanelParam<string>("from", firstYear, years)
+  // The axis range, as "YYYY-MM"; empty means from first use to now.
+  const [beginParam, setBeginParam] = usePanelParam<string>("begin", "")
+  const [endParam, setEndParam] = usePanelParam<string>("end", "")
   const [addedParam, setAddedParam] = usePanelParam<string>("add", "")
   const [openParam, setOpenParam] = usePanelParam<string>("open", "")
   const added = useMemo(() => (addedParam ? addedParam.split(",") : []), [addedParam])
@@ -532,11 +558,7 @@ export function LifecycleChart({
     return () => observer.disconnect()
   }, [])
 
-  // The expanded view can start the axis at a later year.
-  const windowStart = expanded ? Math.max(0, allMonths.findIndex((m) => m >= `${fromYear}-01`)) : 0
-  const months = useMemo(() => allMonths.slice(windowStart), [allMonths, windowStart])
-
-  const visible = useMemo(() => {
+  const fullRows = useMemo(() => {
     const list = shownIds.map((id) => rowById.get(id)!).sort((a, b) =>
       sort === "recent"
         ? recentModelsOf(b) - recentModelsOf(a)
@@ -564,8 +586,27 @@ export function LifecycleChart({
         out.push({ row: member, memberKind: m.kind, versionLabel: m.versionLabel })
       }
     }
-    return out.map((item) => ({ ...item, row: windowLifecycleRow(item.row, windowStart) }))
-  }, [shownIds, rowById, sort, headroomById, openGroups, windowStart])
+    return out
+  }, [shownIds, rowById, sort, headroomById, openGroups])
+
+  // The axis starts where the earliest row on the chart was first used, so
+  // no curve is cut; the expanded view can set its own begin and end. Which
+  // rows are shown (last used, area, …) never changes a row's own curve.
+  const monthIndex = (m: string) => {
+    const i = allMonths.indexOf(m)
+    return i >= 0 ? i : null
+  }
+  const win = lifecycleWindow(
+    fullRows.map((item) => item.row),
+    allMonths.length,
+    expanded && beginParam ? monthIndex(beginParam) : null,
+    expanded && endParam ? monthIndex(endParam) : null,
+  )
+  const months = useMemo(() => allMonths.slice(win.start, win.end + 1), [allMonths, win.start, win.end])
+  const visible = useMemo(
+    () => fullRows.map((item) => ({ ...item, row: windowLifecycleRow(item.row, win.start, win.end) })),
+    [fullRows, win.start, win.end],
+  )
 
   // Height: models relative to the benchmark's OWN busiest month, so each
   // curve shows that benchmark's rise and fade (a scale shared across rows
@@ -760,15 +801,41 @@ export function LifecycleChart({
             </select>
           </label>
           <label className="life-sort">
-            <span>From</span>
-            <select className="ec-select" value={fromYear} onChange={(e) => setFromYear(e.target.value)}>
-              {years.map((y) => (
-                <option key={y} value={y}>
-                  {y}
-                </option>
-              ))}
-            </select>
+            <span>Begin</span>
+            <input
+              type="month"
+              className="ec-select"
+              min={allMonths[0]}
+              max={allMonths[allMonths.length - 1]}
+              value={beginParam || (allMonths[win.start] ?? "")}
+              onChange={(e) => setBeginParam(e.target.value)}
+              aria-label="First month on the axis"
+            />
           </label>
+          <label className="life-sort">
+            <span>End</span>
+            <input
+              type="month"
+              className="ec-select"
+              min={allMonths[0]}
+              max={allMonths[allMonths.length - 1]}
+              value={endParam || (allMonths[win.end] ?? "")}
+              onChange={(e) => setEndParam(e.target.value)}
+              aria-label="Last month on the axis"
+            />
+          </label>
+          {(beginParam || endParam) && (
+            <button
+              type="button"
+              className="ec-pill"
+              onClick={() => {
+                setBeginParam("")
+                setEndParam("")
+              }}
+            >
+              Full range
+            </button>
+          )}
         </div>
       )}
 
@@ -965,7 +1032,7 @@ export function LifecycleChart({
                             hoverMonth >= reign.start &&
                             hoverMonth <= reign.end)
                         const bestScore = reignBestScore(row, reign)
-                        const dates = reignDatesLabel(months, reign)
+                        const dates = reignDatesLabel(months, reign, win.end === allMonths.length - 1)
                         const tooltip = [
                           reign.model,
                           reign.developer,
@@ -1058,7 +1125,7 @@ export function LifecycleChart({
                     <>
                       <strong>{reign.model}</strong>
                       {reign.developer ? ` · ${reign.developer}` : ""} ·{" "}
-                      {reignDatesLabel(months, reign)}
+                      {reignDatesLabel(months, reign, win.end === allMonths.length - 1)}
                       {bestScore != null ? ` · Best ${(bestScore * 100).toFixed(1)}%` : ""}
                       {" · "}
                       {focusHeadroom ? focusHeadroom.badgeLabel : focusRow.status.toLowerCase()}
@@ -1126,7 +1193,7 @@ export function LifecycleChartPanel(props: {
     <ExpandablePanel
       id="lifecycle"
       title="Who led each benchmark, and when"
-      description="Filter by when a benchmark was last used, its area and how many models it has, show more rows, or start the axis at a later year. The filters are kept in the link."
+      description="Filter by when a benchmark was last used, its area and how many models it has, or show more rows; these choose which benchmarks appear and never cut a curve. Begin and End set the months on the axis, which by default run from the first use of any benchmark shown to now. The settings are kept in the link."
       expanded={<LifecycleChart {...props} variant="expanded" />}
     >
       <LifecycleChart {...props} />

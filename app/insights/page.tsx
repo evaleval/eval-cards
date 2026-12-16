@@ -93,7 +93,13 @@ export default async function InsightsPage() {
     .slice(0, 6)
 
   // ---- 3. Lifecycles -----------------------------------------------------
-  const months = monthRange("2023-01", asOf)
+  // From the first month any model with a reading was released, so every
+  // curve starts at its benchmark's first use.
+  const firstLifecycleMonth = insights.lifecycle.reduce(
+    (min, l) => (l.month < min ? l.month : min),
+    insights.lifecycle[0]?.month ?? "2023-01",
+  )
+  const months = monthRange(firstLifecycleMonth, asOf)
   const lifeById = groupBy(insights.lifecycle, (l) => l.benchmark_id)
   // Every benchmark with enough models to have a history (and a 0–100%
   // score, which the lifecycle readings require). The chart orders them by

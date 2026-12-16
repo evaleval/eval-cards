@@ -4649,7 +4649,7 @@ async function loadInsights(): Promise<InsightsPayload> {
               first(model ORDER BY s DESC, model, model_key) AS best_model,
               first(developer ORDER BY s DESC, model, model_key) AS best_developer
        FROM r
-       WHERE released >= DATE '2022-01-01'
+       WHERE released IS NOT NULL
        GROUP BY 1, 2
        ORDER BY 1, 2`,
       [],
