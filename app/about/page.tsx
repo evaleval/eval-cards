@@ -144,6 +144,17 @@ export default function AboutPage() {
           }
         />
 
+        <section id="coverage" className="ee-section scroll-mt-24">
+          <div className="section-head">
+            <h2>How we count coverage</h2>
+          </div>
+          <p className="max-w-[66ch] text-[14.5px] leading-[1.65] text-[color:var(--fg-muted)]">
+            We count each model card once, even when it lists several releases. A benchmark and
+            its splits count as one eval. Each reporting organization counts once across all
+            its leaderboards. The result count includes scores from every split and setup.
+          </p>
+        </section>
+
         {/* FIVE TRUST SIGNALS --------------------------------------------- */}
         <section id="signals" className="ee-section scroll-mt-24">
           <div className="section-head">
