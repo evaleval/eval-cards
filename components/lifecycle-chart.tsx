@@ -863,13 +863,18 @@ export function LifecycleChart({
         <div className="life-grid life-axis">
           <span />
           <div ref={trackRef} className="life-years">
-            {months.map((m, i) =>
-              m.endsWith("-01") ? (
+            {months.map((m, i) => {
+              // Years at each January; the first month is labelled too when
+              // the axis starts mid-year and the next January is not close.
+              const startLabel =
+                i === 0 && !m.endsWith("-01") && !months.slice(1, 4).some((x) => x.endsWith("-01"))
+              if (!m.endsWith("-01") && !startLabel) return null
+              return (
                 <span key={m} style={{ left: `${(i / months.length) * 100}%` }}>
-                  {m.slice(0, 4)}
+                  {startLabel ? monthLabel(m) : m.slice(0, 4)}
                 </span>
-              ) : null,
-            )}
+              )
+            })}
           </div>
           <span />
         </div>
