@@ -38,6 +38,11 @@ const nextConfig = {
     ]
   },
   experimental: {
+    // One build worker for static generation. Each worker that prerenders a
+    // data page loads the whole snapshot into DuckDB, and Next starts a worker
+    // per CPU, so on the Space's many-core builder several copies were loaded
+    // at once and the build was OOM-killed (exit 137).
+    cpus: 1,
     // SWC server minifier miscompiles the detail pages → prod-only 500. Server-only flag.
     serverMinification: false,
     optimizePackageImports: ["lucide-react", "recharts", "date-fns"],
