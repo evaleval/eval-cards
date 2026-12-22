@@ -1776,6 +1776,28 @@ export function buildScaffoldContext(
 }
 
 /**
+ * The column an embed's `?metric=` selects, by the precedence the embed
+ * picks its series with: an exact root column key first, then the first
+ * metric whose id or column key matches. Null when it names none.
+ */
+export function embedRequestedColumnKey(
+  param: string | null | undefined,
+  metrics: Array<{ column_key: string; metric_id?: string; scope?: string }> | undefined,
+): string | null {
+  const requested = param?.trim()
+  if (!requested) return null
+  const list = metrics ?? []
+  const named = (m: { column_key: string; metric_id?: string }) =>
+    m.metric_id === requested || m.column_key === requested
+  return (
+    list.find((m) => m.scope !== "subtask" && m.column_key === requested)?.column_key ??
+    list.find((m) => m.scope !== "subtask" && named(m))?.column_key ??
+    list.find(named)?.column_key ??
+    null
+  )
+}
+
+/**
  * Whether a curated Context payload describes the root metric the page
  * shows. Its scores are one metric's, so under any other metric the strip
  * would draw that metric's comparison under this one's label.

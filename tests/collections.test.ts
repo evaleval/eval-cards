@@ -4,6 +4,7 @@ import {
   buildCollectionAttachment,
   buildScaffoldContext,
   scaffoldContextMatchesMetric,
+  embedRequestedColumnKey,
   chooseComputeAxis,
   chooseProtocolColumns,
   compareProtocolReadings,
@@ -406,6 +407,33 @@ describe("scaffoldContextMatchesMetric (a curated Context payload is one metric'
     expect(built({ display_name: "INESIA evaluations" })).toBe(false)
     expect(built({ has_trajectories: false })).toBe(false)
     expect(built(null)).toBe(false)
+  })
+
+  it("guards an embed's ?metric= on the column the embed draws", () => {
+    // Column "accuracy" holds calibration error; accuracy is column "acc-col".
+    // The page's embed builder emits column keys, and the embed draws an
+    // exact column-key match before any metric-id match.
+    const crossed = [
+      { column_key: "acc-col", metric_id: "accuracy", scope: "root" },
+      { column_key: "accuracy", metric_id: "all-bins-calibration-error", scope: "root" },
+    ]
+    const admits = (metricId: string, param: string | null) =>
+      scaffoldContextMatchesMetric(
+        { metricId },
+        { primaryMetricId: "accuracy" },
+        {
+          metrics: crossed,
+          primaryMetricId: "accuracy",
+          activeColumnKey: embedRequestedColumnKey(param, crossed),
+        },
+      )
+    expect(admits("accuracy", "accuracy")).toBe(false)
+    expect(admits("all-bins-calibration-error", "accuracy")).toBe(true)
+    expect(admits("accuracy", "acc-col")).toBe(true)
+    // A metric id that is no column key falls back to the id lookup.
+    expect(embedRequestedColumnKey("all-bins-calibration-error", crossed)).toBe("accuracy")
+    expect(embedRequestedColumnKey("unknown", crossed)).toBeNull()
+    expect(admits("accuracy", null)).toBe(true)
   })
 
   it("carries metric_id from the sidecar entry onto the payload", () => {

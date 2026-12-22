@@ -9,7 +9,7 @@ import {
   buildDistributionSeries,
   buildDistributionSliceAxis,
 } from "@/lib/distribution-series"
-import { scaffoldContextMatchesMetric } from "@/lib/collections"
+import { embedRequestedColumnKey, scaffoldContextMatchesMetric } from "@/lib/collections"
 import { getMetricChipLabel } from "@/lib/metric-labels"
 import { routeIdFromSegments } from "@/lib/utils"
 
@@ -153,7 +153,7 @@ export default function EmbedEvalDistribution() {
       {
         metrics: summary.leaderboard_metrics,
         primaryMetricId: summary.primary_metric_id,
-        activeColumnKey: requestedMetricMeta?.column_key ?? null,
+        activeColumnKey: embedRequestedColumnKey(requestedMetricParam, summary.leaderboard_metrics),
       },
     )
   ) {
