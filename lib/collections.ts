@@ -1777,8 +1777,9 @@ export function buildScaffoldContext(
 
 /**
  * The column an embed's `?metric=` selects, by the precedence the embed
- * picks its series with: an exact root column key first, then the first
- * metric whose id or column key matches. Null when it names none.
+ * picks its series with: an exact column key first (root before subtask),
+ * then the first metric whose id or column key matches. Null when it
+ * names none.
  */
 export function embedRequestedColumnKey(
   param: string | null | undefined,
@@ -1791,6 +1792,7 @@ export function embedRequestedColumnKey(
     m.metric_id === requested || m.column_key === requested
   return (
     list.find((m) => m.scope !== "subtask" && m.column_key === requested)?.column_key ??
+    list.find((m) => m.column_key === requested)?.column_key ??
     list.find((m) => m.scope !== "subtask" && named(m))?.column_key ??
     list.find(named)?.column_key ??
     null
@@ -1804,8 +1806,9 @@ export function embedRequestedColumnKey(
  *
  * `owner` is the summary the payload came with. `shown` is the leaderboard
  * on screen, which may be a selected sibling; `activeColumnKey` is its
- * selected root column, null for its primary one. Metric ids are compared,
- * since a column key can equal another metric's id.
+ * selected column (a root column on the page, possibly a subtask column on
+ * an embed), null for its primary one. Metric ids are compared, since a
+ * column key can equal another metric's id.
  */
 export function scaffoldContextMatchesMetric(
   context: Pick<ScaffoldContextPayload, "metricId">,
@@ -1826,9 +1829,12 @@ export function scaffoldContextMatchesMetric(
     primaryMetricColumnKey(shown.metrics, shown.primaryMetricId) ||
     null
   if (!activeColumn) return builtOn === (shown.primaryMetricId?.trim() || null)
-  const column = (shown.metrics ?? []).find(
-    (metric) => metric.scope !== "subtask" && metric.column_key === activeColumn,
-  )
+  const metrics = shown.metrics ?? []
+  const column =
+    metrics.find((metric) => metric.scope !== "subtask" && metric.column_key === activeColumn) ??
+    metrics.find((metric) => metric.column_key === activeColumn)
+  // No column with that key means a page that publishes no metric list;
+  // its key is then the only name the metric has.
   const activeId = column ? column.metric_id?.trim() || column.column_key : activeColumn
   return builtOn === activeId
 }

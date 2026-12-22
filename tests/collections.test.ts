@@ -383,18 +383,36 @@ describe("scaffoldContextMatchesMetric (a curated Context payload is one metric'
     ).toBe(true)
   })
 
-  it("does not take a subtask column for the root metric it splits", () => {
-    const withSubtask = [
-      ...HLE_METRICS,
+  // The embed's ?metric= can name a subtask (slice) column; the guard reads
+  // the metric id of whichever column the request selects.
+  const embedAdmits = (
+    metricId: string,
+    param: string,
+    metrics: Array<{ column_key: string; metric_id?: string; scope?: string }>,
+  ) =>
+    scaffoldContextMatchesMetric(
+      { metricId },
+      { primaryMetricId: "accuracy" },
+      { metrics, primaryMetricId: "accuracy", activeColumnKey: embedRequestedColumnKey(param, metrics) },
+    )
+
+  it("keeps an accuracy payload on a slice column of accuracy", () => {
+    const sliced = [
+      { column_key: "accuracy", metric_id: "accuracy", scope: "root" },
       { column_key: "accuracy::math", metric_id: "accuracy", scope: "subtask" },
+      { column_key: "accuracy::science", metric_id: "accuracy", scope: "subtask" },
     ]
-    expect(
-      scaffoldContextMatchesMetric(
-        { metricId: "accuracy" },
-        { primaryMetricId: "accuracy" },
-        { metrics: withSubtask, primaryMetricId: "accuracy", activeColumnKey: "accuracy::math" },
-      ),
-    ).toBe(false)
+    expect(embedAdmits("accuracy", "accuracy::math", sliced)).toBe(true)
+  })
+
+  it("withholds an accuracy payload from a subtask column keyed like accuracy but holding another metric", () => {
+    const subtaskOnly = [
+      { column_key: "accuracy", metric_id: "error", scope: "subtask" },
+      { column_key: "acc-col", metric_id: "accuracy", scope: "subtask" },
+    ]
+    expect(embedRequestedColumnKey("accuracy", subtaskOnly)).toBe("accuracy")
+    expect(embedAdmits("accuracy", "accuracy", subtaskOnly)).toBe(false)
+    expect(embedAdmits("accuracy", "acc-col", subtaskOnly)).toBe(true)
   })
 
   it("marks a payload from a collection with trajectories, and only that one", () => {
