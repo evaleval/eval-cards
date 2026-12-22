@@ -147,11 +147,15 @@ export default function EmbedEvalDistribution() {
   if (
     contextRequested &&
     scaffoldContext &&
-    scaffoldContextMatchesMetric(scaffoldContext, {
-      metrics: summary.leaderboard_metrics,
-      primaryMetricId: summary.primary_metric_id,
-      activeMetric: requestedMetricMeta?.column_key ?? null,
-    })
+    scaffoldContextMatchesMetric(
+      scaffoldContext,
+      { primaryMetricId: summary.primary_metric_id },
+      {
+        metrics: summary.leaderboard_metrics,
+        primaryMetricId: summary.primary_metric_id,
+        activeColumnKey: requestedMetricMeta?.column_key ?? null,
+      },
+    )
   ) {
     return (
       <div>

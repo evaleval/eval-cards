@@ -1772,28 +1772,33 @@ export function buildScaffoldContext(
  * shows. Its scores are one metric's, so under any other metric the strip
  * would draw that metric's comparison under this one's label.
  *
- * `activeMetric` is the column key or metric id of the selected root
- * metric; null means the page shows its primary metric.
+ * `owner` is the summary the payload came with. `shown` is the leaderboard
+ * on screen, which may be a selected sibling; `activeColumnKey` is its
+ * selected root column, null for its primary one. Metric ids are compared,
+ * since a column key can equal another metric's id.
  */
 export function scaffoldContextMatchesMetric(
   context: Pick<ScaffoldContextPayload, "metricId">,
-  page: {
+  owner: { primaryMetricId: string | null | undefined },
+  shown: {
     metrics: Array<{ column_key: string; metric_id?: string; scope?: string }> | undefined
     primaryMetricId: string | null | undefined
-    activeMetric: string | null | undefined
+    activeColumnKey: string | null | undefined
   },
 ): boolean {
-  const rootKey = (id: string | null | undefined) => {
-    const trimmed = id?.trim()
-    if (!trimmed) return null
-    return primaryMetricColumnKey(page.metrics, trimmed) ?? trimmed
-  }
-  const primaryKey = rootKey(page.primaryMetricId)
-  const activeKey = rootKey(page.activeMetric) ?? primaryKey
   // A sidecar without `metric_id` predates the field. The producer then
   // built every entry on the benchmark's primary metric: the one such
   // entry, UK AISI Terminal-Bench 2.0, is on a page whose only metric is
   // its primary one.
-  const builtOnKey = rootKey(context.metricId) ?? primaryKey
-  return builtOnKey === activeKey
+  const builtOn = context.metricId?.trim() || owner.primaryMetricId?.trim() || null
+  const activeColumn =
+    shown.activeColumnKey?.trim() ||
+    primaryMetricColumnKey(shown.metrics, shown.primaryMetricId) ||
+    null
+  if (!activeColumn) return builtOn === (shown.primaryMetricId?.trim() || null)
+  const column = (shown.metrics ?? []).find(
+    (metric) => metric.scope !== "subtask" && metric.column_key === activeColumn,
+  )
+  const activeId = column ? column.metric_id?.trim() || column.column_key : activeColumn
+  return builtOn === activeId
 }

@@ -2119,11 +2119,15 @@ export function EvalDetail({
   // The curated payload is the page's own, but for one metric only.
   const contextApplies =
     scaffoldContext != null
-      ? scaffoldContextMatchesMetric(scaffoldContext, {
-          metrics: lb.leaderboard_metrics,
-          primaryMetricId: lb.primary_metric_id,
-          activeMetric: activeRootMetric?.column_key ?? null,
-        })
+      ? scaffoldContextMatchesMetric(
+          scaffoldContext,
+          { primaryMetricId: summary.primary_metric_id },
+          {
+            metrics: lb.leaderboard_metrics,
+            primaryMetricId: lb.primary_metric_id,
+            activeColumnKey: activeRootMetric?.column_key ?? null,
+          },
+        )
       : !hasMultiMetricLeaderboard &&
         lb.evaluation_id === summary.evaluation_id &&
         activeSlice === ALL_SLICE_KEY

@@ -363,19 +363,21 @@ describe("scaffoldContextMatchesMetric (a curated Context payload is one metric'
     { column_key: "all-bins-calibration-error", metric_id: "all-bins-calibration-error", scope: "root" },
   ]
 
-  it("matches a metric id against its column key, and a page with no metric list", () => {
+  it("matches a column by its metric id, and a page with no metric list", () => {
     const keyed = [{ column_key: "acc-col", metric_id: "accuracy", scope: "root" }]
     expect(
       scaffoldContextMatchesMetric(
         { metricId: "accuracy" },
-        { metrics: keyed, primaryMetricId: "accuracy", activeMetric: "acc-col" },
+        { primaryMetricId: "accuracy" },
+        { metrics: keyed, primaryMetricId: "accuracy", activeColumnKey: "acc-col" },
       ),
     ).toBe(true)
     // Single-metric page that publishes no leaderboard_metrics.
     expect(
       scaffoldContextMatchesMetric(
         { metricId: "accuracy" },
-        { metrics: undefined, primaryMetricId: "accuracy", activeMetric: null },
+        { primaryMetricId: "accuracy" },
+        { metrics: undefined, primaryMetricId: "accuracy", activeColumnKey: null },
       ),
     ).toBe(true)
   })
@@ -388,7 +390,8 @@ describe("scaffoldContextMatchesMetric (a curated Context payload is one metric'
     expect(
       scaffoldContextMatchesMetric(
         { metricId: "accuracy" },
-        { metrics: withSubtask, primaryMetricId: "accuracy", activeMetric: "accuracy::math" },
+        { primaryMetricId: "accuracy" },
+        { metrics: withSubtask, primaryMetricId: "accuracy", activeColumnKey: "accuracy::math" },
       ),
     ).toBe(false)
   })

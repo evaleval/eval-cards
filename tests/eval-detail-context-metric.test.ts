@@ -110,7 +110,10 @@ function context(metricId: string | null): ScaffoldContextPayload {
   }
 }
 
-function summaryWith(payload: ScaffoldContextPayload): BenchmarkEvalSummary {
+function summaryWith(
+  payload: ScaffoldContextPayload,
+  overrides: Record<string, unknown> = {},
+): BenchmarkEvalSummary {
   return {
     evaluation_id: "inesia-evaluations%2Fhle",
     evaluation_name: "Humanity's Last Exam",
@@ -142,6 +145,7 @@ function summaryWith(payload: ScaffoldContextPayload): BenchmarkEvalSummary {
       display_name: "INESIA evaluations",
       context: payload,
     },
+    ...overrides,
   } as unknown as BenchmarkEvalSummary
 }
 
@@ -159,7 +163,11 @@ afterEach(async () => {
   container.remove()
 })
 
-async function render(payload: ScaffoldContextPayload, selectedMetricId?: string) {
+async function render(
+  payload: ScaffoldContextPayload,
+  selectedMetricId?: string,
+  options: { overrides?: Record<string, unknown>; activeSummary?: BenchmarkEvalSummary } = {},
+) {
   // The panel loads through next/dynamic; load it first so it resolves
   // within the act below.
   await import("@/components/score-distribution")
@@ -168,7 +176,11 @@ async function render(payload: ScaffoldContextPayload, selectedMetricId?: string
       createElement(
         AudienceModeProvider,
         null,
-        createElement(EvalDetail, { summary: summaryWith(payload), selectedMetricId }),
+        createElement(EvalDetail, {
+          summary: summaryWith(payload, options.overrides),
+          activeSummary: options.activeSummary,
+          selectedMetricId,
+        }),
       ),
     ),
   )
@@ -235,5 +247,48 @@ describe("EvalDetail curated Context view on a two-metric page", () => {
     expect(viewTabs().some((t) => t.startsWith("Context"))).toBe(false)
     await click(panelButton("All-Bins Calibration Error"))
     expect(viewTabs().some((t) => t.startsWith("Context"))).toBe(true)
+  })
+
+  it("reads a legacy payload's metric off the page that owns it, not a selected sibling", async () => {
+    // The payload predates metric_id and belongs to the accuracy page; the
+    // sibling on show ranks on calibration error by default.
+    const sibling = summaryWith(context(null), {
+      evaluation_id: "inesia-evaluations%2Fhle-sibling",
+      primary_metric_id: "all-bins-calibration-error",
+      collection: undefined,
+    })
+    await render(context(null), undefined, { activeSummary: sibling })
+    expect(viewTabs().some((t) => t.startsWith("Context"))).toBe(false)
+  })
+
+  describe("a column key that is another metric's id", () => {
+    // Column "accuracy" holds calibration error; accuracy is column "acc-col".
+    const crossed = {
+      leaderboard_metrics: [
+        { ...METRICS[0], column_key: "acc-col" },
+        { ...METRICS[1], column_key: "accuracy" },
+      ],
+      leaderboard_rows: ROWS.map((row) => ({
+        ...row,
+        values: {
+          "acc-col": row.values.accuracy,
+          accuracy: row.values["all-bins-calibration-error"],
+        },
+      })),
+    }
+
+    it("withdraws an accuracy payload when calibration error is selected", async () => {
+      await render(context("accuracy"), undefined, { overrides: crossed })
+      expect(viewTabs().some((t) => t.startsWith("Context"))).toBe(true)
+      await click(panelButton("All-Bins Calibration Error"))
+      expect(viewTabs().some((t) => t.startsWith("Context"))).toBe(false)
+    })
+
+    it("offers a calibration payload when calibration error is selected", async () => {
+      await render(context("all-bins-calibration-error"), undefined, { overrides: crossed })
+      expect(viewTabs().some((t) => t.startsWith("Context"))).toBe(false)
+      await click(panelButton("All-Bins Calibration Error"))
+      expect(viewTabs().some((t) => t.startsWith("Context"))).toBe(true)
+    })
   })
 })
