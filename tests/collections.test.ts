@@ -396,6 +396,18 @@ describe("scaffoldContextMatchesMetric (a curated Context payload is one metric'
     ).toBe(false)
   })
 
+  it("marks a payload from a collection with trajectories, and only that one", () => {
+    const sidecar = contextFixture as unknown as CollectionContextSidecar
+    const entry = sidecar["uk-aisi-inference-scaling"]["terminal-bench-2"] as ScaffoldContextEntry
+    const built = (collection: ScaffoldContextSummaryInput["collection"]) =>
+      buildScaffoldContext(entry, { model_results: [], collection })!.fromTrajectories
+    expect(built({ has_trajectories: true })).toBe(true)
+    // collections.json omits the flag on collections without trajectories.
+    expect(built({ display_name: "INESIA evaluations" })).toBe(false)
+    expect(built({ has_trajectories: false })).toBe(false)
+    expect(built(null)).toBe(false)
+  })
+
   it("carries metric_id from the sidecar entry onto the payload", () => {
     const sidecar = contextFixture as unknown as CollectionContextSidecar
     const entry = sidecar["uk-aisi-inference-scaling"]["terminal-bench-2"] as ScaffoldContextEntry

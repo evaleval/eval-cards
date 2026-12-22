@@ -1555,6 +1555,10 @@ export interface ScaffoldContextPayload {
    *  null when the sidecar predates the field. A derived payload leaves it
    *  unset: it is built for the metric the page requested. */
   metricId?: string | null
+  /** Whether a curated payload was built from the collection's
+   *  trajectories (scores are run success rates) rather than from its
+   *  published scores. Unset on a derived payload. */
+  fromTrajectories?: boolean
   officialTaskCount: number
   /** Curated context sources, verbatim from the sidecar. */
   contextSources: ScaffoldContextSource[]
@@ -1580,7 +1584,7 @@ export interface ScaffoldContextPayload {
 export interface ScaffoldContextSummaryInput {
   evaluation_name?: string
   canonical_display_name?: string
-  collection?: { display_name?: string } | null
+  collection?: { display_name?: string; has_trajectories?: boolean | null } | null
   model_results: Array<{
     score: number
     protocol_condition?: string | null
@@ -1751,6 +1755,10 @@ export function buildScaffoldContext(
   return {
     harvestedAt: entry.harvested_at,
     metricId: entry.metric_id?.trim() || null,
+    // The producer builds an entry from trajectories or from published
+    // scores, and refuses the latter on a collection with trajectories, so
+    // the flag names the route.
+    fromTrajectories: summary.collection?.has_trajectories === true,
     officialTaskCount: entry.official_task_count,
     contextSources: entry.context_sources ?? [],
     contextSourceDisplay: entry.context_source_display,
