@@ -1,3 +1,5 @@
+// @vitest-environment happy-dom
+
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
@@ -7,8 +9,8 @@ import type { ScaffoldContextPayload } from "@/lib/collections"
 
 // The strip's wording describes how its payload was built: trajectory runs
 // (UK AISI), a collection's published scores (INESIA), or the derived
-// per-source comparison. Compared as whole renders, so the test does not
-// restate the copy.
+// per-source comparison. Renders are compared with each other part by
+// part, so the test does not restate the copy.
 
 function payload(overrides: Partial<ScaffoldContextPayload> = {}): ScaffoldContextPayload {
   return {
@@ -44,15 +46,34 @@ function payload(overrides: Partial<ScaffoldContextPayload> = {}): ScaffoldConte
 const render = (context: ScaffoldContextPayload) =>
   renderToStaticMarkup(createElement(ContextPlot, { context }))
 
+/** The caption lines (first is the axis line) and the study mark's name. */
+function parts(context: ScaffoldContextPayload) {
+  const host = document.createElement("div")
+  host.innerHTML = render(context)
+  const plot = host.firstElementChild!
+  const captions = Array.from(plot.lastElementChild!.children, (line) => line.textContent ?? "")
+  // The study's own mark is drawn last on its strip.
+  const strip = plot.querySelector('[role="img"]')!
+  const marks = Array.from(strip.children).filter((child) => child.tagName === "BUTTON")
+  return {
+    axisLine: captions[0],
+    otherCaptionLines: captions.slice(1),
+    studyMarkName: marks[marks.length - 1].getAttribute("aria-label"),
+  }
+}
+
 describe("ContextPlot wording by how the payload was built", () => {
   it("keeps a trajectory payload as it rendered before the flag existed", () => {
     expect(render(payload({ fromTrajectories: true }))).toBe(render(payload()))
   })
 
-  it("words a published-scores payload differently from a trajectory one", () => {
-    expect(render(payload({ fromTrajectories: false }))).not.toBe(
-      render(payload({ fromTrajectories: true })),
-    )
+  it("words a published-scores payload's axis line and study mark apart from a trajectory one", () => {
+    const published = parts(payload({ fromTrajectories: false }))
+    const trajectory = parts(payload({ fromTrajectories: true }))
+    expect(published.axisLine).not.toBe(trajectory.axisLine)
+    expect(published.studyMarkName).not.toBe(trajectory.studyMarkName)
+    expect(published.otherCaptionLines).toEqual(trajectory.otherCaptionLines)
+    expect(published.otherCaptionLines.length).toBeGreaterThan(0)
   })
 
   it("leaves the derived per-source payload to its own label", () => {

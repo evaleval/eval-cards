@@ -176,7 +176,7 @@ describe("buildScaffoldContext (Context view payload, finding I1)", () => {
   const summary: ScaffoldContextSummaryInput = {
     evaluation_name: "Terminal-Bench 2.0",
     canonical_display_name: "Terminal-Bench 2.0",
-    collection: { display_name: "UK AISI inference scaling" },
+    collection: { display_name: "UK AISI inference scaling", has_trajectories: true },
     model_results: [
       modelRow("anthropic/claude-opus-4.5", "Claude Opus 4.5", 0.563258, AISI.opus45Fullest),
       modelRow("anthropic/claude-opus-4.6", "Claude Opus 4.6", 0.9286, AISI.opus46Best),
