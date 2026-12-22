@@ -126,6 +126,7 @@ import {
   type ProtocolAxisReading,
   type ProtocolColumn,
   type ScaffoldContextPayload,
+  scaffoldContextMatchesMetric,
 } from "@/lib/collections"
 import {
   extractCellScoreMetadata,
@@ -2115,12 +2116,17 @@ export function EvalDetail({
   // A sibling split or a subtask selection replaces the scores beside it
   // while the strip would go on showing the benchmark's, and the
   // multi-metric branch renders no distribution panel to carry it at all.
-  // The curated payload is the page's own either way.
+  // The curated payload is the page's own, but for one metric only.
   const contextApplies =
-    scaffoldContext != null ||
-    (!hasMultiMetricLeaderboard &&
-      lb.evaluation_id === summary.evaluation_id &&
-      activeSlice === ALL_SLICE_KEY)
+    scaffoldContext != null
+      ? scaffoldContextMatchesMetric(scaffoldContext, {
+          metrics: lb.leaderboard_metrics,
+          primaryMetricId: lb.primary_metric_id,
+          activeMetric: activeRootMetric?.column_key ?? null,
+        })
+      : !hasMultiMetricLeaderboard &&
+        lb.evaluation_id === summary.evaluation_id &&
+        activeSlice === ALL_SLICE_KEY
 
   // Optional user-driven sort. `default` keeps the score-ordered rows
   // the ranker already produced. The rank label is always by score
@@ -3105,7 +3111,7 @@ export function EvalDetail({
         defaultHeight: 420,
       },
     ]
-    if (scaffoldContext) {
+    if (scaffoldContext && contextApplies) {
       extras.push({
         id: "context",
         label: "Context",
@@ -3123,6 +3129,7 @@ export function EvalDetail({
     splitConfig?.label,
     splitConfig?.activeId,
     scaffoldContext,
+    contextApplies,
   ])
 
   const glanceMetricSwitcher = useMemo<GlanceMetricSwitcher | null>(() => {
@@ -6403,7 +6410,7 @@ function MultiMetricLeaderboard({
                         },
                       ]
                     : []),
-                  ...(context
+                  ...(context && contextApplies
                     ? [
                         {
                           id: "context",

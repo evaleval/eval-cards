@@ -10,6 +10,8 @@
  * CONDITION ("no feedback" / "oracle score feedback"), never an "arm".
  */
 
+import { primaryMetricColumnKey } from "./eval-processing"
+
 export type FeedbackCondition = "none" | "answer_feedback" | "unknown"
 
 /** Canonical roles a collection-level organization entry may carry.
@@ -1344,6 +1346,9 @@ export interface ScaffoldContextSidecarModel {
 /** One (collection, benchmark) entry of `collection_context.json`. */
 export interface ScaffoldContextEntry {
   harvested_at: string
+  /** The metric the entry's scores were built on. Absent on snapshots
+   *  published before the producer emitted it. */
+  metric_id?: string | null
   official_task_count: number
   context_sources: ScaffoldContextSource[]
   /** Producer-joined display names, in `context_sources` order — what
@@ -1546,6 +1551,10 @@ export interface ScaffoldContextPayload {
   scaleNotes?: string[]
   /** Snapshot id of the harvest the external points come from. */
   harvestedAt: string
+  /** The metric a curated payload was built on, verbatim from the sidecar;
+   *  null when the sidecar predates the field. A derived payload leaves it
+   *  unset: it is built for the metric the page requested. */
+  metricId?: string | null
   officialTaskCount: number
   /** Curated context sources, verbatim from the sidecar. */
   contextSources: ScaffoldContextSource[]
@@ -1741,6 +1750,7 @@ export function buildScaffoldContext(
 
   return {
     harvestedAt: entry.harvested_at,
+    metricId: entry.metric_id?.trim() || null,
     officialTaskCount: entry.official_task_count,
     contextSources: entry.context_sources ?? [],
     contextSourceDisplay: entry.context_source_display,
@@ -1755,4 +1765,35 @@ export function buildScaffoldContext(
     models,
     hiddenTotal: models.reduce((acc, model) => acc + model.hiddenCount, 0),
   }
+}
+
+/**
+ * Whether a curated Context payload describes the root metric the page
+ * shows. Its scores are one metric's, so under any other metric the strip
+ * would draw that metric's comparison under this one's label.
+ *
+ * `activeMetric` is the column key or metric id of the selected root
+ * metric; null means the page shows its primary metric.
+ */
+export function scaffoldContextMatchesMetric(
+  context: Pick<ScaffoldContextPayload, "metricId">,
+  page: {
+    metrics: Array<{ column_key: string; metric_id?: string; scope?: string }> | undefined
+    primaryMetricId: string | null | undefined
+    activeMetric: string | null | undefined
+  },
+): boolean {
+  const rootKey = (id: string | null | undefined) => {
+    const trimmed = id?.trim()
+    if (!trimmed) return null
+    return primaryMetricColumnKey(page.metrics, trimmed) ?? trimmed
+  }
+  const primaryKey = rootKey(page.primaryMetricId)
+  const activeKey = rootKey(page.activeMetric) ?? primaryKey
+  // A sidecar without `metric_id` predates the field. The producer then
+  // built every entry on the benchmark's primary metric: the one such
+  // entry, UK AISI Terminal-Bench 2.0, is on a page whose only metric is
+  // its primary one.
+  const builtOnKey = rootKey(context.metricId) ?? primaryKey
+  return builtOnKey === activeKey
 }
