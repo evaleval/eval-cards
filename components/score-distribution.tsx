@@ -1598,11 +1598,13 @@ export function ContextPlot({ context }: { context: ScaffoldContextPayload }) {
    *  derived payload does not, and inventing "0 tasks" reads as a fact. */
   const tasksSuffix = (nTasks: number, separator: string) =>
     nTasks > 0 ? `${separator}${nTasks} tasks` : ""
-  // "No feedback" distinguishes the study's two arms. A payload with no
-  // oracle companion has one arm, and the mark is simply the subject's.
+  // "No feedback" distinguishes the trajectory study's two arms. A payload
+  // from published scores has no arms, and the mark is simply the subject's.
   const noFeedbackTitle = context.subjectLabel
     ? context.subjectLabel
-    : "Current study (no feedback)"
+    : context.fromTrajectories === false
+      ? subject
+      : "Current study (no feedback)"
 
   // Hover is addressed by (strip, mark) so the tooltip can be positioned
   // on the same percentage scale as the mark it describes — no
@@ -1875,13 +1877,16 @@ export function ContextPlot({ context }: { context: ScaffoldContextPayload }) {
         style={{ fontSize: 10, letterSpacing: "0.04em", color: "var(--fg-muted)" }}
       >
         <div>
-          {/* The study's numbers are its own run success rates and the axis
-              can say so. A derived payload is whatever the registry's
-              canonical scale for the page's metric happens to be, which
-              the axis must not name even when it reads as a percentage. */}
+          {/* A trajectory study's numbers are its own run success rates and
+              the axis can say so; a published-scores payload's are not runs.
+              A derived payload is whatever the registry's canonical scale
+              for the page's metric happens to be, which the axis must not
+              name even when it reads as a percentage. */}
           {context.subjectLabel
             ? "X-axis: reported score, on this metric's canonical scale."
-            : "X-axis: binary run success rates."}{" "}
+            : context.fromTrajectories === false
+              ? "X-axis: reported score."
+              : "X-axis: binary run success rates."}{" "}
           Runs may differ in setup (e.g. scaffolds, budgets, task coverage, and
           submission protocols).
         </div>

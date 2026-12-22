@@ -10,6 +10,8 @@
  * CONDITION ("no feedback" / "oracle score feedback"), never an "arm".
  */
 
+import { primaryMetricColumnKey } from "./eval-processing"
+
 export type FeedbackCondition = "none" | "answer_feedback" | "unknown"
 
 /** Canonical roles a collection-level organization entry may carry.
@@ -1344,6 +1346,9 @@ export interface ScaffoldContextSidecarModel {
 /** One (collection, benchmark) entry of `collection_context.json`. */
 export interface ScaffoldContextEntry {
   harvested_at: string
+  /** The metric the entry's scores were built on. Absent on snapshots
+   *  published before the producer emitted it. */
+  metric_id?: string | null
   official_task_count: number
   context_sources: ScaffoldContextSource[]
   /** Producer-joined display names, in `context_sources` order — what
@@ -1546,6 +1551,14 @@ export interface ScaffoldContextPayload {
   scaleNotes?: string[]
   /** Snapshot id of the harvest the external points come from. */
   harvestedAt: string
+  /** The metric a curated payload was built on, verbatim from the sidecar;
+   *  null when the sidecar predates the field. A derived payload leaves it
+   *  unset: it is built for the metric the page requested. */
+  metricId?: string | null
+  /** Whether a curated payload was built from the collection's
+   *  trajectories (scores are run success rates) rather than from its
+   *  published scores. Unset on a derived payload. */
+  fromTrajectories?: boolean
   officialTaskCount: number
   /** Curated context sources, verbatim from the sidecar. */
   contextSources: ScaffoldContextSource[]
@@ -1571,7 +1584,7 @@ export interface ScaffoldContextPayload {
 export interface ScaffoldContextSummaryInput {
   evaluation_name?: string
   canonical_display_name?: string
-  collection?: { display_name?: string } | null
+  collection?: { display_name?: string; has_trajectories?: boolean | null } | null
   model_results: Array<{
     score: number
     protocol_condition?: string | null
@@ -1741,6 +1754,11 @@ export function buildScaffoldContext(
 
   return {
     harvestedAt: entry.harvested_at,
+    metricId: entry.metric_id?.trim() || null,
+    // The producer builds an entry from trajectories or from published
+    // scores, and refuses the latter on a collection with trajectories, so
+    // the flag names the route.
+    fromTrajectories: summary.collection?.has_trajectories === true,
     officialTaskCount: entry.official_task_count,
     contextSources: entry.context_sources ?? [],
     contextSourceDisplay: entry.context_source_display,
@@ -1755,4 +1773,68 @@ export function buildScaffoldContext(
     models,
     hiddenTotal: models.reduce((acc, model) => acc + model.hiddenCount, 0),
   }
+}
+
+/**
+ * The column an embed's `?metric=` selects, by the precedence the embed
+ * picks its series with: an exact column key first (root before subtask),
+ * then the first metric whose id or column key matches. Null when it
+ * names none.
+ */
+export function embedRequestedColumnKey(
+  param: string | null | undefined,
+  metrics: Array<{ column_key: string; metric_id?: string; scope?: string }> | undefined,
+): string | null {
+  const requested = param?.trim()
+  if (!requested) return null
+  const list = metrics ?? []
+  const named = (m: { column_key: string; metric_id?: string }) =>
+    m.metric_id === requested || m.column_key === requested
+  return (
+    list.find((m) => m.scope !== "subtask" && m.column_key === requested)?.column_key ??
+    list.find((m) => m.column_key === requested)?.column_key ??
+    list.find((m) => m.scope !== "subtask" && named(m))?.column_key ??
+    list.find(named)?.column_key ??
+    null
+  )
+}
+
+/**
+ * Whether a curated Context payload describes the root metric the page
+ * shows. Its scores are one metric's, so under any other metric the strip
+ * would draw that metric's comparison under this one's label.
+ *
+ * `owner` is the summary the payload came with. `shown` is the leaderboard
+ * on screen, which may be a selected sibling; `activeColumnKey` is its
+ * selected column (a root column on the page, possibly a subtask column on
+ * an embed), null for its primary one. Metric ids are compared, since a
+ * column key can equal another metric's id.
+ */
+export function scaffoldContextMatchesMetric(
+  context: Pick<ScaffoldContextPayload, "metricId">,
+  owner: { primaryMetricId: string | null | undefined },
+  shown: {
+    metrics: Array<{ column_key: string; metric_id?: string; scope?: string }> | undefined
+    primaryMetricId: string | null | undefined
+    activeColumnKey: string | null | undefined
+  },
+): boolean {
+  // A sidecar without `metric_id` predates the field. The producer then
+  // built every entry on the benchmark's primary metric: the one such
+  // entry, UK AISI Terminal-Bench 2.0, is on a page whose only metric is
+  // its primary one.
+  const builtOn = context.metricId?.trim() || owner.primaryMetricId?.trim() || null
+  const activeColumn =
+    shown.activeColumnKey?.trim() ||
+    primaryMetricColumnKey(shown.metrics, shown.primaryMetricId) ||
+    null
+  if (!activeColumn) return builtOn === (shown.primaryMetricId?.trim() || null)
+  const metrics = shown.metrics ?? []
+  const column =
+    metrics.find((metric) => metric.scope !== "subtask" && metric.column_key === activeColumn) ??
+    metrics.find((metric) => metric.column_key === activeColumn)
+  // No column with that key means a page that publishes no metric list;
+  // its key is then the only name the metric has.
+  const activeId = column ? column.metric_id?.trim() || column.column_key : activeColumn
+  return builtOn === activeId
 }

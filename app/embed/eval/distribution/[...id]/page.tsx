@@ -9,6 +9,7 @@ import {
   buildDistributionSeries,
   buildDistributionSliceAxis,
 } from "@/lib/distribution-series"
+import { embedRequestedColumnKey, scaffoldContextMatchesMetric } from "@/lib/collections"
 import { getMetricChipLabel } from "@/lib/metric-labels"
 import { routeIdFromSegments } from "@/lib/utils"
 
@@ -139,8 +140,23 @@ export default function EmbedEvalDistribution() {
   // it rides `summary.collection`. When the pinned summary carries no
   // context payload the branch is skipped entirely and the page renders
   // the distribution, which is what an unknown ?view= does.
+  // The payload is one metric's, so a ?metric= naming another root metric
+  // gets the distribution too; an unmatched one reads as the primary, as
+  // on the page.
   const scaffoldContext = summary.collection?.context
-  if (contextRequested && scaffoldContext) {
+  if (
+    contextRequested &&
+    scaffoldContext &&
+    scaffoldContextMatchesMetric(
+      scaffoldContext,
+      { primaryMetricId: summary.primary_metric_id },
+      {
+        metrics: summary.leaderboard_metrics,
+        primaryMetricId: summary.primary_metric_id,
+        activeColumnKey: embedRequestedColumnKey(requestedMetricParam, summary.leaderboard_metrics),
+      },
+    )
+  ) {
     return (
       <div>
         <div className="mb-3">

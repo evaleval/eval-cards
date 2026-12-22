@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest"
 import {
   buildCollectionAttachment,
   buildScaffoldContext,
+  scaffoldContextMatchesMetric,
+  embedRequestedColumnKey,
   chooseComputeAxis,
   chooseProtocolColumns,
   compareProtocolReadings,
@@ -174,7 +176,7 @@ describe("buildScaffoldContext (Context view payload, finding I1)", () => {
   const summary: ScaffoldContextSummaryInput = {
     evaluation_name: "Terminal-Bench 2.0",
     canonical_display_name: "Terminal-Bench 2.0",
-    collection: { display_name: "UK AISI inference scaling" },
+    collection: { display_name: "UK AISI inference scaling", has_trajectories: true },
     model_results: [
       modelRow("anthropic/claude-opus-4.5", "Claude Opus 4.5", 0.563258, AISI.opus45Fullest),
       modelRow("anthropic/claude-opus-4.6", "Claude Opus 4.6", 0.9286, AISI.opus46Best),
@@ -351,6 +353,115 @@ describe("buildScaffoldContext (Context view payload, finding I1)", () => {
     expect(buildScaffoldContext(undefined, summary)).toBeNull()
     expect(buildScaffoldContext(null, summary)).toBeNull()
     expect(buildScaffoldContext({ ...entry, models: {} }, summary)).toBeNull()
+  })
+})
+
+describe("scaffoldContextMatchesMetric (a curated Context payload is one metric's)", () => {
+  // Which metric the page shows, per surface, is pinned through EvalDetail
+  // in eval-detail-context-metric.test.ts; these are the id forms.
+  const HLE_METRICS = [
+    { column_key: "accuracy", metric_id: "accuracy", scope: "root" },
+    { column_key: "all-bins-calibration-error", metric_id: "all-bins-calibration-error", scope: "root" },
+  ]
+
+  it("matches a column by its metric id, and a page with no metric list", () => {
+    const keyed = [{ column_key: "acc-col", metric_id: "accuracy", scope: "root" }]
+    expect(
+      scaffoldContextMatchesMetric(
+        { metricId: "accuracy" },
+        { primaryMetricId: "accuracy" },
+        { metrics: keyed, primaryMetricId: "accuracy", activeColumnKey: "acc-col" },
+      ),
+    ).toBe(true)
+    // Single-metric page that publishes no leaderboard_metrics.
+    expect(
+      scaffoldContextMatchesMetric(
+        { metricId: "accuracy" },
+        { primaryMetricId: "accuracy" },
+        { metrics: undefined, primaryMetricId: "accuracy", activeColumnKey: null },
+      ),
+    ).toBe(true)
+  })
+
+  // The embed's ?metric= can name a subtask (slice) column; the guard reads
+  // the metric id of whichever column the request selects.
+  const embedAdmits = (
+    metricId: string,
+    param: string,
+    metrics: Array<{ column_key: string; metric_id?: string; scope?: string }>,
+  ) =>
+    scaffoldContextMatchesMetric(
+      { metricId },
+      { primaryMetricId: "accuracy" },
+      { metrics, primaryMetricId: "accuracy", activeColumnKey: embedRequestedColumnKey(param, metrics) },
+    )
+
+  it("keeps an accuracy payload on a slice column of accuracy", () => {
+    const sliced = [
+      { column_key: "accuracy", metric_id: "accuracy", scope: "root" },
+      { column_key: "accuracy::math", metric_id: "accuracy", scope: "subtask" },
+      { column_key: "accuracy::science", metric_id: "accuracy", scope: "subtask" },
+    ]
+    expect(embedAdmits("accuracy", "accuracy::math", sliced)).toBe(true)
+  })
+
+  it("withholds an accuracy payload from a subtask column keyed like accuracy but holding another metric", () => {
+    const subtaskOnly = [
+      { column_key: "accuracy", metric_id: "error", scope: "subtask" },
+      { column_key: "acc-col", metric_id: "accuracy", scope: "subtask" },
+    ]
+    expect(embedRequestedColumnKey("accuracy", subtaskOnly)).toBe("accuracy")
+    expect(embedAdmits("accuracy", "accuracy", subtaskOnly)).toBe(false)
+    expect(embedAdmits("accuracy", "acc-col", subtaskOnly)).toBe(true)
+  })
+
+  it("marks a payload from a collection with trajectories, and only that one", () => {
+    const sidecar = contextFixture as unknown as CollectionContextSidecar
+    const entry = sidecar["uk-aisi-inference-scaling"]["terminal-bench-2"] as ScaffoldContextEntry
+    const built = (collection: ScaffoldContextSummaryInput["collection"]) =>
+      buildScaffoldContext(entry, { model_results: [], collection })!.fromTrajectories
+    expect(built({ has_trajectories: true })).toBe(true)
+    // collections.json omits the flag on collections without trajectories.
+    expect(built({ display_name: "INESIA evaluations" })).toBe(false)
+    expect(built({ has_trajectories: false })).toBe(false)
+    expect(built(null)).toBe(false)
+  })
+
+  it("guards an embed's ?metric= on the column the embed draws", () => {
+    // Column "accuracy" holds calibration error; accuracy is column "acc-col".
+    // The page's embed builder emits column keys, and the embed draws an
+    // exact column-key match before any metric-id match.
+    const crossed = [
+      { column_key: "acc-col", metric_id: "accuracy", scope: "root" },
+      { column_key: "accuracy", metric_id: "all-bins-calibration-error", scope: "root" },
+    ]
+    const admits = (metricId: string, param: string | null) =>
+      scaffoldContextMatchesMetric(
+        { metricId },
+        { primaryMetricId: "accuracy" },
+        {
+          metrics: crossed,
+          primaryMetricId: "accuracy",
+          activeColumnKey: embedRequestedColumnKey(param, crossed),
+        },
+      )
+    expect(admits("accuracy", "accuracy")).toBe(false)
+    expect(admits("all-bins-calibration-error", "accuracy")).toBe(true)
+    expect(admits("accuracy", "acc-col")).toBe(true)
+    // A metric id that is no column key falls back to the id lookup.
+    expect(embedRequestedColumnKey("all-bins-calibration-error", crossed)).toBe("accuracy")
+    expect(embedRequestedColumnKey("unknown", crossed)).toBeNull()
+    expect(admits("accuracy", null)).toBe(true)
+  })
+
+  it("carries metric_id from the sidecar entry onto the payload", () => {
+    const sidecar = contextFixture as unknown as CollectionContextSidecar
+    const entry = sidecar["uk-aisi-inference-scaling"]["terminal-bench-2"] as ScaffoldContextEntry
+    const input: ScaffoldContextSummaryInput = { model_results: [] }
+    expect(buildScaffoldContext(entry, input)!.metricId).toBeNull()
+    expect(
+      buildScaffoldContext({ ...entry, metric_id: " accuracy " }, input)!.metricId,
+    ).toBe("accuracy")
   })
 })
 
