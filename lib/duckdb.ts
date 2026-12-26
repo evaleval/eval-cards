@@ -296,6 +296,12 @@ export async function getConnection(): Promise<DuckDBConnection> {
       ])
 
       try {
+        // The snapshot tables live in a compressed in-memory database. Held
+        // uncompressed they are the largest thing in the process (about 45x
+        // their Parquet size), and the image build is killed when it runs
+        // out of memory.
+        await connection.run("ATTACH IF NOT EXISTS ':memory:' AS snapshot (COMPRESS)")
+        await connection.run("USE snapshot")
         for (const [viewName, fileName] of Object.entries(VIEW_FILES)) {
           const source = resolveParquetSource(fileName, prefetched.paths)
           await connection.run(
