@@ -1563,21 +1563,28 @@ export function dedupeAggregatorDuplicateSuites<TRaw>(
   const result: ModelSuiteGroup<TRaw>[] = []
   const absorbed = new Set<number>()
 
+  // Every suite is compared with every later one, so what a comparison reads
+  // off a single suite is worked out once per suite here, not once per pair:
+  // the insights lifecycle chart passes several thousand suites.
+  const isAaIdx = suites.map((suite) => isAaIntelligenceIndexSuite(suite, getBenchmarkId))
+  const isAaTel = suites.map((suite) => isAaTelemetrySuite(suite, getBenchmarkId))
+  const hasAggregator = suites.map(suiteHasAggregator)
+
   for (let i = 0; i < suites.length; i++) {
     if (absorbed.has(i)) continue
     let group: ModelSuiteGroup<TRaw>[] = [suites[i]]
 
     const readingA = suites[i].officialAggregate
-    const aIsAaIdx = isAaIntelligenceIndexSuite(suites[i], getBenchmarkId)
-    const aIsAaTel = isAaTelemetrySuite(suites[i], getBenchmarkId)
+    const aIsAaIdx = isAaIdx[i]
+    const aIsAaTel = isAaTel[i]
 
     if ((readingA && Number.isFinite(readingA.value)) || aIsAaIdx || aIsAaTel) {
       const namesA = [suites[i].displayName, suites[i].suiteKey, getBenchmarkId?.(suites[i]) ?? ""]
 
       for (let j = i + 1; j < suites.length; j++) {
         if (absorbed.has(j)) continue
-        const bIsAaIdx = isAaIntelligenceIndexSuite(suites[j], getBenchmarkId)
-        const bIsAaTel = isAaTelemetrySuite(suites[j], getBenchmarkId)
+        const bIsAaIdx = isAaIdx[j]
+        const bIsAaTel = isAaTel[j]
 
         // Always fold `Artificial Analysis LLMs` (telemetry container + stray AA score)
         // cleanly into `Artificial Analysis Intelligence Index` on the same model.
@@ -1596,7 +1603,7 @@ export function dedupeAggregatorDuplicateSuites<TRaw>(
         // come from a different primary-score source (never collapse two benchmarks
         // reported by the exact same source, while allowing e.g. `[Artificial Analysis]`
         // to absorb `[LLM Stats, Artificial Analysis]` when LLM Stats duplicates the score).
-        if (!suiteHasAggregator(suites[i]) && !suiteHasAggregator(suites[j])) continue
+        if (!hasAggregator[i] && !hasAggregator[j]) continue
 
         const srcKeysA = new Set(group.flatMap((g) => g.sources.map((s) => s.key.toLowerCase())))
         const srcKeysB = suites[j].sources.map((s) => s.key.toLowerCase())

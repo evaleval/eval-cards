@@ -1364,4 +1364,21 @@ describe("dedupeAggregatorDuplicateSuites — Papers with Code & LLM Stats dedup
       "39.8s",
     ])
   })
+
+  it("reads each suite's benchmark id a fixed number of times, however many suites it compares", () => {
+    // The insights lifecycle chart passes every benchmark at once: a lookup
+    // per pair of suites is millions of calls there, enough to run the
+    // /insights prerender past the build's time limit.
+    const count = 300
+    const rows = Array.from({ length: count }, (_, i) =>
+      makeRow(`Benchmark ${i}`, i + 1, { rowKey: `bench-${i}`, canonicalKey: `bench-${i}` }),
+    )
+    let lookups = 0
+    const deduped = dedupeAggregatorDuplicateSuites(groupModelRowsIntoSuites(rows), (suite) => {
+      lookups += 1
+      return suite.suiteKey
+    })
+    expect(deduped).toHaveLength(count)
+    expect(lookups).toBeLessThanOrEqual(count * 4)
+  })
 })
