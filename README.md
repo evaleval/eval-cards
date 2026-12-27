@@ -16,6 +16,9 @@ tags:
 
 # Eval Cards
 
+> **We're hiring!** EvalEval Coalition is hiring a full-time, globally remote **Research Software Engineer (Core Maintainer)** ($75k-$95k USD/yr, multi-year grant-funded) to own our core repos, automate handling 100+ PRs/mo, and co-author Evaluation Cards and Every Eval Ever papers. We are also hiring a full-time **Program Manager** ($65k-$85k USD/yr). First review batch is **January 11, 2027** (rolling after). Details & form: [evalevalai.com/jobs](https://evalevalai.com/jobs/)
+
+
 Eval Cards (<https://eval.cards>) is a Next.js site for browsing published AI evaluation results by model, benchmark, developer and evaluator. It does not author evaluation data. It reads snapshots that an upstream pipeline publishes to the Hugging Face dataset [`evaleval/card_backend`](https://huggingface.co/datasets/evaleval/card_backend), and it is served from the Hugging Face Space [`evaleval/general-eval-card`](https://huggingface.co/spaces/evaleval/general-eval-card).
 
 ## How data flows
