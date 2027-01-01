@@ -198,6 +198,7 @@ const COMPARE_SECTION_BY_CATEGORY: Record<string, CompareSection> = {
   logical_reasoning: "Reasoning",
   commonsense_reasoning: "Reasoning",
   applied_reasoning: "Reasoning",
+  cognition: "Reasoning",
   software_engineering: "Code",
   agentic: "Agentic",
   multimodal: "Multimodal",

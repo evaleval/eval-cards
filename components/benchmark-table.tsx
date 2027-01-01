@@ -24,6 +24,7 @@ const BASIS_WORD: Record<string, string> = {
   dataset: "dataset",
   description: "description",
   source: "source",
+  tasks: "task titles",
 }
 
 const SOURCES_INLINE = 2

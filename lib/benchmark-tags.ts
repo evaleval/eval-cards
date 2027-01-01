@@ -15,6 +15,7 @@ export const TAGS_BASES = [
   "dataset",
   "description",
   "source",
+  "tasks",
   "none",
 ] as const
 
@@ -27,6 +28,7 @@ const INFERRED_BASES: ReadonlySet<string> = new Set<TagsBasis>([
   "dataset",
   "description",
   "source",
+  "tasks",
 ])
 
 /** True when the backend inferred the tags rather than taking them from
@@ -46,6 +48,7 @@ export function isInferredBasis(basis: string | null | undefined): boolean {
 const TAG_LABEL_OVERRIDES: Record<string, string> = {
   multimodal: "Multimodal input",
   composite_index: "Composite Index",
+  cognition: "Cognition and metacognition",
 }
 
 export function formatTagLabel(tag: string): string {

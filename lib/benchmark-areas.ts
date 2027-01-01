@@ -1,6 +1,6 @@
 // Areas: the seven colour families category tags fold into.
 //
-// The taxonomy has sixteen tags, far more than colour can tell apart, so
+// The taxonomy has far more tags than colour can tell apart, so
 // colour encodes the AREA a tag belongs to and the tag's own name is
 // always printed beside it. The slot order is fixed (colour follows the
 // area, never its rank) and was validated for colour-vision deficiency
@@ -30,6 +30,7 @@ const TAG_AREA: Record<string, AreaId> = {
   logical_reasoning: "reasoning",
   commonsense_reasoning: "reasoning",
   applied_reasoning: "reasoning",
+  cognition: "reasoning",
   software_engineering: "code",
   agentic: "agents",
   multimodal: "multimodal",
