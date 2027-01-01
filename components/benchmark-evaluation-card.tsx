@@ -180,6 +180,7 @@ const TAG_PLOT_COLORS: Record<string, string> = {
   finance: "#65a30d",
   hallucination: "#db2777",
   robustness: "#ca8a04",
+  cognition: "#475569",
 }
 
 function getTagPlotColor(tag: string) {

@@ -66,6 +66,7 @@ const POLICY_BUCKETS: Record<string, string> = {
   logical_reasoning: "Reasoning",
   applied_reasoning: "Reasoning",
   commonsense_reasoning: "Reasoning",
+  cognition: "Reasoning",
   mathematics: "Math",
   coding: "Coding",
   software_engineering: "Coding",

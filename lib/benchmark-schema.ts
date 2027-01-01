@@ -217,7 +217,7 @@ export interface SampleResult {
 }
 
 /**
- * Evaluation tags — the 17-tag vocabulary emitted by the pipeline's
+ * Evaluation tags — the tag vocabulary emitted by the pipeline's
  * derived_tags (replaces the legacy 5-bucket category system). Ordering
  * matches the producer (evalcard_tags.py) for stable UI display. Tags
  * overlap: a benchmark/eval can carry several.
@@ -240,6 +240,7 @@ export const EVALUATION_TAGS = [
   'finance',
   'hallucination',
   'robustness',
+  'cognition',
 ] as const
 
 /** A derived evaluation tag. Kept as a widened string (not a strict
@@ -265,6 +266,7 @@ const TAG_COLORS: Record<string, string> = {
   finance: 'bg-lime-100 text-lime-800 border-lime-200 dark:bg-lime-950/40 dark:text-lime-200',
   hallucination: 'bg-pink-100 text-pink-800 border-pink-200 dark:bg-pink-950/40 dark:text-pink-200',
   robustness: 'bg-yellow-100 text-yellow-800 border-yellow-200 dark:bg-yellow-950/40 dark:text-yellow-200',
+  cognition: 'bg-slate-100 text-slate-800 border-slate-200 dark:bg-slate-900/40 dark:text-slate-200',
 }
 
 /**
