@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import {
   auditsByBenchmark,
   defectCount,
+  foldedAudits,
   overallVerdict,
   type AuditVerdict,
   type BenchmarkAudit,
@@ -55,6 +56,28 @@ describe("overallVerdict", () => {
     expect(of("not_enough_info", "flawed")).toBe("flawed")
     expect(of("not_enough_info")).toBe("not_enough_info")
     expect(of()).toBeNull()
+  })
+})
+
+describe("foldedAudits", () => {
+  const reviews = auditsByBenchmark({
+    sources: {},
+    audits: [
+      audit({ title: "B v1", benchmarks: ["b-1", "b-1-kaggle"] }),
+      audit({ title: "B", source: "obr", benchmarks: ["b-1", "b-1-kaggle"] }),
+      audit({ title: "B v2", benchmarks: ["b-2"] }),
+    ],
+  })
+  const members = ["b", "b-1", "b-1-kaggle", "b-2"].map((id) => ({ id }))
+  const folded = (row: string) => foldedAudits(row, members, reviews).map((m) => m.id)
+
+  it("counts a version once, however many entries or reviewers it has", () => {
+    expect(folded("b")).toEqual(["b-1", "b-2"])
+  })
+
+  it("leaves out the version whose reviews the row shows", () => {
+    expect(folded("b-1")).toEqual(["b-2"])
+    expect(folded("b-2")).toEqual(["b-1"])
   })
 })
 

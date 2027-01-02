@@ -59,6 +59,31 @@ export function AuditChip({ audits }: { audits: BenchmarkAuditWithSource[] | und
   )
 }
 
+/** On a collapsed group row: how many versions inside it have been audited.
+ *  Opens the group, where each shows its own verdict. */
+export function FoldedAuditsHint({
+  versions,
+  alsoOnRow,
+  onOpen,
+}: {
+  versions: { id: string; name: string; audits: BenchmarkAuditWithSource[] }[]
+  /** The row shows an audit of its own, so these are further ones. */
+  alsoOnRow: boolean
+  onOpen?: () => void
+}) {
+  if (versions.length === 0) return null
+  const verdicts = versions.map(({ name, audits }) => {
+    const verdict = overallVerdict(audits)
+    return verdict ? `${name}: ${VERDICT_LABEL[verdict]}` : name
+  })
+  return (
+    <button type="button" className="audit-hint" onClick={onOpen} title={verdicts.join("; ")}>
+      {versions.length} {alsoOnRow ? "more " : ""}audited{" "}
+      {versions.length === 1 ? "version" : "versions"}
+    </button>
+  )
+}
+
 /** Every review of one benchmark, with the version reviewed and a link. */
 export function BenchmarkAuditsPanel({ benchmarkId }: { benchmarkId: string | null | undefined }) {
   const all = useBenchmarkAudits()

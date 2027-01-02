@@ -53,6 +53,25 @@ export function overallVerdict(
   return concluded.size > 1 ? "mixed" : [...concluded][0]
 }
 
+/** The audited benchmarks folded under a row, one per version reviewed: two
+ *  sources' entries for a version share its reviews and count once. Versions
+ *  whose reviews the row itself shows are left out. */
+export function foldedAudits<T extends { id: string }>(
+  rowId: string,
+  members: readonly T[],
+  audits: Record<string, BenchmarkAuditWithSource[]>,
+): T[] {
+  const reviewed = (id: string) =>
+    (audits[id] ?? []).map((a) => `${a.source}:${a.title}`).sort().join("|")
+  const seen = new Set(["", reviewed(rowId)])
+  return members.filter((member) => {
+    const key = reviewed(member.id)
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
 /** "15 of 48 tasks have defects", or null when the review gives no count. */
 export function defectCount(
   audit: Pick<BenchmarkAudit, "defects" | "inspected" | "unit">,
