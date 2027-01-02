@@ -696,7 +696,7 @@ a.hp-kpi:hover .hp-kpi-label {
 
 .tp {
   display: grid;
-  grid-template-columns: 310px minmax(0, 1fr);
+  grid-template-columns: 360px minmax(0, 1fr);
   padding: 0;
 }
 
@@ -739,6 +739,12 @@ a.hp-kpi:hover .hp-kpi-label {
   margin-left: auto;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.tp-stat-of {
+  font-size: 12.5px;
+  font-weight: 400;
+  color: var(--fg-muted);
 }
 
 .tp .sig-glyph {
@@ -890,7 +896,12 @@ a.tp-row:hover .hp-list-name {
 
 @media (max-width: 520px) {
   .tp-item {
-    padding-block: 7px;
+    gap: 8px;
+    padding: 7px 10px;
+    font-size: 13px;
+  }
+  .tp-stat-of {
+    font-size: 12px;
   }
   .tp-grid {
     grid-template-columns: minmax(0, 1fr);

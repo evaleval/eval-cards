@@ -8,7 +8,7 @@ export interface TrustItem {
   name: string
   mark: ReactNode
   /** The one figure shown in the list. */
-  stat: string
+  stat: ReactNode
   detail: ReactNode
 }
 

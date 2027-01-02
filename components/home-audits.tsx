@@ -37,15 +37,19 @@ export function auditsTrustItem(
         <Check className="h-3.5 w-3.5" />
       </span>
     ),
-    stat: `${flawed} of ${audited.length}`,
+    stat: (
+      <>
+        {flawed} Flawed <span className="tp-stat-of">/ {audited.length} Audited</span>
+      </>
+    ),
     detail: (
       <>
         <h3 className="hp-card-title">What did outside reviewers find?</h3>
         <p className="tp-lead">
           <strong>
-            {flawed} of {audited.length}
+            {flawed} of the {audited.length} audited benchmarks
           </strong>{" "}
-          audited benchmarks have defects that could affect 20% or more of the score.
+          have defects that could affect 20% or more of the score.
         </p>
         <div className="hp-ratio-bar" aria-hidden>
           {counts.map(({ verdict, count }) => (
