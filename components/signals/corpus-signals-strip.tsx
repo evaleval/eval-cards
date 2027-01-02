@@ -1,5 +1,6 @@
 import Link from "next/link"
 
+import { TrustPicker, type TrustItem } from "@/components/trust-picker"
 import type { CorpusAggregates } from "@/lib/backend-artifacts"
 import { SATURATION_NOT_PUBLISHED } from "@/lib/saturation-display"
 import { setupItemLabel } from "@/lib/setup-items"
@@ -77,15 +78,18 @@ export function computeCorpusSaturationRollup(
 }
 
 /**
- * Corpus-level rollup of all five interpretive signals in canonical
- * R · S · P · C · X order, one row per signal.
+ * All five interpretive signals across the corpus, in canonical
+ * R · S · P · C · X order, and the independent audits after them when the
+ * snapshot has any.
  */
 export function CorpusSignalsStrip({
   aggregates,
   saturation,
+  audits = null,
 }: {
   aggregates: CorpusAggregates
   saturation?: CorpusSaturationRollup | null
+  audits?: TrustItem | null
 }) {
   // Each block can be partly missing if the backend hasn't computed it
   // for the snapshot in use; guard every read so a partial payload
@@ -98,164 +102,176 @@ export function CorpusSignalsStrip({
   // Invert the gap rate to read as "documented", which matches reader intuition.
   const reproGapRate = repro?.reproducibility_gap_rate ?? null
   const reproDocumented = reproGapRate == null ? null : Math.max(0, 1 - reproGapRate)
-  const reproDetail = topMissingFields(repro?.per_field_missingness ?? {}, 2)
 
   const ceilingRate = rate(saturation?.ceilingCount, saturation?.ceilingTotal)
   const indexCounts = aggregates.saturation ?? null
+  const hasIndex = indexCounts != null && indexCounts.computed_count > 0
   // The index figures are the published counts, shown as counts.
-  const indexLine =
+  const indexRow: Row = [
+    "Saturated, by the saturation index",
     indexCounts == null
       ? SATURATION_NOT_PUBLISHED
-      : indexCounts.computed_count > 0
-        ? `${indexCounts.saturated_count.toLocaleString()} of ${indexCounts.computed_count.toLocaleString()} benchmarks with a saturation index are saturated.`
-        : "No benchmark has a saturation index on this snapshot."
-  const showCeiling = ceilingRate != null && saturation != null && saturation.ceilingTotal > 0
-  const showIndexCount = !showCeiling && indexCounts != null && indexCounts.computed_count > 0
-  const saturationStat = showCeiling
-    ? pctNum(ceilingRate)
-    : showIndexCount
-      ? indexCounts.saturated_count.toLocaleString()
-      : "—"
-  const saturationHeadline = showCeiling
-    ? `of ${saturation.ceilingTotal.toLocaleString()} comparable 0–1 benchmarks reach ≥85% top score` +
-      (saturation.medianHeadroomPts != null
-        ? ` (${saturation.medianHeadroomPts.toFixed(1)} pts median headroom).`
-        : ".")
-    : showIndexCount
-      ? `of ${indexCounts.computed_count.toLocaleString()} benchmarks with a saturation index are saturated.`
-      : "of comparable 0–1 benchmarks reach ≥85% top score."
-  const saturationDetail =
-    saturation && saturation.ceilingTotal > 0
-      ? `${saturation.ceilingCount.toLocaleString()} at ≥85% ceiling · ${indexLine}`
-      : indexLine
+      : hasIndex
+        ? countOf(indexCounts.saturated_count, indexCounts.computed_count)
+        : "No benchmark has an index",
+  ]
 
-  const totalReports = prov?.total_triples ?? 0
-  const sourceDist = prov?.source_type_distribution
-  const tpShare = totalReports > 0 && sourceDist?.third_party != null
-    ? sourceDist.third_party / totalReports
-    : null
-  const fpShare = totalReports > 0 && sourceDist?.first_party != null
-    ? sourceDist.first_party / totalReports
-    : null
+  const results = prov?.total_triples
+  const reportedBy = prov?.source_type_distribution
+  const multiSourceRate = rate(prov?.multi_source_triples, results)
+  const variantRate = rate(cmp?.variant_divergent_count, cmp?.groups_with_variant_check)
 
-  const multiSourceRate = rate(prov?.multi_source_triples, prov?.total_triples)
-  const cmpRate = rate(cmp?.variant_divergent_count, cmp?.groups_with_variant_check)
-  const crossPartyRate = rate(
-    cmp?.cross_party_divergent_count,
-    cmp?.groups_with_cross_party_check,
-  )
-  const crossPartyAvailable = (cmp?.groups_with_cross_party_check ?? 0) > 0
-  const variantDivergent = cmp?.variant_divergent_count ?? null
-  const variantEligible = cmp?.groups_with_variant_check ?? null
-  const completenessTotal = comp?.total_triples ?? null
+  const signals: SignalDetail[] = [
+    {
+      id: "reproducibility",
+      asks: "Can someone else run this evaluation and get the same number?",
+      stat: formatPct(reproDocumented),
+      lead: "of results disclose every setup item that applies. The rest cannot be independently re-run.",
+      share: reproDocumented,
+      rowsTitle: "Most often undisclosed",
+      rows: topMissingFields(repro?.per_field_missingness ?? {}, 6),
+      note: RESULT_MEANS,
+    },
+    {
+      id: "saturation",
+      asks: "Can this benchmark still separate frontier models?",
+      ...(ceilingRate == null && hasIndex
+        ? {
+            stat: countOf(indexCounts.saturated_count, indexCounts.computed_count),
+            lead: "benchmarks with a saturation index are saturated.",
+            share: null,
+            rows: [],
+          }
+        : {
+            stat: formatPct(ceilingRate),
+            lead: "of benchmarks scored from 0 to 1 have a top score of 85% or more.",
+            share: ceilingRate,
+            rows: [
+              ["Top score of 85% or more", countOf(saturation?.ceilingCount, saturation?.ceilingTotal)],
+              [
+                "Median gap to a perfect score",
+                saturation?.medianHeadroomPts == null
+                  ? "—"
+                  : `${saturation.medianHeadroomPts.toFixed(1)} points`,
+              ],
+              indexRow,
+            ] satisfies Row[],
+          }),
+    },
+    {
+      id: "provenance",
+      asks: "Who reported this score, and have others reproduced it?",
+      stat: formatPct(multiSourceRate),
+      lead: "of results have reports from more than one party.",
+      share: multiSourceRate,
+      rowsTitle: "Who reported them",
+      rows: [
+        ["Third parties", formatPct(rate(reportedBy?.third_party, results))],
+        ["The model's developer", formatPct(rate(reportedBy?.first_party, results))],
+        ["Both together", formatPct(rate(reportedBy?.collaborative, results))],
+        ["Not stated", formatPct(rate(reportedBy?.unspecified, results))],
+      ],
+      note: RESULT_MEANS,
+    },
+    {
+      id: "completeness",
+      asks: "Is the benchmark documented well enough to interpret a score?",
+      stat: formatPct(comp?.completeness_avg),
+      lead: "of the benchmark's card is filled in for the average result.",
+      share: comp?.completeness_avg,
+      rows: [
+        ["Least complete card", formatPct(comp?.completeness_min)],
+        ["Most complete card", formatPct(comp?.completeness_max)],
+      ],
+      note: RESULT_MEANS,
+    },
+    {
+      id: "comparability",
+      asks: "Are scores on the same benchmark measuring the same thing?",
+      stat: formatPct(variantRate),
+      lead: "of results one party reported under several setups differ by more than 5% of the scale.",
+      share: variantRate,
+      rowsTitle: "How often scores differ that much",
+      rows: [
+        ["Between setups", countOf(cmp?.variant_divergent_count, cmp?.groups_with_variant_check)],
+        [
+          "Between parties",
+          (cmp?.groups_with_cross_party_check ?? 0) > 0
+            ? countOf(cmp?.cross_party_divergent_count, cmp?.groups_with_cross_party_check)
+            : "Too few reports to tell",
+        ],
+      ],
+    },
+  ]
 
-  return (
-    <div className="hp-card sig-rows">
-      <SignalRow
-        id="reproducibility"
-        statValue={pctNum(reproDocumented)}
-        statUnit="%"
-        headline="of results disclose every setup item that applies. The rest cannot be independently re-run."
-        detail={reproDetail && `Most often undisclosed: ${reproDetail}.`}
-        asks="Can someone else run this evaluation and get the same number?"
-      />
-      <SignalRow
-        id="saturation"
-        statValue={saturationStat}
-        statUnit={showCeiling ? "%" : ""}
-        headline={saturationHeadline}
-        detail={saturationDetail}
-        asks="Can this benchmark still separate frontier models?"
-      />
-      <SignalRow
-        id="provenance"
-        statValue={pctNum(multiSourceRate)}
-        statUnit="%"
-        headline="of reported score triples have reports from more than one party."
-        detail={`${formatPct(tpShare)} third-party, ${formatPct(fpShare)} first-party across ${totalReports.toLocaleString()} triples.`}
-        asks="Who reported this score, and have others reproduced it?"
-      />
-      <SignalRow
-        id="completeness"
-        statValue={pctNum(comp?.completeness_avg)}
-        statUnit="%"
-        headline={
-          completenessTotal != null
-            ? `mean benchmark-card fill across ${completenessTotal.toLocaleString()} reported triples.`
-            : "mean benchmark-card fill across reported triples."
-        }
-        detail={`Observed range: ${formatPct(comp?.completeness_min)} to ${formatPct(comp?.completeness_max)}.`}
-        asks="Is the benchmark documented well enough to interpret a score?"
-      />
-      <SignalRow
-        id="comparability"
-        statValue={pctNum(cmpRate)}
-        statUnit="%"
-        headline={
-          variantEligible != null && variantDivergent != null
-            ? `of setup-eligible groups diverge across variants (${variantDivergent.toLocaleString()} of ${variantEligible.toLocaleString()}).`
-            : "of setup-eligible groups diverge across variants."
-        }
-        detail={
-          crossPartyAvailable
-            ? `Cross-party divergence: ${formatPct(crossPartyRate)}.`
-            : "Cross-party divergence not yet computable: too few multi-org reports."
-        }
-        asks="Are scores on the same benchmark measuring the same thing?"
-      />
-    </div>
-  )
+  const items: TrustItem[] = signals.map((signal) => ({
+    id: signal.id,
+    name: SIGNAL_NAMES[signal.id],
+    mark: (
+      <span className={`sig-glyph sig-${signal.id}`} aria-hidden>
+        <span>{SIGNAL_GLYPHS[signal.id]}</span>
+      </span>
+    ),
+    stat: signal.stat,
+    detail: <SignalPanel {...signal} />,
+  }))
+  if (audits) items.push(audits)
+
+  return <TrustPicker items={items} initial={audits?.id ?? items[0].id} />
 }
 
-function SignalRow({
-  id,
-  statValue,
-  statUnit,
-  headline,
-  detail,
-  asks,
-}: {
+const RESULT_MEANS = "A result is one model on one benchmark, split and metric."
+
+type Row = [label: string, value: string]
+
+interface SignalDetail {
   id: SignalId
-  statValue: string
-  statUnit: string
-  headline: string
-  detail: string
   asks: string
-}) {
-  const name = SIGNAL_NAMES[id]
+  stat: string
+  /** Reads on from the stat. */
+  lead: string
+  share: number | null | undefined
+  rowsTitle?: string
+  rows: Row[]
+  note?: string
+}
 
+function SignalPanel({ id, asks, stat, lead, share, rowsTitle, rows, note }: SignalDetail) {
   return (
-    <Link
-      href={`/help/how-signals-are-computed#${id === "completeness" ? "reporting-completeness" : id}`}
-      className={`sig-row sig-row-${id}`}
-      title={`Read how ${name.toLowerCase()} is measured`}
-    >
-      <span
-        className={`sig-glyph sig-${id}`}
-        style={{ width: 24, height: 24, fontSize: "0.72rem" }}
-      >
-        <span>{SIGNAL_GLYPHS[id]}</span>
-      </span>
-      <span className="sig-row-label">
-        <span className="sig-row-name">{name}</span>
-        <span className="sig-row-asks">{asks}</span>
-      </span>
-      <span className="sig-row-stat">
-        {statValue}
-        {statValue !== "—" && <span className="sig-row-unit">{statUnit}</span>}
-      </span>
-      <span className="sig-row-text">
-        {headline} <span className="sig-row-detail">{detail}</span>
-      </span>
-    </Link>
+    <>
+      <h3 className="hp-card-title">{asks}</h3>
+      <p className="tp-lead">
+        <strong>{stat}</strong> {lead}
+      </p>
+      {share != null && (
+        <div className="tp-bar" aria-hidden>
+          <span style={{ width: `${share * 100}%`, background: `var(--sig-${id})` }} />
+        </div>
+      )}
+      {rowsTitle && rows.length > 0 && <p className="tp-rows-title">{rowsTitle}</p>}
+      <ul className="tp-grid">
+        {rows.map(([label, value]) => (
+          <li key={label} className="tp-row">
+            <span>{label}</span>
+            <strong>{value}</strong>
+          </li>
+        ))}
+      </ul>
+      <p className="tp-note">
+        {note}{" "}
+        <Link
+          href={`/help/how-signals-are-computed#${id === "completeness" ? "reporting-completeness" : id}`}
+        >
+          How {SIGNAL_NAMES[id].toLowerCase()} is measured
+        </Link>
+      </p>
+    </>
   )
 }
 
-function pctNum(value: number | null | undefined): string {
-  if (value == null || !Number.isFinite(value)) return "—"
-  if (value === 0) return "0"
-  if (value > 0 && value < 0.01) return "<1"
-  return `${Math.round(value * 100)}`
+function countOf(part: number | null | undefined, whole: number | null | undefined): string {
+  if (part == null || !whole) return "—"
+  return `${part.toLocaleString("en-US")} of ${whole.toLocaleString("en-US")}`
 }
 
 function formatPct(value: number | null | undefined): string {
@@ -276,15 +292,10 @@ function topMissingFields(
     { missing_count: number; missing_rate: number | null; denominator: string }
   >,
   n: number,
-): string {
-  const entries = Object.entries(perField)
+): Row[] {
+  return Object.entries(perField)
     .filter(([, v]) => v.missing_count > 0)
     .sort((a, b) => b[1].missing_count - a[1].missing_count)
     .slice(0, n)
-
-  if (entries.length === 0) return ""
-
-  return entries
-    .map(([key, v]) => `${setupItemLabel(key)} (${formatPct(v.missing_rate)})`)
-    .join(", ")
+    .map(([key, v]) => [setupItemLabel(key), formatPct(v.missing_rate)])
 }

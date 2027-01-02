@@ -7,7 +7,7 @@ import {
   type AreaCorpusSummary,
   type AreaSharePeriod,
 } from "@/components/area-share-chart"
-import { HomeAudits } from "@/components/home-audits"
+import { auditsTrustItem } from "@/components/home-audits"
 import { HomeBenchmarkTabs } from "@/components/home-benchmark-tabs"
 import { LabLogo } from "@/components/lab-logo"
 import { Navigation } from "@/components/navigation"
@@ -443,17 +443,16 @@ export default async function HomePage() {
         <section className="hp-signals-section">
           <h2 className="hp-signals-h2">How far to trust a score</h2>
           <p className="hp-signals-lede">
-            Every benchmark page carries five interpretive signals, shown as{" "}
-            <em>R · S · P · C · X</em>: reproducibility, saturation, provenance, completeness and
-            comparability. Here they are across the corpus, next to what independent reviewers
-            found when they audited individual benchmarks.
+            Five signals worked out from the data, and what independent reviewers found when they
+            audited individual benchmarks. Each benchmark&apos;s page shows its signals and any audits.
           </p>
 
           {aggregates ? (
-            <div className="hp-trust-grid">
-              <CorpusSignalsStrip aggregates={aggregates} saturation={corpusSaturation} />
-              <HomeAudits entries={entries} sidecar={audits} />
-            </div>
+            <CorpusSignalsStrip
+              aggregates={aggregates}
+              saturation={corpusSaturation}
+              audits={auditsTrustItem(entries, audits)}
+            />
           ) : (
             <div className="rounded-md border border-dashed border-[color:var(--border-soft)] bg-[color:var(--bg-warm)] p-8 text-center">
               <h3 className="text-lg font-semibold tracking-tight">
