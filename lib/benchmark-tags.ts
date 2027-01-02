@@ -9,6 +9,7 @@
 export const TAGS_BASES = [
   "curated",
   "parent",
+  "model",
   "name",
   "metric",
   "card",
@@ -22,6 +23,7 @@ export const TAGS_BASES = [
 export type TagsBasis = (typeof TAGS_BASES)[number]
 
 const INFERRED_BASES: ReadonlySet<string> = new Set<TagsBasis>([
+  "model",
   "name",
   "metric",
   "card",

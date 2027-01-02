@@ -860,7 +860,10 @@ function groupByStem(
       const prefix = tokens.slice(0, k).join(" ")
       if ((count.get(prefix) ?? 0) < 2) break
       if (NON_GROUPING_STEMS.has(prefix)) continue
-      const specific = k >= 2 || qualifiesSingleToken(tokens[0])
+      // The "s" of a possessive is not a word of its own: "Humanity's" alone
+      // does not make the Last Exam and the First Exam one benchmark.
+      const words = tokens.slice(0, k).filter((t, i) => i === 0 || t !== "s").length
+      const specific = words >= 2 || (k === 1 && qualifiesSingleToken(tokens[0]))
       if (specific) {
         chosen = { key: prefix, depth: k }
         break

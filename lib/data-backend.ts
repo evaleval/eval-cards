@@ -210,6 +210,10 @@ export async function getBackendManifestStatusData(): Promise<BackendManifestSta
   }
 }
 
+export async function getBenchmarkAuditsData() {
+  return (await sidecars()).fetchBenchmarkAudits()
+}
+
 export async function getOrganizationsData() {
   return (await sidecars()).fetchOrganizations()
 }

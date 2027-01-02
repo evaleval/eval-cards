@@ -148,6 +148,18 @@ describe("assignGroups", () => {
     expect(vibeKey("Vibe Code")).toBe(vibeKey("Vibe Code v1.1.1"))
   })
 
+  it("does not group on a possessive, which is one word", () => {
+    const names = [
+      "Humanity's Last Exam",
+      "humanity-s-last-exam-with-tools",
+      "Humanity's First Exam (HFE)",
+    ]
+    const groups = assignGroups(names.map((name) => ({ id: name, name })))
+    expect(groups.get(names[0])?.label).toBe("Humanity's Last Exam")
+    expect(groups.get(names[1])?.key).toBe(groups.get(names[0])?.key)
+    expect(groups.has(names[2])).toBe(false)
+  })
+
   it("never over-merges unrelated benchmarks behind an evaluator prefix", () => {
     const key = groupOf([
       "Epoch-AI Arc-Ai2",

@@ -15,6 +15,7 @@ import type {
   MergedBenchmarkSummary,
   ModelEvaluationSummary,
 } from "@/lib/eval-processing"
+import type { BenchmarkAuditWithSource } from "@/lib/benchmark-audits"
 import type { CollectionIndexEntry } from "@/lib/collections"
 import type { EvaluatorGroup } from "@/lib/evaluators"
 import { isMergedBenchmarkSummary, mergedSummaryToEvalSummary } from "@/lib/merged-adapter"
@@ -146,6 +147,12 @@ export function fetchModelCards() {
 export function fetchBenchmarkIndex() {
   return getCachedOrFetch(indexCache, "benchmark-index", INDEX_CACHE_TTL_MS, () =>
     fetchJson<BenchmarkIndexPayload>("/api/benchmark-index"),
+  )
+}
+
+export function fetchBenchmarkAudits() {
+  return getCachedOrFetch(indexCache, "benchmark-audits", INDEX_CACHE_TTL_MS, () =>
+    fetchJson<Record<string, BenchmarkAuditWithSource[]>>("/api/benchmark-audits"),
   )
 }
 

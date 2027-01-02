@@ -5,6 +5,7 @@ import { ChevronDown, ChevronRight } from "lucide-react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 
+import { AuditChip, FoldedAuditsHint, useBenchmarkAudits } from "@/components/benchmark-audits"
 import { SignalSquares, SignalSquaresHeader } from "@/components/signals/signal-squares"
 import { SignalTooltip } from "@/components/signals/signal-tooltip"
 import {
@@ -14,10 +15,12 @@ import {
   type BenchmarkRow,
 } from "@/lib/benchmark-index"
 import { areaColor, areaOf } from "@/lib/benchmark-areas"
+import { foldedAudits, type BenchmarkAuditWithSource } from "@/lib/benchmark-audits"
 import { categoryLabel, isInferredBasis } from "@/lib/benchmark-tags"
 import { SATURATION_CATEGORY_DESCRIPTION, SATURATION_CATEGORY_LABEL } from "@/lib/saturation-display"
 
 const BASIS_WORD: Record<string, string> = {
+  model: "description",
   name: "name",
   metric: "metric",
   card: "declared domains and tasks",
@@ -97,6 +100,8 @@ export function BenchmarkTable({
     [sections],
   )
 
+  const audits = useBenchmarkAudits()
+
   return (
     <div className="ec-table-wrap">
       <table className="ec-htable bench-table">
@@ -149,6 +154,16 @@ export function BenchmarkTable({
                     <BenchmarkRowView
                       entry={row.entry}
                       members={row.members}
+                      audits={audits[row.entry.id]}
+                      folded={
+                        open
+                          ? undefined
+                          : foldedAudits(row.entry.id, row.members, audits).map((member) => ({
+                              id: member.id,
+                              name: member.name,
+                              audits: audits[member.id],
+                            }))
+                      }
                       maxLogModels={maxLogModels}
                       highlightTags={highlightTags}
                       membersOpen={open}
@@ -166,6 +181,7 @@ export function BenchmarkTable({
                             key={member.id}
                             entry={member}
                             members={[]}
+                            audits={audits[member.id]}
                             maxLogModels={maxLogModels}
                             highlightTags={highlightTags}
                             isMember
@@ -185,6 +201,8 @@ export function BenchmarkTable({
 function BenchmarkRowView({
   entry,
   members,
+  audits,
+  folded,
   maxLogModels,
   highlightTags,
   membersOpen = false,
@@ -193,6 +211,10 @@ function BenchmarkRowView({
 }: {
   entry: BenchmarkIndexEntry
   members: BenchmarkIndexEntry[]
+  /** Reviews of this row's own benchmark, not of the versions under it. */
+  audits: BenchmarkAuditWithSource[] | undefined
+  /** The audited versions a collapsed group row does not show. */
+  folded?: { id: string; name: string; audits: BenchmarkAuditWithSource[] }[]
   maxLogModels: number
   highlightTags?: Set<string>
   membersOpen?: boolean
@@ -329,6 +351,14 @@ function BenchmarkRowView({
               Saturated
             </span>
           )}
+          <AuditChip audits={audits} />
+          {folded && (
+            <FoldedAuditsHint
+              versions={folded}
+              alsoOnRow={Boolean(audits?.length)}
+              onOpen={onToggleMembers}
+            />
+          )}
         </div>
 
         <div className="mt-0.5 flex items-center gap-1.5 min-w-0 max-w-full overflow-hidden">
@@ -356,7 +386,9 @@ function BenchmarkRowView({
           )}
         </div>
 
-        {/* Compact mobile metadata strip (category · source count · R·S·P·C·X) */}
+        {/* Compact mobile metadata strip (category · source count). The signal
+            squares are too small to read or hover here; the benchmark's page
+            has them in full. */}
         <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 sm:hidden">
           <span
             className="inline-flex items-center gap-1 text-[11px] font-medium text-[color:var(--fg-muted)]"
@@ -375,9 +407,6 @@ function BenchmarkRowView({
               · {entry.sources.length === 1 ? entry.sources[0].name : `${entry.sources.length} sources`}
             </span>
           )}
-          <span className="ml-auto shrink-0">
-            <SignalSquares readings={readings} />
-          </span>
         </div>
       </td>
 

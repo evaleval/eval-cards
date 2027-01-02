@@ -152,6 +152,7 @@ import { EvaluatorName, useKnownEvaluator, useOrgMetadata } from "@/components/o
 import type { ComparisonIndex, EvalHierarchy } from "@/lib/backend-artifacts"
 import type { HierarchyEvalLocation } from "@/lib/hierarchy-lookup"
 import { PolicyOverview } from "@/components/policy-overview"
+import { BenchmarkAuditsPanel } from "@/components/benchmark-audits"
 import { getKnownIssues, type KnownIssue } from "@/lib/known-issues"
 import { ApplesToApplesBanner } from "@/components/apples-to-apples-banner"
 import { ComparabilityPanel } from "@/components/signals/comparability-panel"
@@ -3419,6 +3420,8 @@ export function EvalDetail({
           </div>
         </div>
       </header>
+
+      <BenchmarkAuditsPanel benchmarkId={summary.benchmark_id} />
 
       {/* BENCHMARK CARD — collapsed by default, toggled from the masthead trigger */}
       {hasBenchmarkCard && summary.benchmark_card && benchmarkCardOpen && (
