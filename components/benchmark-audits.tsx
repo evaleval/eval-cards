@@ -7,23 +7,10 @@ import { fetchBenchmarkAudits } from "@/lib/dashboard-data-client"
 import {
   defectCount,
   overallVerdict,
-  type AuditVerdict,
+  VERDICT_LABEL,
+  VERDICT_MEANING,
   type BenchmarkAuditWithSource,
 } from "@/lib/benchmark-audits"
-
-const VERDICT_LABEL: Record<AuditVerdict | "mixed", string> = {
-  verified: "Verified",
-  flawed: "Flawed",
-  not_enough_info: "Not enough info",
-  mixed: "Audits disagree",
-}
-
-const VERDICT_MEANING: Record<AuditVerdict | "mixed", string> = {
-  verified: "The reviewer found no scoring defects severe enough to fail the benchmark.",
-  flawed: "The reviewer found defects that could affect 20% or more of the score.",
-  not_enough_info: "Too little of the benchmark is public for the reviewer to judge it.",
-  mixed: "Independent reviewers reached different verdicts.",
-}
 
 type AuditMap = Record<string, BenchmarkAuditWithSource[]>
 

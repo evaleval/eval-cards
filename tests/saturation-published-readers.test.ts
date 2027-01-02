@@ -101,8 +101,7 @@ describe("home corpus strip: saturation counts from headline.json", () => {
         saturation: { ceilingCount: 0, ceilingTotal: 0, medianHeadroomPts: null },
       }),
     )
-    expect(html).toContain(">64<")
-    expect(html).toContain("64 of 140 benchmarks with a saturation index are saturated.")
+    expect(html).toContain("<strong>64 of 140</strong> benchmarks with a saturation index")
     expect(html).not.toContain("46")
     expect(html).not.toContain("S ≥")
   })
@@ -114,7 +113,8 @@ describe("home corpus strip: saturation counts from headline.json", () => {
         saturation: { ceilingCount: 3, ceilingTotal: 10, medianHeadroomPts: 20 },
       }),
     )
-    expect(html).toContain(`3 at ≥85% ceiling · ${SATURATION_NOT_PUBLISHED}`)
+    expect(html).toContain("<strong>3 of 10</strong>")
+    expect(html).toContain(SATURATION_NOT_PUBLISHED)
   })
 })
 

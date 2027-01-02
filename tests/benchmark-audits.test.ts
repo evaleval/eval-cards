@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import {
+  auditedBenchmarks,
   auditsByBenchmark,
   defectCount,
   foldedAudits,
@@ -78,6 +79,29 @@ describe("foldedAudits", () => {
   it("leaves out the version whose reviews the row shows", () => {
     expect(folded("b-1")).toEqual(["b-2"])
     expect(folded("b-2")).toEqual(["b-1"])
+  })
+})
+
+describe("auditedBenchmarks", () => {
+  it("lists a version several sources report once, under its largest entry", () => {
+    const reviews = auditsByBenchmark({
+      sources: {},
+      audits: [
+        audit({ title: "A", benchmarks: ["a-kaggle", "a"], verdict: "verified" }),
+        audit({ title: "A", source: "obr", benchmarks: ["a-kaggle", "a"], verdict: "flawed" }),
+        audit({ title: "B", benchmarks: ["b", "gone"], verdict: "flawed" }),
+      ],
+    })
+    const entries = [
+      { id: "a-kaggle", modelsCount: 5 },
+      { id: "never-audited", modelsCount: 900 },
+      { id: "a", modelsCount: 40 },
+      { id: "b", modelsCount: 70 },
+    ]
+    expect(auditedBenchmarks(entries, reviews).map((a) => [a.entry.id, a.verdict])).toEqual([
+      ["b", "flawed"],
+      ["a", "mixed"],
+    ])
   })
 })
 

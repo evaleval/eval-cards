@@ -847,114 +847,6 @@
   }
   .signals-lede em { color: var(--fg); font-style: normal; font-weight: 600; }
 
-  /* Signals grid (corpus rollup — 5-up R · S · P · C · X) */
-  .signals-grid {
-    display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    gap: 0;
-    border-top: 1px solid var(--border);
-    border-left: 1px solid var(--border);
-    border-radius: 6px;
-    overflow: hidden;
-  }
-  .sig-tile {
-    --sig-color: var(--accent);
-    border-right: 1px solid var(--border);
-    border-bottom: 1px solid var(--border);
-    border-top: 2.5px solid var(--sig-color);
-    padding: 20px 20px 22px;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    background: var(--bg-surface);
-    transition: background 0.18s ease;
-    color: inherit;
-    text-decoration: none;
-    min-width: 0;
-  }
-  .sig-tile-reproducibility { --sig-color: var(--sig-reproducibility); }
-  .sig-tile-saturation { --sig-color: var(--sig-saturation); }
-  .sig-tile-provenance { --sig-color: var(--sig-provenance); }
-  .sig-tile-completeness { --sig-color: var(--sig-completeness); }
-  .sig-tile-comparability { --sig-color: var(--sig-comparability); }
-  a.sig-tile:hover {
-    background: color-mix(in srgb, var(--sig-color) 6%, var(--bg-surface));
-  }
-  a.sig-tile:hover .sig-tile-name { color: var(--sig-color); }
-  .sig-tile-head {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-  .sig-tile-name {
-    font-family: var(--font-sans);
-    font-size: 12.5px;
-    letter-spacing: -0.005em;
-    text-transform: none;
-    color: var(--fg);
-    font-weight: 600;
-    transition: color 0.15s ease;
-  }
-  .sig-tile-stat {
-    display: flex;
-    align-items: baseline;
-    gap: 3px;
-  }
-  .sig-tile-num {
-    font-family: var(--font-heading);
-    font-variant-numeric: tabular-nums;
-    font-size: 40px;
-    font-weight: 700;
-    letter-spacing: -0.03em;
-    line-height: 1;
-    color: var(--fg);
-  }
-  .sig-tile-unit {
-    font-family: var(--font-heading);
-    font-size: 18px;
-    font-weight: 600;
-    color: var(--fg-muted);
-  }
-  .sig-tile-bar {
-    height: 3px;
-    width: 100%;
-    border-radius: 2px;
-    background: var(--bg-subtle);
-    overflow: hidden;
-  }
-  .sig-tile-bar > span {
-    display: block;
-    height: 100%;
-    background: var(--sig-color);
-    transition: width 0.3s var(--ease-out-quart);
-  }
-  .sig-tile-headline {
-    font-size: 13px;
-    line-height: 1.5;
-    color: var(--fg);
-    margin: 0;
-  }
-  .sig-tile-detail {
-    font-size: 11.5px;
-    line-height: 1.48;
-    margin: 0;
-    color: var(--fg-subtle);
-  }
-  .sig-tile-asks {
-    margin-top: auto;
-    padding-top: 12px;
-    border-top: 1px solid var(--border-soft);
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-  }
-  .sig-tile-asks-text {
-    font-size: 12px;
-    font-style: italic;
-    color: var(--fg-muted);
-    line-height: 1.45;
-  }
-
   /* Signal glyph (R / S / P / C / X) */
   .sig-glyph {
     display: inline-flex;
@@ -1931,7 +1823,6 @@
   /* Mobile responsive */
   @media (max-width: 1100px) {
     .home-hero { grid-template-columns: 1fr; gap: 24px; }
-    .signals-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .fam-grid { grid-template-columns: repeat(2, 1fr); }
     .corpus-grid { grid-template-columns: repeat(3, 1fr); }
     .hierarchy-row { flex-wrap: wrap; }
@@ -1966,15 +1857,11 @@
     .corpus-meta { padding: 18px; }
     .corpus-stat-n { font-size: 24px; }
     .signals-h2 { font-size: 28px; }
-    .sig-tile { padding: 16px; }
-    .sig-tile-num { font-size: 40px; }
-    .sig-tile-unit { font-size: 18px; }
     .fam-card { padding: 18px; }
     .fam-card-name { font-size: 18px; }
     .hierarchy-row { flex-direction: column; gap: 6px; }
   }
   @media (max-width: 720px) {
-    .signals-grid { grid-template-columns: 1fr; }
     .fam-grid { grid-template-columns: 1fr; }
     .corpus-grid { grid-template-columns: repeat(2, 1fr); }
   }
