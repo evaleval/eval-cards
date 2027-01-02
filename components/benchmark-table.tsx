@@ -18,6 +18,7 @@ import { categoryLabel, isInferredBasis } from "@/lib/benchmark-tags"
 import { SATURATION_CATEGORY_DESCRIPTION, SATURATION_CATEGORY_LABEL } from "@/lib/saturation-display"
 
 const BASIS_WORD: Record<string, string> = {
+  model: "description",
   name: "name",
   metric: "metric",
   card: "declared domains and tasks",
