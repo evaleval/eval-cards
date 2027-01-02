@@ -172,6 +172,22 @@ describe("benchmark versioning taxonomy (lib/benchmark-versions)", () => {
     ])
   })
 
+  it("never places a community Kaggle page beside a benchmark that shares its name", () => {
+    const registry = getCompanionClusterKey({ id: "rlbench", name: "RLBench", relatedGroupKey: "rlbench" })
+    // The model page looks groups up by name too, so the registry's key can arrive here;
+    // it also passes either id form.
+    for (const id of ["kaggle someone rlbench", "kaggle/kaggle%20someone%20rlbench"]) {
+      for (const relatedGroupKey of [null, "rlbench"]) {
+        expect(getCompanionClusterKey({ id, name: "RLBench", relatedGroupKey })).toBeNull()
+      }
+    }
+    expect(registry).not.toBeNull()
+    const own = (slug: string) =>
+      getCompanionClusterKey({ id: `kaggle someone ${slug}`, name: slug, relatedGroupKey: "kaggle someone rlbench" })
+    expect(own("rlbench-easy")).toBe(own("rlbench-hard"))
+    expect(own("rlbench-easy")).not.toBe(registry)
+  })
+
   it("preserves flagship prominence inside clusters (GPQA Diamond before GPQA) and never clusters Vibe Eval with Vibe Code", () => {
     expect(
       getCompanionClusterKey({ id: "vibe-eval", name: "Vibe Eval", relatedGroupKey: null }),
