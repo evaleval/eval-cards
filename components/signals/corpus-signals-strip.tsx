@@ -1,5 +1,4 @@
 import Link from "next/link"
-import { ArrowUpRight } from "lucide-react"
 
 import type { CorpusAggregates } from "@/lib/backend-artifacts"
 import { SATURATION_NOT_PUBLISHED } from "@/lib/saturation-display"
@@ -79,8 +78,7 @@ export function computeCorpusSaturationRollup(
 
 /**
  * Corpus-level rollup of all five interpretive signals in canonical
- * R · S · P · C · X order. Each card carries a subtle 2px OKLCH top rule
- * and crisp numeral hierarchy without extra horizontal fill bars.
+ * R · S · P · C · X order, one row per signal.
  */
 export function CorpusSignalsStrip({
   aggregates,
@@ -152,20 +150,16 @@ export function CorpusSignalsStrip({
   const completenessTotal = comp?.total_triples ?? null
 
   return (
-    <div className="signals-grid signals-grid-clean">
-      <SignalTile
+    <div className="hp-card sig-rows">
+      <SignalRow
         id="reproducibility"
         statValue={pctNum(reproDocumented)}
         statUnit="%"
-        headline="of results, by model, benchmark, split and metric, disclose every setup item that applies. The rest cannot be independently re-run."
-        detail={
-          reproDetail
-            ? `${formatPct(reproGapRate)} leave at least one setup item undisclosed. Most often undisclosed: ${reproDetail}.`
-            : `${formatPct(reproGapRate)} leave at least one setup item undisclosed.`
-        }
+        headline="of results disclose every setup item that applies. The rest cannot be independently re-run."
+        detail={reproDetail && `Most often undisclosed: ${reproDetail}.`}
         asks="Can someone else run this evaluation and get the same number?"
       />
-      <SignalTile
+      <SignalRow
         id="saturation"
         statValue={saturationStat}
         statUnit={showCeiling ? "%" : ""}
@@ -173,7 +167,7 @@ export function CorpusSignalsStrip({
         detail={saturationDetail}
         asks="Can this benchmark still separate frontier models?"
       />
-      <SignalTile
+      <SignalRow
         id="provenance"
         statValue={pctNum(multiSourceRate)}
         statUnit="%"
@@ -181,7 +175,7 @@ export function CorpusSignalsStrip({
         detail={`${formatPct(tpShare)} third-party, ${formatPct(fpShare)} first-party across ${totalReports.toLocaleString()} triples.`}
         asks="Who reported this score, and have others reproduced it?"
       />
-      <SignalTile
+      <SignalRow
         id="completeness"
         statValue={pctNum(comp?.completeness_avg)}
         statUnit="%"
@@ -193,7 +187,7 @@ export function CorpusSignalsStrip({
         detail={`Observed range: ${formatPct(comp?.completeness_min)} to ${formatPct(comp?.completeness_max)}.`}
         asks="Is the benchmark documented well enough to interpret a score?"
       />
-      <SignalTile
+      <SignalRow
         id="comparability"
         statValue={pctNum(cmpRate)}
         statUnit="%"
@@ -213,7 +207,7 @@ export function CorpusSignalsStrip({
   )
 }
 
-function SignalTile({
+function SignalRow({
   id,
   statValue,
   statUnit,
@@ -233,36 +227,26 @@ function SignalTile({
   return (
     <Link
       href={`/help/how-signals-are-computed#${id === "completeness" ? "reporting-completeness" : id}`}
-      className={`sig-tile sig-tile-${id} group`}
+      className={`sig-row sig-row-${id}`}
       title={`Read how ${name.toLowerCase()} is measured`}
     >
-      <div className="sig-tile-head">
-        <span
-          className={`sig-glyph sig-${id}`}
-          style={{ width: 28, height: 28, fontSize: "0.78rem" }}
-        >
-          <span>{SIGNAL_GLYPHS[id]}</span>
-        </span>
-        <span className="sig-tile-name">{name}</span>
-        <ArrowUpRight
-          className="ml-auto h-3.5 w-3.5 opacity-0 transition-opacity group-hover:opacity-100"
-          style={{ color: "var(--sig-color)" }}
-          aria-hidden
-        />
-      </div>
-
-      <div className="sig-tile-stat">
-        <span className="sig-tile-num">{statValue}</span>
-        {statValue !== "—" && <span className="sig-tile-unit">{statUnit}</span>}
-      </div>
-
-      <p className="sig-tile-headline">{headline}</p>
-      <p className="sig-tile-detail">{detail}</p>
-
-      <div className="sig-tile-asks">
-        <span className="sig-tile-asks-label">Asks</span>
-        <span className="sig-tile-asks-text">{asks}</span>
-      </div>
+      <span
+        className={`sig-glyph sig-${id}`}
+        style={{ width: 24, height: 24, fontSize: "0.72rem" }}
+      >
+        <span>{SIGNAL_GLYPHS[id]}</span>
+      </span>
+      <span className="sig-row-label">
+        <span className="sig-row-name">{name}</span>
+        <span className="sig-row-asks">{asks}</span>
+      </span>
+      <span className="sig-row-stat">
+        {statValue}
+        {statValue !== "—" && <span className="sig-row-unit">{statUnit}</span>}
+      </span>
+      <span className="sig-row-text">
+        {headline} <span className="sig-row-detail">{detail}</span>
+      </span>
     </Link>
   )
 }

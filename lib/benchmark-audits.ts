@@ -5,6 +5,20 @@
 export const AUDIT_VERDICTS = ["verified", "flawed", "not_enough_info"] as const
 export type AuditVerdict = (typeof AUDIT_VERDICTS)[number]
 
+export const VERDICT_LABEL: Record<AuditVerdict | "mixed", string> = {
+  verified: "Verified",
+  flawed: "Flawed",
+  not_enough_info: "Not enough info",
+  mixed: "Audits disagree",
+}
+
+export const VERDICT_MEANING: Record<AuditVerdict | "mixed", string> = {
+  verified: "The reviewer found no scoring defects severe enough to fail the benchmark.",
+  flawed: "The reviewer found defects that could affect 20% or more of the score.",
+  not_enough_info: "Too little of the benchmark is public for the reviewer to judge it.",
+  mixed: "Independent reviewers reached different verdicts.",
+}
+
 export interface BenchmarkAudit {
   source: string
   /** The reviewer's own title, which usually names the version reviewed. */
@@ -53,6 +67,31 @@ export function overallVerdict(
   return concluded.size > 1 ? "mixed" : [...concluded][0]
 }
 
+/** Which reviews these are; empty for none. Entries with the same key are one
+ *  reviewed version listed by several sources. */
+function reviewsKey(audits: readonly BenchmarkAuditWithSource[] | undefined): string {
+  return (audits ?? []).map((a) => `${a.source}:${a.title}`).sort().join("|")
+}
+
+/** Every audited benchmark the index lists, most models first. A version
+ *  several sources list is one benchmark here, under its largest entry. */
+export function auditedBenchmarks<T extends { id: string; modelsCount: number }>(
+  entries: readonly T[],
+  audits: Record<string, BenchmarkAuditWithSource[]>,
+): { entry: T; audits: BenchmarkAuditWithSource[]; verdict: AuditVerdict | "mixed" }[] {
+  const seen = new Set<string>()
+  return entries
+    .filter((entry) => audits[entry.id]?.length)
+    .sort((a, b) => b.modelsCount - a.modelsCount || a.id.localeCompare(b.id))
+    .flatMap((entry) => {
+      const key = reviewsKey(audits[entry.id])
+      const verdict = overallVerdict(audits[entry.id])
+      if (!verdict || seen.has(key)) return []
+      seen.add(key)
+      return [{ entry, audits: audits[entry.id], verdict }]
+    })
+}
+
 /** The audited benchmarks folded under a row, one per version reviewed: two
  *  sources' entries for a version share its reviews and count once. Versions
  *  whose reviews the row itself shows are left out. */
@@ -61,11 +100,9 @@ export function foldedAudits<T extends { id: string }>(
   members: readonly T[],
   audits: Record<string, BenchmarkAuditWithSource[]>,
 ): T[] {
-  const reviewed = (id: string) =>
-    (audits[id] ?? []).map((a) => `${a.source}:${a.title}`).sort().join("|")
-  const seen = new Set(["", reviewed(rowId)])
+  const seen = new Set(["", reviewsKey(audits[rowId])])
   return members.filter((member) => {
-    const key = reviewed(member.id)
+    const key = reviewsKey(audits[member.id])
     if (seen.has(key)) return false
     seen.add(key)
     return true
