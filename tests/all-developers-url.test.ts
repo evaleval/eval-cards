@@ -25,6 +25,7 @@ vi.mock("@/lib/dashboard-data-client", () => ({
   fetchModelCards: async () => ({ models: MODELS, benchmark_names: ["Bench"] }),
   fetchBenchmarkMetadata: async () => ({}),
   fetchDevelopers: async () => [],
+  fetchBenchmarkAudits: async () => ({}),
   clearClientDataCache: () => {},
 }))
 

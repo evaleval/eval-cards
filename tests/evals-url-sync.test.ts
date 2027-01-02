@@ -87,6 +87,7 @@ const ENTRIES = [
 vi.mock("@/lib/dashboard-data-client", () => ({
   fetchBenchmarkIndex: () => Promise.resolve({ asOf: null, entries: ENTRIES }),
   fetchEvaluators: () => Promise.resolve([]),
+  fetchBenchmarkAudits: () => Promise.resolve({}),
   fetchCollectionIndex: () => Promise.resolve([]),
 }))
 

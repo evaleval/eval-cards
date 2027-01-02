@@ -23,6 +23,7 @@ import type {
   PeerRanksMap,
   PeerRanksSidecar,
 } from "@/lib/backend-artifacts"
+import type { BenchmarkAuditsSidecar } from "@/lib/benchmark-audits"
 import { cleanHierarchy, type ComparisonIndexLike } from "@/lib/clean-hierarchy"
 import { cleanerInput } from "@/lib/comparison-table"
 import { parseJsonWithBounds, stringifyJsonWithBounds } from "@/lib/json-bounds"
@@ -45,6 +46,7 @@ let cache: {
   peerRanks?: CacheSlot<PeerRanksMap>
   benchmarkIndexSaturation?: CacheSlot<BenchmarkIndexSidecar["benchmarks"]>
   organizations?: CacheSlot<Record<string, OrgMetadata>>
+  benchmarkAudits?: CacheSlot<BenchmarkAuditsSidecar>
   collections?: CacheSlot<Record<string, CollectionsSidecarEntry>>
   collectionContext?: CacheSlot<CollectionContextSidecar>
   collectionPanels?: CacheSlot<CollectionPanelsSidecar>
@@ -412,6 +414,24 @@ export function fetchBenchmarkIndexSaturation(): Promise<BenchmarkIndexSidecar["
             `no saturation on the index. ${err instanceof Error ? err.message : String(err)}`,
         )
         return {} as BenchmarkIndexSidecar["benchmarks"]
+      }),
+  )
+}
+
+/**
+ * Independent reviews of benchmarks (`benchmark_audits.json`). None when the
+ * snapshot predates the file, so pages render without them.
+ */
+export function fetchBenchmarkAudits(): Promise<BenchmarkAuditsSidecar> {
+  return getCachedValue("benchmarkAudits", "benchmark audits", (preferStale) =>
+    fetchJson<BenchmarkAuditsSidecar>("benchmark_audits.json", preferStale)
+      .then((payload) => ({ sources: payload?.sources ?? {}, audits: payload?.audits ?? [] }))
+      .catch((err) => {
+        console.warn(
+          `[sidecars] benchmark_audits.json not available on snapshot; ` +
+            `showing no audits. ${err instanceof Error ? err.message : String(err)}`,
+        )
+        return { sources: {}, audits: [] }
       }),
   )
 }

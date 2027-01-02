@@ -83,6 +83,7 @@
   --accent-bg: var(--bg-warm);
   --accent-foreground: var(--fg);
   --destructive: #B83D2D;
+  --audit-verified: #1E7145;
   --destructive-foreground: #FFFFFF;
   --input: var(--border-strong);
   --ring: var(--accent);
@@ -179,6 +180,7 @@
   --accent-bg: var(--bg-warm);
   --accent-foreground: var(--fg);
   --destructive: #EE6B5C;
+  --audit-verified: #6CCB95;
   --destructive-foreground: #14161B;
   --input: var(--border-strong);
   --ring: var(--accent);
@@ -2885,6 +2887,35 @@
   color: var(--destructive);
   background: color-mix(in srgb, var(--destructive) 12%, var(--bg-surface));
 }
+.bench-chip.state.audit-flawed,
+.bench-chip.state.audit-mixed {
+  color: var(--destructive);
+  background: color-mix(in srgb, var(--destructive) 12%, var(--bg-surface));
+}
+.bench-chip.state.audit-verified {
+  color: var(--audit-verified);
+  background: color-mix(in srgb, var(--audit-verified) 12%, var(--bg-surface));
+}
+.audit-panel {
+  margin-top: 16px;
+  padding: 14px 18px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-surface);
+}
+.audit-panel li { margin-top: 10px; }
+.audit-panel li + li { padding-top: 10px; border-top: 1px solid var(--border); }
+.audit-panel p { margin-top: 4px; max-width: 90ch; font-size: 13px; line-height: 1.55; color: var(--fg); }
+.audit-meta { font-size: 12px; color: var(--fg-muted); }
+.audit-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent);
+}
+.audit-link:hover { text-decoration: underline; text-underline-offset: 2px; }
 .bench-bar {
   height: 3px;
   margin-top: 5px;

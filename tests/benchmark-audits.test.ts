@@ -1,0 +1,72 @@
+import { describe, expect, it } from "vitest"
+
+import {
+  auditsByBenchmark,
+  defectCount,
+  overallVerdict,
+  type AuditVerdict,
+  type BenchmarkAudit,
+} from "@/lib/benchmark-audits"
+
+const audit = (over: Partial<BenchmarkAudit>): BenchmarkAudit => ({
+  source: "epoch",
+  title: "B v1",
+  url: "https://epoch.ai/benchmarks/b/review",
+  verdict: "verified",
+  reviewed: "2026-09-09",
+  summary: null,
+  defects: null,
+  inspected: null,
+  unit: null,
+  benchmarks: ["b"],
+  ...over,
+})
+
+describe("auditsByBenchmark", () => {
+  it("lists every source's review under each benchmark it covers, newest first", () => {
+    const out = auditsByBenchmark({
+      sources: { epoch: { name: "Epoch AI", url: "https://epoch.ai" } },
+      audits: [
+        audit({ benchmarks: ["b", "b-copy"] }),
+        audit({ source: "obr", reviewed: "2026-11-04" }),
+        audit({ benchmarks: [] }),
+      ],
+    })
+    expect(out["b"].map((a) => a.sourceName)).toEqual(["obr", "Epoch AI"])
+    expect(out["b-copy"]).toHaveLength(1)
+    expect(Object.keys(out)).toHaveLength(2)
+  })
+
+  it("leaves out a verdict it has no wording for", () => {
+    const sidecar = { sources: {}, audits: [audit({ verdict: "withdrawn" as AuditVerdict })] }
+    expect(auditsByBenchmark(sidecar)).toEqual({})
+  })
+})
+
+describe("overallVerdict", () => {
+  const of = (...verdicts: AuditVerdict[]) => overallVerdict(verdicts.map((verdict) => ({ verdict })))
+
+  it("does not pick a side when reviewers disagree", () => {
+    expect(of("verified", "flawed")).toBe("mixed")
+    expect(of("flawed", "flawed")).toBe("flawed")
+  })
+
+  it("lets a conclusion outweigh a review that reached none", () => {
+    expect(of("not_enough_info", "flawed")).toBe("flawed")
+    expect(of("not_enough_info")).toBe("not_enough_info")
+    expect(of()).toBeNull()
+  })
+})
+
+describe("defectCount", () => {
+  it("states a count of zero, and nothing without a number inspected", () => {
+    expect(defectCount({ defects: 0, inspected: 24, unit: "tasks" })).toBe(
+      "0 of 24 tasks inspected have defects",
+    )
+    expect(defectCount({ defects: 1, inspected: 26, unit: null })).toBe(
+      "1 of 26 items inspected has defects",
+    )
+    expect(defectCount({ defects: 3, inspected: null, unit: "tasks" })).toBeNull()
+    expect(defectCount({ defects: 3, inspected: 0, unit: "tasks" })).toBeNull()
+  })
+})

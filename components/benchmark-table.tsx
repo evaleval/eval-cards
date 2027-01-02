@@ -5,6 +5,7 @@ import { ChevronDown, ChevronRight } from "lucide-react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 
+import { AuditChip, useBenchmarkAudits } from "@/components/benchmark-audits"
 import { SignalSquares, SignalSquaresHeader } from "@/components/signals/signal-squares"
 import { SignalTooltip } from "@/components/signals/signal-tooltip"
 import {
@@ -14,6 +15,7 @@ import {
   type BenchmarkRow,
 } from "@/lib/benchmark-index"
 import { areaColor, areaOf } from "@/lib/benchmark-areas"
+import type { BenchmarkAuditWithSource } from "@/lib/benchmark-audits"
 import { categoryLabel, isInferredBasis } from "@/lib/benchmark-tags"
 import { SATURATION_CATEGORY_DESCRIPTION, SATURATION_CATEGORY_LABEL } from "@/lib/saturation-display"
 
@@ -98,6 +100,8 @@ export function BenchmarkTable({
     [sections],
   )
 
+  const audits = useBenchmarkAudits()
+
   return (
     <div className="ec-table-wrap">
       <table className="ec-htable bench-table">
@@ -150,6 +154,7 @@ export function BenchmarkTable({
                     <BenchmarkRowView
                       entry={row.entry}
                       members={row.members}
+                      audits={audits[row.entry.id]}
                       maxLogModels={maxLogModels}
                       highlightTags={highlightTags}
                       membersOpen={open}
@@ -167,6 +172,7 @@ export function BenchmarkTable({
                             key={member.id}
                             entry={member}
                             members={[]}
+                            audits={audits[member.id]}
                             maxLogModels={maxLogModels}
                             highlightTags={highlightTags}
                             isMember
@@ -186,6 +192,7 @@ export function BenchmarkTable({
 function BenchmarkRowView({
   entry,
   members,
+  audits,
   maxLogModels,
   highlightTags,
   membersOpen = false,
@@ -194,6 +201,8 @@ function BenchmarkRowView({
 }: {
   entry: BenchmarkIndexEntry
   members: BenchmarkIndexEntry[]
+  /** Reviews of this row's own benchmark, not of the versions under it. */
+  audits: BenchmarkAuditWithSource[] | undefined
   maxLogModels: number
   highlightTags?: Set<string>
   membersOpen?: boolean
@@ -330,6 +339,7 @@ function BenchmarkRowView({
               Saturated
             </span>
           )}
+          <AuditChip audits={audits} />
         </div>
 
         <div className="mt-0.5 flex items-center gap-1.5 min-w-0 max-w-full overflow-hidden">
