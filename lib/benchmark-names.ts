@@ -631,6 +631,38 @@ export interface GroupMembership {
   memberLabel: string
 }
 
+/** Kaggle accounts whose boards the backend matches to registry benchmarks by
+ *  name (`PUBLISHER_ACCOUNTS` in its `canonicalise/kaggle_boards.py`). */
+const KAGGLE_PUBLISHER_ACCOUNTS = new Set([
+  "artificial-analysis", "benchflow", "deepmind", "frontiercs", "google",
+  "ibm-research", "kaggle", "llamaindex-org", "open-benchmarks", "openai",
+  "scale-ai", "swe-bench", "terminal-bench",
+])
+
+/**
+ * The author of a benchmark page anyone could have published, else null.
+ *
+ * Anyone can publish a Kaggle board under any title, so a shared title says
+ * nothing about a shared benchmark. The snapshot gives such a board the id
+ * `kaggle <account> <slug>`; a board matched to a registry benchmark has that
+ * benchmark's id instead. Accepts a bare benchmark id or an evaluation id
+ * (`kaggle/kaggle%20<account>%20<slug>`).
+ */
+export function communityAuthor(id: string | null | undefined): string | null {
+  let decoded = id ?? ""
+  try {
+    decoded = decodeURIComponent(decoded)
+  } catch {
+    // Not URL-encoded: read it as written.
+  }
+  const match = /^kaggle (\S+) \S/i.exec(decoded.split("/").pop() ?? "")
+  const account = match?.[1].toLowerCase()
+  return account && !KAGGLE_PUBLISHER_ACCOUNTS.has(account) ? account : null
+}
+
+/** Starts the group key of every group of one community author's pages. */
+export const communityGroupPrefix = (author: string): string => `kaggle ${author} `
+
 export function nameTokens(name: string): string[] {
   return name.toLowerCase().split(/[^a-z0-9+]+/).filter(Boolean)
 }
@@ -688,10 +720,33 @@ const VERSION_OR_SPLIT_TOKEN =
  *     ("dota"), or whose members differ only by version/split/size tokens
  *     ("glue dev/test", "kinetics 400/600/700").
  *
+ * A community author's pages (`communityAuthor`) group only with each other.
+ *
  * Grouping is for navigation only. Members keep their own leaderboards;
  * nothing is merged or averaged across a group.
  */
 export function assignGroups(
+  items: ReadonlyArray<{ id: string; name: string }>,
+  lexicon?: NameLexicon,
+): Map<string, GroupMembership> {
+  const byAuthor = new Map<string | null, Array<{ id: string; name: string }>>()
+  for (const item of items) {
+    const author = communityAuthor(item.id)
+    const list = byAuthor.get(author)
+    if (list) list.push(item)
+    else byAuthor.set(author, [item])
+  }
+  const out = new Map<string, GroupMembership>()
+  for (const [author, list] of byAuthor) {
+    const prefix = author ? communityGroupPrefix(author) : ""
+    for (const [id, membership] of groupByStem(list, lexicon)) {
+      out.set(id, { ...membership, key: prefix + membership.key })
+    }
+  }
+  return out
+}
+
+function groupByStem(
   items: ReadonlyArray<{ id: string; name: string }>,
   lexicon?: NameLexicon,
 ): Map<string, GroupMembership> {

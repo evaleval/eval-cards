@@ -169,6 +169,39 @@ describe("assignGroups", () => {
     expect(grouped.get("Epoch-AI Cl-Bench")?.label).toBe("Cl-Bench")
   })
 
+  it("groups a community Kaggle author's pages only with each other", () => {
+    const items = [
+      { id: "kaggle rithika metacognition-benchmark", name: "Metacognition Benchmark (rithika)" },
+      { id: "kaggle yash metacognition-benchmark", name: "Metacognition Benchmark (yash)" },
+      { id: "kaggle metaresearch multiloko", name: "MultiLoKo" },
+      { id: "kaggle metaresearch multiloko-french", name: "MultiLoKo French" },
+      { id: "kaggle metaresearch multiloko-german", name: "MultiLoKo German" },
+      { id: "osworld", name: "OSWorld" },
+      { id: "kaggle kaggle osworld-2-1", name: "OSWorld 2.1" },
+      { id: "kaggle someone osworld-clicks", name: "OSWorld Clicks" },
+    ]
+    const groups = assignGroups(items)
+    const key = (id: string) => groups.get(id)?.key ?? null
+    expect(key("kaggle rithika metacognition-benchmark")).toBeNull()
+    expect(key("kaggle yash metacognition-benchmark")).toBeNull()
+    expect(key("kaggle metaresearch multiloko-french")).not.toBeNull()
+    expect(key("kaggle metaresearch multiloko-french")).toBe(key("kaggle metaresearch multiloko-german"))
+    // Kaggle's own account publishes the benchmark it names; anyone else may not.
+    expect(key("osworld")).toBe("osworld")
+    expect(key("kaggle kaggle osworld-2-1")).toBe("osworld")
+    expect(key("kaggle someone osworld-clicks")).toBeNull()
+  })
+
+  it("keeps two authors' groups apart when their stems are the same", () => {
+    const groups = assignGroups(
+      ["ann", "ben"].flatMap((author) =>
+        ["easy", "hard"].map((level) => ({ id: `kaggle ${author} logic-grid-${level}`, name: `Logic Grid ${level}` })),
+      ),
+    )
+    expect(groups.size).toBe(4)
+    expect(new Set([...groups.values()].map((g) => g.key)).size).toBe(2)
+  })
+
   it("unites compound/hyphenated variants, plus suffixes, attached versions, and overall suites", () => {
     const groups = assignGroups(
       [

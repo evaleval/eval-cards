@@ -17,7 +17,7 @@
  *  - Type 5 (Subtask splits of one benchmark): handled by lib/model-suite-groups.ts.
  */
 
-import { parseVersion } from "@/lib/benchmark-names"
+import { communityAuthor, communityGroupPrefix, parseVersion } from "@/lib/benchmark-names"
 
 export type VersionFoldKind = "patch" | "edition"
 
@@ -629,6 +629,13 @@ export function getCompanionClusterKey(input: {
   name: string
   relatedGroupKey?: string | null
 }): string | null {
+  // A community page's name can match a benchmark it has nothing to do with, so
+  // only its own author's group counts, never a key found through its name.
+  const author = communityAuthor(input.id)
+  if (author) {
+    return input.relatedGroupKey?.startsWith(communityGroupPrefix(author)) ? `group:${input.relatedGroupKey}` : null
+  }
+
   const idClean = cleanClusterTokens(normId(input.id))
   const nameClean = cleanClusterTokens(input.name)
 
