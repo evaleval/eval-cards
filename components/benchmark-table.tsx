@@ -386,7 +386,9 @@ function BenchmarkRowView({
           )}
         </div>
 
-        {/* Compact mobile metadata strip (category · source count · R·S·P·C·X) */}
+        {/* Compact mobile metadata strip (category · source count). The signal
+            squares are too small to read or hover here; the benchmark's page
+            has them in full. */}
         <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 sm:hidden">
           <span
             className="inline-flex items-center gap-1 text-[11px] font-medium text-[color:var(--fg-muted)]"
@@ -405,9 +407,6 @@ function BenchmarkRowView({
               · {entry.sources.length === 1 ? entry.sources[0].name : `${entry.sources.length} sources`}
             </span>
           )}
-          <span className="ml-auto shrink-0">
-            <SignalSquares readings={readings} />
-          </span>
         </div>
       </td>
 

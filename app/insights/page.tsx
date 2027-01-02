@@ -410,7 +410,9 @@ function WatchCard({
             {n(entry.modelsCount)} models · {entry.sources.length} sources
           </div>
         </div>
-        <SignalSquares readings={signalReadings(entry)} />
+        <span className="hidden shrink-0 sm:block">
+          <SignalSquares readings={signalReadings(entry)} />
+        </span>
       </div>
       {entry.description && <p className="ins-watch-desc">{entry.description}</p>}
       <ol className="ins-watch-top">
